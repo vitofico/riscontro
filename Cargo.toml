@@ -21,7 +21,7 @@ feed-rs = "2"
 chrono = "0.4"
 futures = "0.3"
 scraper = "0.24"
-base64 = "0.22"
+base64 = "0.23"
 subtle = "2"
 
 [profile.release]
