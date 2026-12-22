@@ -1,0 +1,17 @@
+[
+  {"outlet":"DIRE","lang":"it","country":"IT","url":"https://www.dire.it/category/politica/feed/"},
+  {"outlet":"Eunews","lang":"it","url":"https://www.eunews.it/feed/"},
+  {"outlet":"Eunews","lang":"en","url":"https://www.eunews.it/en/feed/"},
+  {"outlet":"La Marea","lang":"es","url":"https://www.lamarea.com/feed/"},
+  {"outlet":"RaiNews","lang":"it","country":"IT","url":"https://www.rainews.it/rss/politica"},
+  {"outlet":"RaiNews","lang":"it","url":"https://www.rainews.it/rss/esteri"},
+  {"outlet":"elDiario.es","lang":"es","url":"https://www.eldiario.es/rss/"},
+  {"outlet":"Common Dreams","lang":"en","url":"https://www.commondreams.org/feeds/feed.rss"},
+  {"outlet":"Global Voices","lang":"it","url":"https://it.globalvoices.org/feed/","excerpt":true},
+  {"outlet":"Global Voices","lang":"es","url":"https://es.globalvoices.org/feed/","excerpt":true},
+  {"outlet":"Global Voices","lang":"en","url":"https://globalvoices.org/feed/","excerpt":true},
+  {"outlet":"Pressenza","lang":"it","url":"https://www.pressenza.com/it/feed/","excerpt":true},
+  {"outlet":"Pressenza","lang":"es","url":"https://www.pressenza.com/es/feed/","excerpt":true},
+  {"outlet":"Pressenza","lang":"en","url":"https://www.pressenza.com/feed/","excerpt":true},
+  {"outlet":"@globalvoices.org","lang":"en","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=globalvoices.org&limit=5","social":true}
+]

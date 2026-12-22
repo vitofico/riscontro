@@ -1,0 +1,63 @@
+name: Check and publish
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: riscontro
+          POSTGRES_PASSWORD: local-demo
+        ports:
+          - 53917:5432
+        options: --health-cmd "pg_isready -U riscontro" --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: npm ci --prefix web && npm test --prefix web && npm run build --prefix web
+      - run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked && cargo build --locked
+      - name: Test reader, API and ledger
+        env:
+          DATABASE_URL: postgres://riscontro:local-demo@127.0.0.1:53917/riscontro
+        run: |
+          ./target/debug/riscontro &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3917/healthz
+          cargo test --locked ledger -- --ignored
+          node web/smoke.mjs
+          node web/smoke-live.mjs
+  image:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Publish revision to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image:$GITHUB_SHA" .
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image:$GITHUB_SHA"

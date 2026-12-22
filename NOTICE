@@ -1,0 +1,11 @@
+Riscontro
+Copyright (C) 2026 Vito Fico
+
+The application is distributed under AGPL-3.0-only. See LICENSE.
+The reader includes React, React DOM, Scheduler, Lucide icons, Newsreader
+and DM Sans. Their licence notices are in web/public/licenses and served
+at /licenses/. Each dependency retains its own licence.
+
+The source code licence does not cover third-party reporting or social posts.
+Live headlines, excerpts and linked works belong to their respective authors
+and publishers. The sample reporting in fixtures is fictional.

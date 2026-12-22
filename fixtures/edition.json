@@ -1,0 +1,516 @@
+[
+  {
+    "id": "rent-vote",
+    "date": "2026-12-21",
+    "country": "ES",
+    "topic": {
+      "it": "Politica",
+      "es": "Política",
+      "en": "Politics"
+    },
+    "nouns": [
+      "affitti",
+      "alquileres",
+      "rent"
+    ],
+    "actions": [
+      "approva",
+      "aprueba",
+      "backs"
+    ],
+    "title": {
+      "it": "Il Congresso spagnolo approva un nuovo limite agli aumenti degli affitti",
+      "es": "El Congreso español aprueba un nuevo límite a las subidas de los alquileres",
+      "en": "Spanish lower house backs new cap on rent increases"
+    },
+    "summary": {
+      "it": "Il Congresso ha approvato un tetto del 3% per i rinnovi nelle zone ad alta pressione abitativa. Ora il testo passa al Senato.",
+      "es": "El Congreso aprobó un tope del 3% para las renovaciones en zonas tensionadas. El texto pasa ahora al Senado.",
+      "en": "Congress backed a 3% cap on lease renewals in high-pressure areas. The bill now goes to the Senate."
+    },
+    "claims": [
+      {
+        "kind": "agreement",
+        "text": {
+          "it": "Il tetto del 3% riguarda i rinnovi nelle zone ad alta pressione abitativa.",
+          "es": "El tope del 3% afecta a las renovaciones en zonas tensionadas.",
+          "en": "The 3% cap applies to renewals in high-pressure areas."
+        },
+        "sources": [
+          "es1",
+          "it1",
+          "en1"
+        ]
+      },
+      {
+        "kind": "emphasis",
+        "text": {
+          "it": "Il Quadrante sottolinea che i nuovi contratti sono esclusi.",
+          "es": "Il Quadrante destaca que los contratos nuevos quedan excluidos.",
+          "en": "Il Quadrante highlights the exclusion of new leases."
+        },
+        "sources": [
+          "it1"
+        ]
+      },
+      {
+        "kind": "disputed",
+        "text": {
+          "it": "Il sindacato degli inquilini prevede un’offerta stabile, mentre l’associazione dei proprietari prevede un calo.",
+          "es": "El sindicato de inquilinos prevé una oferta estable y la asociación de propietarios anticipa una caída.",
+          "en": "The tenants’ union expects stable supply, while the landlords’ association predicts a decline."
+        },
+        "sources": [
+          "es1",
+          "it1"
+        ]
+      },
+      {
+        "kind": "uncertain",
+        "text": {
+          "it": "Manca ancora una data per il voto finale del Senato.",
+          "es": "Aún no hay fecha para la votación final del Senado.",
+          "en": "There is no date yet for the final Senate vote."
+        },
+        "sources": [
+          "es1",
+          "en1"
+        ]
+      },
+      {
+        "kind": "correction",
+        "text": {
+          "it": "The Signal ha corretto il conteggio dei voti favorevoli da 176 a 178.",
+          "es": "The Signal corrigió el recuento de votos a favor de 176 a 178.",
+          "en": "The Signal corrected the tally of votes in favour from 176 to 178."
+        },
+        "sources": [
+          "en1"
+        ]
+      }
+    ],
+    "thread": "es-rent",
+    "version": 2
+  },
+  {
+    "id": "rail-pass",
+    "date": "2026-12-21",
+    "country": "IT",
+    "topic": {
+      "it": "Trasporti",
+      "es": "Transporte",
+      "en": "Transport"
+    },
+    "nouns": [
+      "treni",
+      "trenes",
+      "rail"
+    ],
+    "actions": [
+      "vara",
+      "lanza",
+      "launches"
+    ],
+    "title": {
+      "it": "L’Italia vara un abbonamento unico per i treni regionali",
+      "es": "Italia lanza un abono único para los trenes regionales",
+      "en": "Italy launches a national regional rail pass"
+    },
+    "summary": {
+      "it": "Un solo titolo mensile per viaggiare su più reti. Restano esclusi i treni veloci.",
+      "es": "Un abono mensual cubre varias redes. Queda fuera la alta velocidad.",
+      "en": "One monthly pass covers multiple networks. High-speed services are excluded."
+    },
+    "claims": [
+      {
+        "kind": "agreement",
+        "text": {
+          "it": "Il pass mensile è valido su più reti regionali.",
+          "es": "El abono mensual sirve para varias redes regionales.",
+          "en": "The monthly pass covers multiple regional networks."
+        },
+        "sources": [
+          "es2",
+          "it2",
+          "en2"
+        ]
+      },
+      {
+        "kind": "emphasis",
+        "text": {
+          "it": "Il Quadrante segnala che le vendite inizieranno in stazione.",
+          "es": "Il Quadrante señala que la venta empezará en las estaciones.",
+          "en": "Il Quadrante says sales will start at stations."
+        },
+        "sources": [
+          "it2"
+        ]
+      },
+      {
+        "kind": "uncertain",
+        "text": {
+          "it": "Il prezzo non è ancora stato annunciato.",
+          "es": "El precio aún no se ha anunciado.",
+          "en": "The price has yet to be announced."
+        },
+        "sources": [
+          "es2",
+          "en2"
+        ]
+      }
+    ],
+    "thread": "rail-pass",
+    "version": 1
+  },
+  {
+    "id": "grid",
+    "date": "2026-12-20",
+    "country": "EU",
+    "topic": {
+      "it": "Energia",
+      "es": "Energía",
+      "en": "Energy"
+    },
+    "nouns": [
+      "rete",
+      "red",
+      "grid"
+    ],
+    "actions": [
+      "accordo",
+      "acuerdo",
+      "deal"
+    ],
+    "title": {
+      "it": "Rete elettrica europea, accordo sui fondi per le isole",
+      "es": "Acuerdo sobre los fondos para las islas en la red eléctrica europea",
+      "en": "Europe strikes grid funding deal for islands"
+    },
+    "summary": {
+      "it": "I fondi europei copriranno gli studi sui nuovi collegamenti sottomarini.",
+      "es": "Los fondos europeos cubrirán los estudios sobre nuevas conexiones submarinas.",
+      "en": "European funding will cover studies for new subsea links."
+    },
+    "claims": [
+      {
+        "kind": "agreement",
+        "text": {
+          "it": "L’accordo finanzia studi per cavi sottomarini verso le isole.",
+          "es": "El acuerdo financia estudios de cables submarinos para las islas.",
+          "en": "The deal funds studies for subsea cables to islands."
+        },
+        "sources": [
+          "es3",
+          "it3",
+          "en3"
+        ]
+      },
+      {
+        "kind": "emphasis",
+        "text": {
+          "it": "La Dársena precisa che i fondi non coprono i lavori.",
+          "es": "La Dársena aclara que los fondos no cubren las obras.",
+          "en": "La Dársena points out that construction is excluded."
+        },
+        "sources": [
+          "es3"
+        ]
+      },
+      {
+        "kind": "uncertain",
+        "text": {
+          "it": "I tracciati sono ancora da definire.",
+          "es": "Falta definir las rutas.",
+          "en": "Routes have yet to be chosen."
+        },
+        "sources": [
+          "it3",
+          "en3"
+        ]
+      }
+    ],
+    "thread": "grid",
+    "version": 1
+  },
+  {
+    "id": "seeds",
+    "date": "2026-12-20",
+    "country": "WORLD",
+    "topic": {
+      "it": "Ambiente",
+      "es": "Medio ambiente",
+      "en": "Environment"
+    },
+    "nouns": [
+      "semi",
+      "semillas",
+      "seed"
+    ],
+    "actions": [
+      "apre",
+      "abre",
+      "opens"
+    ],
+    "title": {
+      "it": "In Kenya apre una banca dei semi resistenti alla siccità",
+      "es": "Kenia abre un banco de semillas resistentes a la sequía",
+      "en": "Kenya opens seed bank for drought-resistant crops"
+    },
+    "summary": {
+      "it": "Il deposito di Nairobi raccoglie varietà locali di miglio e sorgo.",
+      "es": "El depósito de Nairobi reúne variedades locales de mijo y sorgo.",
+      "en": "The Nairobi facility collects local varieties of millet and sorghum."
+    },
+    "claims": [
+      {
+        "kind": "agreement",
+        "text": {
+          "it": "La banca di Nairobi conserva varietà locali di miglio e sorgo.",
+          "es": "El banco de Nairobi conserva variedades locales de mijo y sorgo.",
+          "en": "The Nairobi bank preserves local millet and sorghum."
+        },
+        "sources": [
+          "es4",
+          "it4",
+          "en4"
+        ]
+      },
+      {
+        "kind": "emphasis",
+        "text": {
+          "it": "La Dársena racconta il ruolo delle cooperative nelle prime donazioni.",
+          "es": "La Dársena destaca las primeras donaciones de las cooperativas.",
+          "en": "La Dársena highlights early donations by cooperatives."
+        },
+        "sources": [
+          "es4"
+        ]
+      },
+      {
+        "kind": "uncertain",
+        "text": {
+          "it": "La data di distribuzione resta incerta.",
+          "es": "La fecha de distribución sigue sin conocerse.",
+          "en": "The distribution date is unclear."
+        },
+        "sources": [
+          "it4",
+          "en4"
+        ]
+      }
+    ],
+    "thread": "seeds",
+    "version": 1
+  },
+  {
+    "id": "ocean",
+    "date": "2026-12-19",
+    "country": "WORLD",
+    "topic": {
+      "it": "Scienza",
+      "es": "Ciencia",
+      "en": "Science"
+    },
+    "nouns": [
+      "fondali",
+      "fondos",
+      "seabed"
+    ],
+    "actions": [
+      "mappa",
+      "mapa",
+      "map"
+    ],
+    "title": {
+      "it": "Una nuova mappa dei fondali del Pacifico",
+      "es": "Un nuevo mapa de los fondos del Pacífico",
+      "en": "A new map of the Pacific seabed"
+    },
+    "summary": {
+      "it": "Una spedizione internazionale ha documentato una catena di vulcani sommersi.",
+      "es": "Una expedición internacional documentó una cadena de volcanes sumergidos.",
+      "en": "An international expedition documented a chain of underwater volcanoes."
+    },
+    "claims": [
+      {
+        "kind": "agreement",
+        "text": {
+          "it": "La mappa mostra una catena vulcanica sommersa nel Pacifico.",
+          "es": "El mapa muestra una cadena volcánica sumergida en el Pacífico.",
+          "en": "The map shows an underwater volcanic chain in the Pacific."
+        },
+        "sources": [
+          "es5",
+          "it5",
+          "en5"
+        ]
+      },
+      {
+        "kind": "emphasis",
+        "text": {
+          "it": "Due fonti descrivono l’uso del sonar.",
+          "es": "Dos fuentes describen el uso del sonar.",
+          "en": "Two reports describe the use of sonar."
+        },
+        "sources": [
+          "es5",
+          "en5"
+        ]
+      },
+      {
+        "kind": "uncertain",
+        "text": {
+          "it": "L’età delle rocce resta da stabilire.",
+          "es": "Queda por determinar la edad de las rocas.",
+          "en": "The age of the rocks is unknown."
+        },
+        "sources": [
+          "it5",
+          "en5"
+        ]
+      }
+    ],
+    "thread": "ocean",
+    "version": 1
+  },
+  {
+    "id": "rent-proposal",
+    "date": "2026-12-10",
+    "country": "ES",
+    "topic": {
+      "it": "Politica",
+      "es": "Política",
+      "en": "Politics"
+    },
+    "nouns": [
+      "affitti",
+      "alquileres",
+      "rent"
+    ],
+    "actions": [
+      "propone",
+      "propone",
+      "proposes"
+    ],
+    "title": {
+      "it": "Il governo spagnolo propone un tetto agli affitti",
+      "es": "El Gobierno español propone un tope a los alquileres",
+      "en": "Spanish government proposes rent cap"
+    },
+    "summary": {
+      "it": "La bozza riguarda i rinnovi nelle zone ad alta pressione abitativa.",
+      "es": "El borrador afecta a las renovaciones en zonas tensionadas.",
+      "en": "The draft covers renewals in high-pressure areas."
+    },
+    "claims": [
+      {
+        "kind": "agreement",
+        "text": {
+          "it": "La proposta riguarda i rinnovi nelle zone ad alta pressione abitativa.",
+          "es": "La propuesta afecta a renovaciones en zonas tensionadas.",
+          "en": "The proposal covers renewals in high-pressure areas."
+        },
+        "sources": [
+          "es6",
+          "it6",
+          "en6"
+        ]
+      },
+      {
+        "kind": "emphasis",
+        "text": {
+          "it": "Il Quadrante evidenzia lo spazio per le osservazioni dei comuni.",
+          "es": "Il Quadrante destaca la participación de los municipios.",
+          "en": "Il Quadrante highlights the opportunity for municipal feedback."
+        },
+        "sources": [
+          "it6"
+        ]
+      },
+      {
+        "kind": "uncertain",
+        "text": {
+          "it": "Al momento della proposta mancava la percentuale.",
+          "es": "La propuesta inicial no fijaba el porcentaje.",
+          "en": "The original proposal left the percentage open."
+        },
+        "sources": [
+          "es6",
+          "en6"
+        ]
+      }
+    ],
+    "thread": "es-rent",
+    "version": 1
+  },
+  {
+    "id": "rent-review",
+    "date": "2026-12-22",
+    "country": "ES",
+    "topic": {
+      "it": "Politica",
+      "es": "Política",
+      "en": "Politics"
+    },
+    "nouns": [
+      "affitti",
+      "alquileres",
+      "rent"
+    ],
+    "actions": [
+      "esamina",
+      "estudia",
+      "reviews"
+    ],
+    "title": {
+      "it": "Il Senato spagnolo esamina il limite agli affitti",
+      "es": "El Senado español estudia el límite a los alquileres",
+      "en": "Spanish Senate reviews rent cap"
+    },
+    "summary": {
+      "it": "La commissione ha avviato l’esame del testo approvato dal Congresso.",
+      "es": "La comisión empezó a estudiar el texto aprobado por el Congreso.",
+      "en": "The committee began reviewing the bill passed by Congress."
+    },
+    "claims": [
+      {
+        "kind": "agreement",
+        "text": {
+          "it": "La commissione esamina il testo approvato dal Congresso.",
+          "es": "La comisión estudia el texto aprobado por el Congreso.",
+          "en": "The committee is reviewing the bill passed by Congress."
+        },
+        "sources": [
+          "es7",
+          "it7",
+          "en7"
+        ]
+      },
+      {
+        "kind": "emphasis",
+        "text": {
+          "it": "La Dársena segnala che le audizioni saranno pubbliche.",
+          "es": "La Dársena destaca que las audiencias serán públicas.",
+          "en": "La Dársena highlights the public hearings."
+        },
+        "sources": [
+          "es7"
+        ]
+      },
+      {
+        "kind": "uncertain",
+        "text": {
+          "it": "La data del voto finale non è ancora fissata.",
+          "es": "Sigue sin fijarse la fecha de la votación final.",
+          "en": "The final vote has yet to be scheduled."
+        },
+        "sources": [
+          "it7",
+          "en7"
+        ]
+      }
+    ],
+    "thread": "es-rent",
+    "version": 1
+  }
+]

@@ -1,0 +1,61 @@
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  api,
+  date,
+  filterStories,
+  timeline,
+  originCount,
+  type Story,
+} from "./data";
+import { translate } from "./i18n";
+
+const lead = {
+  id: "vote",
+  country: "ES",
+  date: "2026-12-21",
+  timeline: ["review", "draft"],
+  sources: [{ origin: "A" }, { origin: "B" }, { origin: "A" }],
+} as Story;
+const events = [
+  lead,
+  { ...lead, id: "other", country: "IT" as const },
+  { ...lead, id: "review", date: "2026-12-22" },
+  { ...lead, id: "draft", date: "2026-12-18" },
+];
+
+it("respects domestic coverage regardless of reading language", () => {
+  expect(filterStories(events, "IT").map((s) => s.id)).toEqual(["other"]);
+  expect(filterStories(events, "all")).toHaveLength(4);
+  expect(originCount(lead)).toBe(2);
+});
+it("includes the selected event and excludes unrelated stories", () => {
+  expect(timeline(events, lead).map((s) => s.id)).toEqual([
+    "draft",
+    "vote",
+    "review",
+  ]);
+});
+it("translates labels and preserves publication dates across timezones", () => {
+  expect(
+    (["it", "es", "en"] as const).map((lang) => translate(lang)("sources")),
+  ).toEqual(["Fonti", "Fuentes", "Sources"]);
+  expect(date("2026-01-01", "en")).toMatch(/Jan 1, 2026/);
+});
+afterEach(() => vi.unstubAllGlobals());
+it("passes credentials in the generation body and propagates budget rejection without retries", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValue(Response.json({ error: "exhausted" }, { status: 429 }));
+  vi.stubGlobal("fetch", fetch);
+  await expect(api("prepare", { token: "sample", lang: "it" })).rejects.toThrow(
+    "exhausted",
+  );
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/v1/prepare",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ token: "sample", lang: "it" }),
+    }),
+  );
+});

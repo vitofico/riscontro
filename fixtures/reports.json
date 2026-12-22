@@ -1,0 +1,200 @@
+[
+  {
+    "id": "es1",
+    "date": "2026-12-21",
+    "lang": "es",
+    "outlet": "La Dársena",
+    "origin": "La Dársena",
+    "title": "El Congreso aprueba el tope a los alquileres",
+    "text": "Con 178 votos a favor, el Congreso aprobó un tope del 3% para renovar contratos en zonas tensionadas. El texto pasa al Senado. El sindicato de inquilinos calcula que la oferta se mantendrá estable. La votación final sigue sin fecha."
+  },
+  {
+    "id": "it1",
+    "date": "2026-12-21",
+    "lang": "it",
+    "outlet": "Il Quadrante",
+    "origin": "Il Quadrante",
+    "title": "Il Congresso spagnolo approva la stretta sugli affitti",
+    "text": "Il testo passa al Senato. Il tetto del 3% riguarda i rinnovi nelle zone ad alta pressione abitativa, non i nuovi contratti. Secondo l’associazione dei proprietari, gli alloggi in offerta diminuiranno."
+  },
+  {
+    "id": "en1",
+    "date": "2026-12-21",
+    "lang": "en",
+    "outlet": "The Signal",
+    "origin": "The Signal",
+    "title": "Spain’s Congress backs rent cap",
+    "text": "Correction: Congress voted in favour by 178 votes, not the 176 initially reported. The 3% cap applies to renewals in high-pressure areas. The Senate has yet to schedule its final vote."
+  },
+  {
+    "id": "wire1",
+    "date": "2026-12-21",
+    "lang": "es",
+    "outlet": "Diario del Faro",
+    "origin": "La Dársena",
+    "title": "El Congreso aprueba el tope a los alquileres",
+    "text": "Con 178 votos a favor, el Congreso aprobó un tope del 3% para renovar contratos en zonas tensionadas. El texto pasa al Senado. El sindicato de inquilinos calcula que la oferta se mantendrá estable. La votación final sigue sin fecha."
+  },
+  {
+    "id": "es2",
+    "date": "2026-12-21",
+    "lang": "es",
+    "outlet": "La Dársena",
+    "origin": "La Dársena",
+    "title": "Italia lanza un abono para trenes regionales",
+    "text": "El nuevo abono mensual permite cambiar de red. No incluye la alta velocidad. Sigue sin anunciarse el precio."
+  },
+  {
+    "id": "it2",
+    "date": "2026-12-21",
+    "lang": "it",
+    "outlet": "Il Quadrante",
+    "origin": "Il Quadrante",
+    "title": "L’Italia vara il pass per i treni regionali",
+    "text": "Il nuovo abbonamento mensile copre più reti regionali. I treni ad alta velocità sono esclusi. La vendita partirà dalle stazioni."
+  },
+  {
+    "id": "en2",
+    "date": "2026-12-21",
+    "lang": "en",
+    "outlet": "The Signal",
+    "origin": "The Signal",
+    "title": "Italy launches regional rail pass",
+    "text": "The monthly pass spans several regional networks. A price has yet to be announced."
+  },
+  {
+    "id": "es3",
+    "date": "2026-12-20",
+    "lang": "es",
+    "outlet": "La Dársena",
+    "origin": "La Dársena",
+    "title": "Acuerdo europeo sobre la red eléctrica",
+    "text": "Europa financiará estudios para cables submarinos a las islas. El acuerdo no cubre las obras."
+  },
+  {
+    "id": "it3",
+    "date": "2026-12-20",
+    "lang": "it",
+    "outlet": "Il Quadrante",
+    "origin": "Il Quadrante",
+    "title": "Rete elettrica, accordo per le isole",
+    "text": "I fondi europei pagheranno gli studi per nuovi cavi sottomarini verso le isole. Le rotte restano da scegliere."
+  },
+  {
+    "id": "en3",
+    "date": "2026-12-20",
+    "lang": "en",
+    "outlet": "The Signal",
+    "origin": "The Signal",
+    "title": "Europe reaches island grid deal",
+    "text": "European funds will pay for island subsea cable studies. The work would include mapping the seabed. No routes have been selected."
+  },
+  {
+    "id": "es4",
+    "date": "2026-12-20",
+    "lang": "es",
+    "outlet": "La Dársena",
+    "origin": "La Dársena",
+    "title": "Nairobi abre un banco de semillas",
+    "text": "El banco de Nairobi ya guarda mijo y sorgo locales resistentes a la sequía. Las cooperativas donaron las primeras muestras."
+  },
+  {
+    "id": "it4",
+    "date": "2026-12-20",
+    "lang": "it",
+    "outlet": "Il Quadrante",
+    "origin": "Il Quadrante",
+    "title": "A Nairobi apre la banca dei semi",
+    "text": "La banca di Nairobi conserva semi locali di miglio e sorgo resistenti alla siccità. Non si sa quando inizierà la distribuzione."
+  },
+  {
+    "id": "en4",
+    "date": "2026-12-20",
+    "lang": "en",
+    "outlet": "The Signal",
+    "origin": "The Signal",
+    "title": "Nairobi opens drought seed bank",
+    "text": "The bank in Nairobi stores drought-resistant local millet and sorghum. A distribution date is still pending."
+  },
+  {
+    "id": "es5",
+    "date": "2026-12-19",
+    "lang": "es",
+    "outlet": "La Dársena",
+    "origin": "La Dársena",
+    "title": "Un nuevo mapa de los fondos del Pacífico",
+    "text": "Una expedición internacional cartografió una cadena de volcanes submarinos en el Pacífico con sonar."
+  },
+  {
+    "id": "it5",
+    "date": "2026-12-19",
+    "lang": "it",
+    "outlet": "Il Quadrante",
+    "origin": "Il Quadrante",
+    "title": "Una mappa per i fondali del Pacifico",
+    "text": "La spedizione internazionale ha mappato una catena di vulcani sommersi nel Pacifico. L’età delle rocce è incerta."
+  },
+  {
+    "id": "en5",
+    "date": "2026-12-19",
+    "lang": "en",
+    "outlet": "The Signal",
+    "origin": "The Signal",
+    "title": "New map of the Pacific seabed",
+    "text": "An international team mapped an underwater volcanic chain in the Pacific using sonar. The rocks are yet to be dated."
+  },
+  {
+    "id": "es6",
+    "date": "2026-12-10",
+    "lang": "es",
+    "outlet": "La Dársena",
+    "origin": "La Dársena",
+    "title": "España propone limitar los alquileres",
+    "text": "El Gobierno español propone limitar las renovaciones en zonas tensionadas. El porcentaje sigue abierto."
+  },
+  {
+    "id": "it6",
+    "date": "2026-12-10",
+    "lang": "it",
+    "outlet": "Il Quadrante",
+    "origin": "Il Quadrante",
+    "title": "Madrid propone un tetto agli affitti",
+    "text": "Il governo spagnolo propone un limite ai rinnovi nelle zone ad alta pressione abitativa. I comuni potranno presentare osservazioni."
+  },
+  {
+    "id": "en6",
+    "date": "2026-12-10",
+    "lang": "en",
+    "outlet": "The Signal",
+    "origin": "The Signal",
+    "title": "Spain proposes rent controls",
+    "text": "The Spanish government proposes a cap on lease renewals in high-pressure areas. The percentage is undecided."
+  },
+  {
+    "id": "es7",
+    "date": "2026-12-22",
+    "lang": "es",
+    "outlet": "La Dársena",
+    "origin": "La Dársena",
+    "title": "El Senado estudia el límite a los alquileres",
+    "text": "La comisión del Senado español empezó a estudiar el tope aprobado por el Congreso. Las audiencias serán públicas."
+  },
+  {
+    "id": "it7",
+    "date": "2026-12-22",
+    "lang": "it",
+    "outlet": "Il Quadrante",
+    "origin": "Il Quadrante",
+    "title": "Il Senato spagnolo esamina il tetto agli affitti",
+    "text": "La commissione del Senato ha avviato l’esame del tetto votato dal Congresso. Non è stato fissato il voto finale."
+  },
+  {
+    "id": "en7",
+    "date": "2026-12-22",
+    "lang": "en",
+    "outlet": "The Signal",
+    "origin": "The Signal",
+    "title": "Spanish Senate reviews rent cap",
+    "text": "The Spanish Senate committee began examining the cap passed by Congress. There is still no date for the final vote."
+  }
+]

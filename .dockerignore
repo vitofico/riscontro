@@ -1,0 +1,11 @@
+*
+!Cargo.toml
+!Cargo.lock
+!sources.json
+!src/
+!fixtures/
+!web/
+web/dist
+web/node_modules
+web/.env*
+web/test-results

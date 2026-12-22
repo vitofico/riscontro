@@ -1,0 +1,14 @@
+services:
+  app:
+    build: .
+    ports: ["127.0.0.1:3917:3917"]
+    environment:
+      DATABASE_URL: postgres://riscontro:local-demo@db:5432/riscontro
+      OWNER_PASSWORD: ${OWNER_PASSWORD:?Set a random owner password}
+      RISCONTRO_MODE: ${RISCONTRO_MODE:-live}
+    depends_on:
+      db: {condition: service_healthy}
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped

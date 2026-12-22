@@ -1,0 +1,29 @@
+[package]
+name = "riscontro"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+repository = "https://github.com/vitofico/riscontro"
+description = "Multilingual reader for comparing news coverage and following stories"
+publish = false
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+tokio-postgres = {version="0.7",features=["with-serde_json-1"]}
+reqwest = {version="0.12",default-features=false,features=["json","rustls-tls"]}
+serde = {version="1",features=["derive"]}
+serde_json = "1"
+uuid = {version="1",features=["v4"]}
+tower-http = {version="0.6",features=["fs"]}
+sha2 = "0.11"
+feed-rs = "2"
+chrono = "0.4"
+futures = "0.3"
+scraper = "0.24"
+base64 = "0.22"
+subtle = "2"
+
+[profile.release]
+opt-level = 2
+strip = true
