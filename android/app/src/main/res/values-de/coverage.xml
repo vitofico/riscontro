@@ -1,0 +1,11 @@
+<resources>
+    <string name="multi_priority">Mehrere Quellen zuerst</string>
+    <string name="multi_only">Nur ab 2 Quellen</string>
+    <string name="multi_help">Heute zählt unterschiedliche journalistische Quellen. Übernahmen derselben Agentur zählen nur einmal. Offizielle Mitteilungen, soziale Medien und unbekannte Quellen zählen nicht.</string>
+    <string name="multi_none">In dieser Ausgabe gibt es keine Artikel mit zwei unterschiedlichen journalistischen Quellen.</string>
+    <string name="all_stories">Alle Artikel anzeigen</string>
+    <string name="other_newspapers">Weitere Zeitungen prüfen</string>
+    <string name="other_newspapers_hint">Die Links öffnen externe Startseiten. Ob die Zeitungen darüber berichten, ist ungeprüft. Die Links zählen nicht als Quellen. Die Überschrift wird nicht übermittelt. Kopieren Sie sie für eine manuelle Suche.</string>
+    <string name="copy_headline">Überschrift kopieren</string>
+    <string name="headline_copied">Überschrift kopiert</string>
+</resources>

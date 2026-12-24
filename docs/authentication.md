@@ -12,7 +12,7 @@ Using **Continue with Authentik** before linking creates a separate reader for a
 
 ## Choose who can sign in
 
-- Local sign-in uses LOCAL_AUTH=true. Providing OWNER_PASSWORD enables it by default. Supply at least 24 random characters for initial setup. After bootstrap, you can remove the secret and keep LOCAL_AUTH=true in a native deployment. The provided Compose file requires the variable on every start. Changing its value has no effect on an existing password.
+- Local sign-in uses LOCAL_AUTH=true. Providing OWNER_PASSWORD enables it by default. Supply at least 24 random characters for initial setup. After bootstrap, you can remove the secret and keep LOCAL_AUTH=true in a native deployment. Live Compose sets LOCAL_AUTH=true. Unset OWNER_PASSWORD in the shell and remove it from any environment file, then recreate the app after the first successful login. Changing its value has no effect on an existing password.
 - LOCAL_SIGNUP defaults to false. Create accounts with the CLI for a private installation. Enabling signup allows anyone who can reach the app to register. The server rejects open registration with a managed Svincolo token. Each admitted account has its own adjustable allowance, so also enforce an overall spending cap at the router.
 - For OIDC alone remove OWNER_PASSWORD and set LOCAL_AUTH=false. Link existing local readers before disabling passwords. Keep a tested recovery path.
 - With neither method configured, only an unmanaged loopback server without existing accounts can start. Its browser profiles remain local.

@@ -29,8 +29,14 @@ try {
       await page.screenshot({
         path: process.env.SHOTS + "/ris-" + width + ".png",
       });
+    // Five languages prepare three demo comparisons apiece. Increase only
+    // this disposable reader’s allowance before switching editions.
+    await page.locator(".tools .budget-open").click();
+    await page.locator("[name=limit]").fill("30");
+    await page.locator("dialog .primary").click();
+    await page.locator("dialog").waitFor({ state: "hidden" });
     await page.locator(".card").first().click();
-    for (const lang of ["it", "es", "en"]) {
+    for (const lang of ["it", "es", "fr", "de", "en"]) {
       console.log(width, lang);
       await page.selectOption("select", lang);
       await page.waitForSelector(".ref");
@@ -45,7 +51,7 @@ try {
     await page.locator(".tabs button").last().click();
     await page.locator(".event:enabled").first().click();
     await page.locator(".tools .budget-open").click();
-    await page.locator("[name=limit]").fill("10");
+    await page.locator("[name=limit]").fill("16");
     await page.locator("dialog .primary").click();
     await page.locator("dialog").waitFor({ state: "hidden" });
     await page.goto("http://127.0.0.1:3917/");
@@ -53,9 +59,9 @@ try {
     await page.locator(".tools .budget-open").click();
     assert.equal(
       await page.locator("dialog progress").getAttribute("value"),
-      "9",
+      "15",
     );
-    assert.equal(await page.locator("[name=limit]").inputValue(), "10");
+    assert.equal(await page.locator("[name=limit]").inputValue(), "16");
     await page.keyboard.press("Escape");
     await page.locator(".card").nth(3).click();
     await page.locator("article .primary").click();
@@ -63,7 +69,7 @@ try {
     await page.locator(".tools .budget-open").click();
     assert.equal(
       await page.locator("dialog progress").getAttribute("value"),
-      "10",
+      "16",
     );
     assert.deepEqual(errors, []);
     console.log("passed", width);

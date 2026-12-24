@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "test": "vitest run",
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && vite build && node build-shell.mjs && node check-shell.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.2.0",

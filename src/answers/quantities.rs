@@ -38,12 +38,13 @@ fn unit(words: &[&str]) -> &'static str {
         ] => "kg",
         [
             "dead" | "killed" | "died" | "deaths" | "fatalities" | "muertos" | "muertas"
-            | "fallecidos" | "muertes" | "murieron" | "morti" | "morte" | "deceduti" | "vittime",
+            | "fallecidos" | "muertes" | "murieron" | "morti" | "morte" | "deceduti" | "vittime"
+            | "morts" | "décès" | "tote" | "todesfälle",
             ..,
         ] => "deaths",
         [
             "injured" | "injuries" | "hurt" | "wounded" | "heridos" | "heridas" | "lesionados"
-            | "feriti" | "ferite",
+            | "feriti" | "ferite" | "blessés" | "verletzte",
             ..,
         ] => "injuries",
         _ => "",
@@ -85,12 +86,17 @@ fn measure(number: &str, before: &str, after: &str, lang: &str) -> String {
     let (scale, tail) = match words.as_slice() {
         ["mil", "millones", tail @ ..] => ("1e9", tail),
         [
-            "million" | "millions" | "millón" | "millones" | "milione" | "milioni",
+            "million" | "millions" | "millón" | "millones" | "milione" | "milioni" | "millionen",
             tail @ ..,
         ] => ("1e6", tail),
-        ["billion" | "billions" | "miliardo" | "miliardi", tail @ ..] => ("1e9", tail),
+        ["billion" | "billions", tail @ ..] if matches!(lang, "fr" | "de") => ("1e12", tail),
+        [
+            "billion" | "billions" | "miliardo" | "miliardi" | "milliard" | "milliards"
+            | "milliarde" | "milliarden",
+            tail @ ..,
+        ] => ("1e9", tail),
         ["trillion" | "trillions" | "billón" | "billones", tail @ ..] => ("1e12", tail),
-        ["mil" | "mila" | "thousand", tail @ ..] => ("1e3", tail),
+        ["mil" | "mila" | "thousand" | "tausend" | "mille", tail @ ..] => ("1e3", tail),
         other => ("", other),
     };
     let suffix = match tail {

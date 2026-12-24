@@ -1,14 +1,21 @@
 services:
+  db:
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${RISCONTRO_DB_PASSWORD:?Set a unique hexadecimal database password}
+    restart: unless-stopped
   app:
     build: .
     ports: ["127.0.0.1:3917:3917"]
     environment:
-      DATABASE_URL: postgres://riscontro:local-demo@db:5432/riscontro
-      OWNER_PASSWORD: ${OWNER_PASSWORD:?Set a random owner password}
+      DATABASE_URL: postgres://riscontro:${RISCONTRO_DB_PASSWORD:?Set a unique hexadecimal database password}@db:5432/riscontro
+      LOCAL_AUTH: "true"
+      OWNER_PASSWORD:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://127.0.0.1:3917}
       RISCONTRO_MODE: ${RISCONTRO_MODE:-live}
     depends_on:
       db: {condition: service_healthy}
+    stop_grace_period: 60s
     read_only: true
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]

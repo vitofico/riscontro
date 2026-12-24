@@ -1,0 +1,35 @@
+<resources>
+    <string name="settings">Settings</string>
+    <string name="settings_search">Search settings</string>
+    <string name="clear_search">Clear search</string>
+    <string name="settings_empty">No matching settings</string>
+    <string name="reading_language">Reading language</string>
+    <string name="reading_order">Coverage and order</string>
+    <string name="ai_settings">AI allowance</string>
+    <string name="device_only">This device only</string>
+    <string name="synced_setting">Synced across devices</string>
+    <string name="server_setting">Saved on the server</string>
+    <string name="auto_save">Changes save automatically</string>
+    <string name="discard_changes">Discard unsaved settings?</string>
+    <string name="discard">Discard</string>
+    <string name="draft">Unsaved changes</string>
+    <string name="keep_editing">Keep editing</string>
+    <string name="sync_now">Sync now</string>
+    <string name="pending_edits">Pending changes · %1$d</string>
+    <string name="active_sources">Selected · %1$d / %2$d</string>
+    <string name="source_search">Find a news outlet</string>
+    <string name="all_sources">Select all</string>
+    <string name="ai_help">Set the daily request limit and the percentage available for automatic analysis.</string>
+    <string name="range_error">Enter a whole number from 0 to %1$d.</string>
+    <string name="pause_help">Stop recording reading time and new read markers for personalization.</string>
+    <string name="settings_saved">Settings saved</string>
+    <string name="system_language">Use device language</string>
+    <string name="system_help">Device language applies here only. A specific language syncs with your account.</string>
+    <string name="original_excerpt">Original excerpt · %1$s · %2$s</string>
+    <string name="original_lang">Original · %1$s</string>
+    <string name="display_lang">Reading in %1$s</string>
+    <string name="settings_expanded">Expanded</string>
+    <string name="settings_collapsed">Collapsed</string>
+    <string name="world_region">World</string>
+    <string name="europe_region">European Union</string>
+</resources>

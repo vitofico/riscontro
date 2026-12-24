@@ -15,7 +15,9 @@ async fn source_isolation() {
         .unwrap()
         .get(0);
     assert!(!exists, "Use a clean database");
-    db.load().await.unwrap();
+    db.load(true).await.unwrap();
+    db.migrate(true).await.unwrap();
+    db.migrate(false).await.unwrap();
     let app = App {
         db: db.clone(),
         connection: None,
@@ -42,8 +44,16 @@ async fn source_isolation() {
         )
         .await
         .unwrap();
+    assert!(db.events("it").await.unwrap().is_empty());
+    client
+        .execute(
+            "INSERT INTO publication(basis) VALUES ($1)",
+            &[&[0u8; 32].as_slice()],
+        )
+        .await
+        .unwrap();
     for key in [&reader, &other] {
-        let edition = app.edition(key, "it").await.unwrap();
+        let edition = json!(app.edition(key, "it").await.unwrap());
         assert_eq!(edition["events"][0]["sources"].as_array().unwrap().len(), 2);
     }
     let change = |outlets: Vec<String>| {
@@ -69,14 +79,14 @@ async fn source_isolation() {
     );
     assert!(change(vec!["DIRE".into()]).await.is_ok());
     collection(&db, &reader, &other).await;
-    let filtered = app.edition(&reader, "it").await.unwrap();
+    let filtered = json!(app.edition(&reader, "it").await.unwrap());
     assert_eq!(filtered["sources"]["muted"], json!(["DIRE"]));
     assert_eq!(filtered["events"][0]["title"], event.sources[1].title);
     assert_eq!(
         filtered["events"][0]["sources"].as_array().unwrap().len(),
         1
     );
-    let unchanged = app.edition(&other, "it").await.unwrap();
+    let unchanged = json!(app.edition(&other, "it").await.unwrap());
     assert_eq!(unchanged["sources"]["muted"], json!([]));
     assert_eq!(
         unchanged["events"][0]["sources"].as_array().unwrap().len(),

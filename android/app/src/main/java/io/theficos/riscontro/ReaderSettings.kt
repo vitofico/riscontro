@@ -1,0 +1,293 @@
+package io.theficos.riscontro
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import java.util.Locale
+
+internal fun validSettingNumber(value: String, ceiling: Int): Boolean =
+    value.length in 1..ceiling.toString().length && value.all { it in '0'..'9' } &&
+        (value.toIntOrNull() ?: -1) in 0..ceiling
+
+internal fun languageName(tag: String): String {
+    val locale = Locale.forLanguageTag(tag)
+    return locale.getDisplayLanguage(locale).replaceFirstChar { it.titlecase(locale) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ReaderSettings(
+    reader: Reader, screen: Screen, visible: Boolean, close: () -> Unit,
+    notifications: @Composable () -> Unit
+) {
+    val snapshot = screen.snapshot
+    val session = snapshot.session ?: return
+    val profile = snapshot.profile
+    val followsDevice = snapshot.followSystem == true || profile.language !in languages
+    val edition = snapshot.edition
+    val budget = edition?.budget
+    val sources = edition?.sources
+    // Keep unsent changes through a notification detour, scoped to Newspaper's session key.
+    var limitDraft by rememberSaveable { mutableStateOf<String?>(null) }
+    var autoDraft by rememberSaveable { mutableStateOf<String?>(null) }
+    var mutedDraft by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
+    if (!visible) return
+    val limit = limitDraft ?: budget?.limit?.toString().orEmpty()
+    val automatic = autoDraft ?: budget?.automatic?.toString().orEmpty()
+    val budgetDirty = budget != null && (limit.toIntOrNull() != budget.limit || automatic.toIntOrNull() != budget.automatic)
+    val muted = mutedDraft ?: sources?.muted.orEmpty()
+    val sourcesDirty = sources != null && muted.toSet() != sources.muted.toSet()
+    val dirty = budgetDirty || sourcesDirty
+    var reset by rememberSaveable { mutableStateOf(false) }
+    var logout by rememberSaveable { mutableStateOf(false) }
+    var filter by rememberSaveable { mutableStateOf("") }
+    var outletFilter by rememberSaveable { mutableStateOf("") }
+    var expanded by rememberSaveable { mutableIntStateOf(0) }
+    var wasPending by rememberSaveable { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
+    var saving by rememberSaveable { mutableIntStateOf(0) }
+
+    fun discardBudget() { limitDraft = null; autoDraft = null }
+    fun discardAll() { discardBudget(); mutedDraft = null }
+    fun dismiss() {
+        if (dirty) reset = true else { discardAll(); close() }
+    }
+
+    LaunchedEffect(snapshot.edits) { if (snapshot.edits.isNotEmpty()) wasPending = true }
+    LaunchedEffect(screen.busy, screen.problem, saving, budgetDirty, sourcesDirty) {
+        if (!screen.busy && saving != 0) {
+            if (screen.problem != null) saving = 0
+            else if ((saving == R.string.ai_settings && !budgetDirty) || (saving == R.string.publishers && !sourcesDirty)) {
+                if (saving == R.string.ai_settings) discardBudget() else mutedDraft = null
+                saved = true
+                saving = 0
+            }
+        }
+    }
+
+    val title = tr(R.string.settings)
+    Dialog(onDismissRequest = ::dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Surface(Modifier.fillMaxSize().semantics { paneTitle = title }) {
+            Box(Modifier.safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.widthIn(max = 720.dp).fillMaxSize().padding(horizontal = 16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+                        TextButton({ dismiss() }) { Text(tr(R.string.close)) }
+                    }
+                    if (screen.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    val pending = snapshot.edits.size
+                    val status = when {
+                        screen.problem != null -> tr(screen.problem)
+                        dirty -> tr(R.string.draft)
+                        pending > 0 -> tr(R.string.pending_edits, pending)
+                        saved -> tr(R.string.settings_saved)
+                        wasPending -> tr(R.string.sync_done)
+                        else -> null
+                    }
+                    if (status != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(status, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (screen.problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                        if (pending > 0 || screen.problem != null) TextButton({ reader.refresh() }, enabled = !screen.busy) {
+                            Text(tr(R.string.sync_now))
+                        }
+                    }
+                    val scroll = rememberScrollState()
+                    LaunchedEffect(filter) { if (filter.isNotEmpty()) scroll.scrollTo(0) }
+                    Column(Modifier.weight(1f).verticalScroll(scroll).padding(vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth(), singleLine = true,
+                            label = { Text(tr(R.string.settings_search)) }, trailingIcon = {
+                                if (filter.isNotBlank()) TextButton({ filter = "" }) { Text(tr(R.string.clear_search)) }
+                            })
+                        val sections = buildList<Pair<Int, String>> {
+                            add(R.string.reading_language to (tr(R.string.system_language) + " " + languages.joinToString(" ") { languageName(it) }))
+                            add(R.string.reading_order to listOf(tr(R.string.multi_priority), tr(R.string.multi_help), tr(R.string.pause_learning), tr(R.string.chronological),
+                                localCountry("IT"), localCountry("ES")).joinToString(" "))
+                            add(R.string.appearance to listOf(tr(R.string.reading_size, LocalAppearance.current.size),
+                                tr(R.string.day_color), tr(R.string.night_color), tr(R.string.compact), tr(R.string.narrow),
+                                tr(R.string.dark_mode), tr(R.string.serif)).joinToString(" "))
+                            add(R.string.notifications to tr(R.string.quiet))
+                            if (budget != null) add(R.string.ai_settings to tr(R.string.limit))
+                            if (sources != null) add(R.string.publishers to sources.outlets.joinToString(" "))
+                            add(R.string.account to listOf(session.name, session.origin, tr(R.string.logout), tr(R.string.sync_now)).joinToString(" "))
+                        }
+                        val term = words(filter)
+                        val strings = ReaderResources.current
+                        val visibleSections = sections.filter { (label, extra) ->
+                            term in words(strings.getString(label) + " " + extra)
+                        }
+                        if (visibleSections.isEmpty()) Text(tr(R.string.settings_empty),
+                            Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        visibleSections.forEach { (label, _) ->
+                            key(label) {
+                                val scope = when (label) {
+                                    R.string.notifications, R.string.appearance -> R.string.device_only
+                                    R.string.ai_settings, R.string.publishers -> R.string.server_setting
+                                    else -> R.string.synced_setting
+                                }
+                                val changed = label == R.string.ai_settings && budgetDirty || label == R.string.publishers && sourcesDirty
+                                val summary = when {
+                                    changed -> tr(R.string.draft)
+                                    label == R.string.reading_language -> if (followsDevice) tr(R.string.system_language) else languageName(profile.language)
+                                    label == R.string.account -> session.name
+                                    label == R.string.ai_settings && budget != null -> tr(R.string.budget, budget.spent, budget.limit)
+                                    else -> tr(scope)
+                                }
+                                val open = expanded == label
+                                OutlinedCard(Modifier.fillMaxWidth()) {
+                                    TextButton({ expanded = if (expanded == label) 0 else label },
+                                        Modifier.fillMaxWidth().then(expandedState(open))) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(tr(label), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                                            Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Text(if (open) "−" else "+", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
+                                    }
+                                    if (open) Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (scope != R.string.server_setting && label != R.string.account && label != R.string.reading_language)
+                                            Text(tr(scope) + " · " + tr(R.string.auto_save), style = MaterialTheme.typography.labelMedium)
+                                        when (label) {
+                                            R.string.reading_language -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text(tr(R.string.system_help), Modifier.fillMaxWidth())
+                                                FilterChip(followsDevice, { reader.useSystemLanguage() },
+                                                    { Text(tr(R.string.system_language)) }, enabled = !screen.busy && !followsDevice)
+                                                languages.forEach { lang ->
+                                                    val active = !followsDevice && lang == profile.language
+                                                    FilterChip(active, { reader.edit(Edit("language", lang)) },
+                                                        { Text(languageName(lang)) }, enabled = !screen.busy && !active)
+                                                }
+                                            }
+                                            R.string.appearance -> AppearanceControls()
+                                            R.string.reading_order -> ReadingPreferences(reader, snapshot, !screen.busy)
+                                            R.string.notifications -> notifications()
+                                            R.string.account -> {
+                                                Text(session.origin)
+                                                if (edition != null) Text(tr(R.string.cache_hint))
+                                                if (pending > 0) Text(tr(R.string.pending))
+                                                OutlinedButton({ reader.refresh() }, enabled = !screen.busy) { Text(tr(R.string.sync_now)) }
+                                                TextButton({ logout = true }, enabled = !screen.busy) { Text(tr(R.string.logout)) }
+                                            }
+                                            R.string.ai_settings -> if (budget != null) {
+                                                Text(tr(R.string.ai_help))
+                                                edition?.usage?.let { Text(tr(R.string.cache_hits, it.cacheHits)) }
+                                                NumberSetting(R.string.limit, limit, 1000, !screen.busy) { limitDraft = it; saved = false }
+                                                NumberSetting(R.string.automatic, automatic, 100, !screen.busy) { autoDraft = it; saved = false }
+                                                SaveSettings(budgetDirty, !screen.busy && validSettingNumber(limit, 1000) &&
+                                                    validSettingNumber(automatic, 100), ::discardBudget) {
+                                                    saving = label
+                                                    reader.budget(limit.toInt(), automatic.toInt())
+                                                }
+                                            }
+                                            R.string.publishers -> if (sources != null) {
+                                                val valid = sources.outlets.any { !it.startsWith("@") && it !in muted }
+                                                Text(tr(R.string.active_sources, sources.outlets.count { it !in muted }, sources.outlets.size))
+                                                if (!valid) Text(tr(R.string.minimum_source),
+                                                    Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
+                                                SaveSettings(sourcesDirty, valid && !screen.busy, { mutedDraft = null }) {
+                                                    saving = label
+                                                    reader.sources(muted)
+                                                }
+                                                OutlinedTextField(outletFilter, { outletFilter = it }, Modifier.fillMaxWidth(),
+                                                    label = { Text(tr(R.string.source_search)) }, singleLine = true)
+                                                TextButton({ mutedDraft = arrayListOf(); saved = false },
+                                                    enabled = !screen.busy && muted.isNotEmpty()) { Text(tr(R.string.all_sources)) }
+                                                val matches = sources.outlets.filter { words(outletFilter) in words(it) }
+                                                if (matches.isEmpty()) Text(tr(R.string.settings_empty))
+                                                matches.forEach { outlet ->
+                                                    val checked = outlet !in muted
+                                                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                                        .toggleable(checked, enabled = !screen.busy, role = Role.Checkbox) {
+                                                            mutedDraft = ArrayList(if (it) muted - outlet else muted + outlet)
+                                                            saved = false
+                                                        }, verticalAlignment = Alignment.CenterVertically) {
+                                                        Checkbox(checked, null, enabled = !screen.busy)
+                                                        Text(outlet, style = MaterialTheme.typography.bodyMedium)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (logout || reset) AlertDialog(
+            onDismissRequest = { logout = false; reset = false },
+            title = { Text(tr(if (logout) R.string.logout else R.string.discard_changes)) },
+            text = {
+                Column {
+                    if (logout) Text(tr(R.string.cache_hint))
+                    if (logout && snapshot.edits.isNotEmpty()) Text(tr(R.string.pending_logout))
+                    if (logout && dirty) Text(tr(R.string.discard_changes))
+                }
+            },
+            confirmButton = { TextButton({
+                discardAll()
+                if (logout) reader.logout() else close()
+                logout = false
+                reset = false
+            }, enabled = !screen.busy) { Text(tr(if (logout) R.string.logout else R.string.discard)) } },
+            dismissButton = { TextButton({ logout = false; reset = false }) { Text(tr(R.string.keep_editing)) } }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReadingPreferences(reader: Reader, snapshot: Snapshot, enabled: Boolean) {
+    val profile = snapshot.profile
+    Text(tr(R.string.pin_help))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("IT", "ES", "EU", "WORLD").forEach { country ->
+            val pinned = country in profile.pins
+            FilterChip(pinned, {
+                reader.edit(Edit("pins", values = if (pinned) profile.pins - country else profile.pins + country))
+            }, { Text(localCountry(country)) }, enabled = enabled)
+        }
+    }
+    SettingSwitch(tr(R.string.chronological), profile.chronological, enabled) {
+        reader.edit(Edit("chronological", enabled = it))
+    }
+    SettingSwitch(tr(R.string.pause_learning), profile.paused, enabled) {
+        reader.edit(Edit("paused", enabled = it))
+    }
+    Text(tr(R.string.pause_help), style = MaterialTheme.typography.bodySmall)
+    HorizontalDivider()
+    Text(tr(R.string.device_only), style = MaterialTheme.typography.labelMedium)
+    SettingSwitch(tr(R.string.multi_priority), snapshot.multipleFirst, enabled) { reader.preferMultiple(it) }
+    Text(tr(R.string.multi_help), style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun NumberSetting(label: Int, value: String, max: Int, enabled: Boolean, edit: (String) -> Unit) {
+    val valid = validSettingNumber(value, max)
+    OutlinedTextField(value, edit, Modifier.fillMaxWidth(), enabled = enabled, singleLine = true, isError = !valid,
+        supportingText = {
+            Text(if (valid) "0–$max" else tr(R.string.range_error, max), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }, label = { Text(tr(label)) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SaveSettings(dirty: Boolean, valid: Boolean, discard: () -> Unit, save: () -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(save, enabled = dirty && valid) { Text(tr(R.string.save)) }
+        if (dirty) TextButton(discard) { Text(tr(R.string.discard)) }
+    }
+}

@@ -11,14 +11,21 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.serialization.encodeToString
 
+internal class MissingDeviceKey : IllegalStateException()
+internal class UnsavedSnapshot(cause: Exception) : Exception(cause)
+
+private const val CHUNK_BYTES = 256 * 1024
+
 @Entity data class VaultRow(@PrimaryKey val slot: Int, val iv: ByteArray, val ciphertext: ByteArray)
 @Dao abstract class VaultDao {
     @Query("SELECT * FROM VaultRow ORDER BY slot") abstract fun get(): List<VaultRow>
-    @Insert(onConflict = OnConflictStrategy.REPLACE) abstract fun insert(rows: List<VaultRow>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) abstract fun insert(row: VaultRow)
     @Query("DELETE FROM VaultRow") abstract fun clear()
-    @Transaction open fun put(rows: List<VaultRow>) {
+    @Transaction open fun put(iv: ByteArray, bytes: ByteArray) {
         clear()
-        insert(rows)
+        for (offset in bytes.indices step CHUNK_BYTES) {
+            insert(VaultRow(offset / CHUNK_BYTES, iv, bytes.copyOfRange(offset, minOf(bytes.size, offset + CHUNK_BYTES))))
+        }
     }
 }
 @Database(entities = [VaultRow::class], version = 1, exportSchema = false)
@@ -47,24 +54,40 @@ internal class Vault(
     fun read(): Snapshot {
         val rows = dao.get()
         val row = rows.firstOrNull() ?: return Snapshot()
-        val out = java.io.ByteArrayOutputStream()
-        rows.forEach { out.write(it.ciphertext) }
+        // Never provision a replacement key while existing data is locked.
+        val existing = store.getKey(alias, null) as? SecretKey ?: throw MissingDeviceKey()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, row.iv))
-        return json.decodeFromString(cipher.doFinal(out.toByteArray()).decodeToString())
+        cipher.init(Cipher.DECRYPT_MODE, existing, GCMParameterSpec(128, row.iv))
+        return json.decodeFromString(cipher.doFinal(joinRows(rows)).decodeToString())
     }
 
     fun write(snapshot: Snapshot) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val bytes = cipher.doFinal(json.encodeToString(snapshot).toByteArray())
-        val chunk = 256 * 1024
-        dao.put((bytes.indices step chunk).map { offset ->
-            VaultRow(offset / chunk, cipher.iv, bytes.copyOfRange(offset, minOf(bytes.size, offset + chunk)))
-        })
+        try {
+            dao.put(cipher.iv, bytes)
+        } catch (e: android.database.sqlite.SQLiteException) {
+            throw UnsavedSnapshot(e)
+        }
     }
 
     fun erase() {
         check(attemptAll({ store.deleteEntry(alias) }, { dao.clear() }))
     }
+}
+
+internal fun joinRows(rows: List<VaultRow>): ByteArray {
+    val total = rows.sumOf { it.ciphertext.size.toLong() }
+    require(total in 1L..Int.MAX_VALUE.toLong())
+    val bytes = ByteArray(total.toInt())
+    var offset = 0
+    rows.forEachIndexed { index, row ->
+        require(row.slot == index && row.iv.contentEquals(rows.first().iv))
+        require(row.ciphertext.size in 1..CHUNK_BYTES)
+        if (index < rows.lastIndex) require(row.ciphertext.size == CHUNK_BYTES)
+        row.ciphertext.copyInto(bytes, offset)
+        offset += row.ciphertext.size
+    }
+    return bytes
 }

@@ -120,7 +120,8 @@ class ApiTest {
             put("initialized", kotlinx.serialization.json.JsonPrimitive(true))
         })
         val snapshot = Snapshot().edit(Edit("saved", "news", true))
-        val next = payload(remote, merge(remote, snapshot.edits, "it"))
+        val full = payload(remote, merge(remote, snapshot.edits, "it"))
+        val next = full.copy(profile = kotlinx.serialization.json.JsonObject(full.profile!! - "language"))
         for (reply in listOf(next, next.copy(revision = 6, profile = null), next.copy(revision = 6))) {
             val requests = mutableListOf<String>()
             val client = api {
@@ -202,6 +203,41 @@ class ApiTest {
         }
         val result = client.syncProfile(Snapshot(), "en")
         assertTrue(conflict)
+        assertTrue(result.conflicted)
         assertNull(result.initialEdition)
+    }
+
+    @Test fun comparisonNeverCarriesAnEmptyQuestionOrFollowsARedirect() {
+        val story = Story("id", 1, "Headline", "2026-03-07", "Topic", "ES", emptyList())
+        val requests = mutableListOf<Request>()
+        val client = api { request ->
+            requests += request
+            request.response("", 307, "Location", "https://receiver.example.org/redirect")
+        }
+        assertThrows(IllegalArgumentException::class.java) { client.generate(story, "it", "  ", "secret") }
+        assertTrue(requests.isEmpty())
+        assertThrows(Failure::class.java) { client.generate(story, "it", null, "secret") }
+        val request = requests.single()
+        assertTrue(request.url.encodedPath.endsWith("/syntheses"))
+        assertFalse(Buffer().also { request.body!!.writeTo(it) }.readUtf8().contains("question"))
+        assertThrows(Failure::class.java) { client.generate(story, "it", "Question?", "secret") }
+        assertEquals(2, requests.size)
+        assertTrue(requests.last().url.encodedPath.endsWith("/ask"))
+        assertTrue(requests.all { it.url.host == "news.example.org" })
+        assertEquals("https://news.example.org:7443", origin("HtTpS://News.Example.Org:7443/"))
+    }
+
+    @Test fun unconfiguredProfilesFollowDeviceAndExplicitServerChoiceIsPreserved() {
+        val unset = api { it.response("""{"revision":1,"profile":{"initialized":true}}""") }
+        val fresh = unset.syncProfile(Snapshot(), "de")
+        assertTrue(fresh.followSystem)
+        assertEquals("de", fresh.profile.language)
+        val configured = api { it.response("""{"revision":2,"profile":{"language":"fr","initialized":true}}""") }
+        val selected = configured.syncProfile(Snapshot(), "de")
+        assertFalse(selected.followSystem)
+        assertEquals("fr", selected.profile.language)
+        val overridden = configured.syncProfile(Snapshot(followSystem = true), "de")
+        assertTrue(overridden.followSystem)
+        assertEquals("de", overridden.profile.language)
     }
 }

@@ -1,0 +1,11 @@
+<resources>
+    <string name="multi_priority">Prima le notizie con più fonti</string>
+    <string name="multi_only">Solo con almeno 2 fonti</string>
+    <string name="multi_help">Oggi conta le fonti giornalistiche distinte. Le riprese di una stessa agenzia contano una volta. Sono esclusi comunicati ufficiali, post social e fonti ignote.</string>
+    <string name="multi_none">Nessuna notizia di questa edizione ha due fonti giornalistiche distinte.</string>
+    <string name="all_stories">Mostra tutte le notizie</string>
+    <string name="other_newspapers">Consulta altri giornali</string>
+    <string name="other_newspapers_hint">I link aprono le pagine iniziali di siti esterni. Non sappiamo se trattano la notizia. Non contano come fonti e il titolo non viene inviato. Copialo per cercarlo manualmente.</string>
+    <string name="copy_headline">Copia titolo</string>
+    <string name="headline_copied">Titolo copiato</string>
+</resources>

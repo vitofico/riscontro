@@ -296,7 +296,7 @@ mod tests {
 
     #[test]
     fn fixtures_require_independent_outlets_and_origins() {
-        for lang in ["it", "es", "en"] {
+        for lang in crate::LANGUAGES {
             for event in crate::ingest::events(lang) {
                 assert_eq!(validate(&event, lang), Ok(()), "{} {}", event.id, lang);
             }

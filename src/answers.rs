@@ -176,6 +176,8 @@ pub(super) async fn generate(
         "it" => "Italian",
         "es" => "Spanish",
         "en" => "English",
+        "fr" => "French",
+        "de" => "German",
         _ => return Err("invalid_language".into()),
     };
     let evidence = checked_passages(event, related)?;

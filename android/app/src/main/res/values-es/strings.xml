@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">Riscontro</string>
-    <string name="unlock_failed">Datos locales no disponibles. Vuelve a iniciar sesión.</string>
+    <string name="unlock_failed">No se pudieron abrir los datos locales. Vuelve a intentarlo antes de borrarlos.</string>
     <string name="expired">La sesión ha caducado. Vuelve a iniciar sesión.</string>
     <string name="limited">Límite alcanzado. Inténtalo más tarde.</string>
     <string name="rejected">Solicitud rechazada. Revisa tu cuenta e inténtalo de nuevo.</string>

@@ -30,6 +30,18 @@ pub(super) fn confirm(headers: &HeaderMap, challenge: &str) -> Response {
             "Continúa solo si has iniciado el acceso desde la aplicación Riscontro en este dispositivo.",
             "Continuar con Authentik",
         ),
+        "fr" => (
+            "fr",
+            "Connexion sur Android",
+            "Continuez uniquement si vous avez lancé la connexion depuis l’application Riscontro sur cet appareil.",
+            "Continuer avec Authentik",
+        ),
+        "de" => (
+            "de",
+            "Auf Android anmelden",
+            "Fahren Sie nur fort, wenn Sie die Anmeldung in der Riscontro-App auf diesem Gerät gestartet haben.",
+            "Weiter mit Authentik",
+        ),
         _ => (
             "en",
             "Sign in on Android",

@@ -2,16 +2,23 @@ use crate::{
     Error, Result, ingest,
     types::{Claim, Event, Source},
 };
+use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use tokio_postgres::{Client, NoTls};
 mod refresh;
 
 #[derive(Clone)]
 pub struct Database {
     url: String,
+    slots: std::sync::Arc<tokio::sync::Semaphore>,
     adapter: String,
     pub live: bool,
+    pub scheduling: bool,
+    pub draining: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub reader_ceiling: i32,
     pub spending: Option<crate::spending::Ceilings>,
     last_edition: std::sync::Arc<tokio::sync::Mutex<refresh::LastEdition>>,
 }
@@ -29,6 +36,18 @@ pub struct Budget {
     pub prepared: i32,
     pub reset: String,
 }
+#[derive(Clone, Copy)]
+pub(crate) enum Mode<'a> {
+    Manual,
+    Prepare,
+    Scheduled(&'a crate::scheduler::Job),
+}
+impl Mode<'_> {
+    pub fn automatic(self) -> bool {
+        !matches!(self, Self::Manual)
+    }
+}
+
 pub enum Reservation {
     Cached(Vec<Claim>),
     New(i64),
@@ -39,9 +58,9 @@ count(a.id)::int, count(a.id) FILTER (WHERE a.automatic)::int,
 (current_date + 1)::text || 'T00:00:00Z'
 FROM readers r LEFT JOIN attempts a ON a.reader=r.id AND started>=current_date
 WHERE r.id=$1 GROUP BY r.id";
-fn usage(row: tokio_postgres::Row) -> Budget {
+fn usage(row: tokio_postgres::Row, ceiling: i32) -> Budget {
     Budget {
-        limit: row.get(0),
+        limit: row.get::<_, i32>(0).min(ceiling),
         automatic: row.get(1),
         spent: row.get(2),
         prepared: row.get(3),
@@ -49,48 +68,130 @@ fn usage(row: tokio_postgres::Row) -> Budget {
     }
 }
 
+fn migration_error(error: tokio_postgres::Error) -> &'static str {
+    use tokio_postgres::error::SqlState;
+    match error.code() {
+        Some(&SqlState::INSUFFICIENT_PRIVILEGE) => {
+            "Migration permission denied. Run riscontro migrate with a schema owner"
+        }
+        Some(&SqlState::LOCK_NOT_AVAILABLE) => {
+            "Migration lock timed out. Check PostgreSQL blockers before retrying"
+        }
+        code => {
+            eprintln!("Database migration failure ({code:?})");
+            "Database migration failed. Check schema compatibility"
+        }
+    }
+}
+
 impl Database {
     pub fn new(url: String, adapter: String) -> Self {
         Self {
             url,
+            slots: tokio::sync::Semaphore::new(32).into(),
             adapter,
             live: false,
             spending: None,
+            reader_ceiling: 1000,
+            scheduling: false,
+            draining: Default::default(),
             last_edition: Default::default(),
         }
     }
     pub(crate) async fn connect(&self) -> Result<Client> {
+        tokio::time::timeout(std::time::Duration::from_secs(5), self.open())
+            .await
+            .map_err(|_| Error("unavailable"))?
+    }
+    async fn open(&self) -> Result<Client> {
+        let permit = self
+            .slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error("unavailable"))?;
         let (client, connection) = tokio_postgres::connect(&self.url, NoTls).await?;
         tokio::spawn(async move {
+            let _slot = permit;
             if connection.await.is_err() {
                 eprintln!("Postgres connection closed");
             }
         });
         client
             .batch_execute(if self.live {
-                "SET TIME ZONE 'UTC'; SET search_path TO riscontro_live"
+                "SET statement_timeout='15s'; SET lock_timeout='4s'; SET idle_in_transaction_session_timeout='30s'; SET TIME ZONE 'UTC'; SET search_path TO riscontro_live"
             } else {
-                "SET TIME ZONE 'UTC'; SET search_path TO riscontro_demo"
+                "SET statement_timeout='15s'; SET lock_timeout='4s'; SET idle_in_transaction_session_timeout='30s'; SET TIME ZONE 'UTC'; SET search_path TO riscontro_demo"
             })
             .await?;
         Ok(client)
     }
-    pub async fn load(&self) -> Result<()> {
+    pub async fn migrate(&self, apply: bool) -> std::result::Result<(), &'static str> {
+        let mut db = self.connect().await.map_err(
+            |_| "Cannot connect to PostgreSQL. Check DATABASE_URL and server availability",
+        )?;
+        let tx = db.transaction().await.map_err(migration_error)?;
+        if apply {
+            tx.batch_execute(
+                "SET LOCAL statement_timeout='90s'; SET LOCAL lock_timeout='8s';
+                SELECT pg_advisory_xact_lock(777201,1)",
+            )
+            .await
+            .map_err(migration_error)?;
+        }
+        let history: bool = tx
+            .query_one("SELECT to_regclass('schema_migrations') IS NOT NULL", &[])
+            .await
+            .map_err(migration_error)?
+            .get(0);
+        let revision: i32 = if history {
+            tx.query_one(
+                "SELECT coalesce(max(revision),0) FROM schema_migrations",
+                &[],
+            )
+            .await
+            .map_err(migration_error)?
+            .get(0)
+        } else {
+            0
+        };
+        match revision {
+            0 if apply => {
+                tx.batch_execute(if self.live {
+                    "CREATE SCHEMA IF NOT EXISTS riscontro_live"
+                } else {
+                    "CREATE SCHEMA IF NOT EXISTS riscontro_demo"
+                })
+                .await
+                .map_err(migration_error)?;
+                tx.batch_execute(include_str!("schema.sql"))
+                    .await
+                    .map_err(migration_error)?;
+                if self.live {
+                    refresh::adopt_legacy(&tx).await.map_err(migration_error)?;
+                }
+            }
+            0 => {
+                return Err("Database upgrade required. Run riscontro migrate with a schema owner");
+            }
+            1 => (),
+            _ => return Err("Unsupported schema revision. Use the matching application version"),
+        }
+        tx.commit().await.map_err(migration_error)
+    }
+    pub async fn load(&self, apply: bool) -> std::result::Result<(), &'static str> {
+        self.migrate(apply).await?;
+        if !self.live {
+            self.fixtures().await.map_err(|_|"Demo fixture validation or write failed. Check reports permissions and fixture integrity")?;
+        }
+        Ok(())
+    }
+    async fn fixtures(&self) -> Result<()> {
         let mut db = self.connect().await?;
         let tx = db.transaction().await?;
-        tx.batch_execute(if self.live {
-            "CREATE SCHEMA IF NOT EXISTS riscontro_live"
-        } else {
-            "CREATE SCHEMA IF NOT EXISTS riscontro_demo"
-        })
-        .await?;
-        tx.batch_execute(include_str!("schema.sql")).await?;
-        if self.live {
-            tx.commit().await?;
-            return Ok(());
-        }
+        tx.batch_execute("SELECT pg_advisory_xact_lock(777201,2)")
+            .await?;
         tx.batch_execute("DELETE FROM reports").await?;
-        for lang in ["it", "es", "en"] {
+        for lang in crate::LANGUAGES {
             for (position, event) in ingest::events(lang).into_iter().enumerate() {
                 crate::model::compare(&event, lang, None)
                     .await
@@ -110,6 +211,21 @@ impl Database {
         tx.commit().await?;
         Ok(())
     }
+    pub async fn prune(&self) -> Result<()> {
+        let db = self.connect().await?;
+        for statement in [
+            "DELETE FROM attempts WHERE id IN (SELECT id FROM attempts WHERE started < now()-interval '7 days' ORDER BY started LIMIT 1000 FOR UPDATE SKIP LOCKED)",
+            "DELETE FROM articles WHERE id IN (SELECT id FROM articles WHERE seen_at < now()-interval '7 days' ORDER BY seen_at LIMIT 1000 FOR UPDATE SKIP LOCKED)",
+        ] {
+            // Bound each transaction and each pass even with continuous writes.
+            for _ in 0..32 {
+                if db.execute(statement, &[]).await? < 1000 {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
     pub async fn refresh(
         &self,
         vectors: &mut std::collections::HashMap<String, Vec<f32>>,
@@ -120,18 +236,25 @@ impl Database {
             .await
             .map_err(|_| Error("feeds"))?;
         let tx = db.transaction().await?;
-        tx.execute("DELETE FROM articles WHERE seen_at < now()-interval '7 days' OR data->>'social'='true'",&[]).await?;
-        tx.execute(
-            "DELETE FROM attempts WHERE started < now()-interval '7 days'",
-            &[],
-        )
-        .await?;
+        tx.execute("DELETE FROM articles WHERE data->>'social'='true'", &[])
+            .await?;
         crate::catalogue::save_articles(&tx, &mut fetched).await?;
-        let sources = crate::catalogue::recent_articles(&tx)
-            .await?
+        let rows = crate::catalogue::recent_articles(&tx).await?;
+        let total = rows.len();
+        let sources: Vec<Source> = rows
             .into_iter()
-            .map(|r| serde_json::from_value(r).map_err(|_| Error("database")))
-            .collect::<Result<Vec<Source>>>()?;
+            .filter_map(|row| serde_json::from_value(row).ok())
+            .collect();
+        if total != sources.len() {
+            eprintln!(
+                "Skipped {} incompatible article rows",
+                total - sources.len()
+            );
+        }
+        // Never replace a working catalogue with a mostly unreadable snapshot.
+        if sources.is_empty() || sources.len() * 2 < total {
+            return Err(Error("build"));
+        }
         tx.commit().await?;
         crate::embeddings::update(&db, &sources, vectors).await;
         let basis = crate::live::fingerprint(&sources, vectors);
@@ -154,19 +277,9 @@ impl Database {
             .map(|r| serde_json::from_value(r.get(0)).map_err(|_| Error("database")))
             .collect::<Result<Vec<Event>>>()?;
         let catalogue = last.days.build(&sources, vectors, &previous);
-        let mut editions = Vec::new();
-        for lang in ["it", "es", "en"] {
-            let events = catalogue.edition(lang);
-            if events.is_empty() {
-                return Err(Error("feeds"));
-            }
-            for (position, event) in events.iter().enumerate() {
-                editions
-                    .push(json!({"lang":lang,"position":position,"id":event.id,"evidence":event}));
-            }
-        }
-        let count = editions.len() / 3;
-        last.publish(&db, basis, editions).await?;
+        let count = last
+            .publish(&mut db, basis, |lang| catalogue.edition(lang))
+            .await?;
         println!("Feed refresh: {} items, {} events", fetched.len(), count);
         Ok(())
     }
@@ -184,7 +297,9 @@ impl Database {
                 "SELECT EXISTS (SELECT 1 FROM reports WHERE lang='it')
             AND EXISTS (SELECT 1 FROM reports WHERE lang='es')
             AND EXISTS (SELECT 1 FROM reports WHERE lang='en')
-            AND (NOT $1 OR EXISTS(SELECT 1 FROM articles WHERE seen_at>now()-interval '24 hours'))",
+            AND EXISTS (SELECT 1 FROM reports WHERE lang='fr')
+            AND EXISTS (SELECT 1 FROM reports WHERE lang='de')
+            AND (NOT $1 OR (EXISTS(SELECT 1 FROM articles WHERE seen_at>now()-interval '24 hours' AND data->>'social' IS DISTINCT FROM 'true') AND EXISTS(SELECT 1 FROM publication WHERE verified_at>now()-interval '24 hours')))",
                 &[&self.live],
             )
             .await?;
@@ -193,10 +308,10 @@ impl Database {
     pub async fn schedule(&self, owner: &str, lang: &str, hour: Option<i32>) -> Result<()> {
         let db = self.connect().await?;
         if let Some(h) = hour {
-            if !(0..24).contains(&h) || !matches!(lang, "it" | "es" | "en") {
+            if !(0..24).contains(&h) || !crate::LANGUAGES.contains(&lang) {
                 return Err(Error("invalid"));
             }
-            db.execute("INSERT INTO schedules(reader,lang,hour_utc) VALUES ($1,$2,$3) ON CONFLICT(reader) DO UPDATE SET lang=$2,hour_utc=$3",&[&owner,&lang,&h]).await?;
+            db.execute("INSERT INTO schedules(reader,lang,hour_utc) VALUES ($1,$2,$3) ON CONFLICT(reader) DO UPDATE SET lang=$2,hour_utc=$3,retry_after=NULL,outcome=NULL,completed_at=NULL,attempted_at=NULL,attempts_today=0,prepared=0,skipped=0",&[&owner,&lang,&h]).await?;
         } else {
             db.execute("DELETE FROM schedules WHERE reader=$1", &[&owner])
                 .await?;
@@ -208,44 +323,55 @@ impl Database {
             .connect()
             .await?
             .query_opt(
-                "SELECT lang,hour_utc FROM schedules WHERE reader=$1",
-                &[&owner],
+                "SELECT jsonb_strip_nulls(jsonb_build_object('lang',lang,'hour',hour_utc,'outcome',outcome,
+                    'active',$2::boolean,'attemptedAt',attempted_at,'completedAt',completed_at,'prepared',prepared,'skipped',skipped))
+                  FROM schedules WHERE reader=$1",
+                &[&owner,&self.scheduling],
             )
             .await?
-            .map(|r| json!({"lang":r.get::<_,String>(0),"hour":r.get::<_,i32>(1)})))
+            .map(|r| r.get(0)))
     }
     pub async fn events(&self, lang: &str) -> Result<Vec<Event>> {
-        if !matches!(lang, "it" | "es" | "en") {
+        if !crate::LANGUAGES.contains(&lang) {
             return Err(Error("invalid"));
         }
-        self.connect()
-            .await?
-            .query(
-                "SELECT evidence FROM reports WHERE lang=$1 AND (NOT $2 OR EXISTS (SELECT 1 FROM articles WHERE seen_at>now()-interval '24 hours')) ORDER BY position",
-                &[&lang,&self.live],
-            )
-            .await?
-            .into_iter()
-            .map(|r| serde_json::from_value(r.get(0)).map_err(|_| Error("database")))
-            .collect()
+        let client = self.connect().await?;
+        let rows=client.query_raw(
+            "SELECT evidence FROM reports WHERE lang=$1 AND (NOT $2 OR
+             EXISTS (SELECT 1 FROM publication WHERE verified_at>now()-interval '24 hours')
+             AND EXISTS (SELECT 1 FROM articles WHERE seen_at>now()-interval '24 hours' AND data->>'social' IS DISTINCT FROM 'true'))
+             ORDER BY position,id",
+            [&lang as &(dyn tokio_postgres::types::ToSql + Sync), &self.live],
+        ).await?;
+        rows.map_ok(|row| {
+            row.try_get::<_, tokio_postgres::types::Json<Event>>(0)
+                .map(|event| event.0)
+        })
+        .and_then(std::future::ready)
+        .try_collect()
+        .await
+        .map_err(Error::from)
     }
     pub async fn budget(&self, owner: &str, limits: Option<Limits>) -> Result<Budget> {
-        let db = self.connect().await?;
-        if let Some(limits) = limits {
+        let mut db = self.connect().await?;
+        let row = if let Some(limits) = limits {
             if !(0..=1000).contains(&limits.limit) || !(0..=100).contains(&limits.automatic) {
                 return Err(Error("invalid"));
             }
-            db.execute(
-                "UPDATE readers SET maximum=$2,automatic=$3 WHERE id=$1",
+            let tx = db.transaction().await?;
+            tx.execute(
+                "UPDATE readers SET maximum=$2,automatic=$3 WHERE id=$1
+                  AND (maximum,automatic) IS DISTINCT FROM ($2,$3)",
                 &[&owner, &limits.limit, &limits.automatic],
             )
             .await?;
-        }
-        Ok(usage(
-            db.query_opt(USAGE, &[&owner])
-                .await?
-                .ok_or(Error("session"))?,
-        ))
+            let row = tx.query_opt(USAGE, &[&owner]).await?;
+            tx.commit().await?;
+            row
+        } else {
+            db.query_opt(USAGE, &[&owner]).await?
+        };
+        Ok(usage(row.ok_or(Error("session"))?, self.reader_ceiling))
     }
     // Include all source revisions, reviewed output and route in cache identity.
     fn key(&self, event: &Event, lang: &str) -> String {
@@ -277,8 +403,15 @@ impl Database {
             &[&owner],
         )
         .await?;
-        let keys: Vec<_> = events.iter().map(|event| self.key(event, lang)).collect();
-        if !keys.is_empty() {
+        let has_results: bool = db
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM attempts WHERE reader=$1 AND state='done')",
+                &[&owner],
+            )
+            .await?
+            .get(0);
+        if has_results && !events.is_empty() {
+            let keys: Vec<_> = events.iter().map(|event| self.key(event, lang)).collect();
             let rows = db
                 .query(
                     "SELECT DISTINCT ON (fingerprint) fingerprint,result FROM attempts
@@ -292,12 +425,28 @@ impl Database {
             for (event, key) in events.iter_mut().zip(keys) {
                 event.claims.clear();
                 if let Some(row) = cached.get(key.as_str()) {
-                    event.claims = decode(row.get(1))?;
+                    if let Some(claims) = row
+                        .get::<_, Option<Value>>(1)
+                        .and_then(|v| decode(v).ok())
+                        .filter(|claims| citations_present(event, claims))
+                    {
+                        event.claims = claims;
+                    } else {
+                        eprintln!("Discarded incompatible cached comparison");
+                    }
                 }
             }
+        } else {
+            for event in events {
+                event.claims.clear();
+            }
         }
-        Ok(usage(db.query_one(USAGE, &[&owner]).await?))
+        Ok(usage(
+            db.query_one(USAGE, &[&owner]).await?,
+            self.reader_ceiling,
+        ))
     }
+    #[cfg(test)]
     pub async fn reserve(
         &self,
         owner: &str,
@@ -306,26 +455,59 @@ impl Database {
         auto: bool,
         authorized: bool,
     ) -> Result<Reservation> {
+        self.admit(
+            owner,
+            event,
+            lang,
+            if auto { Mode::Prepare } else { Mode::Manual },
+            authorized,
+        )
+        .await
+    }
+    pub async fn admit(
+        &self,
+        owner: &str,
+        event: &Event,
+        lang: &str,
+        mode: Mode<'_>,
+        authorized: bool,
+    ) -> Result<Reservation> {
+        let auto = mode.automatic();
         let key = self.key(event, lang);
         let mut db = self.connect().await?;
+        // A completed immutable result needs no financial lock. Recheck
+        // misses after locking to serialize against a racing reservation.
+        if let Some(row)=db.query_opt(
+            "SELECT result FROM attempts WHERE reader=$1 AND fingerprint=$2 AND state='done' ORDER BY id DESC LIMIT 1",
+            &[&owner,&key],
+        ).await? {
+            return cached(&db,owner,event,lang,row).await;
+        }
         let tx = db.transaction().await?;
         // Serialize admission per reader, never hold the lock over a model call.
         tx.query_opt("SELECT id FROM readers WHERE id=$1 FOR UPDATE", &[&owner])
             .await?
             .ok_or(Error("session"))?;
-        if let Some(row)=tx.query_opt("SELECT result, state='pending' AND started>now()-interval '2 minutes' FROM attempts WHERE reader=$1 AND fingerprint=$2 AND
-            ($3 OR state='done' OR (state='pending' AND started>now()-interval '2 minutes')) ORDER BY result IS NULL,id DESC LIMIT 1",&[&owner,&key,&auto]).await? {
-            return match row.get::<_,Option<Value>>(0) {
-                Some(v)=>{
-                    let claims=decode(v)?;
-                    tx.execute("INSERT INTO cache_usage AS c(reader) VALUES ($1) ON CONFLICT(reader)
-                        DO UPDATE SET hits=CASE WHEN c.day=current_date THEN c.hits+1 ELSE 1 END,day=current_date",
-                        &[&owner]).await?;
+        if let Mode::Scheduled(job) = mode {
+            job.check(&tx, owner, lang).await?;
+        }
+        if let Some(row) = tx
+            .query_opt(
+                "SELECT result,state,started>now()-interval '2 minutes' FROM attempts
+             WHERE reader=$1 AND fingerprint=$2 AND
+               ($3 OR state='done' OR (state='pending' AND started>now()-interval '2 minutes'))
+             ORDER BY (state='done') DESC,id DESC LIMIT 1",
+                &[&owner, &key, &auto],
+            )
+            .await?
+        {
+            match (row.get::<_, &str>(1), row.get::<_, bool>(2)) {
+                ("done", _) => {
                     tx.commit().await?;
-                    Ok(Reservation::Cached(claims))
-                },
-                None if row.get::<_,bool>(1)=>Err(Error("busy")),
-                None=>Err(Error("previous_attempt")),
+                    return cached(&db, owner, event, lang, row).await;
+                }
+                ("pending", true) => return Err(Error("busy")),
+                _ => return Err(Error("previous_attempt")),
             }
         }
         // Old evidence was validated under different rules. Do not serve it,
@@ -345,34 +527,105 @@ impl Database {
         if !authorized {
             return Err(Error("token"));
         }
-        let b = usage(tx.query_one(USAGE, &[&owner]).await?);
+        let b = usage(tx.query_one(USAGE, &[&owner]).await?, self.reader_ceiling);
         if b.spent >= b.limit || (auto && b.prepared >= b.limit * b.automatic / 100) {
             return Err(Error("exhausted"));
         }
-        if let Some(caps) = self.spending {
-            caps.reserve(&tx).await?;
+        let scheduled = matches!(mode, Mode::Scheduled(_));
+        if scheduled && tx.query_one("SELECT COUNT(*)>=3 FROM attempts WHERE reader=$1 AND scheduled AND started>=current_date",&[&owner]).await?.get::<_,bool>(0) {
+            return Err(Error("exhausted"));
         }
-        let id=tx.query_one("INSERT INTO attempts(reader,fingerprint,automatic,started) VALUES ($1,$2,$3,now()) RETURNING id",&[&owner,&key,&auto]).await?.get(0);
+        if let Some(caps) = self.spending {
+            caps.reserve(&tx, auto).await?;
+        }
+        if scheduled && self.draining.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(Error("unavailable"));
+        }
+        // Fail closed if waiting for either lock crossed UTC midnight.
+        // Dropping the transaction also rolls back the installation reservation.
+        let id = tx
+            .query_opt(
+                "INSERT INTO attempts(reader,fingerprint,automatic,started,scheduled)
+            SELECT $1,$2,$3,now(),$4 WHERE clock_timestamp()::date=current_date
+              AND (NOT $4 OR EXISTS (SELECT 1 FROM schedules WHERE reader=$1
+                AND hour_utc=extract(hour from clock_timestamp()) AND retry_after>clock_timestamp()))
+              RETURNING id",
+                &[&owner, &key, &auto, &scheduled],
+            )
+            .await?
+            .ok_or(Error("unavailable"))?
+            .get(0);
         tx.commit().await?;
         Ok(Reservation::New(id))
     }
     pub async fn finish(&self, id: i64, result: Option<&Vec<Claim>>) -> Result<()> {
         let state = if result.is_some() { "done" } else { "failed" };
-        let affected = self
-            .connect()
-            .await?
-            .execute(
-                "UPDATE attempts SET state=$2,result=$3 WHERE id=$1 AND state='pending'",
-                &[&id, &state, &result.map(|v| serde_json::json!(v))],
-            )
-            .await?;
-        if affected != 1 {
-            return Err(Error("conflict"));
+        let payload = result.map(|v| serde_json::json!(v));
+        for retry in [false, true] {
+            let write = async {
+                let db = self.connect().await?;
+                let affected = db.execute(
+                    "UPDATE attempts SET state=$2,result=$3 WHERE id=$1 AND state='pending'",
+                    &[&id,&state,&payload],
+                ).await?;
+                // A disconnect after commit can leave an ambiguous outcome.
+                if affected == 1 || (retry && db.query_opt(
+                    "SELECT 1 FROM attempts WHERE id=$1 AND state=$2 AND result IS NOT DISTINCT FROM $3",
+                    &[&id,&state,&payload],
+                ).await?.is_some()) {
+                    Ok(())
+                } else { Err(Error("conflict")) }
+            }.await;
+            match write {
+                Err(Error("database" | "unavailable")) if !retry => {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await
+                }
+                other => return other,
+            }
         }
-        Ok(())
+        unreachable!()
     }
 }
 
+async fn cached(
+    db: &Client,
+    owner: &str,
+    event: &Event,
+    lang: &str,
+    row: tokio_postgres::Row,
+) -> Result<Reservation> {
+    let claims = row
+        .get::<_, Option<Value>>(0)
+        .and_then(|v| decode(v).ok())
+        .ok_or(Error("previous_attempt"))?;
+    if crate::LANGUAGES.contains(&lang) && !citations_present(event, &claims) {
+        return Err(Error("previous_attempt"));
+    }
+    let record = db
+        .execute(
+            "INSERT INTO cache_usage AS c(reader) VALUES ($1) ON CONFLICT(reader)
+         DO UPDATE SET hits=CASE WHEN c.day=current_date THEN c.hits+1 ELSE 1 END,day=current_date
+         WHERE c.day<=current_date",
+            &[&owner],
+        )
+        .await;
+    if record.is_err() {
+        eprintln!("Cache hit telemetry unavailable");
+    }
+    Ok(Reservation::Cached(claims))
+}
+
+fn citations_present(event: &Event, claims: &[Claim]) -> bool {
+    !claims.is_empty()
+        && claims.iter().all(|claim| {
+            !claim.text.trim().is_empty()
+                && !claim.sources.is_empty()
+                && claim
+                    .sources
+                    .iter()
+                    .all(|id| event.sources.iter().any(|source| &source.id == id))
+        })
+}
 fn decode(value: Value) -> Result<Vec<Claim>> {
     serde_json::from_value(value).map_err(|_| Error("database"))
 }
@@ -390,6 +643,7 @@ pub(crate) async fn cache_test_db() -> Client {
             "
         CREATE TEMP TABLE rss_cache (LIKE riscontro_live.rss_cache INCLUDING ALL);
         CREATE TEMP TABLE headline_vectors (LIKE riscontro_live.headline_vectors INCLUDING ALL);
+        CREATE TEMP TABLE publication (LIKE riscontro_live.publication INCLUDING ALL);
         CREATE TEMP TABLE reports (LIKE riscontro_live.reports INCLUDING ALL);
         SET search_path TO pg_temp",
         )
@@ -467,6 +721,24 @@ mod tests {
             panic!()
         };
         assert_eq!(json!(claims), original);
+        for malformed in [
+            json!([{"old":true}]),
+            json!([{"kind":"agreement","text":"old","sources":["missing"]}]),
+        ] {
+            client
+                .execute(insert, &[&owner, &current, &malformed])
+                .await
+                .unwrap();
+            db.hydrate(&owner, &mut list, "it").await.unwrap();
+            assert!(list[0].claims.is_empty());
+            assert!(!list[0].sources.is_empty());
+        }
+        db.reader_ceiling = 1;
+        assert_eq!(db.budget(&owner, None).await.unwrap().limit, 1);
+        assert!(matches!(
+            db.reserve(&owner, &events[0], "it", false, true).await,
+            Err(Error("exhausted"))
+        ));
         client
             .execute("DELETE FROM readers WHERE id=$1", &[&owner])
             .await

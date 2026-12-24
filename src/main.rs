@@ -1,3 +1,4 @@
+const LANGUAGES: [&str; 5] = ["it", "es", "en", "fr", "de"];
 mod access;
 mod accounts;
 mod oidc;
@@ -14,6 +15,7 @@ mod scheduler;
 mod spending;
 mod store;
 mod survey;
+mod translation;
 mod types;
 mod watch;
 
@@ -24,10 +26,11 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::time::Duration;
 use std::{env, sync::Arc};
-use store::{Database, Limits};
+use store::{Database, Limits, Mode};
 use tower_http::services::ServeDir;
 use types::{Claim, Event};
 
@@ -45,7 +48,7 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = match self.0 {
             "forbidden" => StatusCode::FORBIDDEN,
-            "database" | "unavailable" => StatusCode::SERVICE_UNAVAILABLE,
+            "database" | "unavailable" | "model_rate_limited" => StatusCode::SERVICE_UNAVAILABLE,
             "model" => StatusCode::BAD_GATEWAY,
             "missing" => StatusCode::NOT_FOUND,
             "exhausted" | "rate_limited" => StatusCode::TOO_MANY_REQUESTS,
@@ -53,7 +56,14 @@ impl IntoResponse for Error {
             "token" | "session" | "credentials" => StatusCode::UNAUTHORIZED,
             _ => StatusCode::BAD_REQUEST,
         };
-        (status, Json(json!({"error":self.0}))).into_response()
+        let mut response = (status, Json(json!({"error":self.0}))).into_response();
+        if self.0 == "model_rate_limited" {
+            response.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from_static("60"),
+            );
+        }
+        response
     }
 }
 impl From<tokio_postgres::Error> for Error {
@@ -64,48 +74,202 @@ impl From<tokio_postgres::Error> for Error {
 }
 
 #[derive(Deserialize)]
-struct Request {
+struct Preparation {
     lang: String,
     token: Option<String>,
-    version: Option<i32>,
     ids: Option<Vec<String>>,
     versions: Option<std::collections::BTreeMap<String, i32>>,
-    question: Option<String>,
 }
+#[derive(Deserialize)]
+struct Synthesis {
+    lang: String,
+    token: Option<String>,
+    version: i32,
+}
+#[derive(Deserialize)]
+struct Question {
+    #[serde(flatten)]
+    selection: Synthesis,
+    question: String,
+}
+fn normalized_question(question: &str) -> Result<&str> {
+    let q = question.trim();
+    if q.is_empty() || q.chars().count() > 1000 {
+        Err(Error("invalid"))
+    } else {
+        Ok(q)
+    }
+}
+
+enum Payer<'a> {
+    Managed(&'a str),
+    Reader(&'a str),
+    Missing,
+}
+impl<'a> Payer<'a> {
+    fn resolve(managed: Option<&'a str>, personal: Option<&'a str>) -> Result<Self> {
+        match (managed, personal.filter(|s| !s.trim().is_empty())) {
+            (Some(_), Some(_)) => Err(Error("payer_conflict")),
+            (Some(token), None) => Ok(Self::Managed(token)),
+            (None, Some(token)) => Ok(Self::Reader(token)),
+            (None, None) => Ok(Self::Missing),
+        }
+    }
+    fn token(self) -> Option<&'a str> {
+        match self {
+            Self::Managed(t) | Self::Reader(t) => Some(t),
+            Self::Missing => None,
+        }
+    }
+}
+
+#[test]
+fn explicit_payer_and_question_policy() {
+    assert!(matches!(
+        Payer::resolve(Some("m"), Some("r")),
+        Err(Error("payer_conflict"))
+    ));
+    assert!(matches!(
+        Payer::resolve(Some("m"), Some(" ")),
+        Ok(Payer::Managed("m"))
+    ));
+    assert!(matches!(
+        Payer::resolve(None, Some("r")),
+        Ok(Payer::Reader("r"))
+    ));
+    assert!(matches!(Payer::resolve(None, None), Ok(Payer::Missing)));
+    assert_eq!(normalized_question("  who? ").unwrap(), "who?");
+    assert!(normalized_question(&"x".repeat(1001)).is_err());
+    assert!(normalized_question(" ").is_err());
+}
+
+#[derive(Serialize)]
+struct InferenceResponse {
+    claims: Vec<Claim>,
+    version: i32,
+    budget: store::Budget,
+}
+
 #[derive(Deserialize)]
 struct Language {
     lang: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EditionResponse {
+    coverage: Value,
+    sources: Option<catalogue::Selection>,
+    usage: Value,
+    default_countries: Vec<String>,
+    events: Vec<Event>,
+    budget: store::Budget,
+    route: Option<String>,
+    live: bool,
+    managed: bool,
+    social: Vec<Value>,
+    social_unavailable: bool,
+    schedule: Option<Value>,
+}
+
 impl App {
-    async fn edition(&self, owner: &str, lang: &str) -> Result<Value> {
+    async fn edition(&self, owner: &str, lang: &str) -> Result<EditionResponse> {
         let (mut events, sources) = self.db.selected(owner, lang).await?;
         let coverage = briefing::coverage(&events);
-        let budget = self.db.hydrate(owner, &mut events, lang).await?;
-        let social = self.db.leads(sources.as_ref()).await?;
-        let usage = self.db.usage_stats(owner).await?;
-        let pins = briefing::defaults();
-        let schedule = self.db.scheduled(owner).await?;
-        Ok(
-            json!({"coverage":coverage,"sources":sources,"usage":usage,"defaultCountries":pins,"events":events,"budget":budget,"route":self.connection.as_ref().map(|c|&c.1),"live":self.db.live,"managed":self.managed.is_some(),"social":social,"schedule":schedule}),
-        )
+        let (budget, social, usage, schedule) = tokio::join!(
+            self.db.hydrate(owner, &mut events, lang),
+            tokio::time::timeout(Duration::from_secs(2), self.db.leads(sources.as_ref())),
+            self.db.usage_stats(owner),
+            self.db.scheduled(owner),
+        );
+        let social = social.ok().and_then(Result::ok);
+        let budget = budget?;
+        if self.db.live {
+            translation::present(&mut events, lang).await;
+        }
+        Ok(EditionResponse {
+            coverage,
+            sources,
+            usage: usage?,
+            default_countries: briefing::defaults(),
+            events,
+            budget,
+            route: self.connection.as_ref().map(|c| c.1.clone()),
+            live: self.db.live,
+            managed: self.managed.is_some(),
+            social_unavailable: social.is_none(),
+            social: social.unwrap_or_default(),
+            schedule: schedule?,
+        })
+    }
+
+    async fn check_revision(
+        &self,
+        owner: &str,
+        lang: &str,
+        event: &Event,
+        related: Option<&[Event]>,
+    ) -> Result<()> {
+        if !self.db.live {
+            return Ok(());
+        }
+        let current = self.db.for_reader(owner, lang).await?;
+        let fresh = current
+            .iter()
+            .find(|e| e.id == event.id && e.version == event.version)
+            .ok_or(Error("stale"))?;
+        if let Some(context) = related {
+            let revisions = current
+                .iter()
+                .filter(|e| fresh.timeline.contains(&e.id))
+                .take(8)
+                .map(|e| (&e.id, e.version));
+            if !revisions.eq(context.iter().map(|e| (&e.id, e.version))) {
+                return Err(Error("stale"));
+            }
+        }
+        Ok(())
+    }
+    fn payer<'a>(&'a self, personal: Option<&'a str>) -> Result<Payer<'a>> {
+        Payer::resolve(self.managed.as_ref().map(|t| t.as_str()), personal)
+    }
+    async fn infer(
+        &self,
+        owner: &str,
+        event: &Event,
+        key: &str,
+        mode: Mode<'_>,
+        authorized: bool,
+        dispatch: impl Future<Output = std::result::Result<Vec<Claim>, String>>,
+    ) -> Result<Vec<Claim>> {
+        let attempt = match self.db.admit(owner, event, key, mode, authorized).await? {
+            store::Reservation::Cached(claims) => return Ok(claims),
+            store::Reservation::New(id) => id,
+        };
+        let result = dispatch.await;
+        self.db.finish(attempt, result.as_ref().ok()).await?;
+        result.map_err(|reason| {
+            Error(match reason.as_str() {
+                "model_unauthorized" => "token",
+                "model_rate_limited" => "model_rate_limited",
+                "invalid_evidence" => "invalid_evidence",
+                "invalid_response" => "unsupported_response",
+                _ => "model",
+            })
+        })
     }
     async fn generate(
         &self,
         owner: &str,
         event: &Event,
-        req: &Request,
-        auto: bool,
+        lang: &str,
+        personal: Option<&str>,
+        mode: Mode<'_>,
     ) -> Result<Vec<Claim>> {
-        // Never debit an automatic comparison for a single originating newsroom.
-        if auto && self.db.live && !event.comparable() {
+        if mode.automatic() && self.db.live && !event.comparable() {
             return Ok(vec![]);
         }
-        let token = self
-            .managed
-            .as_ref()
-            .map(|v| v.as_str())
-            .or_else(|| req.token.as_deref().filter(|s| !s.trim().is_empty()));
+        let token = self.payer(personal)?.token();
         if self.db.live && self.connection.is_none() {
             return Err(Error("token"));
         }
@@ -117,24 +281,31 @@ impl App {
         if event.claims.is_empty() {
             answers::preflight(event, &[])?;
         }
-        let authorized = self.connection.is_none() || connection.is_some();
-        let attempt = match self
-            .db
-            .reserve(owner, event, &req.lang, auto, authorized)
-            .await?
-        {
-            store::Reservation::Cached(claims) => return Ok(claims),
-            store::Reservation::New(id) => id,
-        };
-        let result = model::compare(event, &req.lang, connection).await;
-        self.db.finish(attempt, result.as_ref().ok()).await?;
-        result.map_err(|e| {
-            if e == "model_unauthorized" {
-                Error("token")
-            } else {
-                Error("model")
-            }
-        })
+        self.infer(
+            owner,
+            event,
+            lang,
+            mode,
+            self.connection.is_none() || connection.is_some(),
+            model::compare(event, lang, connection),
+        )
+        .await
+    }
+    async fn deliver(
+        &self,
+        owner: &str,
+        lang: &str,
+        event: &Event,
+        related: Option<&[Event]>,
+        claims: Vec<Claim>,
+    ) -> Result<Json<InferenceResponse>> {
+        let budget = self.db.budget(owner, None).await?;
+        self.check_revision(owner, lang, event, related).await?;
+        Ok(Json(InferenceResponse {
+            claims,
+            version: event.version,
+            budget,
+        }))
     }
 }
 
@@ -176,8 +347,8 @@ async fn synthesize(
     State(app): State<App>,
     Extension(Reader(owner)): Extension<Reader>,
     Path(id): Path<String>,
-    Json(req): Json<Request>,
-) -> Result<Json<Value>> {
+    Json(req): Json<Synthesis>,
+) -> Result<Json<InferenceResponse>> {
     let event = app
         .db
         .for_reader(&owner, &req.lang)
@@ -185,19 +356,25 @@ async fn synthesize(
         .into_iter()
         .find(|e| e.id == id)
         .ok_or(Error("missing"))?;
-    if req.version != Some(event.version) {
+    if req.version != event.version {
         return Err(Error("stale"));
     }
-    let claims = app.generate(&owner, &event, &req, false).await?;
-    Ok(Json(
-        json!({"claims":claims,"budget":app.db.budget(&owner,None).await?}),
-    ))
+    let claims = app
+        .generate(
+            &owner,
+            &event,
+            &req.lang,
+            req.token.as_deref(),
+            Mode::Manual,
+        )
+        .await?;
+    app.deliver(&owner, &req.lang, &event, None, claims).await
 }
 // Validate the full selection before the first reservation. A stale
 // preview must not charge the reader for a different edition.
 fn preparation_targets<'a>(
     events: &'a [Event],
-    req: &Request,
+    req: &Preparation,
     live: bool,
 ) -> Result<Vec<&'a Event>> {
     let Some(ids) = &req.ids else {
@@ -238,9 +415,9 @@ fn preparation_targets<'a>(
 #[test]
 fn preparation_checks_every_selection_before_spending() {
     let events = ingest::events("it");
-    let mut req: Request =
+    let mut req: Preparation =
         serde_json::from_value(json!({"lang":"it","ids":[events[2].id,events[0].id]})).unwrap();
-    let select = |req: &Request| preparation_targets(&events, req, false);
+    let select = |req: &Preparation| preparation_targets(&events, req, false);
     let mut versions = std::collections::BTreeMap::new();
     for e in select(&req).unwrap() {
         versions.insert(e.id.clone(), e.version);
@@ -266,12 +443,22 @@ fn preparation_checks_every_selection_before_spending() {
 async fn prepare(
     State(app): State<App>,
     Extension(Reader(owner)): Extension<Reader>,
-    Json(req): Json<Request>,
-) -> Result<Json<Value>> {
+    Json(req): Json<Preparation>,
+) -> Result<Json<EditionResponse>> {
     let events = app.db.for_reader(&owner, &req.lang).await?;
     let selected = preparation_targets(&events, &req, app.db.live)?;
     for event in selected {
-        match app.generate(&owner, event, &req, true).await {
+        app.check_revision(&owner, &req.lang, event, None).await?;
+        match app
+            .generate(
+                &owner,
+                event,
+                &req.lang,
+                req.token.as_deref(),
+                Mode::Prepare,
+            )
+            .await
+        {
             Ok(_) | Err(Error("busy" | "previous_attempt" | "invalid_evidence")) => (),
             Err(Error("exhausted")) => break,
             Err(e) => return Err(e),
@@ -290,7 +477,7 @@ async fn schedule(
     Extension(Reader(owner)): Extension<Reader>,
     Json(req): Json<Schedule>,
 ) -> Result<Json<Value>> {
-    if app.managed.is_none() {
+    if req.hour.is_some() && !app.db.scheduling {
         return Err(Error("invalid"));
     }
     let id = owner;
@@ -303,17 +490,13 @@ async fn ask(
     State(app): State<App>,
     Extension(Reader(owner)): Extension<Reader>,
     Path(id): Path<String>,
-    Json(req): Json<Request>,
-) -> Result<Json<Value>> {
-    let question = req
-        .question
-        .as_deref()
-        .map(str::trim)
-        .filter(|q| !q.is_empty() && q.chars().count() <= 1000)
-        .ok_or(Error("invalid"))?;
+    Json(input): Json<Question>,
+) -> Result<Json<InferenceResponse>> {
+    let req = input.selection;
+    let question = normalized_question(&input.question)?;
     let events = app.db.for_reader(&owner, &req.lang).await?;
     let event = events.iter().find(|e| e.id == id).ok_or(Error("missing"))?;
-    if req.version != Some(event.version) {
+    if req.version != event.version {
         return Err(Error("stale"));
     }
     let related: Vec<_> = events
@@ -322,36 +505,26 @@ async fn ask(
         .take(8)
         .cloned()
         .collect();
-    let token = app
-        .managed
-        .as_ref()
-        .map(|t| t.as_str())
-        .or(req.token.as_deref())
-        .filter(|t| !t.trim().is_empty())
-        .ok_or(Error("token"))?;
+    let token = app.payer(req.token.as_deref())?.token();
     let c = app.connection.as_ref().ok_or(Error("token"))?;
     answers::preflight(event, &related)?;
     // Only the hash of the question enters the ledger. Related versions also invalidate answers.
     let key = serde_json::to_string(&("ask", &req.lang, question, &related))
         .map_err(|_| Error("invalid"))?;
-    let claims = match app.db.reserve(&owner, event, &key, false, true).await? {
-        store::Reservation::Cached(claims) => claims,
-        store::Reservation::New(attempt) => {
-            let result =
-                answers::ask(event, &related, &req.lang, question, (&c.0, &c.1, token)).await;
-            app.db.finish(attempt, result.as_ref().ok()).await?;
-            result.map_err(|e| {
-                if e == "model_unauthorized" {
-                    Error("token")
-                } else {
-                    Error("model")
-                }
-            })?
-        }
-    };
-    Ok(Json(
-        json!({"claims":claims,"budget":app.db.budget(&owner,None).await?}),
-    ))
+    let claims = app
+        .infer(&owner, event, &key, Mode::Manual, token.is_some(), async {
+            answers::ask(
+                event,
+                &related,
+                &req.lang,
+                question,
+                (&c.0, &c.1, token.unwrap_or_default()),
+            )
+            .await
+        })
+        .await?;
+    app.deliver(&owner, &req.lang, event, Some(&related), claims)
+        .await
 }
 
 async fn budget(
@@ -362,6 +535,47 @@ async fn budget(
     Ok(Json(app.db.budget(&owner, Some(limits)).await?))
 }
 
+fn database(adapter: String) -> std::result::Result<Database, &'static str> {
+    let mut db = Database::new(
+        env::var("DATABASE_URL")
+            .unwrap_or_else(|_| "postgres://riscontro:local-demo@127.0.0.1:53917/riscontro".into()),
+        adapter,
+    );
+    db.live = match env::var("RISCONTRO_MODE").as_deref().unwrap_or("demo") {
+        "live" => true,
+        "demo" => false,
+        _ => return Err("Expected RISCONTRO_MODE live or demo"),
+    };
+    Ok(db)
+}
+
+fn operator_flag(name: &str) -> std::result::Result<bool, String> {
+    match env::var(name).as_deref() {
+        Ok("true") | Err(env::VarError::NotPresent) => Ok(true),
+        Ok("false") => Ok(false),
+        _ => Err(format!("{name} must be true or false")),
+    }
+}
+
+fn managed_token() -> std::result::Result<Option<Arc<String>>, &'static str> {
+    let direct = env::var("SVINCOLO_TOKEN")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let Some(path) = env::var_os("SVINCOLO_TOKEN_FILE") else {
+        return Ok(direct.map(Arc::new));
+    };
+    if direct.is_some() {
+        return Err("Choose SVINCOLO_TOKEN_FILE or SVINCOLO_TOKEN");
+    }
+    let raw = std::fs::read_to_string(path).map_err(|_| "Cannot read SVINCOLO_TOKEN_FILE")?;
+    let token = raw.trim();
+    if token.is_empty() || token.chars().any(char::is_control) {
+        return Err("Invalid SVINCOLO_TOKEN_FILE contents");
+    }
+    eprintln!("Managed credential loaded from file. Restart after rotation");
+    Ok(Some(Arc::new(token.to_owned())))
+}
+
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     if env::args().nth(1).as_deref() == Some("feed-review") {
@@ -370,6 +584,21 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             .ok_or("Usage: riscontro feed-review PATH")?;
         live::review::run(&path).await?;
         return Ok(());
+    }
+    if let Some(command) = env::args().nth(1) {
+        let db = database(String::new())?;
+        if matches!(command.as_str(), "migrate" | "migrate-check") {
+            if env::args().nth(2).is_some() {
+                return Err("Unexpected command argument".into());
+            }
+            db.migrate(command == "migrate").await?;
+            println!("Schema revision 1 is compatible");
+            return Ok(());
+        }
+        if env::args().nth(3).is_some() {
+            return Err("Unexpected command argument".into());
+        }
+        return accounts::run(&db, &command, env::args().nth(2)).await;
     }
     let connection = match (env::var("SVINCOLO_BASE"), env::var("SVINCOLO_ROUTE")) {
         (Ok(base), Ok(route)) if !base.is_empty() && !route.is_empty() => {
@@ -383,71 +612,97 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "127.0.0.1:3917".into())
         .parse()?;
 
-    let managed = env::var("SVINCOLO_TOKEN")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map(Arc::new);
+    let managed = managed_token()?;
+    let schedule_enabled = operator_flag("SCHEDULE_ENABLED")?;
+    let auto_migrate = operator_flag("RISCONTRO_AUTO_MIGRATE")?;
     if managed.is_some() && connection.is_none() {
         return Err("Managed inference requires a route".into());
     }
-    let mut db = Database::new(
-        env::var("DATABASE_URL")
-            .unwrap_or_else(|_| "postgres://riscontro:local-demo@127.0.0.1:53917/riscontro".into()),
-        format!("v2:{connection:?}"),
-    );
-    db.live = match env::var("RISCONTRO_MODE").as_deref().unwrap_or("demo") {
-        "live" => true,
-        "demo" => false,
-        _ => return Err("Expected RISCONTRO_MODE live or demo".into()),
-    };
-    if let Some(command) = env::args().nth(1) {
-        if env::args().nth(3).is_some() {
-            return Err("Unexpected command argument".into());
-        }
-        return accounts::run(&db, &command, env::args().nth(2)).await;
-    }
+    let mut db = database(format!("v2:{connection:?}"))?;
     if db.live {
         catalogue::feeds().map_err(|_| "Invalid RISCONTRO_FEEDS_FILE")?;
     }
+    db.scheduling = schedule_enabled && managed.is_some();
     db.spending = spending::Ceilings::configured(managed.is_some())?;
+    if let Some(raw) = env::var_os("AI_READER_DAY_MAX_CALLS") {
+        db.reader_ceiling = raw
+            .to_str()
+            .and_then(|s| s.parse::<i32>().ok())
+            .filter(|n| (0..=1000).contains(n))
+            .ok_or("AI_READER_DAY_MAX_CALLS must be 0 to 1000")?;
+    }
     if managed.is_some() {
         eprintln!(
             "Managed inference: {}",
             spending::Ceilings::status(db.spending)
         );
     }
-    db.load()
-        .await
-        .map_err(|_| "Unable to initialize catalogue. Is PostgreSQL running?")?;
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    let bind = listener.local_addr()?;
+    eprintln!(
+        "Starting Riscontro with schema {}",
+        if db.live {
+            "riscontro_live"
+        } else {
+            "riscontro_demo"
+        }
+    );
+    db.load(auto_migrate).await?;
     let access = access::Access::configure(db.clone(), bind, managed.is_some()).await?;
-    tokio::spawn(access::maintain(db.clone()));
+    let mut workers = tokio::task::JoinSet::new();
+    workers.spawn(access::maintain(db.clone()));
+    let maintenance = db.clone();
+    workers.spawn(async move {
+        loop {
+            if maintenance.prune().await.is_err() {
+                eprintln!("Retention pass failed, retrying in 1 hour");
+            }
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+        }
+    });
     let app = App {
         db,
         connection,
         managed,
     };
-    let listener = tokio::net::TcpListener::bind(bind).await?;
+    if app.db.live && std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() == Ok("true") {
+        workers.spawn(translation::warm(app.db.clone()));
+    }
     if app.db.live {
         let feeds = app.db.clone();
-        tokio::spawn(async move {
+        workers.spawn(async move {
             let mut vectors = std::collections::HashMap::new();
             loop {
-                let delay = if feeds.refresh(&mut vectors).await.is_ok() {
-                    1800
-                } else {
-                    eprintln!("Unable to refresh feeds, retaining last edition");
-                    300
+                let started=tokio::time::Instant::now();
+                let delay = match tokio::time::timeout(Duration::from_secs(900), feeds.refresh(&mut vectors)).await {
+                    Ok(Ok(())) => 1800,
+                    outcome => {
+                        let stage = match outcome {
+                            Err(_) => "timeout",
+                            Ok(Err(Error("feeds"))) => "fetch",
+                            Ok(Err(Error("build"))) => "build",
+                            _ => "persistence",
+                        };
+                        eprintln!("Feed refresh failed at {stage}, retaining last edition and retrying in 300s");
+                        300
+                    }
                 };
-                tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                let elapsed=started.elapsed();
+                let next=if delay==1800 { Duration::from_secs(1800).saturating_sub(elapsed) }else{ Duration::from_secs(delay) };
+                eprintln!("Refresh took {}ms, next attempt in {}s",elapsed.as_millis(),next.as_secs());
+                tokio::time::sleep(next).await;
             }
         });
     }
-    if app.managed.is_some() {
-        tokio::spawn(scheduler::run(app.clone()));
+    let mut scheduled = tokio::task::JoinSet::new();
+    let (closing, stop_jobs) = tokio::sync::watch::channel(false);
+    let draining = app.db.draining.clone();
+    if app.db.scheduling {
+        scheduled.spawn(scheduler::run(app.clone(), stop_jobs));
     }
     let health = app.db.clone();
     let (ready_tx, ready) = tokio::sync::watch::channel(None);
-    tokio::spawn(async move {
+    workers.spawn(async move {
         loop {
             let state =
                 tokio::time::timeout(std::time::Duration::from_secs(5), health.ready()).await;
@@ -477,9 +732,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route(
             "/readyz",
             get(move || async move {
-                if ready
-                    .borrow()
-                    .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(15))
+                if ready.has_changed().is_ok()
+                    && ready
+                        .borrow()
+                        .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(15))
                 {
                     StatusCode::OK
                 } else {
@@ -488,6 +744,46 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             }),
         );
     println!("Riscontro listening on {bind}");
-    axum::serve(listener, router).await?;
+    let (stop, drain) = tokio::sync::oneshot::channel::<()>();
+    let serving = axum::serve(listener, router).with_graceful_shutdown(async {
+        let _ = drain.await;
+    });
+    let server = std::future::IntoFuture::into_future(serving);
+    tokio::pin!(server);
+    #[cfg(unix)]
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let shutdown = async {
+        #[cfg(unix)]
+        tokio::select! {
+            _ = term.recv() => (),
+            _ = tokio::signal::ctrl_c() => (),
+        }
+        #[cfg(not(unix))]
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    let failed = tokio::select! {
+        result = &mut server => return Ok(result?),
+        _ = shutdown => false,
+        _ = workers.join_next() => true,
+        _ = scheduled.join_next(), if !scheduled.is_empty() => true,
+    };
+    // Closing the readiness sender withdraws readiness. Stop scheduled
+    // admission before draining outstanding requests and their transactions.
+    draining.store(true, std::sync::atomic::Ordering::Release);
+    let _ = closing.send(true);
+    workers.abort_all();
+    let _ = stop.send(());
+    let (http, job) = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(&mut server, scheduled.join_next())
+    })
+    .await
+    .map_err(|_| "Request or scheduled work drain timed out")?;
+    http?;
+    if let Some(result) = job {
+        result?;
+    }
+    if failed {
+        return Err("Essential worker stopped unexpectedly".into());
+    }
     Ok(())
 }

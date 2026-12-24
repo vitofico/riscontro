@@ -58,7 +58,7 @@ fn validate(value: &Value) -> Result<()> {
     }
     let p: Preferences = serde_json::from_value(value.clone()).map_err(|_| Error("invalid"))?;
     if p.language
-        .is_some_and(|s| !matches!(s.as_str(), "it" | "es" | "en"))
+        .is_some_and(|s| !crate::LANGUAGES.contains(&s.as_str()))
         || p.pins.len() > 4
         || p.pins
             .iter()

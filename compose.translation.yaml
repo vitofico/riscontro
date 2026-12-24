@@ -1,0 +1,15 @@
+services:
+  app:
+    environment:
+      RISCONTRO_LOCAL_TRANSLATION: "true"
+  translation:
+    build: .
+    network_mode: service:app
+    entrypoint: ["python", "-B", "/app/translation/worker.py"]
+    read_only: true
+    tmpfs:
+      - /models:uid=65532,gid=65532,size=2g
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    cpus: 1

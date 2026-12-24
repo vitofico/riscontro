@@ -102,8 +102,10 @@ export function AuthGate({
         if (!ctrl.signal.aborted) fail(true);
       }
     }
+    let checking = false;
     async function check() {
-      if (!loaded?.enabled || document.hidden) return;
+      if (!loaded || document.hidden || checking || ctrl.signal.aborted) return;
+      checking = true;
       try {
         const now = await query<Session>("auth/session");
         if (
@@ -114,17 +116,20 @@ export function AuthGate({
           expire();
       } catch {
         if (!ctrl.signal.aborted && loaded.user) expire();
+      } finally {
+        checking = false;
       }
     }
     function restore(e: PageTransitionEvent) {
       if (e.persisted) expire();
     }
     function changed(e: StorageEvent) {
-      if (e.key === exchange) expire();
+      if (e.key === exchange || e.key === null) expire();
     }
     window.addEventListener("storage", changed);
     window.addEventListener("pageshow", restore);
     window.addEventListener("focus", check);
+    window.addEventListener("online", check);
     document.addEventListener("visibilitychange", check);
     const timer = setInterval(check, 60000);
     void load();
@@ -134,6 +139,7 @@ export function AuthGate({
       window.removeEventListener("storage", changed);
       window.removeEventListener("pageshow", restore);
       window.removeEventListener("focus", check);
+      window.removeEventListener("online", check);
       document.removeEventListener("visibilitychange", check);
     };
   }, [epoch]);
@@ -180,6 +186,8 @@ export function AuthGate({
             <option value="it">Italiano</option>
             <option value="es">Español</option>
             <option value="en">English</option>
+            <option value="fr">Français</option>
+            <option value="de">Deutsch</option>
           </select>
         </label>
       </div>

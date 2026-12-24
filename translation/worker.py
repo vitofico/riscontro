@@ -1,0 +1,166 @@
+"""Loopback-only translator. No credentials, full articles or reader identifiers."""
+from collections import defaultdict, OrderedDict
+from functools import lru_cache
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from queue import Queue, Full
+from threading import Thread, Lock
+from urllib.request import urlopen
+from zipfile import ZipFile
+import json
+import os
+import shutil
+import sys
+import time
+
+ROOT = Path(os.environ.get("MODEL_DIR", "/models"))
+LANGUAGES = {"en", "es", "de", "fr", "it"}
+CACHE = OrderedDict()
+LAST_CLEAR = time.monotonic()
+LOCK = Lock()
+QUEUE = Queue(maxsize=8)
+PENDING = set()
+
+
+def install():
+    ROOT.mkdir(exist_ok=True, parents=True)
+    for line in Path(__file__).with_name("models.sha256").read_text().splitlines():
+        expected, filename = line.split()
+        pair = filename.split("-")[1]
+        dest = ROOT / pair
+        if (dest / ("v2-" + expected)).is_file():
+            continue
+        archive = ROOT / filename
+        if not archive.is_file():
+            with urlopen("https://argos-net.com/v1/" + filename, timeout=90) as response:
+                with archive.with_suffix(".part").open("wb") as out:
+                    shutil.copyfileobj(response, out)
+            archive.with_suffix(".part").replace(archive)
+        with archive.open("rb") as stream:
+            digest = sha256()
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != expected:
+            archive.unlink()
+            raise ValueError("Unexpected translation package " + pair)
+        (dest / "model").mkdir(exist_ok=True, parents=True)
+        with ZipFile(archive) as model:
+            for file in model.namelist():
+                relative = file.partition("/")[2]
+                if relative in ("sentencepiece.model", "model/model.bin", "model/config.json",
+                               "model/shared_vocabulary.txt", "model/shared_vocabulary.json"):
+                    with model.open(file) as src, (dest / relative).open("wb") as out:
+                        shutil.copyfileobj(src, out)
+        (dest / ("v2-" + expected)).touch()
+
+
+@lru_cache(maxsize=2)
+def engine(pair):
+    import ctranslate2
+    import sentencepiece
+    path = ROOT / pair
+    processor = sentencepiece.SentencePieceProcessor(model_file=str(path / "sentencepiece.model"))
+    translator = ctranslate2.Translator(str(path / "model"), device="cpu", compute_type="int8",
+                                       inter_threads=1, intra_threads=2)
+    return processor, translator
+
+
+def translate(pair, texts):
+    processor, translator = engine(pair)
+    tokens = [processor.encode(text, out_type=str) for text in texts]
+    predictions = translator.translate_batch(tokens, beam_size=1, max_batch_size=16,
+                                             max_decoding_length=200, repetition_penalty=1.1)
+    return [processor.decode(pred.hypotheses[0]).replace("▁", " ").strip()
+            if len(pred.hypotheses[0]) < 200 else "" for pred in predictions]
+
+
+def work():
+    while True:
+        task = QUEUE.get()
+        try:
+            groups = defaultdict(list)
+            for source, target, text in task:
+                groups[source, target].append(text)
+            for (source, target), texts in groups.items():
+                with LOCK:
+                    missing = [t for t in texts if (source, target, t) not in CACHE]
+                for start in range(0, len(missing), 32):
+                    batch = missing[start:start + 32]
+                    output = batch
+                    if source != "en":
+                        output = translate(source + "_en", output)
+                    if target != "en":
+                        pivot = output
+                        translated = iter(translate("en_" + target, [v for v in pivot if v])) if any(pivot) else iter([])
+                        output = [next(translated) if v else "" for v in pivot]
+                    with LOCK:
+                        for text, value in zip(batch, output):
+                            CACHE[source, target, text] = value
+                            if len(CACHE) > 16000:
+                                CACHE.popitem(last=False)
+        except Exception as exc:
+            print("Translation failed", type(exc).__name__, flush=True)
+        finally:
+            with LOCK:
+                PENDING.discard(task)
+            QUEUE.task_done()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        global LAST_CLEAR
+        try:
+            self.connection.settimeout(3)
+            size = int(self.headers["Content-Length"])
+            if self.path != "/" or not 1 <= size <= 3_000_000:
+                raise ValueError()
+            rows = json.loads(self.rfile.read(size))
+            if not isinstance(rows, list) or len(rows) > 5000:
+                raise ValueError()
+            task = tuple((s, t, text) for s, t, text in rows
+                         if s in LANGUAGES and t in LANGUAGES and s != t
+                         and isinstance(text, str) and 0 < len(text) <= 1024)
+            if len(task) != len(rows):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError):
+            self.send_error(400)
+            return
+        with LOCK:
+            if time.monotonic() - LAST_CLEAR > 86400:
+                CACHE.clear()
+                LAST_CLEAR = time.monotonic()
+            if task not in PENDING and any(key not in CACHE for key in task):
+                try:
+                    QUEUE.put_nowait(task)
+                    PENDING.add(task)
+                except Full:
+                    pass
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            with LOCK:
+                if task not in PENDING:
+                    break
+            time.sleep(.05)
+        with LOCK:
+            body = json.dumps([CACHE.get(key) for key in task], ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+if __name__ == "__main__":
+    install()
+    if "--test" in sys.argv:
+        for code in sorted(LANGUAGES - {"en"}):
+            result = translate("en_" + code, ["The city council approved the new housing plan."])
+            print(code, result, translate(code + "_en", result))
+    else:
+        Thread(target=work, daemon=True).start()
+        print("Local translation ready", flush=True)
+        ThreadingHTTPServer(("127.0.0.1", 53941), Handler).serve_forever()

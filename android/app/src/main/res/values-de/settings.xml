@@ -1,0 +1,35 @@
+<resources>
+    <string name="settings">Einstellungen</string>
+    <string name="settings_search">Einstellungen durchsuchen</string>
+    <string name="clear_search">Suche löschen</string>
+    <string name="settings_empty">Keine passenden Einstellungen</string>
+    <string name="reading_language">Lesesprache</string>
+    <string name="reading_order">Regionen und Reihenfolge</string>
+    <string name="ai_settings">KI-Kontingent</string>
+    <string name="device_only">Nur auf diesem Gerät</string>
+    <string name="synced_setting">Geräteübergreifend synchronisiert</string>
+    <string name="server_setting">Auf dem Server gespeichert</string>
+    <string name="auto_save">Automatisches Speichern</string>
+    <string name="discard_changes">Ungespeicherte Einstellungen verwerfen?</string>
+    <string name="discard">Verwerfen</string>
+    <string name="draft">Ungespeicherte Änderungen</string>
+    <string name="keep_editing">Weiter bearbeiten</string>
+    <string name="sync_now">Jetzt synchronisieren</string>
+    <string name="pending_edits">Ausstehende Änderungen · %1$d</string>
+    <string name="active_sources">Ausgewählt · %1$d / %2$d</string>
+    <string name="source_search">Medium suchen</string>
+    <string name="all_sources">Alle auswählen</string>
+    <string name="ai_help">Legen Sie das Tageslimit und den Prozentsatz für automatische Analysen fest.</string>
+    <string name="range_error">Geben Sie eine ganze Zahl von 0 bis %1$d ein.</string>
+    <string name="pause_help">Lesezeit und neu gelesene Artikel werden für die Personalisierung nicht mehr erfasst.</string>
+    <string name="settings_saved">Einstellungen gespeichert</string>
+    <string name="system_language">Gerätesprache verwenden</string>
+    <string name="system_help">Die Gerätesprache gilt nur hier. Eine feste Sprache wird mit Ihrem Konto synchronisiert.</string>
+    <string name="original_excerpt">Originalauszug · %1$s · %2$s</string>
+    <string name="original_lang">Original · %1$s</string>
+    <string name="display_lang">Lesesprache · %1$s</string>
+    <string name="settings_expanded">Ausgeklappt</string>
+    <string name="settings_collapsed">Eingeklappt</string>
+    <string name="world_region">Welt</string>
+    <string name="europe_region">Europäische Union</string>
+</resources>

@@ -85,11 +85,15 @@ export function FrontPage({
       <p>{t(note[mode])}</p>
       {total > minutes * 60 && (
         <p role="status">
-          {{
-            en: "No story fits this time limit. The shortest option is shown.",
-            es: "Ninguna noticia cabe en este tiempo. Se muestra la más breve.",
-            it: "Nessuna notizia rientra in questo tempo. Vedi la più breve.",
-          }[lang]}
+          {
+            {
+              en: "No story fits this time limit. The shortest option is shown.",
+              es: "Ninguna noticia cabe en este tiempo. Se muestra la más breve.",
+              fr: "Aucun article ne tient dans ce délai. Voici le plus court.",
+              de: "Kein Artikel passt in diese Zeit. Hier ist der kürzeste.",
+              it: "Nessuna notizia rientra in questo tempo. Vedi la più breve.",
+            }[lang]
+          }
         </p>
       )}
       <Listen
@@ -106,7 +110,7 @@ export function FrontPage({
                 <small>
                   {countryName(e, lang)} · {e.topic} · {date(storyDay(e), lang)}
                 </small>
-                <strong lang={e.sources[0]?.lang}>
+                <strong lang={e.display_lang || e.sources[0]?.lang}>
                   {subdued ? t("clipWatch") : e.title}
                 </strong>
                 {!subdued &&
@@ -115,9 +119,8 @@ export function FrontPage({
                       <b>{t("ai")}</b> {overview.text}
                     </span>
                   ) : (
-                    i === 0 &&
                     e.summary && (
-                      <span lang={e.sources[0]?.lang}>
+                      <span lang={e.display_lang || e.sources[0]?.lang}>
                         {preview(e.summary)}
                       </span>
                     )

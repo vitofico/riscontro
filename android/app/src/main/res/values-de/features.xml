@@ -1,0 +1,19 @@
+<resources>
+    <string name="week">Sieben Tage</string>
+    <string name="watch">Themen</string>
+    <string name="watch_help">Folgen Sie auf allen Geräten bis zu 30 Personen, Themen oder Ausdrücken mit je 2 bis 64 Zeichen. Der Wortlaut der verfügbaren Artikel bestimmt die Treffer.</string>
+    <string name="phrase">Person oder Thema</string>
+    <string name="matches_watch">Abonniert · %1$s</string>
+    <string name="quiet">Ruhezeiten</string>
+    <string name="quiet_help">Ortszeit. Ungelesene Meldungen werden bei der nächsten Prüfung nach der Ruhezeit zusammengefasst.</string>
+    <string name="quiet_start">Von %1$s</string>
+    <string name="quiet_end">Bis %1$s</string>
+    <string name="pending_count">Ungelesene Meldungen · %1$d</string>
+    <string name="listen">Überblick anhören</string>
+    <string name="stop_voice">Vorlesen beenden</string>
+    <string name="no_voice">Eine Offline-Stimme fehlt. Prüfen Sie die installierten Stimmen für die Sprachen im Überblick.</string>
+    <string name="institution">Offizielle Mitteilung</string>
+    <string name="ask_all">Mehrere Artikel befragen</string>
+    <string name="ask_all_help">Stellen Sie eine Frage zur verfügbaren Ausgabe. Prüfen Sie die zitierten Stellen. Neue Antworten zählen zum täglichen KI-Kontingent.</string>
+    <string name="no_route">Auf diesem Server ist kein KI-Dienst eingerichtet.</string>
+</resources>

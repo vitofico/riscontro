@@ -1,0 +1,11 @@
+<resources>
+    <string name="multi_priority">Primero varias fuentes</string>
+    <string name="multi_only">Solo con 2 o más fuentes</string>
+    <string name="multi_help">Hoy cuenta fuentes periodísticas distintas. Las reproducciones de una misma agencia cuentan una vez. Se excluyen comunicados oficiales, redes sociales y fuentes desconocidas.</string>
+    <string name="multi_none">Ninguna noticia de esta edición tiene dos fuentes periodísticas distintas.</string>
+    <string name="all_stories">Mostrar todas las noticias</string>
+    <string name="other_newspapers">Consultar otros periódicos</string>
+    <string name="other_newspapers_hint">Los enlaces abren portadas externas. No se ha comprobado si cubren la noticia. No cuentan como fuentes ni se envía el titular. Cópialo para buscarlo manualmente.</string>
+    <string name="copy_headline">Copiar titular</string>
+    <string name="headline_copied">Titular copiado</string>
+</resources>

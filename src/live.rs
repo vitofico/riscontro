@@ -139,6 +139,70 @@ fn format_hint(url: &str, title: &str) -> &'static str {
     }
 }
 
+// Use only material provided in a permitted feed. Never combine fragments
+// into a fabricated quotation or fetch the linked article.
+fn excerpt(title: &str, summary: Option<&str>, body: Option<&str>) -> String {
+    let candidate = |raw: &str| {
+        let cleaned = visible(raw, 500);
+        let text = cleaned
+            .strip_prefix(title)
+            .filter(|tail| !tail.starts_with(char::is_alphanumeric))
+            .map(|tail| tail.trim_start_matches([' ', '.', ':', '–', '—', '-']))
+            .unwrap_or(&cleaned);
+        if text.trim_end_matches(['.', '…', ' ']).to_lowercase()
+            == title.trim_end_matches(['.', '…', ' ']).to_lowercase()
+        {
+            return String::new();
+        }
+        let mut result: String = text.chars().take(240).collect();
+        if result.len() < text.len() {
+            result.pop();
+            if let Some(i) = result.rfind(' ') {
+                result.truncate(i);
+            }
+            result.push('…');
+        }
+        if result.ends_with('…') {
+            if let Some((i, mark)) = result.match_indices(['.', '!', '?']).rev().find(|(i, _)| {
+                result[*i + 1..].starts_with(' ') && result[..*i].chars().count() >= 100
+            }) {
+                result.truncate(i + mark.len());
+            } else {
+                result = format!("{}…", result.trim_end_matches(['…', '.', ' ']));
+            }
+        }
+        result
+    };
+    let summary = summary.map(candidate).unwrap_or_default();
+    if summary.chars().count() >= 100 {
+        return summary;
+    }
+    let body = body.map(candidate).unwrap_or_default();
+    if body.chars().count() > summary.chars().count() {
+        body
+    } else {
+        summary
+    }
+}
+
+#[test]
+fn permitted_context_skips_headline_repetition_and_stays_bounded() {
+    assert_eq!(excerpt("Berlin", Some("Berlin."), None), "");
+    assert_eq!(
+        excerpt(
+            "Berlin",
+            Some("Berlin"),
+            Some("<p>Berlin – Le texte intégral.</p>")
+        ),
+        "Le texte intégral."
+    );
+    assert!(
+        excerpt("Vote", None, Some(&"Été ".repeat(120)))
+            .chars()
+            .count()
+            <= 240
+    );
+}
 fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
     let url = e.links.iter().find_map(|l| article(&l.href, feed))?;
     let title = visible(&e.title?.content, 220);
@@ -148,19 +212,11 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
     let mut text = String::new();
     let mut byline = String::new();
     if feed.excerpt {
-        if let Some(summary) = e.summary {
-            text = visible(&summary.content, 240);
-            if text.ends_with('…') {
-                // Prefer a whole sentence to an abrupt cut in the final clause.
-                if let Some((i, mark)) = text.match_indices(['.', '!', '?']).rev().find(|(i, _)| {
-                    text[*i + 1..].starts_with(' ') && text[..*i].chars().count() >= 100
-                }) {
-                    text.truncate(i + mark.len());
-                } else {
-                    text = format!("{}…", text.trim_end_matches(['…', '.', ' ']));
-                }
-            }
-        }
+        text = excerpt(
+            &title,
+            e.summary.as_ref().map(|s| s.content.as_str()),
+            e.content.as_ref().and_then(|c| c.body.as_deref()),
+        );
         let authors = e
             .authors
             .iter()
@@ -531,6 +587,27 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
 // procedural stages cannot merge, even with the same actors on the same day.
 fn alias(word: &str) -> &str {
     match word {
+        "italie" | "italien" | "italienne" | "italienisch" => "italy",
+        "espagne" | "spanien" | "espagnol" | "espagnole" | "spanisch" => "spain",
+        "allemagne" | "deutschland" => "germany",
+        "frankreich" => "france",
+        "russie" | "russland" => "russia",
+        "monde" | "welt" => "world",
+        "parlement" | "parlament" => "parliament",
+        "senat" => "senate",
+        "gouvernement" | "regierung" => "government",
+        "wahlen" | "wahl" => "election",
+        "loi" | "gesetz" => "law",
+        "loyers" | "loyer" | "miete" | "mieten" => "rent",
+        "retraites" | "renten" => "pensions",
+        "reforme" | "reformen" => "reform",
+        "approuve" | "approuvee" | "genehmigt" | "verabschiedet" => "approves",
+        "rejette" | "abgelehnt" => "rejects",
+        "haushalt" => "budget",
+        "economie" | "wirtschaft" => "economy",
+        "sante" | "gesundheit" => "health",
+        "guerre" | "krieg" => "war",
+        "nicht" | "niemals" | "jamais" => "negation",
         "adotti" | "adopte" => "adopt",
         "quadro" | "marco" => "framework",
         "energetico" | "energetica" => "energy",
@@ -767,10 +844,12 @@ fn similarity(vectors: &Vectors, a: &str, b: &str) -> f32 {
         0.
     }
 }
-fn label<'a>(lang: &str, options: [&'a str; 3]) -> &'a str {
+fn label<'a>(lang: &str, options: [&'a str; 5]) -> &'a str {
     options[match lang {
         "it" => 0,
         "es" => 1,
+        "fr" => 3,
+        "de" => 4,
         _ => 2,
     }]
 }
@@ -909,11 +988,29 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
             replay::record("cluster", group, std::slice::from_ref(s), "selected");
             headlines.push(tokens);
             let mut item = s.clone();
-            if let Some(original) = group.iter().find(|old| {
+            // An uncredited copy may arrive before the item carrying the
+            // wire credit. Resolve the whole duplicate set together so a
+            // later rewrite from that agency cannot count as a new origin.
+            let duplicate = |old: &Source| {
                 old.title.eq_ignore_ascii_case(&s.title)
                     || (!old.text.is_empty() && old.text == s.text)
-            }) {
-                item.origin.clone_from(&original.origin);
+            };
+            if let Some(first) = group.iter().find(|old| duplicate(old)) {
+                let wire = ["Reuters", "ANSA", "AFP", "EFE", "Associated Press"];
+                let mut credits = std::iter::once(s)
+                    .chain(group.iter().filter(|old| duplicate(old)))
+                    .map(|report| report.origin.as_str())
+                    .filter(|origin| wire.contains(origin));
+                let canonical = match credits.next() {
+                    Some(name) if credits.all(|other| other == name) => name,
+                    Some(_) => "unknown",
+                    None => &first.origin,
+                }
+                .to_owned();
+                for old in group.iter_mut().filter(|old| duplicate(old)) {
+                    old.origin.clone_from(&canonical);
+                }
+                item.origin = canonical;
             }
             group.push(item);
         } else {
@@ -1024,7 +1121,7 @@ mod tests {
         let incremental = cache.build(&sources, &vectors, &old);
         assert_eq!(cache.0.len(), 2);
         let full = cluster(&sources, &vectors, &old);
-        for lang in ["it", "es", "en"] {
+        for lang in crate::LANGUAGES {
             assert_eq!(
                 serde_json::json!(incremental.edition(lang)),
                 serde_json::json!(full.edition(lang))
@@ -1041,11 +1138,24 @@ mod tests {
             news("d", "España aprueba ley de alquileres", "es", 4),
         ];
         let graph = cluster(&sources, &Vectors::new(), &[]);
-        for (lang, topic) in [("it", "Politica"), ("es", "Política"), ("en", "Politics")] {
+        for (lang, topic) in [
+            ("it", "Politica"),
+            ("es", "Política"),
+            ("en", "Politics"),
+            ("fr", "Politique"),
+            ("de", "Politik"),
+        ] {
             let view = graph.edition(lang);
             let vote = view.iter().find(|e| e.id == "live-b").unwrap();
             assert_eq!(vote.timeline, ["live-a"]);
-            assert_eq!(vote.sources[0].lang, lang);
+            assert_eq!(
+                vote.sources[0].lang,
+                if matches!(lang, "de" | "fr") {
+                    "en"
+                } else {
+                    lang
+                }
+            );
             assert_eq!(vote.title, vote.sources[0].title);
             assert_eq!(vote.topic, topic);
         }
@@ -1099,14 +1209,16 @@ mod tests {
             news("e", "Italy proposes pension reform", "en", 3),
             news("f", "Italia propone reforma de las pensiones", "es", 3),
         ];
-        for language in ["it", "es", "en"] {
+        for language in crate::LANGUAGES {
             let cards = events(language, &sources);
             assert_eq!(cards.len(), 2);
-            assert!(
-                cards
-                    .iter()
-                    .all(|card| card.sources.len() == 3 && card.sources[0].lang == language)
-            );
+            assert!(cards.iter().all(|card| card.sources.len() == 3
+                && card.sources[0].lang
+                    == if matches!(language, "de" | "fr") {
+                        "it"
+                    } else {
+                        language
+                    }));
             assert_eq!(cards[0].country, "IT");
             assert_eq!(cards[1].country, "WORLD");
         }
@@ -1171,7 +1283,7 @@ mod tests {
             news("d", "Italy approves tax", "en", 4),
             news("e", "Spain rejects budget", "en", 4),
         ];
-        for lang in ["en", "it", "es"] {
+        for lang in crate::LANGUAGES {
             let cards = events(lang, &articles);
             let thread = |id: &str| cards.iter().find(|c| c.id == id).unwrap().timeline.clone();
             assert_eq!(thread("live-c"), ["live-a", "live-b"]);
@@ -1192,7 +1304,7 @@ mod tests {
         let previous = events("en", &articles);
         articles.push(news("a", "Italia approva riforma delle pensioni", "it", 3));
         articles.retain(|report| report.id != "b");
-        for lang in ["it", "es", "en"] {
+        for lang in crate::LANGUAGES {
             let mut next = events(lang, &articles);
             assert_eq!(next[0].id, "live-a");
             retain_ids(&mut next, &previous);
@@ -1231,7 +1343,7 @@ mod tests {
         assert_eq!(previous.len(), 2);
         articles[0].title = "Spain approves budget reform".to_owned();
         articles.push(news("a", "Spain approves budget reform", "en", 3));
-        for lang in ["it", "es", "en"] {
+        for lang in crate::LANGUAGES {
             previous.reverse();
             let mut next = events(lang, &articles);
             retain_ids(&mut next, &previous);
@@ -1352,7 +1464,7 @@ mod tests {
     #[ignore = "contacts the public feed catalogue"]
     async fn live_probe() {
         let rows = fetch(None).await.unwrap();
-        for lang in ["it", "es", "en"] {
+        for lang in crate::LANGUAGES {
             let count = rows.iter().filter(|s| s.lang == lang && !s.social).count();
             eprintln!("{lang}: {count}");
             assert!(count > 0);

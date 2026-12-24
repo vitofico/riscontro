@@ -6,7 +6,7 @@ import kotlinx.serialization.json.*
 import kotlin.math.pow
 
 internal val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-internal val languages = listOf("it", "es", "en")
+internal val languages = listOf("it", "es", "en", "fr", "de")
 
 @Serializable data class Session(
     val origin: String, val cookie: String, val id: String, val name: String, val expires: Long
@@ -31,12 +31,22 @@ internal val languages = listOf("it", "es", "en")
     val tags: List<String> = emptyList(), val places: List<String> = emptyList(),
     val aliases: List<String> = emptyList(), val topic_key: String = "", val regions: List<String> = emptyList(),
     val confidence: String = "", val genre: String = "", val links: List<StoryLink> = emptyList(),
-    val tag_keys: List<String> = emptyList()
+    val tag_keys: List<String> = emptyList(), val display_lang: String? = null
 ) {
-    val originCount get(): Int {
-        val reports = sources.filterNot { it.primary || it.social }.map { it.origin.trim().lowercase() to it.outlet.trim().lowercase() }
-            .filter { (origin, outlet) -> listOf(origin, outlet).none { it.isBlank() || it == "unknown" } }
-        return minOf(reports.distinctBy { it.first }.size, reports.distinctBy { it.second }.size)
+    // Keep this conservative count aligned with web/src/data.ts. Multiple
+    // outlets syndicating a wire report are still a single reporting origin.
+    val originCount: Int by lazy {
+        val origins = mutableSetOf<String>()
+        val outlets = mutableSetOf<String>()
+        for (report in sources) {
+            if (report.primary || report.social) continue
+            val origin = report.origin.trim().lowercase()
+            val outlet = report.outlet.trim().lowercase()
+            if (origin.isBlank() || origin == "unknown" || outlet.isBlank() || outlet == "unknown") continue
+            origins.add(origin)
+            outlets.add(outlet)
+        }
+        minOf(origins.size, outlets.size)
     }
     fun saved(profile: Profile) = id in profile.saved || aliases.any { it in profile.saved }
     val headlineOnly get() = sources.isNotEmpty() && sources.all { it.text.isBlank() }
@@ -94,7 +104,8 @@ internal val languages = listOf("it", "es", "en")
     val interest: Map<String, Interest> = emptyMap(), val notifications: Boolean = false,
     val archived: List<Story> = emptyList(),
     val quiet: QuietHours = QuietHours(), val editionTag: String? = null,
-    val announced: Set<String> = emptySet(), val lastRefresh: Long = 0
+    val announced: Set<String> = emptySet(), val lastRefresh: Long = 0,
+    val followSystem: Boolean? = null, val multipleFirst: Boolean = false
 ) {
     init { require(session == null || pending == null) }
 
@@ -116,7 +127,7 @@ internal val languages = listOf("it", "es", "en")
         val muted = next.sources?.muted.orEmpty()
         return (edition?.events.orEmpty() + archived)
             .asSequence()
-            .filter { it.id in preferences.saved && it.id !in current && it.sources.none { s -> s.outlet in muted } }
+            .filter { it.saved(preferences) && it.id !in current && it.sources.none { s -> s.outlet in muted } }
             .distinctBy { it.id }
             .take(100)
             .toList()
@@ -124,6 +135,7 @@ internal val languages = listOf("it", "es", "en")
     fun updates() = edition?.events.orEmpty().filter { it.update(profile) }.map { it.id + ":" + it.version }.toSet()
     fun edit(action: Edit) = copy(
         edits = edits.filterNot { it.field == action.field && it.key == action.key } + action,
+        followSystem = if (action.field == "language") false else followSystem,
         profile = action.applyTo(profile)
     )
 }
@@ -140,6 +152,7 @@ internal val languages = listOf("it", "es", "en")
         "confirmation" -> if (key in p.following) p.copy(rules = p.rules +
             (key to (p.rules[key] ?: FollowRule()).copy(confirm = enabled))) else p
         "language" -> p.copy(language = key)
+        "chronological" -> p.copy(chronological = enabled)
         "paused" -> p.copy(paused = enabled)
         "watch" -> {
             val existing = p.watch.filterNot { words(it) == words(key) }
@@ -152,7 +165,7 @@ internal val languages = listOf("it", "es", "en")
         "pins" -> p.copy(pins = values, initialized = true)
         "read" -> if (cursor != null && cursor.at > (p.read[key]?.at ?: -1L))
             p.copy(read = p.read + (key to cursor)) else p
-        else -> p
+        else -> error("Unsupported profile edit")
     }
 }
 
@@ -203,13 +216,69 @@ internal fun Snapshot.ranked(now: Long): List<Story> {
 }
 
 private fun Snapshot.ordered(items: List<Story>): List<Story> {
-    val pool = items.toMutableList()
-    return buildList {
-        while (pool.isNotEmpty()) {
-            val discovery = if (size % 5 == 4) pool.indexOfFirst {
-                it.country !in profile.pins && (it.knownWorld || (it.country != "WORLD" && (profile.paused || it.interestKey() !in interest)))
-            } else -1
-            add(pool.removeAt(discovery.coerceAtLeast(0)))
+    val used = BooleanArray(items.size)
+    var head = 0
+    var discovery = 0
+    return buildList(items.size) {
+        while (size < items.size) {
+            while (used[head]) head++
+            var index = head
+            if (size % 5 == 4) {
+                discovery = maxOf(head, discovery)
+                while (discovery < items.size) {
+                    val candidate = discovery++
+                    val story = items[candidate]
+                    if (story.country !in profile.pins && (story.knownWorld ||
+                        (story.country != "WORLD" && (profile.paused || story.interestKey() !in interest)))) {
+                        index = candidate
+                        break
+                    }
+                }
+            }
+            used[index] = true
+            add(items[index])
         }
+    }
+}
+
+internal fun Snapshot.searchLocal(query: String): List<Story> {
+    val term = words(query)
+    if (term.isEmpty()) return emptyList()
+    return (edition?.events.orEmpty() + archived).distinctBy { it.id }.filter { story ->
+        story.passages.any { term in it } || story.sources.any { term in words(it.outlet) }
+    }
+}
+
+internal fun systemLanguage(tags: List<String>): String =
+    tags.asSequence().map { it.substringBefore('-').lowercase() }.firstOrNull { it in languages } ?: "en"
+
+internal fun Snapshot.withSystemLanguage(language: String) = copy(
+    followSystem = true, profile = profile.copy(language = language),
+    edits = edits.filterNot { it.field == "language" }
+)
+
+internal fun Story.readingLanguage(editionLanguage: String, live: Boolean): String =
+    display_lang?.takeIf { it in languages }
+        ?: (if (live) sources.firstOrNull()?.lang?.takeIf { it.isNotBlank() } else null)
+        ?: editionLanguage
+
+internal fun Story.originalExcerpt(): Source? = if (summary.isNotBlank()) null else
+    sources.firstOrNull { !it.social && it.text.isNotBlank() && it.outlet.isNotBlank() }
+
+// Scope the preference to Today. It must not hide a saved article, change a
+// digest budget or affect which alerts are delivered.
+internal fun Snapshot.todayStories(now: Long, multipleOnly: Boolean): List<Story> {
+    val stories = ranked(now)
+    if (multipleOnly) return stories.filter { it.originCount >= 2 }
+    if (!multipleFirst) return stories
+    if (profile.chronological) {
+        return stories.sortedWith(compareByDescending<Story> { it.date }.thenByDescending { it.originCount >= 2 })
+    }
+    val today = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
+    val live = edition?.live == true
+    // Stable sort preserves personalization within each group and keeps the
+    // current live day ahead of older articles, including multi-source ones.
+    return stories.sortedBy { story ->
+        (if (live && story.localDay() != today) 2 else 0) + (if (story.originCount >= 2) 0 else 1)
     }
 }

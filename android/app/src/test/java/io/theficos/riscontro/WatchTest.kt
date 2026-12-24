@@ -58,7 +58,61 @@ class WatchTest {
     @Test fun voiceUsesTheLanguageOfThePassage() {
         val overview = Claim("overview", "Riepilogo", listOf("r"))
         val translated = report.copy(claims = listOf(overview))
-        assertEquals(listOf(Segment("es", report.title), Segment("it", overview.text)),
+        assertEquals(listOf(Segment("es", "Outlet. Headline"), Segment("it", "Sintesi generata con IA. Riepilogo", 1)),
             narration(listOf(report, translated), "it"))
+    }
+
+    @Test fun narrationPreservesTextAndExcludesPrivateMaterial() {
+        val secret = "PRIVATE_MARKER"
+        val headline = report.copy(title = "A".repeat(3491) + "😀" + "B".repeat(600),
+            claims = listOf(Claim("overview", " ", listOf("r")), Claim("answer", secret, listOf("r"))))
+        val fixture = Snapshot(session = Session("https://news.example", secret, secret, secret, 42),
+            profile = Profile(watch = listOf(secret)), edition = Edition(listOf(headline), Budget(0, 0, 0)))
+        val segments = narration(json.decodeFromString<Snapshot>(json.encodeToString(Snapshot.serializer(), fixture))
+            .edition!!.events, "it", live = false)
+        assertTrue(segments.all { it.language == "it" && !it.text.contains(secret) && it.text.length <= 3500 })
+        assertTrue(segments.none { it.text.last().isHighSurrogate() || it.text.first().isLowSurrogate() })
+        assertEquals("Outlet. " + headline.title, segments.joinToString("") { it.text })
+        assertEquals(listOf("First. ", "Second."), spokenChunks("First. Second.", "en", 9))
+    }
+
+    @Test fun localSearchFindsCachedPassagesAndSavedAliases() {
+        val saved = report.copy(aliases = listOf("old"), sources = listOf(source.copy(text = "Città di Roma")))
+        val snap = Snapshot(edition = Edition(listOf(saved), Budget(0, 0, 0)), profile = Profile(saved = listOf("old")))
+        val archive = snap.archivedFor(snap.edition!!.copy(events = emptyList()), snap.profile)
+        assertEquals(listOf(saved), archive)
+        assertEquals(listOf(saved), Snapshot(archived = archive).searchLocal("citta di roma"))
+        assertTrue(snap.searchLocal("  ").isEmpty())
+    }
+
+    @Test fun answerAndCacheRequireMatchingContext() {
+        val answer = Answer(report.id, report.version, "es", "private", emptyList())
+        assertFalse(answer.matches(report, "it"))
+        assertFalse(answer.matches(report.copy(version = 7), "es"))
+        assertTrue(answer.matches(report, "es"))
+        assertFalse(validQuestion(" "))
+        assertFalse(validQuestion("a".repeat(1001)))
+        assertTrue(validQuestion("a".repeat(1000)))
+        val snap = Snapshot(edition = Edition(listOf(report), Budget(0, 0, 0)), editionLanguage = "es", lastRefresh = 1L)
+        assertTrue(snap.canReuseEdition(Profile(language = "es"), 2L))
+        assertFalse(snap.canReuseEdition(Profile(language = "en"), 2L))
+        assertFalse(snap.canReuseEdition(Profile(language = "es"), REFRESH_INTERVAL_MS + 2))
+    }
+
+    @Test fun chronologicalAndDiscoveryOrderRemainStable() {
+        val chronological = Edit("chronological", enabled = true).applyTo(Profile())
+        assertTrue(chronological.chronological)
+        assertFalse(Edit("chronological").applyTo(chronological).chronological)
+        assertTrue(runCatching { Edit("unsupported").applyTo(Profile()) }.isFailure)
+        for (interval in listOf(1, 3, 5, 23, 1000)) {
+            val stories = (1..150).map { report.copy(id = it.toString(), country = if (it % interval == 0) "IT" else "ES") }
+            val snap = Snapshot(edition = Edition(stories, Budget(0, 0, 0)), profile = Profile(pins = listOf("ES")))
+            val pool = stories.sortedByDescending { it.country == "ES" }.toMutableList()
+            val expected = List(pool.size) { i ->
+                val pick = if (i % 5 == 4) pool.indexOfFirst { it.country != "ES" } else 0
+                pool.removeAt(pick.coerceAtLeast(0))
+            }
+            assertEquals(expected, snap.ranked(0L))
+        }
     }
 }

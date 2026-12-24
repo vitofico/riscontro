@@ -167,6 +167,14 @@ try {
     assert.equal(migrated.budget.limit, 37);
     assert.equal(migrated.budget.automatic, 42);
   }
+  const editionTitles = new Set();
+  for (const language of ["en", "it", "es", "de", "fr"]) {
+    const view = await request(owner, "/api/v1/edition?lang=" + language);
+    assert.equal(view.events.length, 7);
+    assert.ok(view.events.every(story => story.title && story.summary));
+    editionTitles.add(view.events[0].title);
+  }
+  assert.equal(editionTitles.size, 5);
   const browserReader = fresh();
   await signIn(browserReader, true);
   await checkBrowser(origin, browserReader);
@@ -227,6 +235,7 @@ try {
     profile: {
       pins: ["IT"],
       saved: ["abc"],
+      language: "de",
       watch: ["Pedro Sánchez", "Parlamento europeo"],
     },
   };

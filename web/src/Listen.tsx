@@ -1,7 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { Headphones, Pause, Play, Square, SkipForward } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Headphones,
+  Pause,
+  Play,
+  Square,
+  SkipForward,
+  SkipBack,
+} from "lucide-react";
 import type { Language, Story } from "./data";
 import { translate } from "./i18n";
+import { readerCopy } from "./readerCopy";
 import { narration, narrationSeconds } from "./speech";
 
 export function Listen({
@@ -11,21 +19,39 @@ export function Listen({
   stories: Story[];
   lang: Language;
 }) {
-  const t = translate(lang);
+  const t = translate(lang),
+    r = readerCopy(lang);
   const [voices, updateVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [waiting, wait] = useState(true);
+  const [single, only] = useState(false);
+  const [extended, extend] = useState(false);
+  const [quiet, silence] = useState(false);
+  const [stopAfter, setStopAfter] = useState(false);
   const [rate, setRate] = useState(1);
   const [index, show] = useState(-1);
+  const [part, select] = useState(0);
   const [paused, pause] = useState(false);
   const [error, fail] = useState(false);
   const generation = useRef(0);
+  const timer = useRef<number>(undefined);
   const active = useRef<SpeechSynthesisUtterance | null>(null);
   const synth = window.speechSynthesis;
-  const items = narration(stories, lang, voices);
-  const content = JSON.stringify(
-    items.map((i) => [i.id, i.text, i.voice.voiceURI]),
+  const supported = !!synth && !!window.SpeechSynthesisUtterance;
+  const items = useMemo(
+    () => narration(stories, lang, voices, single, extended),
+    [stories, lang, voices, single, extended],
   );
+  const content = useMemo(
+    () => JSON.stringify(items.map((i) => [i.id, i.text, i.voice.voiceURI])),
+    [items],
+  );
+  const skipped = stories.filter(
+    (story) => !items.some((item) => item.id === story.id),
+  );
+  const current = items[index];
   function cancel() {
     generation.current++;
+    window.clearTimeout(timer.current);
     if (active.current) {
       active.current = null;
       synth.cancel();
@@ -34,88 +60,131 @@ export function Listen({
   function stop() {
     cancel();
     show(-1);
+    select(0);
     pause(false);
+    fail(false);
   }
   useEffect(() => {
-    if (!synth || !window.SpeechSynthesisUtterance) return;
-    const refresh = () => updateVoices(synth.getVoices());
+    if (!supported) return;
+    const refresh = () => {
+      const next = synth.getVoices();
+      if (next.length) wait(false);
+      updateVoices(next);
+    };
     refresh();
+    const timeout = window.setTimeout(() => {
+      refresh();
+      wait(false);
+    }, 1800);
     synth.addEventListener("voiceschanged", refresh);
     window.addEventListener("pagehide", stop);
     return () => {
+      window.clearTimeout(timeout);
       synth.removeEventListener("voiceschanged", refresh);
       window.removeEventListener("pagehide", stop);
     };
-  }, [synth]);
+  }, [synth, supported]);
   useEffect(() => {
     show(-1);
     pause(false);
     fail(false);
     return cancel;
   }, [content]);
-  function play(position: number) {
+  function play(position: number, passage = 0, hold = false) {
     stop();
-    fail(false);
     const item = items[position];
-    if (!item || !item.voice.localService) return;
+    if (!item || !item.voice.localService || !item.chunks[passage]) return;
+    show(position);
+    select(passage);
+    if (hold) {
+      pause(true);
+      return;
+    }
     const id = generation.current;
+    function failed() {
+      if (id !== generation.current) return;
+      cancel();
+      pause(true);
+      fail(true);
+    }
     try {
-      const utterance = new SpeechSynthesisUtterance(item.text);
+      const utterance = new SpeechSynthesisUtterance(item.chunks[passage]);
       utterance.voice = item.voice;
       utterance.rate = rate;
       utterance.lang = item.voice.lang;
       utterance.onend = () => {
         if (id !== generation.current) return;
+        window.clearTimeout(timer.current);
         active.current = null;
-        play(position + 1);
+        if (passage + 1 < item.chunks.length) play(position, passage + 1);
+        else if (stopAfter) stop();
+        else play(position + 1);
       };
-      utterance.onerror = () => {
+      utterance.onerror = failed;
+      utterance.onstart = () => {
         if (id !== generation.current) return;
-        stop();
-        fail(true);
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(
+          failed,
+          Math.max(30000, (item.chunks[passage].length * 400) / rate),
+        );
       };
       active.current = utterance;
-      show(position);
+      timer.current = window.setTimeout(failed, 15000);
       synth.speak(utterance);
     } catch {
-      stop();
-      fail(true);
+      failed();
     }
   }
   if (!stories.length) return null;
-  if (!items.length)
-    return <small className="listen-note">{t("voiceUnavailable")}</small>;
+  if (!supported) return <small className="listen-note">{r("noSpeech")}</small>;
+  if (!items.length && !single)
+    return (
+      <small className="listen-note">
+        {waiting ? t("loading") : t("voiceUnavailable")}
+      </small>
+    );
   return (
     <div className="listen">
-      {index === -1 ? (
-        <button onClick={() => play(0)}>
+      <button
+        disabled={!items.length}
+        onClick={() => {
+          if (!current) play(0);
+          else if (paused) play(index, part);
+          else {
+            cancel();
+            pause(true);
+          }
+        }}
+      >
+        {!current ? (
           <Headphones size={17} />
-          {t("listen")}
-        </button>
-      ) : (
+        ) : paused ? (
+          <Play size={16} />
+        ) : (
+          <Pause size={16} />
+        )}
+        {!current ? t("listen") : paused ? r("restart") : t("pauseAudio")}
+      </button>
+      {current && (
         <>
-          <button
-            onClick={() => {
-              // Pausing ends the utterance. Restart the current item on resume,
-              // including on devices that do not implement speechSynthesis.pause.
-              if (paused) play(index);
-              else {
-                cancel();
-                pause(true);
-              }
-            }}
-          >
-            {paused ? <Play size={16} /> : <Pause size={16} />}
-            {t(paused ? "continueAudio" : "pauseAudio")}
-          </button>
-          <span role="status">
-            {index + 1} / {items.length}
+          <span aria-live={quiet ? "off" : "polite"}>
+            {index + 1} / {items.length} ·{" "}
+            <span lang={current.titleLang}>{current.title}</span>
           </span>
+          <button
+            aria-label={t("previousStory")}
+            title={t("previousStory")}
+            disabled={index <= 0}
+            onClick={() => play(index - 1, 0, paused && !error)}
+          >
+            <SkipBack size={15} />
+          </button>
           <button
             aria-label={t("nextAudio")}
             title={t("nextAudio")}
             disabled={index >= items.length - 1}
-            onClick={() => play(index + 1)}
+            onClick={() => play(index + 1, 0, paused && !error)}
           >
             <SkipForward size={15} />
           </button>
@@ -127,7 +196,7 @@ export function Listen({
       )}
       <select
         aria-label={t("listenRate")}
-        disabled={index >= 0}
+        disabled={!!current}
         value={rate}
         onChange={(e) => setRate(Number(e.target.value))}
       >
@@ -148,6 +217,91 @@ export function Listen({
           {t("localAudio")} · {items.length}/{stories.length}
         </small>
       )}
+      <details>
+        <summary>
+          {r("transcript")} · {r("exclude")} {skipped.length}
+        </summary>
+        <label>
+          <input
+            type="checkbox"
+            checked={quiet}
+            onChange={(e) => silence(e.target.checked)}
+          />
+          {r("quiet")}
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            disabled={!!current}
+            checked={stopAfter}
+            onChange={(e) => setStopAfter(e.target.checked)}
+          />
+          {r("stopAfter")}
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            disabled={!!current}
+            checked={single}
+            onChange={(e) => only(e.target.checked)}
+          />
+          {r("single")} · {lang.toUpperCase()}
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            disabled={!!current}
+            checked={extended}
+            onChange={(e) => extend(e.target.checked)}
+          />
+          {r("extended")}
+        </label>
+        <ol>
+          {items.map((item, i) => (
+            <li key={item.id} lang={item.voice.lang}>
+              <details open={i === index}>
+                <summary lang={item.titleLang}>{item.title}</summary>
+                <button type="button" lang={lang} onClick={() => play(i)}>
+                  {t("listen")}
+                </button>
+                <p id={"audio-" + i}>
+                  {item.chunks.map((chunk, j) =>
+                    index === i && part === j ? (
+                      <mark key={j}>{chunk} </mark>
+                    ) : (
+                      <span key={j}>{chunk} </span>
+                    ),
+                  )}
+                </p>
+              </details>
+            </li>
+          ))}
+        </ol>
+        {skipped.length > 0 && (
+          <>
+            <small>{r("exclude")}</small>
+            <ul>
+              {skipped.map((s) => (
+                <li key={s.id}>
+                  <span lang={s.display_lang || s.sources[0]?.lang}>
+                    {s.title}
+                  </span>{" "}
+                  ·{" "}
+                  {[
+                    ...new Set(
+                      s.sources
+                        .filter((source) => !source.social)
+                        .map((source) => source.lang),
+                    ),
+                  ]
+                    .join(", ")
+                    .toUpperCase()}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </details>
     </div>
   );
 }

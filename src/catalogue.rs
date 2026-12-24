@@ -47,7 +47,9 @@ pub(crate) fn combined(bytes: &[u8]) -> Result<Value> {
                 || name.len() > 80
                 || name.starts_with('@')
                 || name.chars().any(char::is_control)
-                || !matches!(entry["lang"].as_str(), Some("it" | "es" | "en"))
+                || !entry["lang"]
+                    .as_str()
+                    .is_some_and(|lang| crate::LANGUAGES.contains(&lang))
                 || item
                     .get("country")
                     .is_some_and(|v| !matches!(v.as_str(), Some("IT" | "ES" | "EU" | "WORLD")))
