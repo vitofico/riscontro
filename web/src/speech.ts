@@ -13,7 +13,10 @@ export function narration<
         voice.lang.toLowerCase().split(/[-_]/)[0] === language,
     );
   const items = [];
+  const seen = new Set<string>();
   for (const story of stories) {
+    if (seen.has(story.id)) continue;
+    seen.add(story.id);
     const overview = story.claims.find(
       (c) => c.kind === "overview" && c.text.trim() && c.sources.length,
     );
@@ -26,19 +29,40 @@ export function narration<
       });
       continue;
     }
-    const source = story.sources.find(
-      (s) => !s.social && s.title.trim() && local(s.lang),
-    );
+    const source = [...story.sources]
+      .sort(
+        (a, b) => Number(a.format === "video") - Number(b.format === "video"),
+      )
+      .find((s) => !s.social && s.title.trim() && local(s.lang));
     if (!source) continue;
     const voice = local(source.lang);
     if (!voice) continue;
     items.push({
       id: story.id,
       voice,
-      text: [source.outlet, source.title, source.text]
+      text: [
+        source.outlet,
+        source.title,
+        source.text,
+        story.sources.some((s) => s.format === "video" && s.id !== source.id) &&
+        ["it", "es", "en"].includes(source.lang)
+          ? translate(source.lang as Language)("otherFormats")
+          : "",
+      ]
         .filter(Boolean)
         .join(". "),
     });
   }
   return items;
+}
+
+export function narrationSeconds(items: { text: string }[], rate: number) {
+  return Math.ceil(
+    (items.reduce(
+      (sum, item) => sum + item.text.trim().split(/\s+/u).length,
+      0,
+    ) *
+      60) /
+      (150 * rate),
+  );
 }

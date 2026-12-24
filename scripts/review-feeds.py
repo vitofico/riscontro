@@ -1,13 +1,20 @@
 """Offline helpers for the operator's discovery, review and publication steps."""
 import argparse
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import date, datetime, timezone
 from hashlib import sha256
 from html.parser import HTMLParser
 import json
 from pathlib import Path
+import re
 import sys
+import unicodedata
 from urllib.parse import urljoin, urlsplit
 
+# This workflow exports headline-only feeds. All downstream uses enabled
+# by the reader must be reviewed independently, even when snippets are off.
+REQUIRED_USES = ("links", "headlineDisplay", "retention", "embedding",
+                 "inference", "translation", "offlineExport", "attribution")
 QUEUE = Path(__file__).with_name("feed-candidates.json")
 
 
@@ -73,6 +80,7 @@ class Discovery(HTMLParser):
                     "freeAccess": False,
                     "approvedForUse": False,
                     "reviewedOn": "",
+                    "uses": {field: False for field in (*REQUIRED_USES, "snippets")},
                 }
 
 
@@ -93,7 +101,10 @@ def feeds(rows, queue, approving=False):
             raise ValueError("Remove duplicate feed URLs")
         urls.add(row["url"])
         if approving and (
-            row.get("approvedForUse") is not True
+            not isinstance(row.get("uses"), dict)
+            or not all(row["uses"].get(field) is True for field in REQUIRED_USES)
+            or row["uses"].get("snippets") is not False
+            or row.get("approvedForUse") is not True
             or row.get("freeAccess") is not True
             or row.get("reviewedOn") != today()
             or not publisher_url(row.get("terms"), publisher["domain"])
@@ -123,6 +134,134 @@ def checked(data, report):
         raise ValueError("Obtain a fresh successful feed-review report for this exact list")
 
 
+# Heuristics for measuring coverage, never used to assign story labels.
+DESKS = {
+    "Italy chambers": ("IT", ("manovra", "senato", "camera", "parlamento", "italian parliament")),
+    "Spain chambers/executive": ("ES", ("congreso", "diputados", "gobierno", "moncloa", "spanish parliament")),
+    "Madrid healthcare/contracts": ("ES", ("madrid", "ayuso"), ("sanidad", "salud", "contrato", "quiron")),
+    "Catalonia justice": ("ES", ("cataluna", "catalunya", "badalona", "barcelona"), ("juez", "jueza", "justicia", "tribunal")),
+    "Spain oversight": ("ES", ("tribunal de cuentas", "auditoria", "fiscalizacion")),
+    "EU regulation": ("EU", ("commission", "commissione", "comision", "regulation", "regolamento", "reglamento", "cese", "eesc")),
+    "Andes and Mexico": (None, ("peru", "ecuador", "chiapas", "mexico", "messico")),
+    "International affairs": (None, ("guerra", "war", "peace", "ucraina", "ucrania", "ukraine", "diplomacy", "sanctions")),
+}
+
+
+def words(text):
+    text = unicodedata.normalize("NFD", text.casefold())
+    return " " + " ".join(re.findall(r"\w+", "".join(c for c in text if not unicodedata.combining(c)))) + " "
+
+
+def desks(event, sources):
+    yield "All"
+    country = event["country"]
+    yield "Country " + country
+    for lang in sorted({s["lang"] for s in sources}):
+        yield "Language " + lang
+    text = words(" ".join(s["title"] for s in sources))
+    for label, (region, *groups) in DESKS.items():
+        if region and region != country and region not in event.get("places", []):
+            continue
+        if all(any(" " + word + " " in text for word in group) for group in groups):
+            yield label
+
+
+def diversity(reports):
+    valid = [(s["origin"].strip().casefold(), s["outlet"].strip().casefold()) for s in reports
+             if not (s.get("primary") or s.get("social"))]
+    valid = [(a, b) for a, b in valid if a and b and "unknown" not in (a, b)]
+    return min(len({a for a, _ in valid}), len({b for _, b in valid}))
+
+
+def evaluation(events, labels):
+    # Input maps public source IDs to manually adjudicated desk codes.
+    scores = {}
+    seen = set()
+    for event in events:
+        desk = "unresolved" if event.get("confidence") == "low" else event["country"]
+        for source in event["sources"]:
+            ident = source.get("id")
+            if ident not in labels:
+                continue
+            if ident in seen:
+                raise ValueError("A labelled source appears in more than one event")
+            seen.add(ident)
+            expected = labels[ident]
+            if expected not in ("IT", "ES", "EU", "WORLD", "unresolved"):
+                raise ValueError("Unknown evaluation desk")
+            rows = scores.setdefault(source["lang"], {})
+            for key in {expected, desk}:
+                row = rows.setdefault(key, Counter(expected=0, predicted=0, correct=0))
+                row["expected"] += key == expected
+                row["predicted"] += key == desk
+                row["correct"] += key == expected == desk
+    if len(seen) != len(labels):
+        raise ValueError("Missing labelled sources")
+    for rows in scores.values():
+        for row in rows.values():
+            for field, den in (("precision", "predicted"), ("recall", "expected")):
+                row[field] = row["correct"] / row[den] if row[den] else None
+    return scores
+
+
+def exposure(events):
+    def share(items):
+        counts = Counter(s["outlet"] for e in items for s in e["sources"][:1])
+        return {"cards": sum(counts.values()), "outlets": len(counts),
+                "largestShare": max(counts.values()) / sum(counts.values()) if counts else None,
+                "languages": Counter(s["lang"] for e in items for s in e["sources"][:1])}
+    return {"inventory": share(events), "firstTen": share(events[:10])}
+
+
+def coverage(edition, day):
+    """Report one UTC publication day in one edition, never profiles or credentials."""
+    date.fromisoformat(day)
+    slices = {name: Counter() for name in ("All", "Language en", "Language es", "Language it", *DESKS)}
+    outlets = Counter()
+    weekly_english = set()
+    for event in edition["events"]:
+        sources = [s for s in event["sources"] if not s.get("social")]
+        for s in sources:
+            age = (date.fromisoformat(day) - date.fromisoformat(s["date"])).days
+            if s["lang"] == "en" and 0 <= age < 7 and not s.get("primary"):
+                weekly_english.add(s["origin"])
+        if event["date"] != day or not sources:
+            continue
+        reporting = [s for s in sources if not s.get("primary")]
+        origin_count = diversity(reporting)
+        if reporting:
+            outlets[reporting[0]["outlet"]] += 1
+        for key in desks(event, sources):
+            subset = [s for s in reporting if "Language " + s["lang"] == key] if key.startswith("Language ") else reporting
+            row = slices.setdefault(key, Counter())
+            row["cards"] += 1
+            row["oneOrigin"] += origin_count == 1
+            row["multipleOrigins"] += origin_count > 1
+            row["primaryEvidence"] += any(s.get("primary") for s in sources)
+            row["sameOriginMultilingual"] += origin_count == 1 and len({s["lang"] for s in reporting}) > 1
+            row["withExcerpt"] += any(s["text"] for s in subset)
+            row["withVideo"] += any(s.get("format") == "video" or "/video/" in s["url"] for s in subset)
+            if subset and all(s.get("published_at") for s in reporting):
+                row["timestamped"] += 1
+                def instant(s):
+                    return datetime.fromisoformat(s["published_at"].replace("Z", "+00:00"))
+                first = min(map(instant, reporting))
+                window = [s for s in reporting if (instant(s)-first).total_seconds() <= 86400]
+                row["secondWithin24Hours"] += diversity(window) >= 2
+            row["comparisonClaims"] += sum(
+                c["kind"] in ("agreement", "disputed") and
+                diversity([s for s in reporting if s.get("id") in c["sources"]]) > 1
+                for c in event.get("claims", []))
+    daily = [e for e in edition["events"] if e["date"] == day]
+    return {
+        "publicationDayUTC": day,
+        "exposure": exposure(daily),
+        "englishOriginsLastSevenDays": len(weekly_english),
+        "leadOutletCounts": outlets,
+        "slices": {key: {"cards": 0, **row} for key, row in slices.items()},
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
@@ -135,7 +274,18 @@ def main():
     export = actions.add_parser("export", help="Require a probe and a separate editorial review")
     export.add_argument("worksheet", type=Path)
     export.add_argument("report", type=Path)
+    measure = actions.add_parser("coverage", help="Count evidence and desk gaps in a local edition")
+    measure.add_argument("edition", type=Path)
+    measure.add_argument("--day", default=today())
+    measure.add_argument("--labels", type=Path, help="Local source ID to adjudicated desk JSON map")
     args = parser.parse_args()
+    if args.action == "coverage":
+        edition = load(args.edition)
+        result = coverage(edition, args.day)
+        if args.labels:
+            result["geography"] = evaluation(edition["events"], load(args.labels))
+        sys.stdout.buffer.write(encode(result))
+        return
     queue = {item["id"]: item for item in load(QUEUE)}
     if args.action == "discover":
         publisher = queue[args.publisher]

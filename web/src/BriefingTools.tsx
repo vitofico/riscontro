@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Check, X } from "lucide-react";
 import { coverage, remaining } from "./briefing";
 import type { Budget, SourceSettings, Story } from "./data";
-import type { Reason } from "./profile";
+import type { Correction, Reason } from "./profile";
 import type { Label } from "./i18n";
 
 type T = (id: Label) => string;
@@ -29,6 +29,12 @@ export function Headlines({
             <small>
               {source.outlet} · {source.lang.toUpperCase()}
               {source.primary && " · " + t("institution")}
+              {source.format === "video" && " · " + t("clip")}
+              {shared &&
+                story.sources.some(
+                  (s) => s.origin === source.origin && s.lang !== source.lang,
+                ) &&
+                " · " + t("likelyTranslation")}
             </small>
             <strong lang={source.lang}>{source.title}</strong>
             {shared && (
@@ -65,11 +71,17 @@ const explanation: Record<Reason, Label> = {
 export function ReasonPanel({
   reason,
   adjust,
+  correction,
+  correct,
+  video,
   paused,
   t,
 }: {
   reason: Reason;
   adjust: (change: number) => void;
+  correction?: Correction;
+  correct: (correction?: Correction) => void;
+  video: boolean;
   paused: boolean;
   t: T;
 }) {
@@ -98,6 +110,25 @@ export function ReasonPanel({
               <ArrowDown size={14} />
               {t("lessLike")}
             </button>
+            {correction ? (
+              <button onClick={() => correct()}>
+                {t("restored")} · {t(correction)}
+              </button>
+            ) : (
+              <>
+                <button onClick={() => correct("wrongCountry")}>
+                  {t("wrongCountry")}
+                </button>
+                <button onClick={() => correct("duplicate")}>
+                  {t("duplicate")}
+                </button>
+                {video && (
+                  <button onClick={() => correct("fewerVideos")}>
+                    {t("fewerVideos")}
+                  </button>
+                )}
+              </>
+            )}
             <small>{t("localChoice")}</small>
           </div>
         ))}

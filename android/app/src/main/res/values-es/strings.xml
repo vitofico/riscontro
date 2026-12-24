@@ -52,4 +52,12 @@
     <string name="automatic">Porcentaje automático (%)</string>
     <string name="publishers">Medios</string>
     <string name="pause_learning">Pausar el aprendizaje</string>
+    <string name="headline_only">Solo titular</string>
+    <string name="news_origins">Fuentes periodísticas %1$d</string>
+    <string name="read_source">Leer con IA</string>
+    <string name="background_story">Contexto</string>
+    <string name="follow_story">Seguimiento</string>
+    <string name="reaction_story">Reacción</string>
+    <string name="wait_for_second">Esperar una segunda fuente periodística</string>
+    <string name="follow_until">Seguir hasta el %1$s</string>
 </resources>

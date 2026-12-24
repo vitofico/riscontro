@@ -14,6 +14,7 @@ import {
 import {
   date,
   originLink,
+  preview,
   type Language,
   type Article,
   type Claim,
@@ -59,7 +60,20 @@ export function Evidence({
           : (s.primary ? t("institution") : t("origin")) + " · " + s.origin}
       </small>
       <h2 lang={s.lang}>{s.title}</h2>
-      {s.text && <p lang={s.lang}>{s.text}</p>}
+      {s.updated_at &&
+        Date.parse(s.updated_at) > Date.parse(s.published_at ?? "") && (
+          <small>
+            {t("updatedSource")} · {new Date(s.updated_at).toLocaleString(lang)}
+          </small>
+        )}
+      {s.byline && <small>{s.byline}</small>}
+      {!s.social && (
+        <small>
+          {t(s.text ? "publishedBy" : "titleOnly")}
+          {s.format === "video" && " · " + t("clip")}
+        </small>
+      )}
+      {s.text && <p lang={s.lang}>{preview(s.text)}</p>}
       {url && (
         <a
           href={url}
@@ -178,6 +192,19 @@ export function Ask({
         }}
       >
         <div className="question-shortcuts">
+          {event.sources[0]?.lang !== lang && (
+            <>
+              <button
+                type="button"
+                className="prep"
+                disabled={busy}
+                onClick={() => edit(t("translatePrompt"))}
+              >
+                {t("translateTitle")} →
+              </button>
+              <small>{t("requestCost")}</small>
+            </>
+          )}
           {event.timeline.length > 0 && (
             <>
               <button
@@ -198,6 +225,14 @@ export function Ask({
               </button>
             </>
           )}
+          <button
+            type="button"
+            className="prep"
+            disabled={busy}
+            onClick={() => edit(t("supportCheck"))}
+          >
+            {t("askGaps")} →
+          </button>
           {last && (
             <button
               type="button"

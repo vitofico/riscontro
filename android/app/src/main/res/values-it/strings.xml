@@ -52,4 +52,12 @@
     <string name="automatic">Quota automatica (%)</string>
     <string name="publishers">Testate</string>
     <string name="pause_learning">Sospendi apprendimento</string>
+    <string name="headline_only">Solo titolo</string>
+    <string name="news_origins">Fonti giornalistiche %1$d</string>
+    <string name="read_source">Leggi con IA</string>
+    <string name="background_story">Contesto</string>
+    <string name="follow_story">Sviluppo</string>
+    <string name="reaction_story">Reazione</string>
+    <string name="wait_for_second">Attendi una seconda fonte giornalistica</string>
+    <string name="follow_until">Segui fino al %1$s</string>
 </resources>

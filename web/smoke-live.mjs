@@ -21,11 +21,18 @@ try {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.setDefaultTimeout(4000);
+    const day = (offset) => {
+      const d = new Date();
+      d.setDate(d.getDate() + offset);
+      return [d.getFullYear(), d.getMonth() + 1, d.getDate()]
+        .map((n) => String(n).padStart(2, "0"))
+        .join("-");
+    };
     const events = ["IT", "WORLD", "ES", "WORLD", "EU", "IT", "ES"].map(
       (country, i) => ({
         id: String(i),
         country,
-        date: "2026-12-0" + (i + 1),
+        date: day(i === 0 ? -1 : 0),
         version: 1,
         title: "Tetto agli affitti in Parlamento " + i,
         summary: "Il testo passa al Senato.",
@@ -47,6 +54,9 @@ try {
       }),
     );
     events[1].timeline = ["0"];
+    events[0].directory = "camera";
+    events[0].links = [{ id: "1", kind: "follow-up", reason: "budget" }];
+    events[1].links = [{ id: "0", kind: "background", reason: "budget" }];
     const institution = {
       it: "Fonte istituzionale",
       es: "Fuente institucional",
@@ -77,7 +87,20 @@ try {
         muted: [],
       },
       defaultCountries: ["IT", "ES"],
-      usage: { cacheHits: 3 },
+      usage: {
+        cacheHits: 3,
+        feeds: [
+          {
+            outlet: "Il Quotidiano",
+            lang: "it",
+            today: 7,
+            status: "ok",
+            accepted: 7,
+            capped: false,
+            snapshotAt: new Date().toISOString(),
+          },
+        ],
+      },
       budget,
       events,
       social: [],
@@ -148,10 +171,18 @@ try {
         "layout overflow " + width,
       );
     await fits();
+    await page.locator(".daily-coverage summary").click();
+    assert.match(
+      await page.locator(".daily-coverage ul").innerText(),
+      /Il Quotidiano/,
+    );
+    await page.locator(".daily-coverage summary").click();
     assert.equal(writes.length, 0);
     await page.locator("[data-scope=briefing]").click();
     assert.ok((await page.locator(".front-grid button").count()) <= 5);
     await page.locator(".front-grid button").first().waitFor();
+    assert.equal(await page.locator(".front-grid [data-story='0']").count(), 0);
+    await page.locator(".listen select").selectOption("1.5");
     await page.locator(".listen button").first().click();
     assert.equal(await page.evaluate(() => window.voiceUsed), "local");
     await page.locator(".listen button").last().click();
@@ -185,6 +216,11 @@ try {
     await page.locator(".actions button").nth(0).click();
     await page.locator(".actions button").nth(1).click();
     assert.match(page.url(), /story=0/);
+    await page.locator("details:has(.follow-controls) summary").click();
+    await page.locator(".follow-controls input[type=checkbox]").check();
+    await page.locator(".follow-controls input[type=date]").fill("2099-12-24");
+    await fits();
+    await page.locator(".follow-controls input[type=checkbox]").uncheck();
     await page.locator(".headlines summary").click();
     assert.equal(await page.locator(".headlines button").count(), 2);
     await fits();
@@ -197,6 +233,7 @@ try {
         "Límite al alquiler",
       ),
     );
+    assert.equal(await page.locator('article a[href*="camera.it"]').count(), 1);
     await page.locator(".tabs button").first().click();
     await page.locator(".why summary").click();
     await page.locator(".why button").first().click();

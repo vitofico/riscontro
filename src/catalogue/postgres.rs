@@ -68,6 +68,7 @@ async fn source_isolation() {
         .is_err()
     );
     assert!(change(vec!["DIRE".into()]).await.is_ok());
+    collection(&db, &reader, &other).await;
     let filtered = app.edition(&reader, "it").await.unwrap();
     assert_eq!(filtered["sources"]["muted"], json!(["DIRE"]));
     assert_eq!(filtered["events"][0]["title"], event.sources[1].title);
@@ -88,4 +89,82 @@ async fn source_isolation() {
         db.for_reader(&reader, "it").await.unwrap()[0].version,
         event.version
     );
+}
+
+async fn collection(db: &Database, reader: &str, other: &str) {
+    let mut client = db.connect().await.unwrap();
+    let poll =
+        json!({"key":"test","ids":["a"],"success":true,"stats":{"outlet":"DIRE","status":"ok"}});
+    record_polls(&client, std::slice::from_ref(&poll))
+        .await
+        .unwrap();
+    let stats = db.usage_stats(other).await.unwrap();
+    let mut unchanged = poll.clone();
+    unchanged["stats"]["status"] = json!("unchanged");
+    record_polls(&client, &[unchanged]).await.unwrap();
+    assert_eq!(db.usage_stats(other).await.unwrap(), stats);
+    assert_eq!(
+        client
+            .query_one(
+                "SELECT stats->>'overlap' FROM feed_status WHERE feed_key='test'",
+                &[]
+            )
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        "1"
+    );
+    assert!(stats["feeds"][0]["snapshotAt"].is_string());
+    assert_eq!(db.usage_stats(reader).await.unwrap()["feeds"], json!([]));
+    let failure = json!({"key":"test","ids":[],"success":false,"stats":{"outlet":"DIRE","status":"transport"}});
+    record_polls(&client, &[failure]).await.unwrap();
+    let failed = db.usage_stats(other).await.unwrap();
+    assert!(failed["feeds"][0]["lastSuccess"].is_string());
+    record_polls(&client, &[poll]).await.unwrap();
+    assert_eq!(
+        db.usage_stats(other).await.unwrap()["feeds"][0]["status"],
+        "ok"
+    );
+    let mut a = crate::types::Source {
+        id: "original".into(),
+        url: "https://example.org/a".into(),
+        guid: "stable".into(),
+        title: "One".into(),
+        date: chrono::Utc::now().date_naive().to_string(),
+        ..Default::default()
+    };
+    let tx = client.transaction().await.unwrap();
+    save_articles(&tx, std::slice::from_mut(&mut a))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    a.url = "https://example.org/b".into();
+    a.id = "new".into();
+    a.title = "Two".into();
+    save_articles(&tx, std::slice::from_mut(&mut a))
+        .await
+        .unwrap();
+    assert_eq!(a.id, "original");
+    assert_eq!(
+        tx.query_one(
+            "SELECT title FROM headline_history WHERE article_id='original'",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, String>(0),
+        "One"
+    );
+    tx.execute("INSERT INTO articles(id,data) SELECT 'bulk-'||n,jsonb_build_object('id','bulk-'||n,'date',$1::text,'social',false,'outlet','bulk','lang','es') FROM generate_series(1,1820) n",&[&a.date]).await.unwrap();
+    tx.execute("INSERT INTO articles(id,data) VALUES ('old','{\"id\":\"old\",\"date\":\"2000-01-01\",\"social\":false}')",&[]).await.unwrap();
+    let recent = recent_articles(&tx).await.unwrap();
+    assert_eq!(recent.len(), 1800);
+    assert!(recent.iter().any(|a| a["id"] == "original"));
+    assert!(!recent.iter().any(|a| a["id"] == "old"));
+    tx.rollback().await.unwrap();
+    client
+        .batch_execute("DELETE FROM articles WHERE id='original'; DELETE FROM feed_status")
+        .await
+        .unwrap();
 }

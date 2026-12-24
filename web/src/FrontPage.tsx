@@ -1,5 +1,13 @@
 import { Listen } from "./Listen";
-import { date, originCount, type Language, type Story } from "./data";
+import { CardFacts, countryName } from "./evidence";
+import {
+  date,
+  preview,
+  sensitive,
+  storyDay,
+  type Language,
+  type Story,
+} from "./data";
 import { translate } from "./i18n";
 import { distinctiveFigures, seconds, type Minutes, type Window } from "./desk";
 import "./desk.css";
@@ -13,6 +21,7 @@ export function FrontPage({
   minutes,
   setMinutes,
   paused,
+  soften,
 }: {
   stories: Story[];
   lang: Language;
@@ -22,6 +31,7 @@ export function FrontPage({
   minutes: Minutes;
   setMinutes: (n: Minutes) => void;
   paused: boolean;
+  soften?: boolean;
 }) {
   const t = translate(lang);
   const total = stories.reduce((sum, e) => sum + seconds(e), 0);
@@ -73,37 +83,38 @@ export function FrontPage({
         </div>
       </div>
       <p>{t(note[mode])}</p>
-      <Listen lang={lang} stories={stories} />
+      <Listen
+        lang={lang}
+        stories={soften ? stories.filter((s) => !sensitive(s)) : stories}
+      />
       {stories.length > 0 && (
         <div className="front-grid">
           {stories.map((e, i) => {
+            const subdued = soften && sensitive(e);
             const overview = e.claims.find((c) => c.kind === "overview");
             return (
               <button data-story={e.id} key={e.id} onClick={() => choose(e.id)}>
                 <small>
-                  {t(e.country)} · {e.topic} · {date(e.date, lang)}
+                  {countryName(e, lang)} · {e.topic} · {date(storyDay(e), lang)}
                 </small>
-                <strong lang={e.sources[0]?.lang}>{e.title}</strong>
-                {overview ? (
-                  <span>
-                    <b>{t("ai")}</b> {overview.text}
-                  </span>
-                ) : (
-                  i === 0 &&
-                  e.summary && (
-                    <span lang={e.sources[0]?.lang}>{e.summary}</span>
-                  )
-                )}
+                <strong lang={e.sources[0]?.lang}>
+                  {subdued ? t("clipWatch") : e.title}
+                </strong>
+                {!subdued &&
+                  (overview ? (
+                    <span>
+                      <b>{t("ai")}</b> {overview.text}
+                    </span>
+                  ) : (
+                    i === 0 &&
+                    e.summary && (
+                      <span lang={e.sources[0]?.lang}>
+                        {preview(e.summary)}
+                      </span>
+                    )
+                  ))}
                 <small>
-                  {originCount(e) === 0
-                    ? t("institutionsOnly")
-                    : originCount(e) === 1
-                      ? t("oneOrigin")
-                      : originCount(e) + " " + t("origins")}{" "}
-                  ·{" "}
-                  {[
-                    ...new Set(e.sources.map((r) => r.lang.toUpperCase())),
-                  ].join(" / ")}
+                  <CardFacts story={e} lang={lang} />
                 </small>
               </button>
             );
@@ -134,6 +145,11 @@ export function EvidenceLens({
         <button key={source.id} onClick={() => jump(source.id)}>
           <b>{source.outlet}</b>
           <span>{values.join(" · ")}</span>
+          <small lang={source.lang}>
+            {[source.title, source.text]
+              .filter((s) => values.some((v) => s.includes(v)))
+              .join(" ")}
+          </small>
         </button>
       ))}
     </details>

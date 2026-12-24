@@ -52,4 +52,12 @@
     <string name="automatic">Automatic share (%)</string>
     <string name="publishers">News outlets</string>
     <string name="pause_learning">Pause learning</string>
+    <string name="headline_only">Headline only</string>
+    <string name="news_origins">Reporting origins %1$d</string>
+    <string name="read_source">Read with AI</string>
+    <string name="background_story">Background</string>
+    <string name="follow_story">Follow-up</string>
+    <string name="reaction_story">Reaction</string>
+    <string name="wait_for_second">Wait for a second reporting origin</string>
+    <string name="follow_until">Following through %1$s</string>
 </resources>

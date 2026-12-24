@@ -1,4 +1,12 @@
-import { date, originLink, timeline, type Language, type Story } from "./data";
+import {
+  calendarDay,
+  date,
+  storyDay,
+  originLink,
+  timeline,
+  type Language,
+  type Story,
+} from "./data";
 import { translate } from "./i18n";
 
 const escape = (text: string) =>
@@ -46,11 +54,11 @@ export function offlineEdition(
           return `<li id="s${i}-${j + 1}"><b>${escape(s.outlet)}</b> · ${date(s.date, lang)}
       · ${t(s.primary ? "institution" : "origin")} ${escape(s.origin)}
       <p lang="${escape(s.lang)}">${url ? `<a href="${escape(url)}" rel="noreferrer noopener">${title}</a>` : title}</p>
-      <p lang="${escape(s.lang)}">${escape(s.text)}</p></li>`;
+      <p lang="${escape(s.lang)}">${s.text ? escape(s.text) : t("titleOnly")}</p></li>`;
         })
         .join("");
       return `<article id="story${i}">
-      <small>${date(story.date, lang)} · ${t(story.country)} · ${escape(story.topic)}</small>
+      <small>${date(storyDay(story), lang)} · ${t(story.country)} · ${escape(story.topic)} · ${t("storyVersion")} ${story.version}</small>
       <h2>${escape(story.title)}</h2><p>${escape(story.summary)}</p>
       ${claims && live ? `<small>${t("aiNote")}</small>` : ""}${claims}
       <h3>${t("sources")}</h3><ol>${evidence}</ol><a href="#top">↑ ${t("saved")}</a></article>`;
@@ -82,7 +90,7 @@ export function downloadSaved(
   );
   const link = document.createElement("a");
   link.href = url;
-  link.download = `riscontro-${lang}-${now.toISOString().slice(0, 10)}.html`;
+  link.download = `riscontro-${lang}-${calendarDay(now.getTime())}.html`;
   document.body.append(link);
   link.click();
   link.remove();

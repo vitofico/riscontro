@@ -60,9 +60,13 @@ fn visible(text: &str, max: usize) -> String {
 }
 
 fn article(href: &str, feed: &Feed) -> Option<String> {
+    canonical_article(href, Url::parse(&feed.url).ok()?.host_str()?)
+}
+
+fn canonical_article(href: &str, host: &str) -> Option<String> {
     let mut u = Url::parse(href).ok()?;
     if u.scheme() != "https"
-        || u.host_str() != Url::parse(&feed.url).ok()?.host_str()
+        || u.host_str() != Some(host)
         || u.port().is_some()
         || !u.username().is_empty()
         || u.password().is_some()
@@ -99,70 +103,189 @@ fn agency(title: &str, text: &str) -> Option<&'static str> {
         .find(|name| words.contains(&name.to_lowercase().as_str()))
 }
 
-fn reports(feed: &Feed, bytes: &[u8]) -> Option<Vec<Source>> {
-    let parsed = feed_rs::parser::parse(bytes).ok()?;
-    Some(
-        parsed
-            .entries
-            .into_iter()
-            .filter_map(|e| {
-                let url = e.links.iter().find_map(|l| article(&l.href, feed))?;
-                let title = visible(&e.title?.content, 220);
-                if title.is_empty() {
-                    return None;
-                }
-                let text = if feed.excerpt {
-                    e.summary
-                        .map(|s| visible(&s.content, 240))
-                        .unwrap_or_default()
-                } else {
-                    String::new()
-                };
-                let date = e.published.or(e.updated)?.date_naive().to_string();
-                let origin =
-                    agency(&title, &text).map_or_else(|| feed.outlet.clone(), str::to_owned);
-                Some(Source {
-                    country_hint: if feed.outlet == "elDiario.es"
-                        && [
-                            "/politica/",
-                            "/madrid/",
-                            "/catalunya/",
-                            "/canariasahora/",
-                            "/andalucia/",
-                            "/euskadi/",
-                            "/comunitat-valenciana/",
-                            "/galicia/",
-                            "/extremadura/",
-                            "/castilla-la-mancha/",
-                            "/aragon/",
-                        ]
-                        .iter()
-                        .any(|part| url.contains(part))
-                    {
-                        "ES".into()
-                    } else {
-                        feed.country.clone()
-                    },
-                    id: digest(&url),
-                    url,
-                    title,
-                    text,
-                    date,
-                    origin,
-                    outlet: feed.outlet.clone(),
-                    lang: feed.lang.clone(),
-                    social: false,
-                    primary: feed.kind == "primary",
-                })
-            })
-            .take(28)
-            .collect(),
-    )
+#[derive(Default)]
+struct Intake {
+    status: &'static str,
+    received: usize,
+    rejected: usize,
+    duplicate: usize,
+    expired: usize,
+    overflow: usize,
+    linked: std::collections::HashMap<String, String>,
 }
 
-fn leads(feed: &Feed, bytes: &[u8]) -> Option<Vec<Source>> {
+fn format_hint(url: &str, title: &str) -> &'static str {
+    let Ok(url) = Url::parse(url) else {
+        return "unknown";
+    };
+    let path = url.path();
+    if path.contains("/video/") || path.contains("/videos/") {
+        "video"
+    } else if path.contains("/maratona/")
+        || path.contains("/live/")
+        || path.contains("/en-directo/")
+    {
+        "live"
+    } else if title
+        .to_lowercase()
+        .split(|c: char| !c.is_alphabetic())
+        .any(|t| matches!(t, "interview" | "intervista" | "entrevista"))
+    {
+        "interview"
+    } else if path.contains("/articoli/") || path.contains("/articles/") {
+        "article"
+    } else {
+        "unknown"
+    }
+}
+
+fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
+    let url = e.links.iter().find_map(|l| article(&l.href, feed))?;
+    let title = visible(&e.title?.content, 220);
+    if title.is_empty() {
+        return None;
+    }
+    let mut text = String::new();
+    let mut byline = String::new();
+    if feed.excerpt {
+        if let Some(summary) = e.summary {
+            text = visible(&summary.content, 240);
+            if text.ends_with('…') {
+                // Prefer a whole sentence to an abrupt cut in the final clause.
+                if let Some((i, mark)) = text.match_indices(['.', '!', '?']).rev().find(|(i, _)| {
+                    text[*i + 1..].starts_with(' ') && text[..*i].chars().count() >= 100
+                }) {
+                    text.truncate(i + mark.len());
+                } else {
+                    text = format!("{}…", text.trim_end_matches(['…', '.', ' ']));
+                }
+            }
+        }
+        let authors = e
+            .authors
+            .iter()
+            .map(|author| visible(&author.name, 80))
+            .filter(|name| !name.is_empty() && !name.contains('@'))
+            .take(3)
+            .collect::<Vec<_>>();
+        byline = authors.join(", ");
+    }
+    let published = e.published.or(e.updated)?;
+    let timestamp = |dt: DateTime<Utc>| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let origin = agency(&title, &text)
+        .or_else(|| agency(&byline, ""))
+        .map_or_else(|| feed.outlet.clone(), str::to_owned);
+    Some(Source {
+        country_hint: if feed.outlet == "elDiario.es"
+            && [
+                "/politica/",
+                "/madrid/",
+                "/catalunya/",
+                "/canariasahora/",
+                "/andalucia/",
+                "/euskadi/",
+                "/comunitat-valenciana/",
+                "/galicia/",
+                "/extremadura/",
+                "/castilla-la-mancha/",
+                "/aragon/",
+            ]
+            .iter()
+            .any(|part| url.contains(part))
+        {
+            "ES".into()
+        } else {
+            feed.country.clone()
+        },
+        guid: if e.id.trim().is_empty() {
+            String::new()
+        } else {
+            digest(serde_json::to_vec(&(&feed.url, &feed.lang, &e.id)).ok()?)
+        },
+        published_at: timestamp(published),
+        updated_at: e
+            .updated
+            .filter(|d| *d > published)
+            .map(timestamp)
+            .unwrap_or_default(),
+        byline,
+        format: format_hint(&url, &title).into(),
+        id: digest(&url),
+        url,
+        title,
+        text,
+        origin,
+        date: published.date_naive().to_string(),
+        outlet: feed.outlet.clone(),
+        lang: feed.lang.clone(),
+        social: false,
+        primary: feed.kind == "primary",
+    })
+}
+
+fn parse_reports(
+    feed: &Feed,
+    bytes: &[u8],
+    intake: &mut Intake,
+    today: Option<NaiveDate>,
+) -> Option<Vec<Source>> {
+    // IDs synthesized by the library are not publisher-supplied GUIDs.
+    let parsed = feed_rs::parser::Builder::new()
+        .id_generator(|_, _, _| String::new())
+        .build()
+        .parse(bytes)
+        .ok()?;
+    intake.received = parsed.entries.len();
+    let mut seen = HashSet::new();
+    let mut rows = Vec::new();
+    for entry in parsed.entries {
+        let Some(published) = entry.published.or(entry.updated) else {
+            intake.rejected += 1;
+            continue;
+        };
+        if today.is_some_and(|day| !(0..=14).contains(&(day - published.date_naive()).num_days())) {
+            intake.expired += 1;
+            continue;
+        }
+        let Some(row) = report(feed, entry) else {
+            intake.rejected += 1;
+            continue;
+        };
+        if seen.insert(row.id.clone()) {
+            rows.push(row);
+        } else {
+            intake.duplicate += 1;
+        }
+    }
+    rows.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+    intake.overflow = rows.len().saturating_sub(28);
+    rows.truncate(28);
+    Some(rows)
+}
+
+#[cfg(test)]
+fn reports(feed: &Feed, bytes: &[u8]) -> Option<Vec<Source>> {
+    parse_reports(feed, bytes, &mut Intake::default(), None)
+}
+
+fn linked_article(post: &Value, handle: &str) -> Option<String> {
+    // Only compare direct links on the publisher’s own domain. Never resolve
+    // shorteners, fetch destinations or substitute them for the post URL.
+    let card = post["embed"]["external"]["uri"].as_str().into_iter();
+    let facets = post["record"]["facets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|f| f["features"].as_array().into_iter().flatten())
+        .filter_map(|f| f["uri"].as_str());
+    card.chain(facets)
+        .find_map(|url| canonical_article(url, handle).map(digest))
+}
+
+fn leads(feed: &Feed, bytes: &[u8], intake: &mut Intake) -> Option<Vec<Source>> {
     let body: Value = serde_json::from_slice(bytes).ok()?;
     let handle = feed.outlet.strip_prefix('@')?;
+    intake.received = body["feed"].as_array()?.len();
     Some(
         body["feed"]
             .as_array()?
@@ -180,27 +303,31 @@ fn leads(feed: &Feed, bytes: &[u8]) -> Option<Vec<Source>> {
                     return None;
                 }
                 let url = format!("https://bsky.app/profile/{handle}/post/{key}");
-                let date = DateTime::parse_from_rfc3339(p["record"]["createdAt"].as_str()?)
+                let published = DateTime::parse_from_rfc3339(p["record"]["createdAt"].as_str()?)
                     .ok()?
-                    .with_timezone(&Utc)
-                    .date_naive()
-                    .to_string();
+                    .with_timezone(&Utc);
                 let title = visible(p["record"]["text"].as_str()?, 120);
                 if title.is_empty() {
                     return None;
                 }
+                let id = digest(&url);
+                if let Some(target) = linked_article(p, handle) {
+                    intake.linked.insert(id.clone(), target);
+                }
                 Some(Source {
-                    id: digest(&url),
+                    id,
                     url,
                     title,
                     text: String::new(),
-                    date,
+                    date: published.date_naive().to_string(),
+                    published_at: published.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                    format: "post".into(),
                     origin: feed.outlet.clone(),
                     outlet: feed.outlet.clone(),
                     lang: feed.lang.clone(),
                     social: true,
                     primary: false,
-                    country_hint: String::new(),
+                    ..Source::default()
                 })
             })
             .take(5)
@@ -226,7 +353,13 @@ fn internet(ip: IpAddr) -> bool {
         }
     }
 }
-async fn download(feed: &Feed, db: Option<&tokio_postgres::Client>) -> Option<Vec<Source>> {
+async fn poll(
+    feed: &Feed,
+    db: Option<&tokio_postgres::Client>,
+    intake: &mut Intake,
+    today: NaiveDate,
+) -> Option<Vec<Source>> {
+    intake.status = "rejected";
     let u = Url::parse(&feed.url).ok()?;
     let host = u.domain()?;
     if u.scheme() != "https"
@@ -237,6 +370,7 @@ async fn download(feed: &Feed, db: Option<&tokio_postgres::Client>) -> Option<Ve
     {
         return None;
     }
+    intake.status = "transport";
     let addresses: Vec<_> = tokio::net::lookup_host((host, 443))
         .await
         .ok()?
@@ -260,65 +394,133 @@ async fn download(feed: &Feed, db: Option<&tokio_postgres::Client>) -> Option<Ve
     }
     let mut r = request.send().await.ok()?;
     if r.status() == reqwest::StatusCode::NOT_MODIFIED {
+        intake.status = "validator";
         let rows = prior?.revalidated(r.headers());
+        if let Some(rows) = &rows {
+            intake.status = "unchanged";
+            intake.received = rows.len();
+        }
         if rows.is_none() || !validators::storable(r.headers()) {
             validators::save(db, feed, r.headers(), &[]).await;
         }
         return rows;
     }
     const MAX: usize = 2_500_000;
-    if r.status() != 200 || r.content_length().is_some_and(|n| n > MAX as u64) {
+    if r.status() != 200 {
+        intake.status = "http";
+        return None;
+    }
+    if r.content_length().is_some_and(|n| n > MAX as u64) {
+        intake.status = "oversize";
         return None;
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = r.chunk().await.ok()? {
         if bytes.len() + chunk.len() > MAX {
+            intake.status = "oversize";
             return None;
         }
         bytes.extend_from_slice(&chunk);
     }
-    if feed.social {
-        leads(feed, &bytes)
-    } else {
-        let rows = reports(feed, &bytes);
-        validators::save(db, feed, r.headers(), rows.as_deref().unwrap_or_default()).await;
+    intake.status = "parse";
+    let rows = if feed.social {
+        let rows = leads(feed, &bytes, intake)?;
+        intake.rejected = intake.received - rows.len();
         rows
-    }
+    } else {
+        let rows = parse_reports(feed, &bytes, intake, Some(today))?;
+        validators::save(db, feed, r.headers(), &rows).await;
+        rows
+    };
+    intake.status = "ok";
+    Some(rows)
 }
 
 pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, String> {
     let raw = crate::catalogue::feeds().map_err(|_| "invalid catalogue")?;
-    let feeds: Vec<Feed> = serde_json::from_value(raw).map_err(|_| "invalid catalogue")?;
+    let mut feeds: Vec<Feed> = serde_json::from_value(raw).map_err(|_| "invalid catalogue")?;
+    feeds.sort_by_key(|feed| feed.social);
     if let Some(db) = db {
         validators::prune(db, &feeds).await;
     }
+    let today = Utc::now().date_naive();
     let batches = stream::iter(feeds)
         .map(|feed| async move {
-            let rows = tokio::time::timeout(Duration::from_secs(10), download(&feed, db))
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or_default();
-            if rows.is_empty() {
-                eprintln!("No usable entries: {} ({})", feed.outlet, feed.lang);
-            }
-            rows
+            let mut intake = Intake::default();
+            let rows = match tokio::time::timeout(
+                Duration::from_secs(10),
+                poll(&feed, db, &mut intake, today),
+            )
+            .await
+            {
+                Err(_) => {
+                    intake.status = "timeout";
+                    Vec::new()
+                }
+                Ok(rows) => rows.unwrap_or_default(),
+            };
+            (feed, intake, rows)
         })
         .buffered(4)
         .collect::<Vec<_>>()
         .await;
-    let today = Utc::now().date_naive();
     let mut seen = HashSet::new();
-    let sources: Vec<_> = batches
-        .into_iter()
-        .flatten()
-        .filter(|s| {
-            s.date
+    let mut sources = Vec::new();
+    let mut health = Vec::new();
+    let today_label = today.to_string();
+    for (feed, mut intake, mut rows) in batches {
+        rows.retain(|s| {
+            let fresh = s
+                .date
                 .parse::<NaiveDate>()
-                .is_ok_and(|d| (0..=14).contains(&(today - d).num_days()))
-                && seen.insert(s.id.clone())
-        })
-        .collect();
+                .is_ok_and(|d| (0..=14).contains(&(today - d).num_days()));
+            if !fresh {
+                intake.expired += 1;
+            }
+            fresh
+        });
+        let success = matches!(intake.status, "ok" | "unchanged");
+        if rows.is_empty() {
+            if success {
+                intake.status = if intake.expired > 0 { "stale" } else { "empty" };
+            }
+            eprintln!(
+                "No usable entries: {} ({}) {}",
+                feed.outlet, feed.lang, intake.status
+            );
+        }
+        let oldest = rows.iter().map(|row| row.published_at.as_str()).min();
+        let oldest = oldest.map(str::to_owned);
+        let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+        rows.retain(|row| {
+            if let Some(target) = intake.linked.get(&row.id)
+                && !seen.insert(target.clone())
+            {
+                return false;
+            }
+            seen.insert(row.id.clone())
+        });
+        let accepted = rows.len();
+        intake.duplicate += ids.len() - accepted;
+        let current = rows.iter().filter(|row| row.date == today_label).count();
+        health.push(serde_json::json!({
+            "key":validators::key(&feed), "ids":ids, "success":success && !ids.is_empty(),
+            "stats":{
+                "outlet":feed.outlet,"lang":feed.lang,"status":intake.status,
+                "fingerprint":digest(serde_json::to_vec(&rows).expect("serializable news")),
+                "received":intake.received,"accepted":accepted,"today":current,
+                "expired":intake.expired,"duplicate":intake.duplicate,"rejected":intake.rejected,
+                "capped":intake.overflow>0,"overflow":intake.overflow,"oldest":oldest,
+                "primary":feed.kind=="primary","social":feed.social
+            }
+        }));
+        sources.extend(rows);
+    }
+    if let Some(db) = db
+        && let Err(err) = crate::catalogue::record_polls(db, &health).await
+    {
+        eprintln!("Unable to update feed status: {err}");
+    }
     if !sources.iter().any(|s| !s.social) {
         return Err("no available feeds".to_owned());
     }
@@ -329,6 +531,44 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
 // procedural stages cannot merge, even with the same actors on the same day.
 fn alias(word: &str) -> &str {
     match word {
+        "adotti" | "adopte" => "adopt",
+        "quadro" | "marco" => "framework",
+        "energetico" | "energetica" => "energy",
+        "legittimita" | "legitimidad" => "legitimacy",
+        "capacita" | "capacidad" => "capacity",
+        "esperienze" | "experiencias" => "experiences",
+        "internazionali" | "internacionales" => "international",
+        "tensioni" | "tensiones" => "tensions",
+        "momenti" | "momentos" => "moments",
+        "parigi" => "paris",
+        "messico" => "mexico",
+        "capannone" | "magazzino" | "almacen" => "warehouse",
+        "crollo" | "crolla" | "collassa" | "collapses" | "collapsed" | "derrumbe" | "derrumba" => {
+            "collapse"
+        }
+        "pullman" | "autobus" | "bus" => "bus",
+        "gemelline" | "gemelli" | "gemelos" | "gemelas" => "twins",
+        "getta" | "lanciate" | "lanciati" | "throws" | "arrojados" => "thrown",
+        "incidenti" | "incidente" | "precipita" | "accidente" | "accident" | "crashes" => "crash",
+        "deputati" | "diputados" => "deputies",
+        "cese" => "eesc",
+        "intelligenza" | "inteligencia" => "intelligence",
+        "artificiale" => "artificial",
+        "gobernabilidad" => "governance",
+        "regionale" => "regional",
+        "livello" | "nivel" => "level",
+        "mondo" | "mundo" => "world",
+        "stabilita" | "estabilidad" => "stability",
+        "storia" | "historia" => "history",
+        "reescribiendo" | "riscrivendo" => "rewriting",
+        "educativo" | "istruzione" | "educacion" => "education",
+        "sistema" => "system",
+        "riforme" | "reformas" | "reforms" => "reform",
+        "natale" | "natalizie" | "navidad" => "christmas",
+        "telefonata" | "llamada" | "call" => "phonecall",
+        "cdm" => "cabinet",
+        "visita" => "visit",
+        "profesorado" | "docenti" | "insegnanti" => "teachers",
         "rome" => "roma",
         "bruselas" | "brussels" => "bruxelles",
         "milan" => "milano",
@@ -462,6 +702,8 @@ pub(crate) fn terms(s: &str) -> Terms {
         .replace(['ò', 'ó'], "o")
         .replace(['ù', 'ú'], "u")
         .replace('ñ', "n")
+        .replace("via libera", "approves")
+        .replace("consiglio dei ministri", "cabinet")
         .replace("cessate il fuoco", "ceasefire")
         .replace("alto el fuego", "ceasefire")
         .replace("cease-fire", "ceasefire")
@@ -479,7 +721,12 @@ pub(crate) fn terms(s: &str) -> Terms {
 }
 mod continuity;
 mod matching;
+mod pairing;
+#[cfg(test)]
+mod replay;
+mod threads;
 pub use continuity::retain_ids;
+pub use pairing::order_sources;
 type Vectors = std::collections::HashMap<String, Vec<f32>>;
 pub fn fingerprint<'a>(
     sources: impl IntoIterator<Item = &'a Source>,
@@ -527,37 +774,8 @@ fn label<'a>(lang: &str, options: [&'a str; 3]) -> &'a str {
         _ => 2,
     }]
 }
-type Topics = [&'static str; 3];
-fn classify(t: &Terms) -> (String, Topics) {
-    let has = |words: &str| words.split_whitespace().any(|w| t.contains(w));
-    let country = if has(
-        "italy meloni roma mattarella salvini manovra schlein tajani quirinale palazzo governo camera rai fdi lega fratelli fiom cgil confindustria milano torino campania sicilia venezia lombardia",
-    ) {
-        "IT"
-    } else if has(
-        "spain madrid sanchez barcelona feijoo cataluna psoe podemos ayuso moncloa vox junts sumar sevilla valencia extremadura aragon andalucia galicia canarias catalunya kataluna castilla murcia euskadi",
-    ) {
-        "ES"
-    } else if has("europe bruxelles brussels") {
-        "EU"
-    } else {
-        "WORLD"
-    };
-    let topic = if has("climate floods earthquake environment green") {
-        ["Ambiente", "Medio ambiente", "Environment"]
-    } else if has("budget tariffs energy economy pensions inflation tax employment prices trade") {
-        ["Economia", "Economía", "Economy"]
-    } else if has("war peace ceasefire attack gaza ukraine israel sanctions") {
-        ["Esteri", "Internacional", "World"]
-    } else if has(
-        "congress president government election parliament senate vote court law meloni sanchez trump referendum coalition motion resignation resigns",
-    ) {
-        ["Politica", "Política", "Politics"]
-    } else {
-        ["Attualità", "Actualidad", "News"]
-    };
-    (country.into(), topic)
-}
+mod classification;
+pub use classification::reclassify;
 
 // Bounded posting lists keep very common terms from dominating matching.
 #[derive(Default)]
@@ -597,7 +815,6 @@ fn events_with_vectors(lang: &str, sources: &[Source], vectors: &Vectors) -> Vec
 /// a view only changes the lead, topic label and order of equally fresh cards.
 pub struct Catalogue {
     cards: Vec<Event>,
-    topics: Vec<Topics>,
 }
 // A same-day match can only depend on other sources on that date. Keep the
 // last partition of each active day. Cross-day links are always evaluated
@@ -646,12 +863,14 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
     let mut groups: Vec<(Vec<Terms>, Vec<Source>)> = vec![];
     let mut index = Index::default();
     for s in articles {
-        let tokens = terms(&s.title);
+        let tokens = pairing::headline(&s.title);
         let target = index
-            .candidates(&tokens, if vectors.contains_key(&s.id) { 2 } else { 3 })
+            .candidates(&tokens, 2)
             .into_iter()
             .filter_map(|i| {
                 let (headlines, group) = &groups[i];
+                #[cfg(test)]
+                replay::record("cluster", group, std::slice::from_ref(s), "vetoed");
                 if group[0].date != s.date || group.len() >= 8 {
                     return None;
                 }
@@ -659,6 +878,17 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
                 // two incompatible locations or institutions.
                 let mut least = usize::MAX;
                 for (other, item) in headlines.iter().zip(group) {
+                    // Same newsroom may publish one headline under several
+                    // slugs. Keep each URL but do not inflate coverage.
+                    if item.outlet == s.outlet
+                        && item.title.eq_ignore_ascii_case(&s.title)
+                        && tokens.len() >= 3
+                        && !item.primary
+                        && !s.primary
+                    {
+                        least = least.min(200);
+                        continue;
+                    }
                     let score = matching::rank(
                         other,
                         &tokens,
@@ -667,12 +897,16 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
                     )?;
                     least = least.min(score);
                 }
+                #[cfg(test)]
+                replay::record("cluster", group, std::slice::from_ref(s), "outranked");
                 Some((least, std::cmp::Reverse(i)))
             })
             .max()
             .map(|(_, std::cmp::Reverse(i))| i);
         if let Some(i) = target {
             let (headlines, group) = &mut groups[i];
+            #[cfg(test)]
+            replay::record("cluster", group, std::slice::from_ref(s), "selected");
             headlines.push(tokens);
             let mut item = s.clone();
             if let Some(original) = group.iter().find(|old| {
@@ -699,79 +933,48 @@ fn connect(
     previous: &[Event],
 ) -> Catalogue {
     let mut cards = Vec::<Event>::new();
-    let mut topics = Vec::new();
-    let mut timeline_index = Index::default();
-    let mut known: Vec<(Terms, String)> = Vec::new();
-    for (tokens, group) in groups {
+    let mut known = Vec::new();
+    for (tokens, group) in pairing::translations(groups, vectors) {
         let id = format!("live-{}", group[0].id);
-        let (mut country, mut topic) = classify(&tokens);
-        if let Some(hint) = group.iter().find(|s| !s.country_hint.is_empty()) {
-            country.clone_from(&hint.country_hint);
-            if matches!(hint.outlet.as_str(), "RaiNews" | "DIRE") || hint.url.contains("/politica/")
-            {
-                topic = ["Politica", "Política", "Politics"];
-            }
-        }
-        let raw = serde_json::to_vec(&group).expect("source data is serializable");
-        let version = i32::from_be_bytes(Sha256::digest(raw)[..4].try_into().unwrap()) & i32::MAX;
-        // Match before choosing a localized headline. Switching language
-        // must never change which earlier stories appear in the timeline.
-        let mut candidates = Vec::new();
-        for i in timeline_index.candidates(&tokens, 2) {
-            let prior = &cards[i];
-            if prior.date >= group[0].date || prior.timeline.len() >= 6 {
-                continue;
-            }
-            let (prior_terms, primary) = &known[i];
-            if let Some(rank) = matching::rank(
-                &tokens,
-                prior_terms,
-                similarity(vectors, &group[0].id, primary),
-                matching::Mode::Timeline,
-            ) {
-                candidates.push((rank, i));
-            }
-        }
-        candidates.sort_unstable_by(|a, b| b.cmp(a));
-        candidates.truncate(3);
-        candidates.sort_unstable_by_key(|&(_, i)| i);
-        let mut timeline = vec![];
-        for (_, i) in candidates {
-            timeline.push(cards[i].id.clone());
-            cards[i].timeline.push(id.clone());
-        }
-        timeline_index.insert(&tokens, cards.len());
-        known.push((tokens, group[0].id.clone()));
-        topics.push(topic);
+        let version = crate::types::evidence_version(&group);
+        known.push(tokens);
         cards.push(Event {
             id,
             version,
             date: group[0].date.clone(),
-            country,
+            country: String::new(),
             topic: String::new(),
             title: String::new(),
             summary: String::new(),
             sources: group,
-            timeline,
+            timeline: vec![],
             claims: vec![],
+            ..Default::default()
         });
     }
     retain_ids(&mut cards, previous);
-    Catalogue { cards, topics }
+    threads::connect(&mut cards, &known, vectors);
+    Catalogue { cards }
 }
 
 impl Catalogue {
     pub fn edition(&self, lang: &str) -> Vec<Event> {
         let mut cards = self.cards.clone();
-        for (card, topics) in cards.iter_mut().zip(&self.topics) {
-            card.sources.sort_by_key(|s| s.lang != lang);
-            card.topic = label(lang, *topics).into();
+        for card in &mut cards {
+            order_sources(&mut card.sources, lang);
+            reclassify(card, lang);
             card.title.clone_from(&card.sources[0].title);
             card.summary.clone_from(&card.sources[0].text);
         }
         cards.sort_by_cached_key(|e| {
             std::cmp::Reverse((
                 e.date.clone(),
+                e.sources
+                    .iter()
+                    .filter(|s| s.date == e.date)
+                    .map(|s| &s.published_at)
+                    .max()
+                    .cloned(),
                 e.sources
                     .iter()
                     .filter(|s| !s.primary)
@@ -801,6 +1004,7 @@ mod tests {
             social: false,
             primary: false,
             country_hint: String::new(),
+            ..Default::default()
         }
     }
     #[test]

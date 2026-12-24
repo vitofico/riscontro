@@ -17,7 +17,7 @@ internal fun validWatch(text: String): Boolean =
         text.none { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' } &&
         words(text).isNotBlank()
 
-internal fun Story.searchable(): List<String> = sequenceOf(topic, title, summary)
+internal fun Story.searchable(): List<String> = sequenceOf(topic, title, summary, genre).plus(tags.asSequence()).plus(places.asSequence()).plus(regions.asSequence())
     .plus(sources.asSequence().flatMap { sequenceOf(it.title, it.text) })
     .filter(String::isNotBlank).distinct().map { " ${words(it)} " }.toList()
 
@@ -29,7 +29,7 @@ internal fun Story.match(profile: Profile): String? {
 internal fun Snapshot.week(today: LocalDate): List<Story> {
     val lower = today.minusDays(6).toString()
     val upper = today.toString()
-    return edition?.events.orEmpty().filter { it.date in lower..upper }
+    return edition?.events.orEmpty().filter { it.localDay() in lower..upper }
         .sortedByDescending { it.date }
 }
 

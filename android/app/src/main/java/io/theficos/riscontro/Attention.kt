@@ -3,15 +3,15 @@ package io.theficos.riscontro
 // Keep learning local to this reader. Country-specific signals let interest
 // in Italian politics coexist with different preferences for Spanish news.
 internal fun Story.interestKey(): String {
-    val subject = when (topic) {
+    val subject = when (val label = topic_key.ifBlank { topic }) {
         "Politica", "Política", "Politics" -> "politics"
         "Economia", "Economía", "Economy" -> "economy"
         "Ambiente", "Medio ambiente", "Environment" -> "environment"
         "Esteri", "Internacional", "World" -> "world"
         "Attualità", "Actualidad", "News" -> "news"
-        else -> topic
+        else -> label
     }
-    return "$country:$subject"
+    return if (confidence == "low") "unknown:$subject" else "$country:$subject"
 }
 
 // A skipped story needs sustained visibility, then a scroll away, then an

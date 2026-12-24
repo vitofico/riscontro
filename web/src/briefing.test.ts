@@ -168,7 +168,7 @@ it("creates inert offline files and keeps only evidence cited by saved stories",
 import { selectWindow, fit, distinctiveFigures } from "./desk";
 it("limits briefings and keeps the seven-day window inclusive", () => {
   const now = Date.parse("2026-03-07T10:00:00Z");
-  const stories = Array.from({ length: 12 }, (_, i) =>
+  const stories = Array.from({ length: 62 }, (_, i) =>
     fixture(String(i), "IT"),
   );
   expect(fit(stories, 5).length).toBeLessThan(fit(stories, 10).length);

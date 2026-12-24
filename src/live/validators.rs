@@ -14,7 +14,7 @@ pub(super) struct Snapshot {
 
 pub(super) fn key(feed: &Feed) -> String {
     // Change the revision on parser changes to force a fresh representation.
-    digest(serde_json::to_vec(&("rss-v1", feed)).expect("serializable feed"))
+    digest(serde_json::to_vec(&("rss-v2", feed)).expect("serializable feed"))
 }
 
 fn etag(value: &str) -> bool {
@@ -258,5 +258,97 @@ mod tests {
         headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
         save(Some(&db), &feed, &headers, &[source]).await;
         assert!(read(Some(&db), &feed).await.is_none());
+    }
+}
+
+#[cfg(test)]
+mod intake_tests {
+    use super::super::{Feed, Intake, linked_article, parse_reports};
+    use chrono::NaiveDate;
+    use serde_json::json;
+    fn feed() -> Feed {
+        serde_json::from_value(
+            json!({"outlet":"Test","url":"https://news.example.org/feed","lang":"en"}),
+        )
+        .unwrap()
+    }
+    #[test]
+    fn permitted_excerpt_byline_format_and_timezone() {
+        let xml=br#"<feed xmlns="http://www.w3.org/2005/Atom"><title>x</title><entry><title>A report</title>
+            <id>urn:item:42</id><link href="https://news.example.org/video/one"/>
+            <published>2026-12-24T00:15:00+01:00</published>
+            <updated>2026-12-24T01:15:00+01:00</updated>
+            <author><name>Example Writer</name></author>
+            <summary>A sentence.</summary></entry></feed>"#;
+        let mut feed = feed();
+        let parse = |f: &Feed| {
+            parse_reports(f, xml, &mut Intake::default(), None)
+                .unwrap()
+                .remove(0)
+        };
+        let restricted = parse(&feed);
+        assert!(restricted.text.is_empty() && restricted.byline.is_empty());
+        assert_eq!(restricted.published_at, "2026-12-23T23:15:00Z");
+        assert_eq!(restricted.updated_at, "2026-12-24T00:15:00Z");
+        assert_eq!(restricted.format, "video");
+        feed.excerpt = true;
+        let report = parse(&feed);
+        assert_eq!(report.byline, "Example Writer");
+        assert_eq!(report.text, "A sentence.");
+        assert!(!report.guid.is_empty());
+        assert_eq!(report.guid, restricted.guid);
+        feed.lang = "es".into();
+        assert_ne!(parse(&feed).guid, report.guid);
+    }
+    #[test]
+    fn cap_applies_after_freshness_and_deduplication() {
+        let item = |n, day| {
+            format!(
+                "<item><title>News {n}</title><link>https://news.example.org/{n}</link><pubDate>Mon, {day} Dec 2026 12:00:00 GMT</pubDate></item>"
+            )
+        };
+        let mut xml = format!(
+            "<rss version=\"2.0\"><channel><title>a</title>{}{}",
+            item(42, 1),
+            item(1, 21)
+        );
+        for n in 1..=30 {
+            xml.push_str(&item(n, 21));
+        }
+        xml.push_str(&item(31, 22));
+        xml.push_str("</channel></rss>");
+        let mut counts = Intake::default();
+        let rows = parse_reports(
+            &feed(),
+            xml.as_bytes(),
+            &mut counts,
+            NaiveDate::from_ymd_opt(2026, 12, 22),
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 28);
+        assert_eq!(rows[0].title, "News 31");
+        assert_eq!(
+            (
+                counts.received,
+                counts.expired,
+                counts.duplicate,
+                counts.overflow
+            ),
+            (33, 1, 1, 3)
+        );
+    }
+    #[test]
+    fn direct_social_links_only() {
+        let post = |href: &str| json!({"embed":{"external":{"uri":href}}});
+        assert_eq!(
+            linked_article(
+                &post("https://news.example.org/story?utm_source=social"),
+                "news.example.org"
+            ),
+            Some(super::digest("https://news.example.org/story"))
+        );
+        assert!(
+            linked_article(&post("https://other.example.org/story"), "news.example.org").is_none()
+        );
     }
 }

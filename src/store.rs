@@ -116,7 +116,7 @@ impl Database {
     ) -> Result<()> {
         let mut last = self.last_edition.lock().await;
         let mut db = self.connect().await?;
-        let fetched = crate::live::fetch(Some(&db))
+        let mut fetched = crate::live::fetch(Some(&db))
             .await
             .map_err(|_| Error("feeds"))?;
         let tx = db.transaction().await?;
@@ -126,10 +126,12 @@ impl Database {
             &[],
         )
         .await?;
-        tx.execute("INSERT INTO articles(id,data) SELECT DISTINCT ON (s->>'id') s->>'id',s FROM jsonb_array_elements($1::jsonb) AS s
-          ON CONFLICT(id) DO UPDATE SET data=excluded.data,seen_at=now()",&[&json!(fetched)]).await?;
-        let sources=tx.query("SELECT data FROM articles WHERE data->>'social'='false' ORDER BY data->>'date' DESC,id LIMIT 1800",&[]).await?.into_iter()
-            .map(|r|serde_json::from_value(r.get(0)).map_err(|_|Error("database"))).collect::<Result<Vec<Source>>>()?;
+        crate::catalogue::save_articles(&tx, &mut fetched).await?;
+        let sources = crate::catalogue::recent_articles(&tx)
+            .await?
+            .into_iter()
+            .map(|r| serde_json::from_value(r).map_err(|_| Error("database")))
+            .collect::<Result<Vec<Source>>>()?;
         tx.commit().await?;
         crate::embeddings::update(&db, &sources, vectors).await;
         let basis = crate::live::fingerprint(&sources, vectors);
@@ -254,8 +256,8 @@ impl Database {
         // An unrelated addition to the timeline does not alter a comparison.
         // Questions include their related evidence in the request key.
         let digest = if self.live {
-            let mut reports: Vec<_> = event.sources.iter().collect();
-            reports.sort_by_key(|s| &s.id);
+            let mut reports: Vec<_> = event.sources.iter().map(Source::evidence).collect();
+            reports.sort_by_key(|s| s.id);
             Sha256::digest(serde_json::to_vec(&(&self.adapter, lang, &event.id, reports)).unwrap())
         } else {
             Sha256::digest(serde_json::to_vec(&(&self.adapter, lang, event)).unwrap())
@@ -371,6 +373,8 @@ mod tests {
         db.live = true;
         let mut event = ingest::events("it").remove(0);
         let key = db.key(&event, "it");
+        event.sources[0].updated_at = "2026-12-24T11:00:00Z".into();
+        event.sources[0].format = "video".into();
         event.timeline.clear();
         event.sources.reverse();
         assert_eq!(key, db.key(&event, "it"));

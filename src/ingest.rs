@@ -91,6 +91,7 @@ fn cluster(lang: &str, desks: &[Desk], reports: Vec<Source>) -> Vec<Event> {
                     sources: p.sources.clone(),
                 })
                 .collect(),
+            ..Default::default()
         })
         .collect()
 }

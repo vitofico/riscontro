@@ -16,6 +16,7 @@ struct Preferences {
     saved: Vec<String>,
     following: Vec<String>,
     watch: Vec<String>,
+    rules: BTreeMap<String, FollowRule>,
     read: BTreeMap<String, Cursor>,
     #[serde(rename = "initialized")]
     _initialized: bool,
@@ -23,6 +24,14 @@ struct Preferences {
     _paused: bool,
     #[serde(rename = "chronological")]
     _chronological: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FollowRule {
+    until: Option<String>,
+    #[serde(rename = "confirm")]
+    _confirm: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -55,6 +64,14 @@ fn validate(value: &Value) -> Result<()> {
             .iter()
             .any(|s| !matches!(s.as_str(), "IT" | "ES" | "EU" | "WORLD"))
         || p.saved.iter().chain(&p.following).any(|s| !valid_id(s))
+        || p.rules.len() > 500
+        || p.rules.iter().any(|(id, rule)| {
+            !valid_id(id)
+                || !p.following.contains(id)
+                || rule.until.as_ref().is_some_and(|date| {
+                    date.len() != 10 || chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err()
+                })
+        })
         || p.watch.len() > 30
         || p.watch.iter().any(|phrase| {
             !(2..=64).contains(&phrase.chars().count())
@@ -113,6 +130,17 @@ mod tests {
     use super::*;
     #[test]
     fn only_sync_preferences() {
+        assert!(
+            validate(
+                &json!({"following":["a"], "rules":{"a":{"until":"2027-01-01","confirm":true}}})
+            )
+            .is_ok()
+        );
+        assert!(
+            validate(&json!({"following":["a"], "rules":{"a":{"until":"2026-02-31"}}})).is_err()
+        );
+        assert!(validate(&json!({"following":["b"], "rules":{"a":{"confirm":true}}})).is_err());
+        assert!(validate(&json!({"following":["a"], "rules":{"a":{"signal":3}}})).is_err());
         assert!(
             validate(&json!({"pins":["IT","ES"],"saved":["rent-vote"],"language":"es","watch":["Pedro Sánchez","Sénat"]})).is_ok()
         );

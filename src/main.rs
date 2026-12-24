@@ -78,13 +78,14 @@ struct Language {
 impl App {
     async fn edition(&self, owner: &str, lang: &str) -> Result<Value> {
         let (mut events, sources) = self.db.selected(owner, lang).await?;
+        let coverage = briefing::coverage(&events);
         let budget = self.db.hydrate(owner, &mut events, lang).await?;
         let social = self.db.leads(sources.as_ref()).await?;
         let usage = self.db.usage_stats(owner).await?;
         let pins = briefing::defaults();
         let schedule = self.db.scheduled(owner).await?;
         Ok(
-            json!({"sources":sources,"usage":usage,"defaultCountries":pins,"events":events,"budget":budget,"route":self.connection.as_ref().map(|c|&c.1),"live":self.db.live,"managed":self.managed.is_some(),"social":social,"schedule":schedule}),
+            json!({"coverage":coverage,"sources":sources,"usage":usage,"defaultCountries":pins,"events":events,"budget":budget,"route":self.connection.as_ref().map(|c|&c.1),"live":self.db.live,"managed":self.managed.is_some(),"social":social,"schedule":schedule}),
         )
     }
     async fn generate(
@@ -94,6 +95,10 @@ impl App {
         req: &Request,
         auto: bool,
     ) -> Result<Vec<Claim>> {
+        // Never debit an automatic comparison for a single originating newsroom.
+        if auto && self.db.live && !event.comparable() {
+            return Ok(vec![]);
+        }
         let token = self
             .managed
             .as_ref()
@@ -195,7 +200,11 @@ async fn prepare(
             .take(5)
             .filter_map(|id| events.iter().find(|e| e.id == *id))
             .collect(),
-        None => events.iter().take(3).collect(),
+        None => events
+            .iter()
+            .filter(|e| !app.db.live || e.recent_comparison(chrono::Utc::now()))
+            .take(3)
+            .collect(),
     };
     for event in selected {
         match app.generate(&owner, event, &req, true).await {

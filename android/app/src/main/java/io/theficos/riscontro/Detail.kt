@@ -23,7 +23,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, open: (String)
     val profile = snapshot.profile
     val edition = snapshot.edition ?: return
     val archived = story.id in snapshot.archived.map { it.id }
-    val saved = story.id in profile.saved
+    val saved = story.saved(profile)
     val followed = story.threadFollowed(profile)
     val related = edition.events.filter { it.id in story.timeline }.sortedBy { it.date }
     val evidence = (listOf(story) + related).flatMap { it.sources }.distinctBy { it.id }
@@ -38,25 +38,35 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, open: (String)
         val start = SystemClock.elapsedRealtime()
         onPauseOrDispose {
             if (!profile.paused) reader.dwell(snapshot.session?.id, story.interestKey(),
-                (SystemClock.elapsedRealtime() - start) / 1000)
+                ((SystemClock.elapsedRealtime() - start) / 1000).coerceAtMost(if (story.headlineOnly) 10L else 90L))
         }
     }
     val measure = if (LocalAppearance.current.narrow) 510.dp else 710.dp
     LazyColumn(Modifier.widthIn(max = measure).fillMaxWidth(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
-            Text(story.country + " · " + story.date, color = MaterialTheme.colorScheme.primary)
+            Text(story.country + " · " + story.localDay(), color = MaterialTheme.colorScheme.primary)
             Text(story.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
+            if (edition.live) {
+                EvidenceLabel(story)
+                Text((story.tags + story.places).distinct().joinToString(" · "), style = MaterialTheme.typography.labelLarge)
+            }
             if (story.summary.isNotBlank()) Text(story.summary, Modifier.padding(top = 12.dp))
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(saved, { reader.edit(Edit("saved", story.id, !saved)) },
+                FilterChip(saved, { if (saved) reader.edit(*(story.aliases + story.id).map { Edit("saved", it, false) }.toTypedArray()) else reader.edit(Edit("saved", story.id, true)) },
                     { Text(tr(if (saved) R.string.unsave else R.string.save)) })
                 FilterChip(followed, {
-                    if (followed) reader.edit(*(story.timeline + story.id).map { Edit("following", it, false) }.toTypedArray())
+                    if (followed) reader.edit(*(story.thread + story.id).map { Edit("following", it, false) }.toTypedArray())
                     else reader.edit(Edit("following", story.id, true))
                 }, { Text(tr(if (followed) R.string.unfollow else R.string.follow)) })
             }
+        }
+        if (story.id in profile.following) item {
+            val confirmation = profile.rules[story.id]?.confirm == true
+            FilterChip(confirmation, { reader.edit(Edit("confirmation", story.id, !confirmation)) },
+                { Text(tr(R.string.wait_for_second)) })
+            profile.rules[story.id]?.until?.let { Text(tr(R.string.follow_until, it)) }
         }
         story.match(profile)?.let { term -> item {
             Text(tr(R.string.matches_watch, term), style = MaterialTheme.typography.labelLarge)
@@ -74,7 +84,11 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, open: (String)
                     reader.generate(story, question, token)
                     token = ""
                 }, enabled = !screen.busy && (!needsToken || token.isNotBlank())) {
-                    Text(tr(if (question.isBlank()) R.string.compare else R.string.send))
+                    Text(tr(when {
+                        question.isNotBlank() -> R.string.send
+                        edition.live && story.originCount < 2 -> R.string.read_source
+                        else -> R.string.compare
+                    }))
                 }
             }
         }
@@ -84,7 +98,15 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, open: (String)
         }
         if (related.isNotEmpty()) item { Heading(R.string.timeline) }
         items(related) { other ->
-            OutlinedButton({ open(other.id) }, Modifier.fillMaxWidth()) { Text(other.date + " · " + other.title) }
+            val relation = when (story.links.find { it.id == other.id }?.kind) {
+                "background" -> R.string.background_story
+                "follow-up" -> R.string.follow_story
+                "reaction" -> R.string.reaction_story
+                else -> R.string.timeline
+            }
+            OutlinedButton({ open(other.id) }, Modifier.fillMaxWidth()) {
+                Text(tr(relation) + " · " + other.localDay() + " · " + other.title)
+            }
         }
         item { Heading(R.string.sources) }
         items(story.sources) { source ->
@@ -94,6 +116,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, open: (String)
             }
             Column {
                 Text(source.outlet + " · " + source.lang.uppercase(), fontWeight = FontWeight.Bold)
+                if (source.byline.isNotBlank()) Text(source.byline)
                 if (source.primary) Text(tr(R.string.institution), color = MaterialTheme.colorScheme.secondary)
                 Text(source.title, style = MaterialTheme.typography.titleLarge)
                 if (source.text.isNotBlank()) Text(source.text)
@@ -140,4 +163,15 @@ internal fun ClaimCard(claim: Claim, sources: List<Source>) {
             }
         }
     }
+}
+
+@Composable
+internal fun EvidenceLabel(story: Story) {
+    val labels = mutableListOf<String>()
+    story.genre.takeIf { it.isNotBlank() }?.let { labels.add(it) }
+    if (story.headlineOnly) labels.add(tr(R.string.headline_only))
+    labels.add(tr(R.string.news_origins, story.originCount))
+    labels.addAll(story.sources.map { it.lang.uppercase() }.distinct())
+    Text(labels.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.secondary)
 }

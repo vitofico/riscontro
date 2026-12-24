@@ -31,6 +31,10 @@ function corpus(story: Story) {
   if (found !== undefined) return found;
   const text = [
     story.topic,
+    ...(story.tags ?? []),
+    ...(story.tag_keys ?? []),
+    ...(story.regions ?? []),
+    story.genre ?? "",
     story.title,
     story.summary,
     ...story.sources.filter((s) => !s.social).flatMap((s) => [s.title, s.text]),

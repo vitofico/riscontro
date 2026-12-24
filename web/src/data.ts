@@ -25,6 +25,11 @@ export type Article = {
   url: string;
   social: boolean;
   primary?: boolean;
+  published_at?: string;
+  updated_at?: string;
+  format?: "article" | "video" | "live" | "interview" | "post" | "unknown" | "";
+  byline?: string;
+  guid?: string;
   origin: string;
   lang: string;
   title: string;
@@ -37,6 +42,17 @@ export type Story = {
   date: string;
   country: "IT" | "ES" | "EU" | "WORLD";
   topic: string;
+  places?: string[];
+  regions?: string[];
+  directory?: string;
+  aliases?: string[];
+  tags?: string[];
+  topic_key?: string;
+  tag_keys?: string[];
+  classification_basis?: string;
+  genre?: string;
+  confidence?: "high" | "medium" | "low";
+  links?: { id: string; kind: string; reason: string }[];
   title: string;
   summary: string;
   sources: Article[];
@@ -46,7 +62,19 @@ export type Story = {
 export type SourceSettings = { outlets: string[]; muted: string[] };
 export type Edition = {
   sources?: SourceSettings | null;
-  usage?: { cacheHits: number };
+  usage?: {
+    cacheHits: number;
+    feeds?: {
+      outlet: string;
+      lang: string;
+      status: string;
+      lastSuccess?: string | null;
+      snapshotAt?: string | null;
+      accepted: number;
+      today: number;
+      capped: boolean;
+    }[];
+  };
   defaultCountries?: string[];
   schedule: { lang: Language; hour: number } | null;
   social: Article[];
@@ -60,7 +88,10 @@ export type Edition = {
 export const api = client(null);
 export function filterStories(events: Story[], country: string) {
   return events.filter(
-    (event) => country === "all" || event.country === country,
+    (event) =>
+      country === "all" ||
+      event.country === country ||
+      !!event.places?.includes(country),
   );
 }
 export function timeline(events: Story[], story: Story) {
@@ -68,7 +99,7 @@ export function timeline(events: Story[], story: Story) {
     .filter(
       (event) => story.timeline.includes(event.id) || story.id === event.id,
     )
-    .sort((a, b) => a.date.localeCompare(b.date));
+    .sort((a, b) => published(a) - published(b));
 }
 export function date(text: string, lang: Language) {
   return new Date(text).toLocaleDateString(lang, {
@@ -79,11 +110,20 @@ export function date(text: string, lang: Language) {
   });
 }
 export function originCount(story: Story) {
-  return new Set(
-    story.sources
-      .filter((s) => !s.primary && !s.social)
-      .map((source) => source.origin),
-  ).size;
+  const reports = story.sources.filter(
+    (s) => !s.primary && !s.social && [s.origin, s.outlet].every(
+      (value) => value.trim() && value.trim().toLowerCase() !== "unknown",
+    ),
+  );
+  const origins = new Set(
+    reports
+      .map((s) => s.origin.trim().toLowerCase())
+      .filter((o) => o && o !== "unknown"),
+  );
+  const outlets = new Set(
+    reports.map((s) => s.outlet.trim().toLowerCase()).filter(Boolean),
+  );
+  return Math.min(origins.size, outlets.size);
 }
 
 export function originLink(raw: string) {
@@ -97,4 +137,53 @@ export function originLink(raw: string) {
   } catch {
     return null;
   }
+}
+
+// Date-only legacy records carry no instant. Preserve their calendar day.
+export function calendarDay(now: number) {
+  const d = new Date(now);
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()]
+    .map((n) => String(n).padStart(2, "0"))
+    .join("-");
+}
+export function published(story: Story) {
+  const stamps = story.sources
+    .filter((s) => s.date === story.date)
+    .map((s) => Date.parse(s.published_at ?? ""))
+    .filter(Number.isFinite);
+  return stamps.length
+    ? Math.max(...stamps)
+    : Date.parse(story.date + "T00:00:00");
+}
+export function storyDay(story: Story) {
+  return calendarDay(published(story));
+}
+export function international(story: Story) {
+  return (
+    story.country === "WORLD" &&
+    (story.confidence !== "low" || !!story.places?.length)
+  );
+}
+export function headlineOnly(story: Story) {
+  return !story.sources.some((s) => !s.social && s.text.trim());
+}
+export function leadSource(story: Story) {
+  return story.sources.find((s) => s.title === story.title) ?? story.sources[0];
+}
+export function preview(text: string) {
+  const clean = text.replace(/(?:…|\.{3})+$/u, "…");
+  if (!clean.endsWith("…")) return clean;
+  const last = clean.match(/^(.{50,}[.!?])\s/u);
+  return last ? last[1] + " …" : clean;
+}
+export function sensitive(story: Story) {
+  return story.sources.some(
+    (s) =>
+      /\b(gemelline|neonat[ioa]|bambin[ioa]|menor(?:es)?|niñ[oa]s?|beb[ée]s?|infants?|children|child|babies|baby|twins?)\b/iu.test(
+        s.title,
+      ) &&
+      /mort|muer|dead|died|uccis|gett[ao]|lanciat|asesin|fallec|kill|throw|threw|abus|violent|violenz|violencia/iu.test(
+        s.title,
+      ),
+  );
 }

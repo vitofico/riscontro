@@ -14,21 +14,44 @@ internal val languages = listOf("it", "es", "en")
 @Serializable data class Pending(val origin: String, val verifier: String, val issued: Long)
 @Serializable data class Source(
     val id: String, val outlet: String, val lang: String, val title: String, val date: String,
-    val url: String = "", val text: String = "", val origin: String = "", val primary: Boolean = false
+    val url: String = "", val text: String = "", val origin: String = "", val primary: Boolean = false,
+    val published_at: String = "", val updated_at: String = "", val format: String = "",
+    val byline: String = ""
 )
+@Serializable data class StoryLink(val id: String, val kind: String, val reason: String)
 @Serializable data class Claim(val kind: String, val text: String, val sources: List<String>)
 @Serializable data class Story(
     val id: String, val version: Int, val title: String, val date: String, val topic: String,
     val country: String, val sources: List<Source>, val summary: String = "",
-    val timeline: List<String> = emptyList(), val claims: List<Claim> = emptyList()
+    val timeline: List<String> = emptyList(), val claims: List<Claim> = emptyList(),
+    val tags: List<String> = emptyList(), val places: List<String> = emptyList(),
+    val aliases: List<String> = emptyList(), val topic_key: String = "", val regions: List<String> = emptyList(),
+    val confidence: String = "", val genre: String = "", val links: List<StoryLink> = emptyList()
 ) {
+    val originCount get(): Int {
+        val reports = sources.filterNot { it.primary }.map { it.origin.trim().lowercase() to it.outlet.trim().lowercase() }
+            .filter { (origin, outlet) -> listOf(origin, outlet).none { it.isBlank() || it == "unknown" } }
+        return minOf(reports.distinctBy { it.first }.size, reports.distinctBy { it.second }.size)
+    }
+    fun saved(profile: Profile) = id in profile.saved || aliases.any { it in profile.saved }
+    val headlineOnly get() = sources.isNotEmpty() && sources.all { it.text.isBlank() }
+    val knownWorld get() = country == "WORLD" && (places.isNotEmpty() || confidence != "low")
     internal val passages by lazy { searchable() }
-    fun threadFollowed(profile: Profile) = id in profile.following || timeline.any { it in profile.following }
-    fun followed(profile: Profile) = threadFollowed(profile) || match(profile) != null
+    val thread get() = aliases + timeline.filterNot { key -> links.any { it.id == key && it.kind == "related" } }
+    fun threadFollowed(profile: Profile) = id in profile.following || thread.any { it in profile.following }
+    fun followed(profile: Profile, today: String = java.time.LocalDate.now().toString()): Boolean =
+        match(profile) != null || (thread + id).any { key ->
+            val rule = profile.rules[key]
+            key in profile.following && (rule?.until == null || today <= rule.until) &&
+                (rule?.confirm != true || originCount >= 2)
+        }
     fun update(profile: Profile): Boolean {
         if (!followed(profile)) return false
         profile.read[id]?.let { return it.version != version }
-        return timeline.none { (profile.read[it]?.date ?: "") >= date }
+        return thread.none { key ->
+            val cursor = profile.read[key] ?: return@none false
+            cursor.date > date || (cursor.date == date && links.any { it.id == key && it.kind == "follow-up" })
+        }
     }
     fun cursor() = Cursor(System.currentTimeMillis(), version, date, sources.take(32).map { it.id })
 }
@@ -43,12 +66,14 @@ internal val languages = listOf("it", "es", "en")
 @Serializable data class Across(val events: List<Story>, val claims: List<Claim>, val budget: Budget)
 @Serializable data class Synthesis(val claims: List<Claim>, val budget: Budget)
 @Serializable data class Cursor(val at: Long, val version: Int, val date: String, val ids: List<String>)
+@Serializable data class FollowRule(val until: String? = null, val confirm: Boolean = false)
 @Serializable data class Profile(
     val language: String = "", val saved: List<String> = emptyList(),
     val following: List<String> = emptyList(), val read: Map<String, Cursor> = emptyMap(),
     val pins: List<String> = emptyList(), val initialized: Boolean = false,
     val chronological: Boolean = false, val paused: Boolean = false,
-    val watch: List<String> = emptyList()
+    val watch: List<String> = emptyList(),
+    val rules: Map<String, FollowRule> = emptyMap()
 ) {
     internal val terms by lazy {
         watch.mapNotNull { name ->
@@ -91,7 +116,9 @@ internal val languages = listOf("it", "es", "en")
     private fun replace(list: List<String>) = if (enabled) (list + key).distinct() else list - key
     fun applyTo(p: Profile): Profile = when (field) {
         "saved" -> p.copy(saved = replace(p.saved))
-        "following" -> p.copy(following = replace(p.following))
+        "following" -> p.copy(following = replace(p.following), rules = if (enabled) p.rules else p.rules - key)
+        "confirmation" -> if (key in p.following) p.copy(rules = p.rules +
+            (key to (p.rules[key] ?: FollowRule()).copy(confirm = enabled))) else p
         "language" -> p.copy(language = key)
         "paused" -> p.copy(paused = enabled)
         "watch" -> {
@@ -122,6 +149,7 @@ internal fun payload(remote: Revision, profile: Profile): Revision {
     var limit = recent.size
     while (true) {
         val fields = json.encodeToJsonElement(profile.copy(
+            rules = profile.rules.filterKeys { it in profile.following },
             read = recent.take(limit).associate { it.key to it.value }
         )).jsonObject
         val p = JsonObject(remote.profile.orEmpty() + fields)
@@ -143,11 +171,23 @@ internal fun Snapshot.ranked(now: Long): List<Story> {
             (if (it.country in profile.pins) 2.0 else 0.0) +
             (if (profile.paused) 0.0 else interest[it.interestKey()]?.value(now) ?: 0.0)
     ) }
+    // A strong interest in yesterday's topic must never replace today's edition.
+    val today = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
     val pool = events.sortedByDescending { scores[it.id] }.toMutableList()
+    val current = if (edition?.live == true) pool.filter { it.localDay() == today } else emptyList()
+    if (current.isNotEmpty()) {
+        val fresh = current.mapTo(hashSetOf()) { it.id }
+        return ordered(current) + ordered(pool.filterNot { it.id in fresh })
+    }
+    return ordered(pool)
+}
+
+private fun Snapshot.ordered(items: List<Story>): List<Story> {
+    val pool = items.toMutableList()
     return buildList {
         while (pool.isNotEmpty()) {
             val discovery = if (size % 5 == 4) pool.indexOfFirst {
-                it.country !in profile.pins && (it.country == "WORLD" || profile.paused || it.interestKey() !in interest)
+                it.country !in profile.pins && (it.knownWorld || (it.country != "WORLD" && (profile.paused || it.interestKey() !in interest)))
             } else -1
             add(pool.removeAt(discovery.coerceAtLeast(0)))
         }
