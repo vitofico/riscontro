@@ -85,6 +85,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     val sections = remember(story.claims) { comparisonSections(story.claims) }
     val watchMatch = story.match(profile)
     val hasPrivate = story.sources.any { it.local_only }
+    val canGenerate = !archived && (!edition.live || (edition.route != null && story.hasAiSource))
     val hasRules = story.id in profile.following
     var awaitingComparison by remember(story.id, story.version) { mutableStateOf(false) }
     // Only move the reader after a deliberate request, never on a background refresh.
@@ -127,6 +128,9 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     else reader.edit(Edit("following", story.id, true))
                 }, { Text(tr(if (followed) R.string.unfollow else R.string.follow)) })
             }
+            if (sections.isEmpty() && (!canGenerate || (edition.live && story.aiOriginCount < 2))) {
+                LocalComparison(story.sources)
+            }
         }
         if (hasRules) item {
             val confirmation = profile.rules[story.id]?.confirm == true
@@ -150,7 +154,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         items(sections, key = { "comparison:${story.id}:${it.kind}" }) { section ->
             ComparisonCard(section, evidence)
         }
-        if (!archived && (!edition.live || (edition.route != null && story.hasAiSource))) {
+        if (canGenerate) {
             item {
                 if (!snapshot.canDispatch(snapshot)) Text(tr(R.string.refresh_language))
                 val enabled = snapshot.canDispatch(snapshot) && !screen.busy && (!needsToken || token.isNotBlank())
@@ -199,6 +203,41 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         item { Heading(R.string.sources) }
         items(story.sources.distinctBy { it.id }, key = { "source:${it.id}" }, contentType = { "source" }) { Report(it) }
         if (edition.live) item(key = "other-newspapers") { OtherNewspapers(story.title) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LocalComparison(sources: List<Source>) {
+    val reports = remember(sources) { sources.distinctBy { it.id } }
+    if (reports.size < 2) return
+    var open by rememberSaveable { mutableStateOf(false) }
+    Button({ open = true }, Modifier.fillMaxWidth()) { Text(tr(R.string.compare)) }
+    if (!open) return
+    ModalBottomSheet(
+        onDismissRequest = { open = false },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(tr(R.string.local_comparison), Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.titleLarge)
+            TextButton({ open = false }) { Text(tr(R.string.close)) }
+        }
+        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(reports, key = { it.id }) { source ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(listOf(source.outlet, source.origin).filter(String::isNotBlank).distinct().joinToString(" · "),
+                            color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Text(passage(source.title, source.lang), Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.titleMedium)
+                        if (source.text.isNotBlank() && source.text != source.title)
+                            Text(passage(source.text, source.lang), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
     }
 }
 

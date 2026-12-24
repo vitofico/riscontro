@@ -32,6 +32,7 @@
     <string name="unfollow">Unfollow</string>
     <string name="token">Router token for this request</string>
     <string name="ask">Ask about this story</string>
+    <string name="local_comparison">Source comparison · No AI</string>
     <string name="compare">Compare sources</string>
     <string name="send">Ask</string>
     <string name="insufficient">Insufficient evidence</string>
