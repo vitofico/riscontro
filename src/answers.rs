@@ -484,15 +484,14 @@ mod tests {
         assert!(can_use(&mixed));
         mixed.sources[1].outlet = "Le Monde".into();
         mixed.sources[1].title = "local-headline-only".into();
+        mixed.sources[1].private_preview = "private-description".into();
         assert!(mixed.comparable());
         assert!(!can_use(&mixed));
         let p = checked_passages(&mixed, &[]).unwrap();
         assert_eq!(p.len(), 1);
-        assert!(
-            !serde_json::to_string(&reports_for_model(&mixed.id, &p))
-                .unwrap()
-                .contains("local-headline-only")
-        );
+        let payload = serde_json::to_string(&reports_for_model(&mixed.id, &p)).unwrap();
+        assert!(!payload.contains("local-headline-only"));
+        assert!(!payload.contains("private-description"));
         let mut restricted = mixed.clone();
         restricted.sources.remove(0);
         restricted.id = "restricted".into();

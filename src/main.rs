@@ -175,7 +175,6 @@ struct EditionResponse {
 impl App {
     async fn edition(&self, owner: &str, lang: &str) -> Result<EditionResponse> {
         let (mut events, sources) = self.db.selected(owner, lang).await?;
-        let coverage = briefing::coverage(&events);
         let (budget, social, usage, schedule) = tokio::join!(
             self.db.hydrate(owner, &mut events, lang),
             tokio::time::timeout(Duration::from_secs(2), self.db.leads(sources.as_ref())),
@@ -188,7 +187,7 @@ impl App {
             translation::present(&mut events, lang).await;
         }
         Ok(EditionResponse {
-            coverage,
+            coverage: briefing::coverage(&events),
             sources,
             usage: usage?,
             default_countries: briefing::defaults(),

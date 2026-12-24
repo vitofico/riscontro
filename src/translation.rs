@@ -21,7 +21,12 @@ async fn translations(events: &[Event], lang: &str) -> Option<Texts> {
         .flat_map(|e| &e.sources)
         .filter(|s| !s.social && !s.original_only() && supported(&s.lang) && s.lang != lang)
         .flat_map(|s| {
-            [&s.title, &s.text]
+            let context = if s.local_only && s.text.is_empty() {
+                &s.private_preview
+            } else {
+                &s.text
+            };
+            [&s.title, context]
                 .into_iter()
                 .map(move |t| (s.lang.as_str(), lang, t.as_str()))
         })
@@ -128,6 +133,14 @@ fn usable(original: &str, output: &str) -> bool {
 }
 
 fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
+    // Restore feed text only on the filtered presentation copy. Evidence,
+    // indexing and hosted model requests never include private previews.
+    for source in events.iter_mut().flat_map(|event| &mut event.sources) {
+        let preview = std::mem::take(&mut source.private_preview);
+        if source.local_only && !source.social && source.text.is_empty() {
+            source.text = preview;
+        }
+    }
     let translated = |from: &str, text: &str| {
         if from == lang {
             Some(text.to_owned())
@@ -183,7 +196,11 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
         e.title.clone_from(title);
         e.display_lang = lang.into();
         let excerpt = e.sources.iter().enumerate().find_map(|(i, s)| {
-            if s.social || s.text.trim().is_empty() || s.text.trim() == s.title.trim() {
+            if s.social
+                || (s.original_only() && s.lang != lang)
+                || s.text.trim().is_empty()
+                || s.text.trim() == s.title.trim()
+            {
                 return None;
             }
             let text = translated(&s.lang, &s.text)?;
@@ -243,9 +260,42 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
         e.summary = summary;
     }
 }
+// Keep original excerpts available while a language pack warms up or when
+// the publisher only allows the original. Never overwrite a translated excerpt.
+fn show_previews(events: &mut [Event]) {
+    for event in events {
+        if event.summary_kind == "excerpt"
+            || (event.summary_kind.is_empty() && !event.summary.is_empty())
+        {
+            continue;
+        }
+        if let Some((index, source)) = event
+            .sources
+            .iter()
+            .enumerate()
+            .find(|(_, s)| !s.social && !s.text.is_empty())
+        {
+            let translated_title =
+                !event.display_lang.is_empty() && event.display_lang != source.lang;
+            event.summary = if index == 0 && !translated_title {
+                source.text.clone()
+            } else {
+                format!(
+                    "{} · {} — {}",
+                    source.outlet,
+                    source.lang.to_uppercase(),
+                    source.text
+                )
+            };
+            event.summary_kind = "excerpt".into();
+        }
+    }
+}
+
 pub async fn present(events: &mut [Event], lang: &str) {
     let texts = translations(events, lang).await.unwrap_or_default();
     apply(events, lang, &texts);
+    show_previews(events);
 }
 
 // Prepare all five presentations from the shared public feed. Per-reader
@@ -281,6 +331,9 @@ async fn local_worker() {
             sources: vec![crate::types::Source {
                 title: text.into(),
                 lang: from.into(),
+                local_only: true,
+                private_preview: format!("{text} 2026."),
+
                 ..Default::default()
             }],
             ..Default::default()
@@ -291,7 +344,9 @@ async fn local_worker() {
         for _ in 0..15 {
             localized.clone_from(&batch);
             present(&mut localized, lang).await;
-            if localized.iter().all(|e| e.display_lang == lang) {
+            if localized.iter().all(|e| {
+                e.display_lang == lang && e.summary_kind == "excerpt" && !e.summary.contains(" — ")
+            }) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(300)).await;
@@ -306,6 +361,17 @@ async fn local_worker() {
         );
         for (original, display) in batch.iter().zip(&localized) {
             assert_eq!(original.sources[0].title, display.sources[0].title);
+            assert_eq!(original.sources[0].private_preview, display.sources[0].text);
+            assert_eq!(display.summary_kind, "excerpt");
+            assert!(
+                display.summary.contains("2026") && !display.summary.contains(" — "),
+                "{lang}: {}",
+                display.summary
+            );
+            assert_eq!(
+                display.summary == display.sources[0].text,
+                original.id == lang
+            );
             assert_eq!(
                 original.title == display.title,
                 original.id == lang,
@@ -325,6 +391,44 @@ async fn local_worker() {
 mod tests {
     use super::*;
     use crate::types::Source;
+    #[test]
+    fn private_summary_is_translated_only_for_eligible_sources() {
+        let preview = "Le pont ouvre demain.";
+        let texts = Texts::from([(
+            ("fr".into(), preview.into()),
+            "Il ponte apre domani.".into(),
+        )]);
+        for (outlet, expected) in [("Le Monde", "Il ponte apre domani."), ("EL PAÍS", preview)] {
+            let mut events = [Event {
+                title: "Ponte".into(),
+                sources: vec![
+                    Source {
+                        lang: "it".into(),
+                        title: "Ponte".into(),
+                        ..Default::default()
+                    },
+                    Source {
+                        outlet: outlet.into(),
+                        lang: "fr".into(),
+                        local_only: true,
+                        private_preview: preview.into(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }];
+            apply(&mut events, "it", &texts);
+            show_previews(&mut events);
+            assert_eq!(events[0].sources[1].text, preview);
+            assert!(events[0].summary.contains(expected));
+            assert!(events[0].summary.contains(outlet));
+            assert_eq!(
+                events[0].summary.contains("Traduzione automatica"),
+                outlet == "Le Monde"
+            );
+        }
+    }
+
     #[test]
     fn original_only_ignores_even_an_identical_cached_headline() {
         let mut events = [Event {
@@ -390,4 +494,32 @@ mod tests {
         assert!(!usable("10 votes", "100 Stimmen"));
         assert!(usable("10 votes", "10 Stimmen"));
     }
+}
+
+#[test]
+fn original_preview_replaces_metadata_without_translating_the_publisher() {
+    let source = crate::types::Source {
+        outlet: "Le Monde".into(),
+        lang: "fr".into(),
+        local_only: true,
+        private_preview: "Un aperçu.".into(),
+        ..Default::default()
+    };
+    let mut events = [Event {
+        sources: vec![source],
+        summary_kind: "metadata".into(),
+        display_lang: "it".into(),
+        ..Default::default()
+    }];
+    apply(&mut events, "it", &Texts::new());
+    show_previews(&mut events);
+    let e = &events[0];
+    assert_eq!(e.summary, "Le Monde · FR — Un aperçu.");
+    assert_eq!(e.sources[0].text, "Un aperçu.");
+    assert_eq!(e.summary_kind, "excerpt");
+    assert!(
+        !serde_json::to_string(e)
+            .unwrap()
+            .contains("private_preview")
+    );
 }
