@@ -69,4 +69,4 @@ Live preparation skips single-origin events before reserving budget. The default
 
 ### Personal RSS
 
-A private newspaper source can carry a short original-language feed preview in `text`. The reader may show it in `summary` with `summary_kind: excerpt`. A source with `local_only: true` contributes to manual comparison and provenance. Exclude it from external inference and saved HTML text. Missing or false preserves existing behavior. Reporting-origin counts can exceed the number of sources eligible for automatic AI preparation.
+A private newspaper source can carry a short original-language feed preview in `text`. The reader may show a local translation or the original in `summary` with `summary_kind: excerpt`. A source with `local_only: true` contributes to manual comparison and provenance. Exclude it from external inference and saved HTML text. Missing or false preserves existing behavior. Reporting-origin counts can exceed the number of sources eligible for automatic AI preparation.
