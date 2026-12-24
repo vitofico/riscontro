@@ -1257,11 +1257,11 @@ const copy = {
     "Übereinstimmungen",
   ],
   emphasis: [
-    "Prospettive diverse",
-    "Different perspectives",
-    "Distintas perspectivas",
-    "Différents points de vue",
-    "Unterschiedliche Perspektiven",
+    "Cosa aggiunge ogni fonte",
+    "What each source adds",
+    "Qué aporta cada fuente",
+    "Ce que chaque source précise",
+    "Was die Quellen ergänzen",
   ],
   disputed: [
     "Punti controversi",

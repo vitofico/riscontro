@@ -8,6 +8,6 @@
     <string name="other_newspapers_hint">These links open external home pages. Coverage is unverified. These links do not count as sources and the headline is not sent. Copy it to search manually.</string>
     <string name="copy_headline">Copy headline</string>
     <string name="headline_copied">Headline copied</string>
-    <string name="personal_headlines">Personal RSS headlines are excluded from AI analysis. You can compare them manually below.</string>
+    <string name="personal_headlines">Compare personal feed headlines and previews here. AI comparisons exclude these sources.</string>
     <string name="excluded_from_ai">Excluded from AI</string>
 </resources>

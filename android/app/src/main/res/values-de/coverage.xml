@@ -8,6 +8,6 @@
     <string name="other_newspapers_hint">Die Links öffnen externe Startseiten. Ob die Zeitungen darüber berichten, ist ungeprüft. Die Links zählen nicht als Quellen. Die Überschrift wird nicht übermittelt. Kopieren Sie sie für eine manuelle Suche.</string>
     <string name="copy_headline">Überschrift kopieren</string>
     <string name="headline_copied">Überschrift kopiert</string>
-    <string name="personal_headlines">Schlagzeilen aus persönlichen RSS-Feeds sind von der KI-Analyse ausgeschlossen. Sie können sie unten selbst vergleichen.</string>
+    <string name="personal_headlines">Hier kannst du Schlagzeilen und Vorschauen persönlicher Feeds vergleichen. Der KI-Vergleich lässt diese Quellen aus.</string>
     <string name="excluded_from_ai">Von der KI-Analyse ausgeschlossen</string>
 </resources>

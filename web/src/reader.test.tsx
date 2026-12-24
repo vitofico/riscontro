@@ -266,3 +266,16 @@ it("keeps personal RSS publisher links without exporting their headline", () => 
   ])
     expect(html).not.toContain(hidden);
 });
+
+it("groups interleaved outlet details without moving citation IDs", () => {
+  const point = { ...claim, kind: "emphasis" as const };
+  const html = renderToStaticMarkup(
+    <Claims t={translate("it")} lang="it" group="claim-ref"
+      claims={[point, claim, { ...point, text: "Second point" }]}
+      sources={[source]} jump={() => {}} />,
+  );
+  expect(html.match(/data-claim="emphasis"/g)).toHaveLength(1);
+  expect(html).toContain("Cosa aggiunge ogni fonte");
+  expect(html).toContain('id="claim-ref-2-0"');
+  expect(html).toContain("<summary>Actualidad</summary>");
+});

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Comparisons now open with a concise overview and group each outlet’s contributions under one heading. Tap a source row to check the original. Android keeps a single agreement citing the same reports as the overview in an expandable section.
+
 - Fixed duplicate-story ranking stalls, preserved briefing filters, and added keyboard navigation, clearer source references and guest import disclosures.
 - Improved multilingual matching, search relevance and watch matching. Generated comparisons now check more quantities, currencies, quoted evidence and corrections. Readers can still inspect the original reports.
 - Retired comparisons cached under the previous evidence rules. While a prior attempt is retained, automatic preparation skips it. A reader can explicitly request a new comparison against their allowance.

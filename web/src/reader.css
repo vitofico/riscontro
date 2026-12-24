@@ -124,3 +124,35 @@
   padding-block: 0.85rem;
   text-underline-offset: 0.2em;
 }
+
+.comparison-part[data-claim="overview"] {
+  margin-block: 0.9rem;
+  padding: clamp(0.85rem, 3vw, 1.4rem);
+  border: 0;
+  border-radius: 0.8rem;
+  background: var(--sunken);
+}
+.comparison-part h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  color: var(--green);
+}
+.comparison-part h3 svg {
+  flex: none;
+}
+.comparison-part > div + div {
+  padding-block-start: 0.5rem;
+  border-top: 1px solid var(--rule);
+}
+.comparison-part .claim-preview summary {
+  color: var(--green);
+  font-weight: 650;
+  min-height: 44px;
+  padding-block: 0.65rem;
+  cursor: pointer;
+}
+.comparison-part .ref {
+  min-width: 32px;
+  min-height: 32px;
+}

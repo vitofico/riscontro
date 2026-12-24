@@ -8,6 +8,6 @@
     <string name="other_newspapers_hint">I link aprono le pagine iniziali di siti esterni. Non sappiamo se trattano la notizia. Non contano come fonti e il titolo non viene inviato. Copialo per cercarlo manualmente.</string>
     <string name="copy_headline">Copia titolo</string>
     <string name="headline_copied">Titolo copiato</string>
-    <string name="personal_headlines">I titoli dei feed RSS personali sono esclusi dall’analisi IA. Puoi confrontarli manualmente qui sotto.</string>
+    <string name="personal_headlines">Puoi confrontare qui i titoli e le anteprime dei feed personali. Il confronto IA esclude queste fonti.</string>
     <string name="excluded_from_ai">Escluso dall’IA</string>
 </resources>
