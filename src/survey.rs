@@ -376,8 +376,7 @@ pub(crate) async fn ask(
     let token = app.payer(req.token.as_deref())?.token();
     answers::preflight(lead, others)?;
     let route = app.connection.as_ref().ok_or(Error("token"))?;
-    let key = serde_json::to_string(&("survey-v1", &req.lang, question, &selected))
-        .map_err(|_| Error("invalid"))?;
+    let key = answers::question_key("survey-v1", &req.lang, question, &selected)?;
     let claims = app
         .infer(&owner, lead, &key, Mode::Manual, token.is_some(), async {
             answers::generate(
