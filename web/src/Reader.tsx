@@ -1,5 +1,5 @@
 import type { Requester } from "./session";
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   ArrowUpRight,
   BookOpen,
@@ -48,18 +48,25 @@ export function Evidence({
 }) {
   const t = translate(lang),
     url = originLink(s.url);
+  const titleId = useId();
   return (
-    <section tabIndex={-1} id={active ? "evidence" : undefined}>
-      <h3>
-        {index + 1}. {s.outlet} <b>{s.lang.toUpperCase()}</b>
-      </h3>
+    <section
+      tabIndex={-1}
+      aria-labelledby={titleId}
+      id={active ? "evidence" : undefined}
+    >
+      <h2 className="source-heading" id={titleId}>
+        <span>
+          {index + 1}. {s.outlet} <b>{s.lang.toUpperCase()}</b>
+        </span>
+        <span lang={s.lang}>{s.title}</span>
+      </h2>
       <small>
         {date(s.date, lang)} <i />{" "}
         {s.social
           ? t("social")
           : (s.primary ? t("institution") : t("origin")) + " · " + s.origin}
       </small>
-      <h2 lang={s.lang}>{s.title}</h2>
       {s.updated_at &&
         Date.parse(s.updated_at) > Date.parse(s.published_at ?? "") && (
           <small>
@@ -73,7 +80,7 @@ export function Evidence({
           {s.format === "video" && " · " + t("clip")}
         </small>
       )}
-      {s.text && <p lang={s.lang}>{preview(s.text)}</p>}
+      {s.text && <blockquote lang={s.lang}>{preview(s.text)}</blockquote>}
       {url && (
         <a
           href={url}
@@ -83,44 +90,60 @@ export function Evidence({
           onClick={onVisit}
         >
           {t("original")} <ArrowUpRight size={16} />
+          <span className="visually-hidden">
+            {" "}
+            · {s.outlet} · <span lang={s.lang}>{s.title}</span> ·{" "}
+            {t("newWindow")}
+          </span>
         </a>
       )}
     </section>
   );
 }
 
-type References = { t: T; sources: Article[]; jump: (id: string) => void };
+type References = {
+  t: T;
+  sources: Article[];
+  jump: (id: string, anchor?: string) => void;
+};
 export function Claims({
   claims,
   sources,
   jump,
   t,
-}: References & { claims: Claim[] }) {
+  group,
+}: References & { claims: Claim[]; group?: string }) {
   return claims.map((claim, i) => {
     const Icon = icons[claim.kind] ?? BookOpen;
     return (
-      <section key={i}>
+      <section key={i} data-claim={claim.kind}>
         <h3>
           <Icon size={19} />
           {t(claim.kind)}
         </h3>
         <p>
           {claim.text}{" "}
-          {claim.sources.map((id) => {
+          {claim.sources.map((id, position) => {
             const index = sources.findIndex((s) => s.id === id);
             const source = sources[index];
+            const anchor = group && group + "-" + i + "-" + position;
+            if (!source)
+              return <small key={position}>{t("unknownReference")}</small>;
             return (
-              source && (
-                <button
-                  key={id}
-                  title={source.outlet}
-                  aria-label={source.outlet}
-                  className="ref"
-                  onClick={() => jump(id)}
-                >
-                  {index + 1}
-                </button>
-              )
+              <button
+                key={position}
+                id={anchor}
+                title={source.outlet + " · " + source.title}
+                className="ref"
+                onClick={() => jump(id, anchor)}
+              >
+                {index + 1}
+                <span className="visually-hidden">
+                  {" "}
+                  · {source.outlet} ·{" "}
+                  <span lang={source.lang}>{source.title}</span>
+                </span>
+              </button>
             );
           })}
         </p>
@@ -153,6 +176,13 @@ export function Ask({
   ...refs
 }: AskProps) {
   const { t } = refs;
+  const input = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState("");
+  function suggest(text: string) {
+    setDraft((old) => old || question);
+    edit(text);
+    input.current?.focus();
+  }
   const [question, edit] = useState("");
   const [answer, setAnswer] = useState<{ question: string; claims: Claim[] }>();
   return (
@@ -161,11 +191,16 @@ export function Ask({
         <Sparkles size={16} />
         {t("ask")}
       </h3>
+      <div role="status" className="visually-hidden">
+        {answer && (answer.claims.length ? t("answer") : t("unsupported"))}
+      </div>
       {answer && (
         <>
-          <p>{answer.question}</p>
+          <h3 className="submitted-question" tabIndex={-1} id="story-answer">
+            {t("answer")} · {answer.question}
+          </h3>
           {answer.claims.length ? (
-            <Claims claims={answer.claims} {...refs} />
+            <Claims group="answer-ref" claims={answer.claims} {...refs} />
           ) : (
             <p>{t("unsupported")}</p>
           )}
@@ -175,6 +210,8 @@ export function Ask({
         onSubmit={(e) => {
           e.preventDefault();
           if (!question.trim() || !allowed()) return;
+          const focusAnswer = e.currentTarget.contains(document.activeElement);
+          setAnswer(undefined);
           run(async () => {
             const reply = await api<{ claims: Claim[]; budget: Budget }>(
               "events/" + encodeURIComponent(event.id) + "/ask",
@@ -187,7 +224,16 @@ export function Ask({
             );
             onBudget(reply.budget);
             setAnswer({ claims: reply.claims, question });
+            setDraft("");
             edit("");
+            if (focusAnswer)
+              requestAnimationFrame(() => {
+                if (
+                  document.activeElement === document.body ||
+                  document.activeElement === input.current
+                )
+                  document.getElementById("story-answer")?.focus();
+              });
           });
         }}
       >
@@ -198,7 +244,7 @@ export function Ask({
                 type="button"
                 className="prep"
                 disabled={busy}
-                onClick={() => edit(t("translatePrompt"))}
+                onClick={() => suggest(t("translatePrompt"))}
               >
                 {t("translateTitle")} →
               </button>
@@ -211,7 +257,7 @@ export function Ask({
                 type="button"
                 className="prep"
                 disabled={busy}
-                onClick={() => edit(t("contextQuestion"))}
+                onClick={() => suggest(t("contextQuestion"))}
               >
                 {t("askBefore")} →
               </button>
@@ -219,7 +265,7 @@ export function Ask({
                 type="button"
                 className="prep"
                 disabled={busy}
-                onClick={() => edit(t("laterQuestion"))}
+                onClick={() => suggest(t("laterQuestion"))}
               >
                 {t("askLater")} →
               </button>
@@ -229,7 +275,7 @@ export function Ask({
             type="button"
             className="prep"
             disabled={busy}
-            onClick={() => edit(t("supportCheck"))}
+            onClick={() => suggest(t("supportCheck"))}
           >
             {t("askGaps")} →
           </button>
@@ -239,13 +285,17 @@ export function Ask({
               className="prep"
               disabled={busy}
               onClick={() =>
-                edit(
+                suggest(
                   {
                     it: "Quali sviluppi sono documentati dopo il ",
                     es: "¿Qué novedades se documentan después del ",
                     en: "What developments are documented after ",
                   }[lang] +
-                    new Date(last).toISOString() +
+                    new Date(last).toLocaleString(lang, {
+                      dateStyle: "long",
+                      timeStyle: "long",
+                      timeZone: "UTC",
+                    }) +
                     "?",
                 )
               }
@@ -254,12 +304,32 @@ export function Ask({
             </button>
           )}
         </div>
+        {draft && (
+          <button
+            className="prep"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              edit(draft);
+              setDraft("");
+              input.current?.focus();
+            }}
+          >
+            {t("restoreDraft")}
+          </button>
+        )}
+        <label htmlFor="story-question">{t("question")}</label>
         <div>
           <input
+            ref={input}
+            id="story-question"
+            aria-describedby="question-notice"
             value={question}
-            onChange={(e) => edit(e.target.value)}
+            onChange={(e) => {
+              edit(e.target.value);
+              setDraft("");
+            }}
             aria-label={t("question")}
-            placeholder={t("question")}
             maxLength={1000}
             disabled={busy}
             required
@@ -272,7 +342,7 @@ export function Ask({
             <Send size={17} />
           </button>
         </div>
-        <small>{t("external")}</small>
+        <small id="question-notice">{t("external")}</small>
       </form>
     </div>
   );

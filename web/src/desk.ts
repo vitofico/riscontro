@@ -94,10 +94,15 @@ export function fit(stories: Story[], minutes: Minutes) {
   const result: Story[] = [];
   for (const story of stories) {
     const cost = seconds(story);
-    if (cost > left && result.length) continue;
+    if (cost > left) continue;
     result.push(story);
     left -= cost;
     if (left <= 0) break;
+  }
+  // Keep the shortest available choice if none fit. FrontPage flags the overrun.
+  if (!result.length && stories.length) {
+    const shortest = stories.reduce((a, b) => seconds(a) <= seconds(b) ? a : b);
+    return [shortest];
   }
   return result;
 }

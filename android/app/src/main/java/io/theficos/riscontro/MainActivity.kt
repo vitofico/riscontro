@@ -15,6 +15,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -337,9 +338,11 @@ private fun Settings(reader: Reader, screen: Screen) {
             }, { Text(country) })
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(profile.paused, role = Role.Switch) {
+        reader.edit(Edit("paused", enabled = it))
+    }, verticalAlignment = Alignment.CenterVertically) {
         Text(tr(R.string.pause_learning), Modifier.weight(1f))
-        Switch(profile.paused, { reader.edit(Edit("paused", enabled = it)) })
+        Switch(profile.paused, null)
     }
     val edition = screen.snapshot.edition ?: return
     val budget = edition.budget
@@ -350,13 +353,17 @@ private fun Settings(reader: Reader, screen: Screen) {
     if (limits) {
         var limit by remember(budget.limit) { mutableStateOf(budget.limit.toString()) }
         var automatic by remember(budget.automatic) { mutableStateOf(budget.automatic.toString()) }
-        OutlinedTextField(limit, { limit = it.take(4) }, singleLine = true,
+        val validLimit = limit.length <= 4 && (limit.toIntOrNull() ?: -1) in 0..1000
+        val validAutomatic = automatic.length <= 3 && (automatic.toIntOrNull() ?: -1) in 0..100
+        OutlinedTextField(limit, { limit = it }, singleLine = true, isError = !validLimit,
+            supportingText = { Text("0–1000") },
             label = { Text(tr(R.string.limit)) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-        OutlinedTextField(automatic, { automatic = it.take(3) }, singleLine = true,
+        OutlinedTextField(automatic, { automatic = it }, singleLine = true, isError = !validAutomatic,
+            supportingText = { Text("0–100%") },
             label = { Text(tr(R.string.automatic)) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
         Button({ reader.budget(limit.toInt(), automatic.toInt()) },
-            enabled = !screen.busy && (limit.toIntOrNull() ?: -1) in 0..1000 &&
-                (automatic.toIntOrNull() ?: -1) in 0..100) { Text(tr(R.string.save)) }
+            enabled = !screen.busy && validLimit && validAutomatic &&
+                (limit.toIntOrNull() != budget.limit || automatic.toIntOrNull() != budget.automatic)) { Text(tr(R.string.save)) }
     }
     edition.sources?.let { selection ->
         var show by remember { mutableStateOf(false) }
@@ -364,12 +371,15 @@ private fun Settings(reader: Reader, screen: Screen) {
         if (show) {
             var muted by remember(selection) { mutableStateOf(selection.muted) }
             selection.outlets.forEach { outlet ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(outlet !in muted, { enable -> muted = if (enable) muted - outlet else muted + outlet })
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                    outlet !in muted, enabled = !screen.busy, role = Role.Checkbox
+                ) { enable -> muted = if (enable) muted - outlet else muted + outlet },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(outlet !in muted, null, enabled = !screen.busy)
                     Text(outlet, style = MaterialTheme.typography.bodyMedium)
                 }
             }
-            Button({ reader.sources(muted) }, enabled = !screen.busy && muted != selection.muted &&
+            Button({ reader.sources(muted) }, enabled = !screen.busy && muted.toSet() != selection.muted.toSet() &&
                 selection.outlets.any { !it.startsWith("@") && it !in muted }) { Text(tr(R.string.save)) }
         }
     }

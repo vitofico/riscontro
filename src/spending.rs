@@ -38,6 +38,15 @@ impl Ceilings {
         }))
     }
 
+    pub fn status(caps: Option<Self>) -> &'static str {
+        match caps {
+            None => "no installation-wide chat ceiling configured. Reader allowances still apply.",
+            Some(c) if c.daily == 0 || c.monthly == 0 => "blocked by an explicit zero ceiling",
+            Some(c) if !c.permits(0, 0) => "configured ceiling cannot cover one chat call",
+            Some(_) => "daily and monthly chat ceilings enabled",
+        }
+    }
+
     fn permits(self, day: i64, month: i64) -> bool {
         day.checked_add(self.call).is_some_and(|n| n <= self.daily)
             && month
@@ -111,4 +120,17 @@ async fn refresh_cache_spending_reservations() {
         .unwrap();
     assert!(matches!(caps.reserve(&tx).await, Err(Error("exhausted"))));
     tx.rollback().await.unwrap();
+}
+
+#[test]
+fn managed_diagnostics_distinguish_zero_and_unaffordable_limits() {
+    let caps = Ceilings {
+        call: 100,
+        daily: 99,
+        monthly: 200,
+    };
+    assert!(Ceilings::status(None).contains("Reader allowances"));
+    assert!(Ceilings::status(Some(caps)).contains("cannot cover"));
+    assert!(Ceilings::status(Some(Ceilings { daily: 0, ..caps })).contains("explicit zero"));
+    assert!(Ceilings::status(Some(Ceilings { daily: 100, ..caps })).contains("enabled"));
 }

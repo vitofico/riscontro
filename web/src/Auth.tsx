@@ -237,15 +237,22 @@ function Login({
   enter: () => void;
 }) {
   const a = authText(lang);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [username, setUsername] = useState("");
   const [create, register] = useState(false);
   const [error, setError] = useState<AuthLabel | undefined>(issue);
   const [busy, setBusy] = useState(false);
   const { oidc, local, signup } = active.session;
+  useEffect(() => {
+    document.title = a(create ? "register" : "login") + " · Riscontro";
+  }, [lang, create]);
   return (
     <>
-      <h2>{a(create ? "register" : "login")}</h2>
+      <h2 ref={heading} tabIndex={-1}>
+        {a(create ? "register" : "login")}
+      </h2>
       {error && (
-        <p role="alert" className="alert">
+        <p role="alert" className="alert" id="login-error">
           {a(error)}
         </p>
       )}
@@ -253,7 +260,9 @@ function Login({
         <>
           <a
             className="oidc"
-            href="/auth/login/oidc"
+            href={busy ? undefined : "/auth/login/oidc"}
+            role="link"
+            aria-disabled={busy}
             onClick={(event) => {
               if (busy) event.preventDefault();
             }}
@@ -278,12 +287,25 @@ function Login({
             const fields = new FormData(event.currentTarget);
             const username = String(fields.get("username")).trim();
             const password = String(fields.get("password"));
+            if (!username) {
+              setError("usernameRequired");
+              event.currentTarget
+                .querySelector<HTMLInputElement>("[name=username]")
+                ?.focus();
+              return;
+            }
             if (create && !strongEnough(password)) {
               setError("passwordHelp");
+              event.currentTarget
+                .querySelector<HTMLInputElement>("[name=password]")
+                ?.focus();
               return;
             }
             if (create && fields.get("confirm") !== password) {
               setError("mismatch");
+              event.currentTarget
+                .querySelector<HTMLInputElement>("[name=confirm]")
+                ?.focus();
               return;
             }
             setBusy(true);
@@ -305,6 +327,21 @@ function Login({
             {a("username")}
             <input
               name="username"
+              readOnly={busy}
+              value={username}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                if (error === "usernameRequired" || error === "taken")
+                  setError(undefined);
+              }}
+              aria-invalid={error === "usernameRequired" || error === "taken"}
+              aria-describedby={
+                error === "usernameRequired" || error === "taken"
+                  ? "login-error"
+                  : create
+                    ? "username-help"
+                    : undefined
+              }
               required
               autoCapitalize="none"
               spellCheck={false}
@@ -313,24 +350,39 @@ function Login({
               maxLength={64}
             />
           </label>
-          {create && <small>{a("usernameHelp")}</small>}
+          {create && <small id="username-help">{a("usernameHelp")}</small>}
           <label>
             {a("password")}
             <input
               type="password"
               name="password"
               required
+              readOnly={busy}
+              aria-describedby={create ? "signup-help" : undefined}
+              aria-invalid={error === "passwordHelp"}
+              onChange={() => {
+                if (error === "passwordHelp" || error === "mismatch")
+                  setError(undefined);
+              }}
               autoComplete={create ? "new-password" : "current-password"}
             />
           </label>
           {create && (
             <>
-              <small>{a("passwordHelp")}</small>
+              <small id="signup-help">{a("passwordHelp")}</small>
               <label>
                 {a("confirm")}
                 <input
                   type="password"
                   name="confirm"
+                  readOnly={busy}
+                  aria-invalid={error === "mismatch"}
+                  aria-describedby={
+                    error === "mismatch" ? "login-error" : undefined
+                  }
+                  onChange={() => {
+                    if (error === "mismatch") setError(undefined);
+                  }}
                   required
                   autoComplete="new-password"
                 />
@@ -341,6 +393,7 @@ function Login({
             {a(create ? "register" : "login")}
             <ArrowRight size={16} />
           </button>
+          {busy && <small role="status">{translate(lang)("loading")}</small>}
           {signup && (
             <button
               type="button"
@@ -348,6 +401,7 @@ function Login({
               disabled={busy}
               onClick={() => {
                 register(!create);
+                requestAnimationFrame(() => heading.current?.focus());
                 setError(undefined);
               }}
             >
@@ -376,6 +430,11 @@ export function AccountButton({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [devices, list] = useState<Device[]>([]);
+  const [sessionState, setSessionState] = useState<
+    "loading" | "ready" | "failed"
+  >("loading");
+  const sessionsHeading = useRef<HTMLHeadingElement>(null);
+  const accountHeading = useRef<HTMLHeadingElement>(null);
   const [busy, setBusy] = useState(false);
   const [message, show] = useState<AuthLabel>();
   const [error, setError] = useState<AuthLabel>();
@@ -398,8 +457,14 @@ export function AccountButton({
     }
   }
   async function refresh() {
-    const result = await api<{ sessions: Device[] }>("auth/sessions");
-    list(result.sessions);
+    setSessionState("loading");
+    try {
+      const result = await api<{ sessions: Device[] }>("auth/sessions");
+      list(result.sessions);
+      setSessionState("ready");
+    } catch {
+      setSessionState("failed");
+    }
   }
   return (
     <>
@@ -426,7 +491,9 @@ export function AccountButton({
         }}
       >
         <div className="line">
-          <h2>{a("account")}</h2>
+          <h2 ref={accountHeading} tabIndex={-1}>
+            {a("account")}
+          </h2>
           <button
             aria-label={t("close")}
             onClick={() => dialog.current?.close()}
@@ -443,7 +510,7 @@ export function AccountButton({
         {failed && <p className="alert">{a("syncError")}</p>}
         {syncing && <small role="status">{a("syncing")}</small>}
         {error && (
-          <p className="alert" role="alert">
+          <p id="account-error" className="alert" role="alert">
             {a(error)}
           </p>
         )}
@@ -465,8 +532,17 @@ export function AccountButton({
           <LogOut size={15} />
           {a("exit")}
         </button>
-        <h3>{a("sessions")}</h3>
-        {devices.map((d) => (
+        <h3 ref={sessionsHeading} tabIndex={-1}>
+          {a("sessions")}
+        </h3>
+        {sessionState === "loading" && (
+          <small role="status">{a("sessionLoading")}</small>
+        )}
+        {sessionState === "failed" && <p role="alert">{a("sessionFailure")}</p>}
+        <button disabled={busy} onClick={() => void run(refresh)}>
+          {t("refresh")}
+        </button>
+        {devices.map((d, index) => (
           <div key={d.id} className="device">
             <Monitor size={18} />
             <div>
@@ -481,9 +557,18 @@ export function AccountButton({
             ) : (
               <button
                 disabled={busy}
+                aria-label={[
+                  a("revoke"),
+                  index + 1,
+                  d.method === "oidc" ? "Authentik" : a("password"),
+                  new Date(d.created).toLocaleString(lang),
+                ].join(" · ")}
                 onClick={() =>
                   run(async () => {
                     await api("auth/revoke", { id: d.id });
+                    list((old) => old.filter((device) => device.id !== d.id));
+                    show("revoked");
+                    sessionsHeading.current?.focus();
                     await refresh();
                   })
                 }
@@ -538,17 +623,26 @@ export function AccountButton({
                   const password = String(data.get("password"));
                   if (!strongEnough(password)) {
                     setError("passwordHelp");
+                    form
+                      .querySelector<HTMLInputElement>("[name=password]")
+                      ?.focus();
                     return;
                   }
                   if (data.get("confirm") !== password) {
                     setError("mismatch");
+                    form
+                      .querySelector<HTMLInputElement>("[name=confirm]")
+                      ?.focus();
                     return;
                   }
                   form.reset();
                   void run(async () => {
                     await api("auth/password", { current, password });
-                    await refresh();
+                    list((old) =>
+                      old.filter((device) => device.id === user.session),
+                    );
                     show("changed");
+                    await refresh();
                   });
                 }}
               >
@@ -567,16 +661,29 @@ export function AccountButton({
                     type="password"
                     required
                     name="password"
+                    aria-describedby="rotation-help"
+                    aria-invalid={error === "passwordHelp"}
+                    onChange={() => {
+                      if (error === "passwordHelp" || error === "mismatch")
+                        setError(undefined);
+                    }}
                     autoComplete="new-password"
                   />
                 </label>
-                <small>{a("passwordHelp")}</small>
+                <small id="rotation-help">{a("passwordHelp")}</small>
                 <label>
                   {a("confirm")}
                   <input
                     type="password"
                     required
                     name="confirm"
+                    aria-invalid={error === "mismatch"}
+                    aria-describedby={
+                      error === "mismatch" ? "account-error" : undefined
+                    }
+                    onChange={() => {
+                      if (error === "mismatch") setError(undefined);
+                    }}
                     autoComplete="new-password"
                   />
                 </label>
@@ -597,6 +704,7 @@ export function AccountButton({
               onClick={() => {
                 importData();
                 show("imported");
+                accountHeading.current?.focus();
               }}
             >
               {a("import")}

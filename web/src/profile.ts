@@ -218,18 +218,43 @@ export type Reason =
   | "personal"
   | "edition";
 export function rank(events: Story[], profile: Profile, now = Date.now()) {
+  // The number of selectable stories must match the loop bound, even if
+  // a refresh supplies the same ID twice at a discovery boundary.
+  const seen = new Set<string>();
+  const unique = events.filter(({ id }) => {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  const reasons = new Map<string, Reason>();
+  if (profile.chronological) {
+    const ordered = unique
+      .map((event) => ({ event, instant: published(event) }))
+      .sort((a, b) => b.instant - a.instant)
+      .map(({ event }) => event);
+    for (const event of ordered) reasons.set(event.id, "recent");
+    return { ordered, reasons };
+  }
+  const weights = new Map<string, number>();
+  function preference(key: string) {
+    const cached = weights.get(key);
+    if (cached !== undefined) return cached;
+    const value = weight(profile.signals[key], now);
+    weights.set(key, value);
+    return value;
+  }
   const today = calendarDay(now);
   const preferText =
     !profile.paused &&
     Object.values(profile.corrections ?? {}).includes("fewerVideos");
-  const candidates = events.map((event, index) => {
+  const candidates = unique.map((event, index) => {
     const correction = profile.paused
       ? undefined
       : profile.corrections?.[event.id];
     const learned = profile.paused
       ? 0
       : topics(event, profile).reduce(
-          (sum, key) => sum + weight(profile.signals[key], now),
+          (sum, key) => sum + preference(key),
           0,
         );
     const instant = published(event);
@@ -266,19 +291,12 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
     return { event, index, score, instant, fresh, outlet, quality, correction };
   });
   const ordered: Story[] = [];
-  const reasons = new Map<string, Reason>();
   type Item = (typeof candidates)[number];
   const take = (item: Item | undefined, reason: Reason) => {
     if (!item || reasons.has(item.event.id)) return;
     reasons.set(item.event.id, reason);
     ordered.push(item.event);
   };
-  if (profile.chronological) {
-    candidates
-      .sort((a, b) => b.instant - a.instant)
-      .forEach((item) => take(item, "recent"));
-    return { ordered, reasons };
-  }
   // Never borrow a pin or discovery from the archive while today's news remains.
   const fresh = candidates.filter((c) => c.fresh);
   const pool = fresh.length ? fresh : candidates;
@@ -295,18 +313,28 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
       Number(!topics.has(c.event.topic)) * 3 +
       Number(!places.has(c.event.country)) +
       Number(!outlets.has(c.outlet));
-    return (
-      unseen()
-        .filter((c) => c.correction !== "duplicate")
-        .sort(
-          (a, b) =>
-            novelty(b) - novelty(a) ||
-            a.score - b.score ||
-            Number(!!profile.read[a.event.id]) -
-              Number(!!profile.read[b.event.id]) ||
-            a.index - b.index,
-        )[0] ?? unseen()[0]
-    );
+    let best: Item | undefined;
+    let fallback: Item | undefined;
+    let bestNovelty = -1;
+    for (const item of pool) {
+      if (reasons.has(item.event.id)) continue;
+      fallback ??= item;
+      if (item.correction === "duplicate") continue;
+      const value = novelty(item);
+      // Stable ties retain the original edition order.
+      if (
+        !best ||
+        value > bestNovelty ||
+        (value === bestNovelty &&
+          (item.score < best.score ||
+            (item.score === best.score &&
+              !profile.read[item.event.id] && !!profile.read[best.event.id])))
+      ) {
+        best = item;
+        bestNovelty = value;
+      }
+    }
+    return best ?? fallback;
   };
   const strongest = (choices: Item[]) => {
     if (!fresh.length) return choices[0];
@@ -349,11 +377,18 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
     "updates",
   );
   take(world(), "world");
+  let cursor = 0;
   while (ordered.length < pool.length) {
     const n = ordered.length % 20;
-    if (n === 10 || n === 16) take(discovery(), "discover");
+    if (n === 10 || n === 16) {
+      const pick = discovery();
+      if (!pick) break;
+      take(pick, "discover");
+    }
     else {
-      const first = ranked.find((c) => !reasons.has(c.event.id));
+      while (cursor < ranked.length && reasons.has(ranked[cursor].event.id))
+        cursor++;
+      const first = ranked[cursor];
       if (!first) break;
       const last = ordered.slice(-2).map((s) => leadSource(s)?.outlet);
       // Avoid three successive cards from one newsroom where alternatives exist.
@@ -398,6 +433,37 @@ const equivalents = new Map(
     ["economy", "economia"],
   ].flatMap((row) => row.map((word) => [word, row] as const)),
 );
+// Editions replace story objects on refresh. Never retain a previous
+// reader's catalogue, and invalidate local-day fields after a zone change.
+const searchIndexes = new WeakMap<Story, {
+  day: string;
+  corpus: string;
+  tokens: Set<string>;
+}>();
+function searchIndex(e: Story) {
+  const day = storyDay(e);
+  const cached = searchIndexes.get(e);
+  if (cached?.day === day) return cached;
+  const corpus = normalize(
+    [
+      e.topic,
+      e.country,
+      day,
+      e.genre ?? "",
+      ...(e.places ?? []),
+      ...(e.regions ?? []),
+      ...(e.tags ?? []),
+      ...(e.tag_keys ?? []),
+      e.title,
+      e.summary,
+      ...e.sources.flatMap((s) => [s.outlet, s.title, s.text]),
+    ].join(" "),
+  );
+  const tokens = new Set(corpus.split(/[^\p{L}\p{N}]+/u));
+  const index = { day, corpus, tokens };
+  searchIndexes.set(e, index);
+  return index;
+}
 export function search(
   events: Story[],
   scope: Scope,
@@ -409,8 +475,10 @@ export function search(
     .replace(/\bmedio\s+ambiente\b/gu, "ambiente")
     .split(/\s+/u)
     .filter(Boolean);
+  if (!terms.length && (scope === "all" || scope === "briefing")) return events;
+  const saved = scope === "saved" ? new Set(p.saved) : null;
   const found = events.filter((e) => {
-    if (scope === "saved" && !bookmarked(p, e)) return false;
+    if (saved && !storyIds(e).some((id) => saved.has(id))) return false;
     if (scope === "following" && !follows(p, e)) return false;
     if (scope === "updates" && (!follows(p, e) || !updated(p, e))) return false;
     if (scope === "recent" && !lastRead(p, e)) return false;
@@ -418,22 +486,7 @@ export function search(
     return !terms.length || matches(terms, e);
   });
   function matches(terms: string[], e: Story) {
-    const corpus = normalize(
-      [
-        e.topic,
-        e.country,
-        storyDay(e),
-        e.genre ?? "",
-        ...(e.places ?? []),
-        ...(e.regions ?? []),
-        ...(e.tags ?? []),
-        ...(e.tag_keys ?? []),
-        e.title,
-        e.summary,
-        ...e.sources.flatMap((s) => [s.outlet, s.title, s.text]),
-      ].join(" "),
-    );
-    const tokens = new Set(corpus.split(/[^\p{L}\p{N}]+/u));
+    const { corpus, tokens } = searchIndex(e);
     return terms.every((term) =>
       /^\d+$/.test(term)
         ? tokens.has(term)

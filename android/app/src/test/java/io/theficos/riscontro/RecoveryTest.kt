@@ -1,0 +1,122 @@
+package io.theficos.riscontro
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class RecoveryTest {
+    private val session = Session("https://news.example.org", "cookie", "reader", "Reader", Long.MAX_VALUE)
+
+    @Test fun failedDeletionStillAttemptsOtherIndependentCleanup() {
+        val steps = mutableListOf<Int>()
+        assertFalse(attemptAll(
+            { steps.add(1); error("failed") },
+            { steps.add(2) },
+            { steps.add(3); error("failed") },
+            { steps.add(4) }
+        ))
+        assertEquals(listOf(1, 2, 3, 4), steps)
+        assertTrue(attemptAll({ steps.clear() }))
+    }
+
+    @Test fun failedSessionWriteRevokesOnceAndPreservesOriginalError() {
+        var attempts = 0
+        val error = assertThrows(IllegalStateException::class.java) {
+            persistSession(session, { error("write failed") }) {
+                assertSame(session, it)
+                attempts++
+                error("revoke failed")
+            }
+        }
+        assertEquals("write failed", error.message)
+        assertEquals(1, attempts)
+        persistSession(session, { assertEquals(session, it.session) }) { attempts++ }
+        assertEquals(1, attempts)
+    }
+
+    @Test fun sessionExpiryRequiresAnAuthoritativeResponse() {
+        assertTrue(Failure(401, "session").invalidatesSession())
+        assertTrue(Failure(409, "identity_changed").invalidatesSession())
+        assertFalse(Failure(503, "session").invalidatesSession())
+        assertFalse(Failure(401, "token").invalidatesSession())
+        assertFalse(Failure(500, "identity_changed").invalidatesSession())
+    }
+
+    @Test fun malformedCallbackDoesNotInvalidateAnOtherwiseLiveAttempt() {
+        val pending = Pending(session.origin, "test", 100)
+        val code = "c".repeat(64)
+        assertFalse(pending.accepts(null, 100))
+        assertFalse(pending.accepts("invalid", 101))
+        assertTrue(pending.accepts(code, 300100))
+        assertFalse(pending.accepts(code, 300101))
+        assertFalse(pending.accepts(code, 99))
+    }
+
+    @Test fun backwardsTimeRefreshesButFreshSnapshotStaysQuiet() {
+        val saved = Snapshot(session = session, lastRefresh = 100_000)
+        assertTrue(saved.needsRefresh(99_999))
+        assertFalse(saved.needsRefresh(100_000))
+        assertFalse(saved.needsRefresh(400_000))
+        assertTrue(saved.needsRefresh(400_001))
+        assertTrue(saved.edit(Edit("saved", "news", true)).needsRefresh(100_001))
+        assertFalse(Snapshot().needsRefresh(100_000))
+    }
+
+    @Test fun blockedNotificationsDoNotSwallowCurrentUpdates() {
+        val updates = setOf("a:2", "b:2")
+        val pending = deliveredIds(setOf("a:1", "b:2"), updates) { false }
+        assertEquals(setOf("b:2"), pending)
+        val posted = deliveredIds(pending, updates) { true }
+        assertEquals(updates, posted)
+        assertEquals(posted, deliveredIds(posted, updates) { error("duplicate notification") })
+        assertEquals(emptySet<String>(), deliveredIds(posted, emptySet()) { error("empty digest") })
+    }
+
+    @Test fun enablingTwicePreservesUnsentChanges() {
+        val event = Story("a", 1, "Headline", "2026-01-02", "Local", "IT", emptyList())
+        val edition = Edition(listOf(event), Budget(0, 5, 0))
+        val enabled = Snapshot(session, edition = edition, profile = Profile(following = listOf("a")))
+            .notificationsEnabled(true)
+        assertEquals(setOf("a:1"), enabled.announced)
+        val changed = enabled.copy(edition = edition.copy(events = listOf(event.copy(version = 2))))
+        assertSame(changed, changed.notificationsEnabled(true))
+        assertEquals(setOf("a:2"), changed.updates() - changed.announced)
+        assertTrue(changed.notificationsEnabled(false).announced.isEmpty())
+    }
+
+    @Test fun sessionAndPendingDiagnosticsOmitSecrets() {
+        val secret = "private-canary"
+        assertFalse(Snapshot(session = session.copy(cookie = secret)).toString().contains(secret))
+        val pending = Pending(session.origin, secret, 100)
+        assertFalse(Snapshot(pending = pending).toString().contains(secret))
+        assertThrows(IllegalArgumentException::class.java) { Snapshot(session, pending) }
+    }
+
+    @Test fun mutingRemovesBothActiveAndArchivedEvidenceAndInvalidatesTheValidator() {
+        val source = Source("source", "A", "en", "Report", "2026-01-02")
+        val kept = Story("id", 1, "Headline", "2026-01-02", "Local", "IT", listOf(source))
+        val excluded = kept.copy(id = "other", sources = listOf(source.copy(outlet = "B")))
+        val mixed = kept.copy(id = "mixed", sources = kept.sources + excluded.sources)
+        val stories = listOf(kept, excluded, mixed)
+        val edition = Edition(stories, Budget(0, 5, 0), sources = Selection(listOf("A", "B"), emptyList()))
+        val snapshot = Snapshot(session, edition = edition, archived = stories, editionTag = "old", lastRefresh = 1)
+        val uncertain = snapshot.excluding(listOf("B"), confirmed = false)
+        assertEquals(edition.sources, uncertain.edition?.sources)
+        assertEquals(listOf(kept), uncertain.edition?.events)
+        assertNull(uncertain.editionTag)
+        val result = snapshot.excluding(listOf("B"))
+        assertNull(result.editionTag)
+        assertEquals(0L, result.lastRefresh)
+        assertEquals(listOf(kept), result.edition?.events)
+        assertEquals(listOf(kept), result.archived)
+        assertEquals(listOf("B"), result.edition?.sources?.muted)
+        assertNull(snapshot.withLocalEdition(edition.copy(budget = Budget(1, 5, 0))).editionTag)
+        assertSame(session, result.session)
+        val edits = listOf(Edit("saved", "id", true))
+        val recovered = snapshot.copy(edits = edits).withoutEvidence()
+        assertEquals(edits, recovered.edits)
+        assertSame(session, recovered.session)
+        assertNull(recovered.edition)
+        assertNull(recovered.editionTag)
+        assertTrue(recovered.archived.isEmpty())
+    }
+}

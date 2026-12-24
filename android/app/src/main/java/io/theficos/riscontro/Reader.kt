@@ -36,47 +36,102 @@ internal class Reader(private val app: Application) {
     private val data get() = ui.value.snapshot
     private val defaultLanguage = Locale.getDefault().language.takeIf { it in languages } ?: "en"
 
+    private val cleanup by lazy { app.getSharedPreferences("reader_cleanup", Context.MODE_PRIVATE) }
+    private var cleanupPending = false
+    private var debounce: Job? = null
+
     private val ready = scope.async {
-        val snapshot = try {
-            vault.read()
+        try {
+            if (cleanup.getBoolean("pending", false)) {
+                clear()
+                return@async
+            }
+            val restored = vault.read()
+            // A source update may have reached the server before our last
+            // encrypted commit. Discard only the uncertain evidence on restart.
+            val snapshot = if (cleanup.getBoolean("sources_pending", false)) {
+                restored.withoutEvidence().also {
+                    vault.write(it)
+                    check(cleanup.edit().remove("sources_pending").commit())
+                }
+            } else restored
+            val now = System.currentTimeMillis()
+            when {
+                (snapshot.session?.expires ?: Long.MAX_VALUE) <= now -> clear(R.string.expired)
+                snapshot.pending?.validAt(now) == false -> clear(R.string.login_expired)
+                else -> {
+                    ui.update { it.copy(snapshot = snapshot, ready = true) }
+                    if (snapshot.notifications && snapshot.session != null) scheduleDigest()
+                }
+            }
         } catch (_: Exception) {
-            ui.update { it.copy(problem = R.string.unlock_failed) }
-            Snapshot()
+            ui.update { it.copy(ready = true, problem = R.string.unlock_failed) }
         }
-        if ((snapshot.session?.expires ?: Long.MAX_VALUE) <= System.currentTimeMillis()) clear()
-        else ui.update { it.copy(snapshot = snapshot, ready = true) }
     }
 
     private fun expired() = (data.session?.expires ?: Long.MAX_VALUE) <= System.currentTimeMillis()
-    private fun clear() {
-        ui.value = Screen(ready = true)
-        manager.cancel(1)
-        work.cancelUniqueWork("follow-ups")
-        vault.erase()
+
+    private fun clear(reason: Int? = null) {
+        ui.value = Screen(ready = true, problem = reason)
+        debounce?.cancel()
+        debounce = null
+        // Persist only a cleanup marker. Do not recover a signed-out account
+        // after a process restart if the vault could not be erased.
+        cleanupPending = true
+        val cleared = attemptAll(
+            { check(cleanup.edit().putBoolean("pending", true).commit()) },
+            { manager.cancel(1) },
+            { work.cancelUniqueWork("follow-ups") },
+            { vault.erase() }
+        )
+        if (cleared && attemptAll({ check(cleanup.edit().remove("pending").remove("sources_pending").commit()) })) {
+            cleanupPending = false
+        } else {
+            ui.update { it.copy(problem = R.string.cleanup_failed) }
+        }
     }
+
     private fun persist(value: Snapshot) {
+        val old = data
         vault.write(value)
-        if (value.notifications && value.announced.isNotEmpty() &&
-            value.profile != data.profile && value.updates().isEmpty()) manager.cancel(1)
         ui.update { it.copy(snapshot = value) }
+        if (value.notifications && old.announced.isNotEmpty() &&
+            (value.profile != old.profile || value.edition !== old.edition)) {
+            val updates = value.updates()
+            if (updates.isEmpty()) manager.cancel(1)
+            else if (updates.size < old.updates().size && old.announced.containsAll(updates) &&
+                manager.activeNotifications.any { it.id == 1 }) {
+                postDigest(updates.size, silent = true)
+            }
+        }
     }
 
     private suspend fun guarded(block: () -> Unit): Boolean {
         ready.await()
         return lock.withLock {
-            ui.update { it.copy(busy = true, problem = null) }
+            if (cleanupPending) {
+                clear()
+                if (cleanupPending) return@withLock false
+            }
+            if (expired()) {
+                clear(R.string.expired)
+                return@withLock false
+            }
+            ui.update { it.copy(busy = true) }
             try {
-                if (expired()) clear()
                 block()
                 true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val error = when {
-                    e is Failure && data.session != null && (e.code == "session" || e.code == "identity_changed") -> {
-                        clear()
-                        R.string.expired
+                    e is Failure && data.session != null && e.invalidatesSession() -> {
+                        clear(R.string.expired)
+                        ui.value.problem ?: R.string.expired
                     }
+                    e is ResponseTooLarge -> R.string.response_too_large
+                    e is javax.net.ssl.SSLException -> R.string.connection_security
+                    e is android.content.ActivityNotFoundException -> R.string.browser_missing
                     e is Failure && e.status == 429 -> R.string.limited
                     e is Failure -> R.string.rejected
                     e is IOException -> R.string.offline
@@ -92,7 +147,12 @@ internal class Reader(private val app: Application) {
     private fun action(block: () -> Unit): Job {
         val session = data.session?.id
         return scope.launch {
-            guarded { if (data.session?.id == session) block() }
+            guarded {
+                if (data.session?.id == session) {
+                    ui.update { it.copy(problem = null) }
+                    block()
+                }
+            }
         }
     }
     fun login(host: String, username: String, password: String) = action {
@@ -103,18 +163,27 @@ internal class Reader(private val app: Application) {
         check(data.session == null)
         val pending = Pending(origin(host), verifier(), System.currentTimeMillis())
         persist(Snapshot(pending = pending))
-        app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(pending.url()))
-            .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(pending.url()))
+                .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: RuntimeException) {
+            clear()
+            throw e
+        }
     }
     fun callback(code: String?) = action {
         val pending = data.pending ?: return@action
+        val now = System.currentTimeMillis()
+        if (!pending.validAt(now)) {
+            clear(R.string.login_expired)
+            return@action
+        }
+        require(code != null && pending.accepts(code, now))
         persist(Snapshot())
-        require(code != null && Regex("[0-9a-f]{64}").matches(code) &&
-            System.currentTimeMillis() - pending.issued in 0L..300000L)
         signedIn(Api(pending.origin).exchange(code, pending.verifier))
     }
     private fun signedIn(session: Session) {
-        persist(Snapshot(session = session))
+        persistSession(session, ::persist) { Api(it.origin, it).logout() }
         synchronize()
     }
 
@@ -128,15 +197,17 @@ internal class Reader(private val app: Application) {
     }
     fun resume() = scope.launch {
         guarded {
-            if (data.session != null && (data.edits.isNotEmpty() || System.currentTimeMillis() - data.lastRefresh > 300000))
-                synchronize()
+            val now = System.currentTimeMillis()
+            if (data.pending?.validAt(now) == false) clear(R.string.login_expired)
+            else if (data.needsRefresh(now)) synchronize()
         }
     }
     fun refresh() = action { synchronize() }
     fun edit(vararg edits: Edit) = action {
         if (data.session == null) return@action
         val next = edits.fold(data) { snapshot, edit -> snapshot.edit(edit) }
-        persist(next.copy(archived = next.archived.filter { it.id in next.profile.saved }))
+        persist(if (next.profile.saved == data.profile.saved) next
+            else next.copy(archived = next.archived.filter { it.saved(next.profile) }))
         enqueueSync()
     }
     fun skipped(session: String?, ids: Set<String>) = action {
@@ -154,65 +225,73 @@ internal class Reader(private val app: Application) {
         persist(data.copy(interest = next.entries.sortedByDescending { it.value.time }
             .take(100).associate { it.key to it.value }))
     }
-    private var debounce: Job? = null
     private fun enqueueSync() {
-        debounce?.cancel()
+        if (debounce?.isActive == true) return
+        val expectedSession = data.session?.id ?: return
         debounce = scope.launch {
             delay(700)
-            action { if (data.edits.isNotEmpty()) synchronize() }
+            guarded {
+                if (data.session?.id == expectedSession) {
+                    debounce = null
+                    if (data.edits.isNotEmpty()) synchronize()
+                }
+            }
         }
     }
 
     private fun synchronize() {
         val session = data.session ?: return
         val api = Api(session.origin, session)
-        for (attempt in 1..3) {
-            val remote = api.profile()
-            val profile = merge(remote, data.edits, defaultLanguage)
-            val (edition, tag) = api.edition(profile.language, data)
-            val initialized = if (profile.initialized) profile else profile.copy(
-                initialized = true, pins = profile.pins.ifEmpty { edition.defaultCountries })
-            val proposed = payload(remote, initialized)
-            val result = try {
-                if (data.edits.isEmpty() && remote.profile != null && profile.initialized) remote
-                else api.save(proposed)
-            } catch (e: Failure) {
-                if (e.code == "conflict" && attempt < 3) continue
-                throw e
+        val (merged, initial) = api.syncProfile(data, defaultLanguage)
+        val (edition, tag) = try {
+            initial ?: api.edition(merged.language, data)
+        } catch (e: Exception) {
+            // The profile ack is final even when the subsequent edition GET
+            // fails. Replaying a confirmed edit later could undo a web change.
+            if (data.edits.isNotEmpty() && !(e is Failure && e.invalidatesSession())) {
+                persist(data.copy(profile = merged, edits = emptyList(), lastRefresh = 0,
+                    archived = data.archived.filter { it.saved(merged) }))
             }
-            val merged = merge(result, emptyList(), defaultLanguage)
-            if (edition === data.edition && tag == data.editionTag && merged == data.profile &&
-                data.edits.isEmpty() && data.editionLanguage == profile.language) {
-                // A 304 and identical profile need no write of the encrypted edition.
-                ui.update { it.copy(snapshot = it.snapshot.copy(lastRefresh = System.currentTimeMillis())) }
-                return
-            }
-            if (edition != data.edition || data.editionLanguage != profile.language) {
-                ui.update { it.copy(answer = null, across = null) }
-            }
-            persist(data.copy(profile = merged, edits = emptyList(), archived = data.archivedFor(edition, merged),
-                edition = edition, editionLanguage = profile.language, editionTag = tag, lastRefresh = System.currentTimeMillis()))
+            throw e
+        }
+        if (edition === data.edition && tag == data.editionTag && merged == data.profile &&
+            data.edits.isEmpty() && data.editionLanguage == merged.language) {
+            ui.update { it.copy(snapshot = it.snapshot.copy(lastRefresh = System.currentTimeMillis()), problem = null) }
             return
         }
+        if (edition.events != data.edition?.events || edition.sources != data.edition?.sources ||
+            data.editionLanguage != merged.language) {
+            ui.update { it.copy(answer = null, across = null) }
+        }
+        persist(data.copy(profile = merged, edits = emptyList(), archived = data.archivedFor(edition, merged),
+            edition = edition, editionLanguage = merged.language, editionTag = tag, lastRefresh = System.currentTimeMillis()))
+        if (cleanup.getBoolean("sources_pending", false)) {
+            check(cleanup.edit().remove("sources_pending").commit())
+        }
+        ui.update { it.copy(problem = null) }
     }
     fun budget(limit: Int, automatic: Int) = action {
         val session = data.session ?: return@action
         val edition = data.edition ?: return@action
         val result = Api(session.origin, session).budget(limit, automatic)
-        persist(data.copy(editionTag = null, edition = edition.copy(budget = result)))
+        persist(data.withLocalEdition(edition.copy(budget = result)))
     }
     fun sources(muted: List<String>) = action {
         val session = data.session ?: return@action
-        Api(session.origin, session).sources(muted)
+        check(cleanup.edit().putBoolean("sources_pending", true).commit())
+        val before = data
+        val filtered = before.excluding(muted)
         ui.update { it.copy(answer = null, across = null) }
-        // Once the server accepts a filter, a failed refresh must not
-        // continue to show evidence excluded by that filter.
-        data.edition?.let { edition ->
-            val selection = edition.sources?.copy(muted = muted)
-            val remaining = edition.events.filter { item -> item.sources.none { it.outlet in muted } }
-            persist(data.copy(editionTag = null, edition = edition.copy(sources = selection, events = remaining),
-                archived = data.archived.filter { item -> item.sources.none { it.outlet in muted } },
-                lastRefresh = 0))
+        try {
+            Api(session.origin, session).sources(muted)
+            persist(filtered)
+            check(cleanup.edit().remove("sources_pending").commit())
+        } catch (e: Exception) {
+            // The server may have committed the update even if a response
+            // was lost. Keep the safe subset until an unconditional refresh.
+            ui.update { it.copy(snapshot = before.excluding(muted, confirmed = false)) }
+            manager.cancel(1)
+            throw e
         }
         synchronize()
     }
@@ -222,18 +301,22 @@ internal class Reader(private val app: Application) {
         ui.update { it.copy(across = null) }
         val result = Api(session.origin, session).askAcross(data.editionLanguage, question.trim(), token)
         // Keep answers in memory only. Do not retain free-text queries or router credentials.
-        persist(data.copy(editionTag = null, edition = edition.copy(budget = result.budget)))
+        persist(data.withLocalEdition(edition.copy(budget = result.budget)))
         ui.update { it.copy(across = result) }
     }
-    fun generate(story: Story, question: String, token: String) = action {
-        val session = data.session ?: return@action
-        val edition = data.edition ?: return@action
-        val result = Api(session.origin, session).generate(story, data.editionLanguage, question, token)
-        val events = edition.events.map {
-            if (it.id == story.id && question.isBlank()) it.copy(claims = result.claims) else it
+    fun generate(story: Story, question: String, token: String): Job {
+        val language = data.editionLanguage
+        return action {
+            val session = data.session ?: return@action
+            val edition = data.edition ?: return@action
+            require(language == data.editionLanguage && edition.events.any { it.id == story.id && it.version == story.version })
+            val result = Api(session.origin, session).generate(story, language, question, token)
+            val events = edition.events.map {
+                if (it.id == story.id && question.isBlank()) it.copy(claims = result.claims) else it
+            }
+            persist(data.withLocalEdition(edition.copy(budget = result.budget, events = events)))
+            ui.update { it.copy(answer = if (question.isBlank()) null else story.id to result.claims) }
         }
-        persist(data.copy(editionTag = null, edition = edition.copy(budget = result.budget, events = events)))
-        ui.update { it.copy(answer = if (question.isBlank()) null else story.id to result.claims) }
     }
 
     fun quiet(hours: QuietHours) = action {
@@ -243,45 +326,64 @@ internal class Reader(private val app: Application) {
 
     fun notify(enabled: Boolean) = action {
         if (data.session == null) return@action
-        persist(data.copy(notifications = enabled, announced = data.updates()))
+        val updated = data.notificationsEnabled(enabled)
+        if (updated !== data) persist(updated)
         if (enabled) {
-            val periodic = PeriodicWorkRequestBuilder<RefreshWorker>(3, TimeUnit.HOURS)
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .build()
-            work.enqueueUniquePeriodicWork("follow-ups", ExistingPeriodicWorkPolicy.UPDATE, periodic)
+            scheduleDigest()
         } else {
             work.cancelUniqueWork("follow-ups")
             manager.cancel(1)
         }
     }
+
+    private fun scheduleDigest() {
+        digestContext()
+        val periodic = PeriodicWorkRequestBuilder<RefreshWorker>(3, TimeUnit.HOURS)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .build()
+        work.enqueueUniquePeriodicWork("follow-ups", ExistingPeriodicWorkPolicy.KEEP, periodic)
+    }
+
+    private fun digestContext(): Context {
+        val config = android.content.res.Configuration(app.resources.configuration).apply {
+            if (data.profile.language in languages) setLocale(Locale.forLanguageTag(data.profile.language))
+        }
+        val local = app.createConfigurationContext(config)
+        manager.createNotificationChannel(NotificationChannel("news", local.getString(R.string.updates),
+            NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = local.getString(R.string.digest_description)
+        })
+        return local
+    }
+
     @SuppressLint("MissingPermission")
+    private fun postDigest(count: Int, silent: Boolean): Boolean {
+        if (!manager.areNotificationsEnabled() ||
+            (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED)) return false
+        val local = digestContext()
+        val channel = manager.getNotificationChannel("news") ?: return false
+        if (channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+        val open = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java)
+            .setAction("io.theficos.riscontro.UPDATES"),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        manager.notify(1, Notification.Builder(app, "news").setSmallIcon(R.drawable.news)
+            .setContentTitle(local.getString(R.string.app_name)).setContentText(local.getString(R.string.pending_count, count))
+            .setNumber(count).setOnlyAlertOnce(silent)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build())
+        return true
+    }
+
     suspend fun background() = guarded {
         if (!data.notifications || data.session == null) return@guarded
-        // Avoid waking the radio solely for a digest that would be suppressed.
         if (data.quiet.contains(java.time.LocalTime.now().hour)) return@guarded
         synchronize()
         // A refresh may have crossed the start of quiet hours.
         if (data.quiet.contains(java.time.LocalTime.now().hour)) return@guarded
         val updates = data.updates()
-        if ((updates - data.announced).isNotEmpty() && manager.areNotificationsEnabled() &&
-            (Build.VERSION.SDK_INT < 33 || app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED)) {
-            manager.createNotificationChannel(NotificationChannel("news", app.getString(R.string.updates),
-                NotificationManager.IMPORTANCE_DEFAULT))
-            val open = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java)
-                .setAction("io.theficos.riscontro.UPDATES"),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val config = android.content.res.Configuration(app.resources.configuration).apply {
-                setLocale(Locale.forLanguageTag(data.profile.language))
-            }
-            val local = app.createConfigurationContext(config)
-            manager.notify(1, Notification.Builder(app, "news").setSmallIcon(R.drawable.news)
-                .setContentTitle(app.getString(R.string.app_name)).setContentText(local.getString(R.string.pending_count, updates.size))
-                .setNumber(updates.size)
-                .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build())
-        }
+        val announced = deliveredIds(data.announced, updates) { postDigest(updates.size, silent = false) }
         if (updates.isEmpty()) manager.cancel(1)
-        if (data.announced != updates) persist(data.copy(announced = updates))
+        if (data.announced != announced) persist(data.copy(announced = announced))
     }
 }
 

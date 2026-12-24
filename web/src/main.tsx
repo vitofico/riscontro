@@ -82,7 +82,7 @@ import "./style.css";
 import "./briefing.css";
 import { AccountButton, AuthGate, type Access } from "./Auth";
 import { WatchSettings, AskEdition } from "./coverageTools";
-import { watched, matchWatch } from "./watch";
+import { watched, matchWatches } from "./watch";
 import { authText } from "./authCopy";
 import {
   followRules,
@@ -178,7 +178,13 @@ function App({ access }: { access: Access }) {
   const [scope, setScope] = useState<Scope>("all");
   const [query, setQuery] = useState("");
   const [unsupported, markUnsupported] = useState("");
-  const [copied, markCopied] = useState(false);
+  const [copied, markCopied] = useState("");
+  const [copySequence, countCopies] = useState(0);
+  const [acceptedLimit, showLimit] = useState<number>();
+  const [announcement, announce] = useState("");
+  const [settingNotice, settingMessage] = useState("");
+  const [anchor, setAnchor] = useState("");
+  const [needsCredential, promptCredential] = useState(false);
   const [previous, setPrevious] = useState<
     (typeof profile.read)[string] | undefined
   >(profile.read[linkId()]);
@@ -198,35 +204,72 @@ function App({ access }: { access: Access }) {
     () => rank(edition?.live ? events : [], snapshot),
     [edition?.live, events, snapshot, day],
   );
-  const discovered = profile.chronological
-    ? rank(events, { ...snapshot, chronological: false }).reasons
-    : reasons;
-  const discoveries = new Set(
-    [...discovered].filter(([, r]) => r === "discover").map(([id]) => id),
-  );
+  const discoveries = useMemo(() => {
+    if (scope !== "discover") return new Set<string>();
+    const discovered = profile.chronological
+      ? rank(events, { ...snapshot, chronological: false }).reasons
+      : reasons;
+    return new Set(
+      [...discovered].filter(([, r]) => r === "discover").map(([id]) => id),
+    );
+  }, [scope, profile.chronological, events, snapshot, reasons, day]);
   const [windowMode, setWindowMode] = useState<DeskWindow>("today");
   const [minutes, setMinutes] = useState<Minutes>(5);
   const mode =
     profile.paused && (windowMode === "blind" || windowMode === "catchUp")
       ? "today"
       : windowMode;
-  const daily =
+  // Apply the active filters before selecting the time-limited briefing.
+  const candidates =
     scope === "briefing"
-      ? briefing(selectWindow(events, snapshot, mode), snapshot, minutes)
-      : null;
-  const picks = daily && fit(daily.stories, minutes);
-  const feed = search(
-    filterStories(picks ?? (edition?.live ? ordered : events), country),
+      ? selectWindow(events, snapshot, mode)
+      : edition?.live
+        ? ordered
+        : events;
+  const filtered = search(
+    filterStories(candidates, country),
     scope,
     query,
     profile,
     discoveries,
   );
+  const daily =
+    scope === "briefing" ? briefing(filtered, snapshot, minutes) : null;
+  const feed = daily ? fit(daily.stories, minutes) : filtered;
   const story = detail
     ? events.find((e) => storyIds(e).includes(selected))
     : feed[0];
-  const match = story && matchWatch(profile.watch, story);
-  const missing = detail && edition && !events.some((e) => e.id === selected);
+  const match = story && matchWatches(profile.watch, story).join(" · ");
+  const missing = detail && edition && !story;
+  const listLabel = t(scope === "all" ? "edition" : scope);
+  useEffect(() => {
+    document.title =
+      (detail && story ? story.title : listLabel) + " · Riscontro";
+  }, [detail, story?.title, listLabel]);
+  useEffect(() => {
+    if (!edition) {
+      announce(error ? "" : t("loading"));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      announce(
+        [t(country), listLabel, query, t("matchesCount") + " " + feed.length]
+          .filter(Boolean)
+          .join(" · "),
+      );
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [!!edition, lang, scope, country, query, feed.length, error]);
+  useEffect(() => {
+    if (!copied) return;
+    const timeout = window.setTimeout(() => markCopied(""), 3000);
+    return () => clearTimeout(timeout);
+  }, [copied, copySequence]);
+  useEffect(() => {
+    if (acceptedLimit === undefined) return;
+    const timeout = window.setTimeout(() => showLimit(undefined), 5000);
+    return () => clearTimeout(timeout);
+  }, [acceptedLimit]);
   const live = !!edition?.live;
   const needsToken = !!edition?.route && !edition.managed;
   const noAI = live && !edition?.route;
@@ -300,21 +343,46 @@ function App({ access }: { access: Access }) {
   useReading(detail && !missing && !profile.paused ? story : undefined, engage);
   function allowed() {
     if (needsToken && !token) {
+      promptCredential(true);
       modal.current?.showModal();
+      requestAnimationFrame(() =>
+        modal.current?.querySelector<HTMLInputElement>("[name=token]")?.focus(),
+      );
       return false;
     }
     return true;
   }
   function clear() {
-    if (linkId()) history.pushState(null, "", "/");
+    if (linkId()) history.replaceState(null, "", "/");
     rerank();
     showDetail(false);
     select("");
     setTab("compare");
     cite("");
-    markCopied(false);
+    markCopied("");
   }
-  function jump(id: string) {
+  function focusArticle() {
+    requestAnimationFrame(() => {
+      const heading = document.getElementById("story-title");
+      if (!heading) return;
+      heading.focus({ preventScroll: true });
+      pane.current?.scrollIntoView({ block: "start" });
+      if (heading.getBoundingClientRect().top >= window.innerHeight)
+        heading.scrollIntoView({ block: "start" });
+    });
+  }
+  function focusCard() {
+    requestAnimationFrame(() => {
+      const card = document.querySelector<HTMLElement>(
+        '[data-story="' + CSS.escape(returnAnchor.current) + '"]',
+      );
+      const target = card || document.getElementById("collection-title");
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "center" });
+    });
+  }
+  function jump(id: string, from = "") {
+    setAnchor(from);
     cite(id);
     setTab("sources");
     if (story) engage(story, 0.25);
@@ -324,10 +392,23 @@ function App({ access }: { access: Access }) {
     function back() {
       select(linkId());
       showDetail(!!linkId());
-      setTab("compare");
-      cite("");
-      markCopied(false);
+      const state = history.state;
+      const view = state?.view;
+      setTab(view === "history" || view === "sources" ? view : "compare");
+      cite(state?.citation ?? "");
+      setAnchor(state?.anchor ?? "");
+      markCopied("");
       setPrevious(profile.read[linkId()]);
+      if (linkId()) {
+        focusArticle();
+        if (state?.citation)
+          requestAnimationFrame(() =>
+            document.getElementById("evidence")?.focus(),
+          );
+      } else {
+        rerank();
+        focusCard();
+      }
     }
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
@@ -419,22 +500,33 @@ function App({ access }: { access: Access }) {
   function choose(id: string) {
     const item = events.find((e) => e.id === id);
     if (!item) return;
+    if (detail && item.id === story?.id) {
+      focusArticle();
+      return;
+    }
     if (!detail) returnAnchor.current = id;
     setPrevious(lastRead(profile, item));
     open(item);
-    markCopied(false);
-    if (linkId() !== id)
-      history.pushState(null, "", "/?story=" + encodeURIComponent(id));
+    markCopied("");
+    if (linkId() !== id) {
+      const depth = detail ? history.state?.listDepth : 0;
+      history.replaceState(
+        { ...history.state, view: tab, citation, anchor },
+        "",
+      );
+      history.pushState(
+        { listDepth: depth == null ? undefined : depth + 1 },
+        "",
+        "/?story=" + encodeURIComponent(id),
+      );
+    }
     select(id);
     showDetail(true);
     setTab("compare");
     cite("");
     if (!busy) setError(undefined);
     setPrepared(false);
-    requestAnimationFrame(() => {
-      pane.current?.focus({ preventScroll: true });
-      window.scrollTo(0, 0);
-    });
+    focusArticle();
   }
   async function saveSources(muted: string[]) {
     setPrior(new Map());
@@ -456,15 +548,17 @@ function App({ access }: { access: Access }) {
     }
   }
   function prepare() {
-    if (needsToken && !token) {
-      modal.current?.showModal();
-      return;
-    }
+    if (!allowed()) return;
     run(async () => {
       setEdition(
         await api<Edition>("prepare", {
           lang,
           ids: live ? prepIds : undefined,
+          versions: live
+            ? Object.fromEntries(
+                toPrepare.map(({ id, version }) => [id, version]),
+              )
+            : undefined,
           token: needsToken ? token : undefined,
         }),
       );
@@ -472,10 +566,7 @@ function App({ access }: { access: Access }) {
     });
   }
   function generate(event: Story) {
-    if (needsToken && !token) {
-      modal.current?.showModal();
-      return;
-    }
+    if (!allowed()) return;
     run(async () => {
       const result = await api<{ claims: Claim[]; budget: Budget }>(
         "events/" + encodeURIComponent(event.id) + "/syntheses",
@@ -494,6 +585,7 @@ function App({ access }: { access: Access }) {
       );
     });
   }
+  const CollectionHeading = detail ? "h2" : "h1";
   const alert = prepared ? (
     <p className="notice" role="status">
       {t("done")} {toPrepare.filter((e) => e.claims.length).length} /{" "}
@@ -507,22 +599,52 @@ function App({ access }: { access: Access }) {
     )
   );
   const prepareAction = !noAI && toPrepare.length > 0 && (
-    <button
-      className="prep"
-      disabled={busy}
-      title={t("prepNote")}
-      onClick={prepare}
-    >
-      {busy ? (
-        <LoaderCircle className="spin" size={15} />
-      ) : (
-        <Sparkles size={15} />
-      )}
-      {t("ready")}
-    </button>
+    <div className="prep-tools">
+      <button
+        className="prep"
+        disabled={busy}
+        aria-describedby="prep-guidance"
+        title={t("prepNote")}
+        onClick={prepare}
+      >
+        {busy ? (
+          <LoaderCircle className="spin" size={15} />
+        ) : (
+          <Sparkles size={15} />
+        )}
+        {t("ready")}
+      </button>
+      <details>
+        <summary>{t("howPrep")}</summary>
+        <small id="prep-guidance">{t("prepNote")}</small>
+      </details>
+    </div>
   );
   return (
     <>
+      <a
+        className="skip-reader"
+        href="#reading"
+        onClick={(event) => {
+          event.preventDefault();
+          const target =
+            document.getElementById(
+              detail && story ? "story-title" : "collection-title",
+            ) || document.getElementById("reading");
+          target?.focus();
+          target?.scrollIntoView({ block: "start" });
+        }}
+      >
+        {t("skipReader")}
+      </a>
+      <div className="visually-hidden" role="status" aria-atomic="true">
+        {announcement}
+      </div>
+      <div className="visually-hidden" role="status">
+        {copied && story?.id === copied && (
+          <span key={copySequence}>{t("copied")}</span>
+        )}
+      </div>
       <header>
         <div className="bar wrap">
           <a className="brand" href="/">
@@ -556,14 +678,18 @@ function App({ access }: { access: Access }) {
               className="budget-open"
               title={t("ai")}
               aria-label={t("ai")}
+              aria-describedby={budget ? "budget-count" : undefined}
               disabled={busy || !budget}
               onClick={() => modal.current?.showModal()}
             >
               <SlidersHorizontal size={17} />
               <span>{t("ai")}</span>
               {budget && (
-                <b>
+                <b id="budget-count">
                   {budget.spent}/{budget.limit}
+                  <span className="visually-hidden">
+                    {budget.limit ? t("limit") : t("noAllowance")}
+                  </span>
                 </b>
               )}
             </button>
@@ -578,20 +704,14 @@ function App({ access }: { access: Access }) {
             )}
           </div>
         </div>
-        <nav className="wrap">
+        <nav className="wrap" aria-label={t("areas")}>
           {countries.map((c) => (
             <button
               key={c}
               aria-pressed={country === c}
               onClick={() => {
                 clear();
-                setScope("all");
-                setQuery("");
                 setCountry(c);
-                select("");
-                setTab("compare");
-                cite("");
-                showDetail(false);
               }}
             >
               {t(c)}
@@ -600,7 +720,12 @@ function App({ access }: { access: Access }) {
           <small>{edition && t(live ? "live" : "demo")}</small>
         </nav>
       </header>
-      <main className="wrap">
+      <main id="reading" className="wrap" tabIndex={-1}>
+        {acceptedLimit !== undefined && (
+          <p className="notice" role="status">
+            {t("budgetSaved")} · {t("limit")} {acceptedLimit}
+          </p>
+        )}
         {sync.failed && (
           <div className="sync-warning" role="alert">
             {a("syncError")} <button onClick={sync.retry}>{t("retry")}</button>
@@ -608,7 +733,7 @@ function App({ access }: { access: Access }) {
         )}
         {edition && (
           <div className="filter">
-            <div className="scopes">
+            <div className="scopes" role="group" aria-label={t("collections")}>
               {scopes
                 .filter((s) => live || (s !== "discover" && s !== "briefing"))
                 .map((s) => (
@@ -619,8 +744,6 @@ function App({ access }: { access: Access }) {
                     onClick={() => {
                       clear();
                       setScope(s);
-                      setCountry("all");
-                      setQuery("");
                     }}
                   >
                     {t(s === "all" ? "edition" : s)}
@@ -636,7 +759,7 @@ function App({ access }: { access: Access }) {
                   </button>
                 ))}
             </div>
-            <div className="find">
+            <div className="find" role="search" aria-label={t("search")}>
               <label>
                 <Search size={16} />
                 <input
@@ -697,8 +820,11 @@ function App({ access }: { access: Access }) {
             change={(watch) => patch({ watch })}
           />
         )}
-        {edition?.route && !detail && (
+        {edition?.route && (
           <AskEdition
+            hidden={detail}
+            events={events}
+            choose={choose}
             key={lang + "-" + scope + "-" + country}
             lang={lang}
             api={api}
@@ -712,7 +838,16 @@ function App({ access }: { access: Access }) {
         )}
         {missing && (
           <p role="alert">
-            {t("unknown")} <button onClick={clear}>{t("back")}</button>
+            {t("unknown")}{" "}
+            <button disabled={busy} onClick={load}>
+              {t("refresh")}
+            </button>{" "}
+            {edition?.sources && (
+              <button disabled={busy} onClick={() => setManage(true)}>
+                {t("manageOutlets")}
+              </button>
+            )}{" "}
+            <button onClick={clear}>{t("back")}</button>
           </p>
         )}
 
@@ -728,10 +863,14 @@ function App({ access }: { access: Access }) {
         ) : daily && !detail ? (
           <>
             <div className="line">
-              <h2>
+              <h1
+                className="collection-heading"
+                id="collection-title"
+                tabIndex={-1}
+              >
                 <Newspaper size={20} />
                 {t("briefing")}
-              </h2>
+              </h1>
               {prepareAction}
             </div>
             {alert}
@@ -750,9 +889,13 @@ function App({ access }: { access: Access }) {
           </>
         ) : (
           <div className={"layout " + (detail ? "opened" : "")}>
-            <aside>
+            <aside aria-labelledby="collection-title">
               <div className="line">
-                <h2>
+                <CollectionHeading
+                  id="collection-title"
+                  className="collection-heading"
+                  tabIndex={-1}
+                >
                   <Newspaper size={20} />
                   {t(
                     scope === "all"
@@ -761,7 +904,7 @@ function App({ access }: { access: Access }) {
                         : "edition"
                       : scope,
                   )}
-                </h2>
+                </CollectionHeading>
                 {prepareAction}
               </div>
               {scope === "updates" && feed.length > 0 && (
@@ -775,6 +918,7 @@ function App({ access }: { access: Access }) {
                 <div className="brief-note">
                   <button
                     className="download-saved"
+                    aria-describedby="offline-note"
                     onClick={() => {
                       downloadSaved(feed, events, lang, live);
                       setProfile((p) => ({
@@ -792,7 +936,7 @@ function App({ access }: { access: Access }) {
                   >
                     <Download size={16} /> {t("offline")} · {feed.length}
                   </button>
-                  <small>{t("fileNote")}</small>
+                  <small id="offline-note">{t("fileNote")}</small>
                 </div>
               )}
               {!detail && alert}
@@ -801,7 +945,7 @@ function App({ access }: { access: Access }) {
                   {t(
                     !events.length
                       ? "noFeeds"
-                      : scope === "updates" && !query
+                      : scope === "updates" && country === "all" && !query
                         ? profile.following.length || profile.watch.length
                           ? "caughtUp"
                           : "followPrompt"
@@ -809,53 +953,68 @@ function App({ access }: { access: Access }) {
                   )}
                 </p>
               )}
-              {feed.map((e, index) => (
-                <button
-                  key={e.id}
-                  className="card"
-                  data-story={e.id}
-                  aria-current={e.id === story?.id}
-                  onClick={() => choose(e.id)}
-                >
-                  <div>
-                    <div className="kicker">
-                      {live &&
-                        scope === "all" &&
-                        storyDay(e) !== day &&
-                        (!index || storyDay(feed[index - 1]) === day) && (
-                          <span className="archive-day">{t("archiveDay")}</span>
+              <ol className="reader-list" role="list">
+                {feed.map((e, index) => (
+                  <li key={e.id}>
+                    <button
+                      key={e.id}
+                      className="card"
+                      data-story={e.id}
+                      aria-labelledby={"card-title-" + index}
+                      aria-describedby={"card-meta-" + index}
+                      aria-current={e.id === story?.id}
+                      onClick={() => choose(e.id)}
+                    >
+                      <div>
+                        <div className="kicker">
+                          {live &&
+                            scope === "all" &&
+                            storyDay(e) !== day &&
+                            (!index || storyDay(feed[index - 1]) === day) && (
+                              <span className="archive-day">
+                                {t("archiveDay")}
+                              </span>
+                            )}
+                          {countryName(e, lang)} <i /> {e.topic}
+                        </div>
+                        {scope === "saved" &&
+                          storyIds(e).some(
+                            (id) =>
+                              profile.exports?.[id] !== undefined &&
+                              profile.exports[id] !== e.version,
+                          ) && <b>{t("freshVersion")}</b>}
+                        {scope === "updates" && (
+                          <b>
+                            {t(development(profile, e).label)}{" "}
+                            {development(profile, e).count || ""}
+                          </b>
                         )}
-                      {countryName(e, lang)} <i /> {e.topic}
-                    </div>
-                    {scope === "saved" &&
-                      storyIds(e).some(
-                        (id) =>
-                          profile.exports?.[id] !== undefined &&
-                          profile.exports[id] !== e.version,
-                      ) && <b>{t("freshVersion")}</b>}
-                    {scope === "updates" && (
-                      <b>
-                        {t(development(profile, e).label)}{" "}
-                        {development(profile, e).count || ""}
-                      </b>
-                    )}
-                    <strong lang={live ? e.sources[0]?.lang : lang}>
-                      {live && profile.soften && sensitive(e)
-                        ? t("clipWatch")
-                        : e.title}
-                    </strong>
-                    <small>
-                      {date(storyDay(e), lang)} <i />{" "}
-                      {live ? (
-                        <CardFacts story={e} lang={lang} />
-                      ) : (
-                        e.sources.length + " " + t("sources").toLowerCase()
-                      )}
-                    </small>
-                  </div>
-                  {live ? <Print id={e.id} /> : <Artwork id={e.id} small />}
-                </button>
-              ))}
+                        <strong
+                          id={"card-title-" + index}
+                          lang={
+                            live && !(profile.soften && sensitive(e))
+                              ? e.sources[0]?.lang
+                              : lang
+                          }
+                        >
+                          {live && profile.soften && sensitive(e)
+                            ? t("clipWatch")
+                            : e.title}
+                        </strong>
+                        <small id={"card-meta-" + index}>
+                          {date(storyDay(e), lang)} <i />{" "}
+                          {live ? (
+                            <CardFacts story={e} lang={lang} />
+                          ) : (
+                            e.sources.length + " " + t("sources").toLowerCase()
+                          )}
+                        </small>
+                      </div>
+                      {live ? <Print id={e.id} /> : <Artwork id={e.id} small />}
+                    </button>
+                  </li>
+                ))}
+              </ol>
               {edition.social?.length > 0 &&
                 scope === "all" &&
                 country === "all" &&
@@ -874,22 +1033,17 @@ function App({ access }: { access: Access }) {
               </article>
             )}
             {story && !subduedPreview && (
-              <article ref={pane} tabIndex={-1}>
+              <article ref={pane} aria-labelledby="story-title">
                 <button
                   className={daily && detail ? "back back-brief" : "back"}
                   onClick={() => {
-                    clear();
-                    requestAnimationFrame(() => {
-                      const previous = document.querySelector<HTMLElement>(
-                        '[data-story="' +
-                          CSS.escape(returnAnchor.current) +
-                          '"]',
-                      );
-                      if (previous) {
-                        previous.focus({ preventScroll: true });
-                        previous.scrollIntoView({ block: "center" });
-                      } else window.scrollTo(0, 0);
-                    });
+                    const depth = history.state?.listDepth;
+                    if (depth && returnAnchor.current) {
+                      history.go(-depth);
+                    } else {
+                      clear();
+                      focusCard();
+                    }
                   }}
                 >
                   <ArrowLeft size={17} />
@@ -905,7 +1059,11 @@ function App({ access }: { access: Access }) {
                     {t("watchReason")} · {match}
                   </span>
                 )}
-                <h1 lang={live ? story.sources[0]?.lang : lang}>
+                <h1
+                  id="story-title"
+                  tabIndex={-1}
+                  lang={live ? story.sources[0]?.lang : lang}
+                >
                   {story.title}
                 </h1>
                 {live &&
@@ -972,7 +1130,7 @@ function App({ access }: { access: Access }) {
                     }}
                   >
                     <Bell size={16} />
-                    {t(followsThread(profile, story) ? "unfollow" : "follow")}
+                    {t("follow")}
                   </button>
                   <button
                     onClick={async () => {
@@ -982,14 +1140,15 @@ function App({ access }: { access: Access }) {
                         encodeURIComponent(story.id);
                       try {
                         await navigator.clipboard.writeText(url);
-                        markCopied(true);
+                        markCopied(story.id);
+                        countCopies((count) => count + 1);
                       } catch {
                         window.prompt(t("copy"), url);
                       }
                     }}
                   >
                     <Link2 size={16} />
-                    {t(copied ? "copied" : "copy")}
+                    {t(copied === story.id ? "copied" : "copy")}
                   </button>
                 </div>
                 {live && followedId && (
@@ -1074,6 +1233,9 @@ function App({ access }: { access: Access }) {
                       >
                         ← {t("previousStory")} · {date(storyDay(before), lang)}{" "}
                         · {before.sources[0]?.outlet}
+                        <span lang={live ? before.sources[0]?.lang : lang}>
+                          {before.title}
+                        </span>
                       </button>
                     )}
                     {after && (
@@ -1083,17 +1245,22 @@ function App({ access }: { access: Access }) {
                       >
                         {t("nextStory")} · {date(storyDay(after), lang)} ·{" "}
                         {after.sources[0]?.outlet} →
+                        <span lang={live ? after.sources[0]?.lang : lang}>
+                          {after.title}
+                        </span>
                       </button>
                     )}
                   </div>
                 )}
-                <div className="tabs">
+                <div className="tabs" role="group" aria-label={t("readerView")}>
                   {Object.entries(tabs).map(([id, Icon]) => (
                     <button
                       key={id}
                       aria-pressed={id === tab}
+                      aria-controls="story-panel"
                       onClick={() => {
-                        if (id !== tab) engage(story, 0.2);
+                        if (id === tab) return;
+                        engage(story, 0.2);
                         setTab(id as typeof tab);
                         cite("");
                       }}
@@ -1104,164 +1271,204 @@ function App({ access }: { access: Access }) {
                     </button>
                   ))}
                 </div>
-                {tab === "compare" && (
-                  <>
-                    {live && originCount(story) === 1 && (
-                      <p className="notice">{t("coverageGap")}</p>
-                    )}
-                    {live &&
-                      textSource &&
-                      story.sources[0].format === "video" && (
-                        <button
-                          className="prep"
-                          onClick={() => jump(textSource.id)}
-                        >
-                          {t("textFirst")} →
-                        </button>
+                <div
+                  id="story-panel"
+                  role="region"
+                  aria-labelledby="panel-title"
+                >
+                  <h2 className="visually-hidden" id="panel-title">
+                    {t(tab)}
+                  </h2>
+                  {tab === "compare" && (
+                    <>
+                      {live && originCount(story) === 1 && (
+                        <p className="notice">{t("coverageGap")}</p>
                       )}
-                    {story.claims.length > 0 && originCount(story) > 1 && (
-                      <EvidenceMap
+                      {live &&
+                        textSource &&
+                        story.sources[0].format === "video" && (
+                          <button
+                            className="prep"
+                            onClick={() => jump(textSource.id)}
+                          >
+                            {t("textFirst")} →
+                          </button>
+                        )}
+                      {story.claims.length > 0 && originCount(story) > 1 && (
+                        <EvidenceMap
+                          story={story}
+                          lang={lang}
+                          sources={refs}
+                          jump={jump}
+                        />
+                      )}
+                      <Headlines
+                        key={story.id}
+                        story={story}
+                        jump={jump}
+                        t={t}
+                      />
+                      <EvidenceLens
+                        key={"figures-" + story.id}
                         story={story}
                         lang={lang}
-                        sources={refs}
                         jump={jump}
                       />
-                    )}
-                    <Headlines key={story.id} story={story} jump={jump} t={t} />
-                    <EvidenceLens
-                      key={"figures-" + story.id}
-                      story={story}
-                      lang={lang}
-                      jump={jump}
-                    />
-                  </>
-                )}
-                {tab === "compare" &&
-                  (story.claims.length ? (
-                    <>
-                      <div className="meta">
-                        <span>{edition.route ?? t("trial")}</span>
-                        <span>
-                          {originCount(story) === 0
-                            ? t("institutionsOnly")
-                            : originCount(story) === 1
-                              ? t("oneOrigin")
-                              : originCount(story) + " " + t("origins")}{" "}
-                          <i />{" "}
-                          {[...new Set(story.sources.map((s) => s.lang))]
-                            .join(" · ")
-                            .toUpperCase()}
-                        </span>
-                      </div>
-                      {live && <small>{t("aiNote")}</small>}
-                      <Claims
-                        claims={story.claims}
+                    </>
+                  )}
+                  {tab === "compare" &&
+                    (story.claims.length ? (
+                      <>
+                        <div className="meta">
+                          <span>{edition.route ?? t("trial")}</span>
+                          <span>
+                            {originCount(story) === 0
+                              ? t("institutionsOnly")
+                              : originCount(story) === 1
+                                ? t("oneOrigin")
+                                : originCount(story) + " " + t("origins")}{" "}
+                            <i />{" "}
+                            {[...new Set(story.sources.map((s) => s.lang))]
+                              .join(" · ")
+                              .toUpperCase()}
+                          </span>
+                        </div>
+                        {live && <small>{t("aiNote")}</small>}
+                        <Claims
+                          group="claim-ref"
+                          claims={story.claims}
+                          sources={refs}
+                          t={t}
+                          jump={jump}
+                        />
+                      </>
+                    ) : (
+                      <section>
+                        <p>
+                          {t(
+                            unsupported === story.id
+                              ? "unsupported"
+                              : noAI
+                                ? "noAi"
+                                : live && !story.sources.some((s) => s.text)
+                                  ? "headlineOnly"
+                                  : "unavailable",
+                          )}
+                        </p>
+                        {!noAI && (
+                          <button
+                            className="primary"
+                            disabled={busy}
+                            onClick={() => generate(story)}
+                          >
+                            <Sparkles size={16} />
+                            {busy ? t("loading") : t("generate")}
+                          </button>
+                        )}
+                      </section>
+                    ))}
+
+                  {edition.route && (
+                    <div hidden={tab !== "compare"}>
+                      <Ask
+                        api={api}
+                        key={story.id + lang + story.version}
+                        last={earlier?.at}
+                        event={story}
+                        lang={lang}
+                        token={needsToken ? token : ""}
+                        allowed={allowed}
+                        busy={busy}
+                        run={run}
+                        onBudget={(b) =>
+                          setEdition((old) => old && { ...old, budget: b })
+                        }
                         sources={refs}
                         t={t}
                         jump={jump}
                       />
-                    </>
-                  ) : (
-                    <section>
-                      <p>
-                        {t(
-                          unsupported === story.id
-                            ? "unsupported"
-                            : noAI
-                              ? "noAi"
-                              : live && !story.sources.some((s) => s.text)
-                                ? "headlineOnly"
-                                : "unavailable",
-                        )}
-                      </p>
-                      {!noAI && (
-                        <button
-                          className="primary"
-                          disabled={busy}
-                          onClick={() => generate(story)}
-                        >
-                          <Sparkles size={16} />
-                          {busy ? t("loading") : t("generate")}
-                        </button>
-                      )}
-                    </section>
-                  ))}
-
-                {edition.route && (
-                  <div hidden={tab !== "compare"}>
-                    <Ask
-                      api={api}
-                      key={story.id + lang + story.version}
-                      last={earlier?.at}
-                      event={story}
-                      lang={lang}
-                      token={needsToken ? token : ""}
-                      allowed={allowed}
-                      busy={busy}
-                      run={run}
-                      onBudget={(b) =>
-                        setEdition((old) => old && { ...old, budget: b })
-                      }
-                      sources={refs}
-                      t={t}
-                      jump={jump}
-                    />
-                  </div>
-                )}
-                {tab === "sources" && live && (
-                  <ReferenceDirectory story={story} lang={lang} />
-                )}
-                {tab === "sources" &&
-                  refs.map((s, i) =>
-                    i < story.sources.length || s.id === citation ? (
-                      <Evidence
-                        key={s.id}
-                        s={s}
-                        lang={lang}
-                        index={i}
-                        active={s.id === citation}
-                        onVisit={() => original(story)}
-                      />
-                    ) : null,
+                    </div>
                   )}
-                {tab === "history" &&
-                  (thread.length > 1 ? (
-                    thread.map((e) => (
-                      <button
-                        className="event"
-                        key={e.id}
-                        disabled={e.id === story.id}
-                        onClick={() => {
-                          setCountry("all");
-                          choose(e.id);
-                        }}
-                      >
-                        <time>
-                          <b>
-                            {t(
-                              e.id === story.id
-                                ? "here"
-                                : e.date === story.date
-                                  ? "sameDay"
-                                  : e.date < story.date
-                                    ? "previousStory"
-                                    : "nextStory",
-                            )}
-                          </b>
-                          {date(storyDay(e), lang)}
-                        </time>
-                        <strong lang={live ? e.sources[0]?.lang : lang}>
-                          {linkLabel(story, e.id, lang) && (
-                            <small>{linkLabel(story, e.id, lang)} · </small>
-                          )}
-                          {e.title}
-                          <Evolution story={e} lang={lang} />
-                        </strong>
-                      </button>
-                    ))
-                  ) : (
-                    <section>{t("empty")}</section>
-                  ))}
+                  {tab === "sources" && citation && anchor && (
+                    <button
+                      className="prep citation-return"
+                      onClick={() => {
+                        setTab("compare");
+                        cite("");
+                        requestAnimationFrame(() =>
+                          (
+                            document.getElementById(anchor) ||
+                            document.querySelector<HTMLElement>(".tabs button")
+                          )?.focus(),
+                        );
+                      }}
+                    >
+                      ← {t("returnClaim")}
+                    </button>
+                  )}
+                  {tab === "sources" && live && (
+                    <ReferenceDirectory story={story} lang={lang} />
+                  )}
+                  {tab === "sources" &&
+                    refs.map((s, i) =>
+                      i < story.sources.length || s.id === citation ? (
+                        <Evidence
+                          key={s.id}
+                          s={s}
+                          lang={lang}
+                          index={i}
+                          active={s.id === citation}
+                          onVisit={() => original(story)}
+                        />
+                      ) : null,
+                    )}
+                  {tab === "history" &&
+                    (thread.length > 1 ? (
+                      <ol className="reader-list" role="list">
+                        {thread.map((e) => (
+                          <li key={e.id}>
+                            <button
+                              className="event"
+                              key={e.id}
+                              aria-current={
+                                e.id === story.id ? "step" : undefined
+                              }
+                              disabled={e.id === story.id}
+                              onClick={() => choose(e.id)}
+                            >
+                              <time>
+                                <b>
+                                  {t(
+                                    e.id === story.id
+                                      ? "here"
+                                      : e.date === story.date
+                                        ? "sameDay"
+                                        : e.date < story.date
+                                          ? "previousStory"
+                                          : "nextStory",
+                                  )}
+                                </b>
+                                {date(storyDay(e), lang)}
+                              </time>
+                              <strong>
+                                {linkLabel(story, e.id, lang) && (
+                                  <small>
+                                    {linkLabel(story, e.id, lang)} ·{" "}
+                                  </small>
+                                )}
+                                <span lang={live ? e.sources[0]?.lang : lang}>
+                                  {e.title}
+                                </span>
+                                <Evolution story={e} lang={lang} />
+                              </strong>
+                            </button>
+                          </li>
+                        ))}
+                      </ol>
+                    ) : (
+                      <section>{t("empty")}</section>
+                    ))}
+                </div>
               </article>
             )}
           </div>
@@ -1277,7 +1484,11 @@ function App({ access }: { access: Access }) {
       )}
       {budget && (
         <dialog
-          onClose={() => modal.current?.querySelector("form")?.reset()}
+          onClose={() => {
+            modal.current?.querySelector("form")?.reset();
+            promptCredential(false);
+            settingMessage("");
+          }}
           ref={modal}
           aria-label={t("ai")}
         >
@@ -1324,12 +1535,19 @@ function App({ access }: { access: Access }) {
                   }
                 }
                 setToken(String(fields.get("token") ?? "").trim());
+                showLimit(changed.limit);
                 modal.current?.close();
               });
             }}
           >
-            <progress max={budget.limit || 1} value={budget.spent} />
-            <p>
+            <progress
+              max={budget.limit || 1}
+              value={budget.spent}
+              aria-label={t("limit")}
+              aria-describedby="budget-usage"
+            />
+            <p id="budget-usage">
+              {!budget.limit && <>{t("noAllowance")} · </>}
               {budget.spent} / {budget.limit} · {t("prepared")}{" "}
               {budget.prepared}
             </p>
@@ -1367,10 +1585,34 @@ function App({ access }: { access: Access }) {
                     type="password"
                     autoComplete="off"
                     name="token"
+                    aria-describedby="token-guidance"
                     defaultValue={token}
                   />
                 </label>
-                <small>{t("hint")}</small>
+                <small id="token-guidance">
+                  {needsCredential && <>{t("token")} </>}
+                  {t("hint")}
+                </small>
+                {token && (
+                  <button
+                    type="button"
+                    className="prep"
+                    onClick={() => {
+                      setToken("");
+                      const input =
+                        modal.current?.querySelector<HTMLInputElement>(
+                          "[name=token]",
+                        );
+                      if (input) {
+                        input.value = "";
+                        input.focus();
+                      }
+                      settingMessage(t("tokenCleared"));
+                    }}
+                  >
+                    {t("clearToken")}
+                  </button>
+                )}
               </>
             )}
             {edition?.managed && (
@@ -1415,23 +1657,29 @@ function App({ access }: { access: Access }) {
             </button>
           </form>
           <section className="preferences">
-            <h3>{account ? a("sync") : t("local")}</h3>
+            <h3 id="preferences-title" tabIndex={-1}>
+              {account ? a("sync") : t("local")}
+            </h3>
+            <div role="status">{settingNotice}</div>
+            <small>{t("immediate")}</small>
             <small>{account ? a("syncNote") : t("privacy")}</small>
             <small>{t("disclosure")}</small>
             {live && (
               <>
-                <h4>{t("pin")}</h4>
-                <div className="scopes">
-                  {(["IT", "ES"] as const).map((c) => (
-                    <button
-                      key={c}
-                      aria-pressed={profile.pins.includes(c)}
-                      onClick={() => patch({ pins: toggle(profile.pins, c) })}
-                    >
-                      {t(c)}
-                    </button>
-                  ))}
-                </div>
+                <fieldset>
+                  <legend>{t("pin")}</legend>
+                  <div className="scopes">
+                    {(["IT", "ES"] as const).map((c) => (
+                      <button
+                        key={c}
+                        aria-pressed={profile.pins.includes(c)}
+                        onClick={() => patch({ pins: toggle(profile.pins, c) })}
+                      >
+                        {t(c)}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
               </>
             )}
             <label>
@@ -1457,7 +1705,10 @@ function App({ access }: { access: Access }) {
                 !Object.keys(profile.signals).length
               }
               onClick={() => {
+                if (!window.confirm(t("confirmErase"))) return;
                 forget();
+                settingMessage(t("erased"));
+                document.getElementById("preferences-title")?.focus();
                 setPrevious(undefined);
                 clear();
               }}

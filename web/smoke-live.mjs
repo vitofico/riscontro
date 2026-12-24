@@ -129,7 +129,9 @@ try {
         return route.fulfill({ json: edition.sources });
       }
       const reply =
-        body?.question === "zzyyxx"
+        body?.question === "???"
+          ? { events: [], budget, claims: [], status: "insufficient_query" }
+          : body?.question === "zzyyxx"
           ? { events: [], budget, claims: [] }
           : {
               events,
@@ -294,7 +296,17 @@ try {
       "https://example.org/report",
     );
     assert.equal(writes.at(-1).body.ids.length, 7);
+    await page.locator(".matched-stories summary").click();
+    assert.equal(await page.locator(".matched-stories button").count(), 7);
+    await page.locator(".matched-stories button").first().click();
+    await page.locator("#story-title").waitFor();
+    await page.goBack();
+    await page.locator(".edition-answer > h2").filter({ hasText: "Which reports mention Parliament?" }).waitFor();
     await page.locator(".edition-question input[type=checkbox]").uncheck();
+    await page.locator(".edition-entry input").fill("???");
+    await page.locator(".edition-entry .primary").click();
+    await page.locator(".edition-answer h2").filter({ hasText: "???" }).waitFor();
+    assert.equal(await page.locator(".edition-entry input").inputValue(), "???");
     await page.locator(".edition-entry input").fill("zzyyxx");
     await page.locator(".edition-entry .primary").click();
     await page

@@ -1,0 +1,49 @@
+package io.theficos.riscontro
+
+// Cleanup steps are independent. In particular a failed key removal must not
+// prevent deletion of rows, or cancellation of the outstanding digest.
+internal fun attemptAll(vararg steps: () -> Unit): Boolean {
+    var complete = true
+    for (step in steps) {
+        try {
+            step()
+        } catch (_: Exception) {
+            complete = false
+        }
+    }
+    return complete
+}
+
+internal fun Pending.validAt(now: Long) = now - issued in 0L..300_000L
+internal fun Pending.accepts(code: String?, now: Long) =
+    validAt(now) && code != null && Regex("[0-9a-f]{64}").matches(code)
+
+internal const val REFRESH_INTERVAL_MS = 300_000L
+internal fun Snapshot.needsRefresh(now: Long) =
+    session != null && (edits.isNotEmpty() || lastRefresh == 0L || now - lastRefresh !in 0L..REFRESH_INTERVAL_MS)
+
+internal fun Snapshot.notificationsEnabled(enabled: Boolean) =
+    if (enabled == notifications) this else copy(notifications = enabled, announced = if (enabled) updates() else emptySet())
+
+// Advance only after successful posting. Prune old IDs even if the remaining
+// updates could not be delivered. A muted channel must not swallow a new item.
+internal fun deliveredIds(previous: Set<String>, current: Set<String>, post: () -> Boolean): Set<String> {
+    if (current.any { it !in previous } && post()) return current
+    return previous.intersect(current)
+}
+
+internal fun Failure.invalidatesSession() =
+    (status == 401 && code == "session") || (status == 409 && code == "identity_changed")
+
+internal inline fun persistSession(session: Session, persist: (Snapshot) -> Unit, revoke: (Session) -> Unit) {
+    try {
+        persist(Snapshot(session = session))
+    } catch (e: Exception) {
+        try {
+            revoke(session)
+        } catch (revokeError: Exception) {
+            e.addSuppressed(revokeError)
+        }
+        throw e
+    }
+}

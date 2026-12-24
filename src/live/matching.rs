@@ -9,6 +9,12 @@ const COUNTRIES: &[&str] = &[
 ];
 const CITIES: &[&str] = &[
     "madrid",
+    "bilbao",
+    "toledo",
+    "nairobi",
+    "geneva",
+    "london",
+    "berlin",
     "barcelona",
     "valencia",
     "sevilla",
@@ -55,9 +61,43 @@ const ACTORS: &[&str] = &[
     "junts",
     "lega",
 ];
-const STAGES: &[&str] = &["approves", "rejects", "proposes", "vote", "resigns"];
+const STAGES: &[&str] = &[
+    "approves",
+    "rejects",
+    "proposes",
+    "vote",
+    "resigns",
+    "adopts",
+    "repeals",
+    "votesfor",
+    "firstreading",
+    "secondreading",
+];
+const MONTHS: &[&str] = &[
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
+pub(super) fn is_country(term: &str) -> bool {
+    COUNTRIES.contains(&term)
+}
 const SCOPES: &[&str] = &["regional", "municipal", "national"];
 const TOPICS: &[&str] = &[
+    "seedbank",
+    "railpass",
+    "rentcap",
+    "wildfire",
+    "seabed",
+    "grid",
     "budget",
     "rent",
     "housing",
@@ -152,7 +192,9 @@ fn topical_overlap(a: &Terms, b: &Terms) -> bool {
 // shared content words and an exact normalized headline. In particular,
 // two names beside different verbs do not suffice, even with high cosine similarity.
 fn content(word: &str) -> bool {
-    !word.chars().all(|c| c.is_ascii_digit())
+    !word.contains(':')
+        && !MONTHS.contains(&word)
+        && !word.chars().all(|c| c.is_ascii_digit())
         && ![COUNTRIES, CITIES, INSTITUTIONS, ACTORS, STAGES, SCOPES]
             .iter()
             .any(|set| set.contains(&word))
@@ -160,6 +202,10 @@ fn content(word: &str) -> bool {
             word,
             "europe"
                 | "dead"
+                | "injured"
+                | "question"
+                | "rises"
+                | "fell"
                 | "year"
                 | "cent"
                 | "november"
@@ -214,6 +260,8 @@ pub(super) fn different_place(a: &Terms, b: &Terms) -> bool {
     disjoint(a, b, COUNTRIES)
         || disjoint(a, b, CITIES)
         || disjoint(a, b, SCOPES)
+        || disjoint(a, b, &["atlantic", "pacific"])
+        || disjoint(a, b, &["galicia", "andalucia", "catalunya"])
         || disjoint(
             a,
             b,
@@ -229,13 +277,76 @@ pub(super) fn different_place(a: &Terms, b: &Terms) -> bool {
         || disjoint(a, b, &["chiapas", "oaxaca", "jalisco", "yucatan"])
 }
 
+fn distinct_values(a: &Terms, b: &Terms, prefix: &str) -> bool {
+    a.iter().any(|t| t.starts_with(prefix))
+        && b.iter().any(|t| t.starts_with(prefix))
+        && !a.intersection(b).any(|t| t.starts_with(prefix))
+}
+
+// An updated toll is not enough to split an incident. Do prevent a count
+// used solely for deaths from supporting the same count of injuries.
+fn crossed_units(a: &Terms, b: &Terms) -> bool {
+    a.iter().any(|t| {
+        t.strip_prefix("dead:").is_some_and(|n| {
+            let injured = format!("injured:{n}");
+            !a.contains(&injured) && b.contains(&injured) && !b.contains(t)
+        })
+    })
+}
+// A headline can highlight turnout while another reports a party's share.
+// Only veto a changed percentage when each headline has one rate and the
+// remaining normalized concepts agree. A movement verb can be omitted in
+// translation. Opposite movements have their own conflict check below.
+fn conflicting_rate(a: &Terms, b: &Terms) -> bool {
+    fn single_rate(terms: &Terms) -> Option<&str> {
+        let mut rates = terms
+            .iter()
+            .filter_map(|term| term.strip_prefix("percent:"));
+        let rate = rates.next()?;
+        rates.next().is_none().then_some(rate)
+    }
+    let (Some(left), Some(right)) = (single_rate(a), single_rate(b)) else {
+        return false;
+    };
+    left != right
+        && a.symmetric_difference(b)
+            .all(|term| term.starts_with("percent:") || matches!(term.as_str(), "rises" | "fell"))
+}
+
+fn conflicting_details(a: &Terms, b: &Terms) -> bool {
+    if a.contains("deal") && b.contains("deal") {
+        let parties = |terms: &Terms| {
+            COUNTRIES
+                .iter()
+                .filter(|&&c| terms.contains(c))
+                .collect::<Vec<_>>()
+        };
+        let x = parties(a);
+        let y = parties(b);
+        if x.len() == 2 && y.len() == 2 && x != y {
+            return true;
+        }
+    }
+    distinct_values(a, b, "sanctions:")
+        || conflicting_rate(a, b)
+        || crossed_units(a, b)
+        || crossed_units(b, a)
+        || disjoint(a, b, &["denies", "confirms"])
+        || disjoint(a, b, &["rentcap", "eviction"])
+        || disjoint(a, b, &["railpass", "walkout"])
+        || disjoint(a, b, &["railpass", "strike"])
+        || disjoint(a, b, &["rises", "fell"])
+        || disjoint(a, b, MONTHS)
+}
+
 pub(super) fn conflict(a: &Terms, b: &Terms) -> bool {
     different_place(a, b)
         || different_years(a, b)
+        || conflicting_details(a, b)
         || disjoint(a, b, INSTITUTIONS)
         || disjoint(a, b, ACTORS)
         || STAGES.iter().any(|k| a.contains(*k) != b.contains(*k))
-        || ["negation", "phonecall"]
+        || ["negation", "phonecall", "question", "scheduled"]
             .iter()
             .any(|k| a.contains(*k) != b.contains(*k))
 }

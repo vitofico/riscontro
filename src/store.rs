@@ -177,18 +177,18 @@ impl Database {
         Ok(self.connect().await?.query("SELECT data FROM articles WHERE data->>'social'='true' AND seen_at>now()-interval '1 hour' ORDER BY data->>'date' DESC LIMIT 25",&[]).await?.into_iter().map(|r|r.get(0)).collect())
     }
     pub async fn ready(&self) -> Result<bool> {
-        let row=self.connect().await?.query_one("SELECT EXISTS (SELECT 1 FROM reports) AND (NOT $1 OR EXISTS(SELECT 1 FROM articles WHERE seen_at>now()-interval '24 hours'))",&[&self.live]).await?;
-        Ok(row.get(0))
-    }
-    pub async fn complete(&self, owner: &str) -> Result<()> {
-        self.connect()
+        let row = self
+            .connect()
             .await?
-            .execute(
-                "UPDATE schedules SET last_run=current_date WHERE reader=$1",
-                &[&owner],
+            .query_one(
+                "SELECT EXISTS (SELECT 1 FROM reports WHERE lang='it')
+            AND EXISTS (SELECT 1 FROM reports WHERE lang='es')
+            AND EXISTS (SELECT 1 FROM reports WHERE lang='en')
+            AND (NOT $1 OR EXISTS(SELECT 1 FROM articles WHERE seen_at>now()-interval '24 hours'))",
+                &[&self.live],
             )
             .await?;
-        Ok(())
+        Ok(row.get(0))
     }
     pub async fn schedule(&self, owner: &str, lang: &str, hour: Option<i32>) -> Result<()> {
         let db = self.connect().await?;
@@ -213,9 +213,6 @@ impl Database {
             )
             .await?
             .map(|r| json!({"lang":r.get::<_,String>(0),"hour":r.get::<_,i32>(1)})))
-    }
-    pub async fn due(&self) -> Result<Vec<(String, String)>> {
-        Ok(self.connect().await?.query("SELECT reader,lang FROM schedules JOIN accounts USING(reader) WHERE NOT disabled AND (last_run IS NULL OR last_run<current_date) AND hour_utc=extract(hour from now())",&[]).await?.into_iter().map(|r|(r.get(0),r.get(1))).collect())
     }
     pub async fn events(&self, lang: &str) -> Result<Vec<Event>> {
         if !matches!(lang, "it" | "es" | "en") {
@@ -252,6 +249,15 @@ impl Database {
     }
     // Include all source revisions, reviewed output and route in cache identity.
     fn key(&self, event: &Event, lang: &str) -> String {
+        let raw = self.previous_key(event, lang);
+        if self.live {
+            format!("evidence3:{raw}")
+        } else {
+            raw
+        }
+    }
+
+    fn previous_key(&self, event: &Event, lang: &str) -> String {
         use sha2::{Digest, Sha256};
         // An unrelated addition to the timeline does not alter a comparison.
         // Questions include their related evidence in the request key.
@@ -272,11 +278,22 @@ impl Database {
         )
         .await?;
         let keys: Vec<_> = events.iter().map(|event| self.key(event, lang)).collect();
-        let rows=db.query("SELECT fingerprint,result FROM attempts WHERE reader=$1 AND fingerprint=ANY($2) AND state='done'",&[&owner,&keys]).await?;
-        for (event, key) in events.iter_mut().zip(keys) {
-            event.claims.clear();
-            if let Some(row) = rows.iter().find(|r| r.get::<_, &str>(0) == key) {
-                event.claims = decode(row.get(1))?;
+        if !keys.is_empty() {
+            let rows = db
+                .query(
+                    "SELECT DISTINCT ON (fingerprint) fingerprint,result FROM attempts
+                 WHERE reader=$1 AND fingerprint=ANY($2) AND state='done'
+                 ORDER BY fingerprint,id DESC",
+                    &[&owner, &keys],
+                )
+                .await?;
+            let cached: std::collections::HashMap<&str, &tokio_postgres::Row> =
+                rows.iter().map(|row| (row.get(0), row)).collect();
+            for (event, key) in events.iter_mut().zip(keys) {
+                event.claims.clear();
+                if let Some(row) = cached.get(key.as_str()) {
+                    event.claims = decode(row.get(1))?;
+                }
             }
         }
         Ok(usage(db.query_one(USAGE, &[&owner]).await?))
@@ -296,8 +313,8 @@ impl Database {
         tx.query_opt("SELECT id FROM readers WHERE id=$1 FOR UPDATE", &[&owner])
             .await?
             .ok_or(Error("session"))?;
-        if let Some(row)=tx.query_opt("SELECT result FROM attempts WHERE reader=$1 AND fingerprint=$2 AND
-            ($3 OR state='done' OR (state='pending' AND started>now()-interval '2 minutes')) ORDER BY result IS NULL LIMIT 1",&[&owner,&key,&auto]).await? {
+        if let Some(row)=tx.query_opt("SELECT result, state='pending' AND started>now()-interval '2 minutes' FROM attempts WHERE reader=$1 AND fingerprint=$2 AND
+            ($3 OR state='done' OR (state='pending' AND started>now()-interval '2 minutes')) ORDER BY result IS NULL,id DESC LIMIT 1",&[&owner,&key,&auto]).await? {
             return match row.get::<_,Option<Value>>(0) {
                 Some(v)=>{
                     let claims=decode(v)?;
@@ -307,8 +324,23 @@ impl Database {
                     tx.commit().await?;
                     Ok(Reservation::Cached(claims))
                 },
-                None=>Err(Error("busy")),
+                None if row.get::<_,bool>(1)=>Err(Error("busy")),
+                None=>Err(Error("previous_attempt")),
             }
+        }
+        // Old evidence was validated under different rules. Do not serve it,
+        // and never turn a validator upgrade into an automatic second debit.
+        if self.live
+            && auto
+            && tx
+                .query_opt(
+                    "SELECT 1 FROM attempts WHERE reader=$1 AND fingerprint=$2 LIMIT 1",
+                    &[&owner, &self.previous_key(event, lang)],
+                )
+                .await?
+                .is_some()
+        {
+            return Err(Error("previous_attempt"));
         }
         if !authorized {
             return Err(Error("token"));
@@ -326,13 +358,17 @@ impl Database {
     }
     pub async fn finish(&self, id: i64, result: Option<&Vec<Claim>>) -> Result<()> {
         let state = if result.is_some() { "done" } else { "failed" };
-        self.connect()
+        let affected = self
+            .connect()
             .await?
             .execute(
                 "UPDATE attempts SET state=$2,result=$3 WHERE id=$1 AND state='pending'",
                 &[&id, &state, &result.map(|v| serde_json::json!(v))],
             )
             .await?;
+        if affected != 1 {
+            return Err(Error("conflict"));
+        }
         Ok(())
     }
 }
@@ -384,6 +420,60 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires the disposable live schema after source isolation"]
+    async fn refresh_cache_legacy_evidence_never_triggers_automatic_rebilling() {
+        let mut db = Database::new(
+            std::env::var("RISCONTRO_CATALOGUE_TEST_URL").unwrap(),
+            "test".into(),
+        );
+        db.live = true;
+        let client = db.connect().await.unwrap();
+        let owner = Uuid::new_v4().to_string();
+        let mut events = ingest::events("it");
+        let event = events.remove(0);
+        client
+            .execute("INSERT INTO readers(id) VALUES ($1)", &[&owner])
+            .await
+            .unwrap();
+        let old = db.previous_key(&event, "it");
+        let current = db.key(&event, "it");
+        let insert = "INSERT INTO attempts(reader,automatic,fingerprint,state,result) VALUES ($1,true,$2,'done',$3)";
+        let original = json!(event.claims);
+        client
+            .execute(insert, &[&owner, &old, &original])
+            .await
+            .unwrap();
+        let mut list = vec![event.clone()];
+        db.hydrate(&owner, &mut list, "it").await.unwrap();
+        assert!(list[0].claims.is_empty());
+        assert!(matches!(
+            db.reserve(&owner, &event, "it", true, true).await,
+            Err(Error("previous_attempt"))
+        ));
+        assert_eq!(db.budget(&owner, None).await.unwrap().spent, 1);
+        client
+            .execute(insert, &[&owner, &current, &json!([])])
+            .await
+            .unwrap();
+        client
+            .execute(insert, &[&owner, &current, &original])
+            .await
+            .unwrap();
+        db.hydrate(&owner, &mut list, "it").await.unwrap();
+        assert_eq!(json!(list[0].claims), original);
+        let Reservation::Cached(claims) =
+            db.reserve(&owner, &event, "it", true, false).await.unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(json!(claims), original);
+        client
+            .execute("DELETE FROM readers WHERE id=$1", &[&owner])
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
     #[ignore = "requires local Riscontro database with initialized schema"]
     async fn ledger() {
         let db = Database::new(
@@ -414,6 +504,12 @@ mod tests {
             Err(Error("busy"))
         ));
         db.finish(id, Some(&events[0].claims)).await.unwrap();
+        assert!(matches!(db.finish(id, None).await, Err(Error("conflict"))));
+        let mut hydrated = vec![events[0].clone(), events[1].clone(), events[0].clone()];
+        db.hydrate(&a, &mut hydrated, "it").await.unwrap();
+        assert_eq!(hydrated[0].claims.len(), events[0].claims.len());
+        assert!(hydrated[1].claims.is_empty());
+        assert_eq!(hydrated[2].claims.len(), events[0].claims.len());
         assert!(matches!(
             db.reserve(&a, &events[0], "it", true, false).await,
             Ok(Reservation::Cached(_))
@@ -451,12 +547,12 @@ mod tests {
         assert_eq!(db.budget(&a, None).await.unwrap().spent, 0);
         assert!(matches!(
             db.reserve(&a, &events[i], "it", true, true).await,
-            Err(Error("busy"))
+            Err(Error("previous_attempt"))
         ));
         db.finish(lost, None).await.unwrap();
         assert!(matches!(
             db.reserve(&a, &events[i], "it", true, true).await,
-            Err(Error("busy"))
+            Err(Error("previous_attempt"))
         ));
         assert!(matches!(
             db.reserve(&a, &events[i], "it", false, true).await,

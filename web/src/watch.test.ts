@@ -1,6 +1,6 @@
 import { it, expect } from "vitest";
 import type { Story } from "./data";
-import { watched, matchWatch } from "./watch";
+import { watched, matchWatch, matchWatches } from "./watch";
 import { empty, record, search, followsThread } from "./profile";
 import { merge, preferences } from "./sync";
 import { narration } from "./speech";
@@ -82,4 +82,21 @@ it("uses local voices only, falling back from an overview to the original langua
     voice: it,
     text: expect.stringContaining("Sintesi"),
   });
+});
+
+it("explains all eligible phrase matches in watch order without repetitions", () => {
+  const watch = ["Madrid", "Sanchez", "Sánchez", "Sánchez Madrid", "Política"];
+  const matches = matchWatches(watch, story);
+  expect(matches).toEqual(["Madrid", "Sanchez", "Política"]);
+  expect(matchWatch(watch, story)).toBe(matches[0]);
+  expect(matchWatches(watch, { ...story, title: "", summary: "" })).toEqual(["Política"]);
+});
+
+it("keeps social leads and invalid patterns out of watch results", () => {
+  const social = { ...story.sources[0], social: true };
+  const event = { ...story, places: ["Torino"], regions: ["Piemonte"], sources: [social] };
+  expect(matchWatches(["Torino", "Piemonte", "El Gobierno", "acuerdos"], event))
+    .toEqual(["Torino", "Piemonte"]);
+  expect(watched(["a\u202eb", "a\u2066b", "b\u2069a", "ȧ", "𐐀𐐀"])).toEqual(["𐐀𐐀"]);
+  expect(matchWatches(["!!!", "M", "Madrid"], event)).toEqual(["Madrid"]);
 });

@@ -87,9 +87,9 @@ export type Edition = {
 
 export const api = client(null);
 export function filterStories(events: Story[], country: string) {
+  if (country === "all") return events;
   return events.filter(
     (event) =>
-      country === "all" ||
       event.country === country ||
       !!event.places?.includes(country),
   );
@@ -101,13 +101,21 @@ export function timeline(events: Story[], story: Story) {
     )
     .sort((a, b) => published(a) - published(b));
 }
+const dateFormats = new Map<Language, Intl.DateTimeFormat>();
 export function date(text: string, lang: Language) {
-  return new Date(text).toLocaleDateString(lang, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+  const instant = new Date(text);
+  if (!Number.isFinite(instant.getTime())) return instant.toString();
+  let format = dateFormats.get(lang);
+  if (!format) {
+    format = new Intl.DateTimeFormat(lang, {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+    dateFormats.set(lang, format);
+  }
+  return format.format(instant);
 }
 export function originCount(story: Story) {
   const reports = story.sources.filter(

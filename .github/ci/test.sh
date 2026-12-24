@@ -53,10 +53,11 @@ reader() (
   ./target/debug/riscontro &
   server=$!
   trap 'kill "$server" 2>/dev/null || true' EXIT
-  curl --retry 15 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3917/healthz
+  curl --retry 15 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3917/readyz
   kill -0 "$server"
   cargo test --locked ledger -- --ignored
   node web/smoke.mjs
+  node web/smoke-a11y.mjs
 )
 
 catalogue() {

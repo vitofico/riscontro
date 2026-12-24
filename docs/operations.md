@@ -11,7 +11,7 @@ npm run build --prefix web
 cargo run --locked
 ```
 
-The native server defaults to the demo at http://127.0.0.1:3917 and serves web/dist. Start npm run dev --prefix web in another terminal for hot reload. To test public feeds use RISCONTRO_MODE=live cargo run --locked. The catalogue refreshes every 30 minutes. On failure it retries in five minutes. It hides editions after 24 hours without a successful refresh. Health endpoints expose process status at /healthz and a cached database and edition check at /readyz.
+The native server defaults to the demo at http://127.0.0.1:3917 and serves web/dist. Start npm run dev --prefix web in another terminal for hot reload. To test public feeds use RISCONTRO_MODE=live cargo run --locked. The catalogue refreshes every 30 minutes. On failure it retries in five minutes. It hides editions after 24 hours without a successful refresh. Health endpoints expose process status at /healthz and a cached database and edition check at /readyz. Readiness requires an edition in each supported language. Samples expire after 15 seconds. The managed worker checks for due jobs immediately at startup and then waits 60 seconds between scans. Failed scans and deferred jobs are logged without reader identifiers. A previous attempt blocks automatic recharging for that fingerprint while retained, including comparisons saved under the former evidence rules.
 
 ## Configuration
 

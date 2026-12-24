@@ -60,4 +60,10 @@
     <string name="reaction_story">Reazione</string>
     <string name="wait_for_second">Attendi una seconda fonte giornalistica</string>
     <string name="follow_until">Segui fino al %1$s</string>
+    <string name="response_too_large">Risposta del server troppo grande. Prova con una edizione più piccola.</string>
+    <string name="connection_security">Connessione sicura non verificata. Controlla indirizzo e certificato del server.</string>
+    <string name="browser_missing">Nessun browser disponibile. Installa un browser e riprova.</string>
+    <string name="cleanup_failed">Pulizia del dispositivo incompleta. Riprova prima di accedere.</string>
+    <string name="login_expired">Tempo per accedere scaduto. Ricomincia.</string>
+    <string name="digest_description">Aggiornamenti raggruppati sulle notizie e sulle espressioni seguite.</string>
 </resources>

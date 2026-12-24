@@ -78,11 +78,14 @@ export function WatchSettings({
   );
 }
 
-type Response = { claims: Claim[]; events: Story[]; budget: Budget };
+type Response = { status?: "insufficient_query"; claims: Claim[]; events: Story[]; budget: Budget };
 type Props = {
   lang: Language;
   api: Requester;
   feed: Story[];
+  choose: (id: string) => void;
+  hidden: boolean;
+  events: Story[];
   token: string;
   busy: boolean;
   allowed: () => boolean;
@@ -94,6 +97,9 @@ export function AskEdition({
   lang,
   api,
   feed,
+  choose,
+  hidden,
+  events,
   token,
   busy,
   allowed,
@@ -103,7 +109,11 @@ export function AskEdition({
   const t = translate(lang);
   const [question, setQuestion] = useState("");
   const [explicit, restrict] = useState(false);
-  const [answer, setAnswer] = useState<Response & { question: string }>();
+  const [previous, setAnswer] = useState<Response & { question: string }>();
+  const [expanded, setExpanded] = useState(false);
+  const answer = previous?.events.every((match) =>
+    events.some((item) => item.id === match.id && item.version === match.version)
+  ) ? previous : undefined;
   const [source, show] = useState("");
   const panel = useRef<HTMLDivElement>(null);
   const stories = feed.slice(0, 8);
@@ -114,8 +124,10 @@ export function AskEdition({
     show(id);
     requestAnimationFrame(() => panel.current?.focus());
   }
+  if (hidden) return null;
   return (
-    <details className="edition-question">
+    <details className="edition-question" open={expanded}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>
         <Sparkles size={16} /> {t("askEdition")}
       </summary>
@@ -137,7 +149,7 @@ export function AskEdition({
               });
               onBudget(response.budget);
               setAnswer({ ...response, question: text });
-              setQuestion("");
+              if (response.status !== "insufficient_query") setQuestion("");
             });
           }}
         >
@@ -183,16 +195,34 @@ export function AskEdition({
           </div>
           <small>{t("external")}</small>
         </form>
+        {previous && !answer && <p role="status">{t("stale")}</p>}
         {answer && (
           <div className="edition-answer">
             <h2>{answer.question}</h2>
             <small role="status">
-              {answer.claims.length
+              {answer.status === "insufficient_query"
+                ? t("addSearchTerms")
+                : answer.claims.length
                 ? t("aiNote")
                 : answer.events.length
                   ? t("unsupported")
                   : t("noSearchResults")}
             </small>
+            {answer.events.length > 0 && (
+              <details className="matched-stories">
+                <summary>{t("matchesCount")} · {answer.events.length}</summary>
+                <ol>
+                  {answer.events.map((event) => (
+                    <li key={event.id}>
+                      <button type="button" lang={event.sources[0]?.lang}
+                        onClick={() => choose(event.id)}>
+                        {event.title}
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
             <Claims
               claims={answer.claims}
               sources={sources}

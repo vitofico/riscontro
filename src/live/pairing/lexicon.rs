@@ -1,0 +1,214 @@
+//! Headline-only normalization. Do not expand search or the evidence text
+//! shown to readers. Multiword aliases match whole tokens only.
+use super::{Terms, matching};
+use crate::live::alias;
+use unicode_normalization::UnicodeNormalization;
+
+fn word(raw: &str) -> &str {
+    match raw {
+        "sanziona" | "sanciona" => "sanctions",
+        "adopta" | "adotta" | "adopts" => "adopts",
+        "anula" | "annulla" | "repeals" | "annuls" | "deroga" | "abroga" => "repeals",
+        "denies" | "smentisce" | "niega" => "denies",
+        "confirms" | "conferma" | "confirma" => "confirms",
+        "sube" | "suben" | "salgono" | "rises" | "rose" => "rises",
+        "baja" | "scende" | "scendono" => "fell",
+        "enero" | "gennaio" => "january",
+        "febrero" | "febbraio" => "february",
+        "marzo" => "march",
+        "abril" | "aprile" => "april",
+        "mayo" | "maggio" => "may",
+        "londra" | "londres" => "london",
+        "berlino" => "berlin",
+        "evictions" | "desahucio" | "desahucios" | "sfratti" => "eviction",
+        "ginevra" | "ginebra" => "geneva",
+        "junio" | "giugno" => "june",
+        "julio" | "luglio" => "july",
+        "agosto" => "august",
+        "septiembre" | "setiembre" | "settembre" => "september",
+        "octubre" | "ottobre" => "october",
+        "wildfires" => "wildfire",
+        "engulfs" => "engulf",
+        "ferite" | "heridas" | "injuries" | "injures" | "wounds" => "injured",
+        "muertas" | "deaths" | "kills" => "dead",
+        "trenes" | "treni" | "train" | "trains" => "rail",
+        "lanza" | "vara" => "launches",
+        "abre" | "apre" => "opens",
+        "estudia" | "esamina" => "reviews",
+        "isole" | "islas" | "islands" => "island",
+        "mapa" | "mappa" | "map" => "map",
+        "fondali" => "seabed",
+        "pacifico" => "pacific",
+        "atlantico" => "atlantic",
+        _ => alias(raw),
+    }
+}
+
+fn phrase(words: &[&str]) -> Option<(&'static str, usize)> {
+    match words {
+        ["via", "libera", ..] => Some(("approves", 2)),
+        ["votes", "to", "approve", ..] => Some(("approves", 3)),
+        ["consiglio", "dei", "ministri", ..] => Some(("cabinet", 3)),
+        ["cessate", "il", "fuoco", ..] | ["alto", "el", "fuego", ..] => Some(("ceasefire", 3)),
+        ["cease", "fire", ..] => Some(("ceasefire", 2)),
+        ["no", "confidence", ..] => Some(("noconfidence", 2)),
+        ["stati", "uniti", ..]
+        | ["estados", "unidos", ..]
+        | ["united", "states", ..]
+        | ["ee", "uu", ..] => Some(("america", 2)),
+        ["votes", "against", ..] | ["vota", "contra", ..] | ["vota", "contro", ..] => {
+            Some(("rejects", 2))
+        }
+        ["votes", "for", ..] => Some(("votesfor", 2)),
+        ["vota", "a", "favor", ..] => Some(("votesfor", 3)),
+        ["first", "reading", ..] | ["primera", "lectura", ..] | ["prima", "lettura", ..] => {
+            Some(("firstreading", 2))
+        }
+        ["second", "reading", ..] | ["segunda", "lectura", ..] | ["seconda", "lettura", ..] => {
+            Some(("secondreading", 2))
+        }
+        ["banco", "de", "semillas", ..] | ["banca", "dei", "semi", ..] => Some(("seedbank", 3)),
+        ["seed", "bank", ..] => Some(("seedbank", 2)),
+        ["red", "electrica", ..] | ["rete", "elettrica", ..] | ["power", "grid", ..] => {
+            Some(("grid", 2))
+        }
+        ["fondos", "del", "pacifico" | "atlantico", ..] => Some(("seabed", 2)),
+        _ => None,
+    }
+}
+
+// Read percentages before splitting punctuation. In particular 5.2% and
+// 2.5% must not both create the unordered numeric anchors {2,5}.
+fn percentages(input: &str, keys: &mut Terms) -> String {
+    let mut out = String::new();
+    let mut start = 0;
+    for (end, _) in input.match_indices('%') {
+        let prefix = input[start..end].trim_end();
+        let before = prefix.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ',');
+        let value = &prefix[before.len()..];
+        if value.is_empty()
+            || !value.starts_with(|c: char| c.is_ascii_digit())
+            || !value.ends_with(|c: char| c.is_ascii_digit())
+            || value.matches(['.', ',']).count() > 1
+        {
+            continue;
+        }
+        let value = value.replace(',', ".");
+        let value = if value.contains('.') {
+            value.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            &value
+        };
+        let sign = if before.ends_with(['-', '−']) {
+            "-"
+        } else {
+            ""
+        };
+        keys.insert(format!("percent:{sign}{value}"));
+        out.push_str(before);
+        out.push(' ');
+        start = end + 1;
+    }
+    out.push_str(&input[start..]);
+    out
+}
+
+pub(super) fn tokens(title: &str) -> Terms {
+    let mut keys = Terms::new();
+    let folded: String = title
+        .nfd()
+        .filter(|c| !matches!(c, '\u{300}' | '\u{301}' | '\u{303}'))
+        .collect();
+    let text = percentages(&folded, &mut keys);
+    let text = text
+        .split_whitespace()
+        .map(|w| {
+            match w.trim_matches(|c: char| !c.is_alphabetic()) {
+                "US" | "U.S" => "america",
+                // Lowercase may is usually an English modal.
+                "May" | "MAY" => "maggio",
+                _ => w,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    let words: Vec<_> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut rest = words.as_slice();
+    while let Some((&raw, tail)) = rest.split_first() {
+        if let Some((concept, n)) = phrase(rest) {
+            keys.insert(concept.into());
+            rest = &rest[n..];
+            continue;
+        }
+        let concept = word(raw);
+        if !concept.is_empty() {
+            keys.insert(concept.to_owned());
+        }
+        rest = tail;
+    }
+    if words
+        .windows(2)
+        .any(|p| matches!(p, ["will", "vote" | "approve" | "strike" | "launch"]))
+    {
+        keys.insert("scheduled".into());
+    }
+    if title.contains('?') {
+        keys.insert("question".into());
+    }
+    if keys.contains("approves")
+        && words
+            .iter()
+            .any(|w| matches!(*w, "proposal" | "propuesta" | "proposta"))
+        && !words
+            .iter()
+            .any(|w| matches!(*w, "proposes" | "propone" | "proposed"))
+    {
+        keys.remove("proposes");
+    }
+    if keys.contains("rail") && (words.contains(&"abono") || keys.contains("pass")) {
+        keys.insert("railpass".into());
+    }
+    if keys.contains("rent")
+        && words.iter().any(|w| {
+            matches!(
+                *w,
+                "tope" | "tetto" | "cap" | "limite" | "controls" | "limitar"
+            )
+        })
+    {
+        keys.insert("rentcap".into());
+    }
+    for (i, &w) in words.iter().enumerate() {
+        if word(w) == "sanctions" && i > 0 {
+            let from = word(words[i - 1]);
+            let mut to = &words[i + 1..];
+            if let ["a" | "on" | "against" | "contra" | "contro", tail @ ..] = to {
+                to = tail;
+            }
+            if let Some(target) = to.first().map(|w| word(w))
+                && matching::is_country(from)
+                && matching::is_country(target)
+                && from != target
+            {
+                keys.insert(format!("sanctions:{from}:{target}"));
+            }
+        }
+        if w.parse::<u32>().is_err() {
+            continue;
+        }
+        let unit = match words.get(i + 1).map(|w| word(w)) {
+            Some("dead" | "injured") => word(words[i + 1]),
+            Some("months" | "mesi" | "meses") => "months",
+            _ if i > 0 && matches!(words[i - 1], "kills" | "injures" | "wounds") => {
+                word(words[i - 1])
+            }
+            _ => continue,
+        };
+        keys.insert(format!("{unit}:{w}"));
+    }
+    keys
+}

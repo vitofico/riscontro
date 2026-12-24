@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fixed duplicate-story ranking stalls, preserved briefing filters, and added keyboard navigation, clearer source references and guest import disclosures.
+- Improved multilingual matching, search relevance and watch matching. Generated comparisons now check more quantities, currencies, quoted evidence and corrections. Readers can still inspect the original reports.
+- Retired comparisons cached under the previous evidence rules. While a prior attempt is retained, automatic preparation skips it. A reader can explicitly request a new comparison against their allowance.
+- Fixed Android recovery after profile conflicts, notification suppression, uncertain publisher changes and interrupted sign-out. After an interrupted publisher update the reader may clear cached articles while keeping pending profile edits.
+- Scheduled preparation checks account and schedule changes between requests. Readiness requires all three edition languages and a recent successful sample.
+
 - Fixed reversed web recency ranking and restricted live daily briefings to the reader’s local date. Older reports remain accessible through catch-up and archive views.
 - Added multilingual subject tags, geography confidence, contextual links, translation grouping, incident updates and merged-story bookmarks.
 - Show headline-only and single-origin coverage. Automatic live comparisons require two reporting newsrooms and two distinct origins.

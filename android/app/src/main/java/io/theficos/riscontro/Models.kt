@@ -10,13 +10,17 @@ internal val languages = listOf("it", "es", "en")
 
 @Serializable data class Session(
     val origin: String, val cookie: String, val id: String, val name: String, val expires: Long
-)
-@Serializable data class Pending(val origin: String, val verifier: String, val issued: Long)
+) {
+    override fun toString() = "Session(redacted)"
+}
+@Serializable data class Pending(val origin: String, val verifier: String, val issued: Long) {
+    override fun toString() = "Pending(redacted)"
+}
 @Serializable data class Source(
     val id: String, val outlet: String, val lang: String, val title: String, val date: String,
     val url: String = "", val text: String = "", val origin: String = "", val primary: Boolean = false,
     val published_at: String = "", val updated_at: String = "", val format: String = "",
-    val byline: String = ""
+    val byline: String = "", val social: Boolean = false
 )
 @Serializable data class StoryLink(val id: String, val kind: String, val reason: String)
 @Serializable data class Claim(val kind: String, val text: String, val sources: List<String>)
@@ -26,10 +30,11 @@ internal val languages = listOf("it", "es", "en")
     val timeline: List<String> = emptyList(), val claims: List<Claim> = emptyList(),
     val tags: List<String> = emptyList(), val places: List<String> = emptyList(),
     val aliases: List<String> = emptyList(), val topic_key: String = "", val regions: List<String> = emptyList(),
-    val confidence: String = "", val genre: String = "", val links: List<StoryLink> = emptyList()
+    val confidence: String = "", val genre: String = "", val links: List<StoryLink> = emptyList(),
+    val tag_keys: List<String> = emptyList()
 ) {
     val originCount get(): Int {
-        val reports = sources.filterNot { it.primary }.map { it.origin.trim().lowercase() to it.outlet.trim().lowercase() }
+        val reports = sources.filterNot { it.primary || it.social }.map { it.origin.trim().lowercase() to it.outlet.trim().lowercase() }
             .filter { (origin, outlet) -> listOf(origin, outlet).none { it.isBlank() || it == "unknown" } }
         return minOf(reports.distinctBy { it.first }.size, reports.distinctBy { it.second }.size)
     }
@@ -91,6 +96,21 @@ internal val languages = listOf("it", "es", "en")
     val quiet: QuietHours = QuietHours(), val editionTag: String? = null,
     val announced: Set<String> = emptySet(), val lastRefresh: Long = 0
 ) {
+    init { require(session == null || pending == null) }
+
+    fun withLocalEdition(value: Edition) = copy(edition = value, editionTag = null)
+
+    fun withoutEvidence() = copy(edition = null, editionTag = null, editionLanguage = "",
+        archived = emptyList(), lastRefresh = 0)
+
+    fun excluding(outlets: List<String>, confirmed: Boolean = true): Snapshot {
+        val muted = outlets.toSet()
+        fun visible(story: Story) = story.sources.none { it.outlet in muted }
+        val filtered = edition?.copy(sources = if (confirmed) edition.sources?.copy(muted = outlets) else edition.sources,
+            events = edition.events.filter(::visible))
+        return copy(editionTag = null, edition = filtered, archived = archived.filter(::visible), lastRefresh = 0)
+    }
+
     fun archivedFor(next: Edition, preferences: Profile): List<Story> {
         val current = next.events.mapTo(hashSetOf()) { it.id }
         val muted = next.sources?.muted.orEmpty()

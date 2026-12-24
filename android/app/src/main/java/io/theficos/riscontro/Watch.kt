@@ -17,8 +17,8 @@ internal fun validWatch(text: String): Boolean =
         text.none { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' } &&
         words(text).isNotBlank()
 
-internal fun Story.searchable(): List<String> = sequenceOf(topic, title, summary, genre).plus(tags.asSequence()).plus(places.asSequence()).plus(regions.asSequence())
-    .plus(sources.asSequence().flatMap { sequenceOf(it.title, it.text) })
+internal fun Story.searchable(): List<String> = sequenceOf(topic, title, summary, genre).plus(tags.asSequence()).plus(tag_keys.asSequence()).plus(places.asSequence()).plus(regions.asSequence())
+    .plus(sources.asSequence().filterNot { it.social }.flatMap { sequenceOf(it.title, it.text) })
     .filter(String::isNotBlank).distinct().map { " ${words(it)} " }.toList()
 
 internal fun Story.match(profile: Profile): String? {

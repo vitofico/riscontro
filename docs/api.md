@@ -19,7 +19,7 @@ The Rust types in [types.rs](../src/types.rs) mirror the [client types](../web/s
 | GET /edition | ?lang=it | Ordered events with cached claims, reader budget and route (null in demo mode) |
 | PUT /me/budget | {limit, automatic} | Updated budget |
 | POST /events/{id}/syntheses | {lang, version, token?} | Claims and budget |
-| POST /prepare | {lang, token?, ids?} | Edition with available comparisons for up to five IDs, defaulting to the first three events |
+| POST /prepare | {lang, token?, ids?, versions?} | Up to five unique event IDs. Optional versions maps each ID to the version shown in the preview. An oversized or duplicate selection returns 400. A missing or changed story returns 409. Both checks precede any debit. Omitting IDs selects up to three eligible events. |
 | POST /ask | {lang, question, ids?, token?} | Matching events, cited claims and budget |
 | POST /events/{id}/ask | {lang, version, token?, question} | Claims citing the selected event or its timeline, and budget |
 | PUT /me/schedule | {lang, hour} | Managed preparation schedule, 0 to 23 UTC or null to disable |

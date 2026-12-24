@@ -1295,6 +1295,59 @@ mod tests {
         assert_eq!(events.iter().map(|e| e.sources.len()).sum::<usize>(), 1800);
         assert!(events.iter().all(|e| e.timeline.len() <= 6));
     }
+    fn evidence_mix(cards: &[Event]) -> [usize; 4] {
+        let mut totals = [0; 4];
+        for card in cards {
+            let reporting = card
+                .sources
+                .iter()
+                .filter(|s| !s.social && !s.primary)
+                .count();
+            let bucket = if card.comparable() {
+                0
+            } else if card.sources.iter().any(|s| s.primary) {
+                1
+            } else if reporting >= 2 {
+                2
+            } else {
+                3
+            };
+            totals[bucket] += 1;
+        }
+        totals
+    }
+
+    #[test]
+    fn probe_counts_editorially_independent_comparisons() {
+        let mut cards = crate::ingest::events("it");
+        cards.truncate(4);
+        for card in &mut cards {
+            card.sources = vec![Source {
+                outlet: "Desk A".into(),
+                origin: "A".into(),
+                ..Source::default()
+            }];
+        }
+        let other = Source {
+            outlet: "Desk B".into(),
+            origin: "B".into(),
+            ..Source::default()
+        };
+        cards[0].sources.push(other.clone());
+        cards[1].sources.push(Source {
+            primary: true,
+            ..other.clone()
+        });
+        cards[2].sources.push(Source {
+            origin: "A".into(),
+            ..other.clone()
+        });
+        cards[3].sources.push(Source {
+            social: true,
+            ..other
+        });
+        assert_eq!(evidence_mix(&cards), [1, 1, 1, 1]);
+    }
     #[tokio::test]
     #[ignore = "contacts the public feed catalogue"]
     async fn live_probe() {
@@ -1311,22 +1364,29 @@ mod tests {
                 cards.iter().filter(|e| e.country == country).count()
             );
         }
+        let [independent, primary, shared, single] = evidence_mix(&cards);
         eprintln!(
-            "{} multilingual, {} multi-origin",
-            cards
-                .iter()
-                .filter(|e| e.sources.iter().any(|s| s.lang != e.sources[0].lang))
-                .count(),
-            cards
-                .iter()
-                .filter(|e| e.sources.iter().any(|s| s.origin != e.sources[0].origin))
-                .count()
-        );
-        eprintln!(
-            "{} cards, {} comparisons, {} leads",
+            "{} cards, {independent} independent comparisons, {primary} primary-backed without comparison, {shared} multiple reports without confirmed independence, {single} other, {} social leads",
             cards.len(),
-            cards.iter().filter(|e| e.sources.len() > 1).count(),
             rows.iter().filter(|r| r.social).count()
+        );
+        let multilingual = |e: &&Event| {
+            e.sources
+                .iter()
+                .filter(|s| !s.social && !s.primary)
+                .map(|s| &s.lang)
+                .collect::<BTreeSet<_>>()
+                .len()
+                > 1
+        };
+        eprintln!(
+            "{} multilingual, {} multilingual with independent reporting",
+            cards.iter().filter(multilingual).count(),
+            cards
+                .iter()
+                .filter(multilingual)
+                .filter(|e| e.comparable())
+                .count()
         );
     }
 }

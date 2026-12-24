@@ -1,5 +1,21 @@
 import type { Language } from "./data";
 const words = {
+  revoked: ["Sessione revocata.", "Session revoked.", "Sesión revocada."],
+  sessionLoading: [
+    "Caricamento sessioni…",
+    "Loading sessions…",
+    "Cargando sesiones…",
+  ],
+  sessionFailure: [
+    "Non è stato possibile aggiornare le sessioni.",
+    "Could not refresh sessions.",
+    "No se han podido actualizar las sesiones.",
+  ],
+  usernameRequired: [
+    "Inserisci il nome utente.",
+    "Enter a username.",
+    "Introduce un nombre de usuario.",
+  ],
   intro: [
     "Una storia, più prospettive.",
     "One story, many perspectives.",
@@ -67,9 +83,9 @@ const words = {
     "Preferencias sincronizadas",
   ],
   syncNote: [
-    "Salvati, seguiti, paesi, lingua e cronologia si sincronizzano con il tuo account. I punteggi degli interessi restano nel browser.",
-    "Bookmarks, follows, countries, language and reading history sync with your account. Interest scores stay in this browser.",
-    "Los guardados, seguimientos, países, idioma e historial se sincronizan con tu cuenta. Las puntuaciones de interés se quedan en este navegador.",
+    "Salvati, seguiti, regole, frasi monitorate, paesi, lingua e cronologia si sincronizzano con il tuo account. I punteggi degli interessi restano nel browser.",
+    "Bookmarks, follows, rules, watched phrases, countries, language and reading history sync with your account. Interest scores stay in this browser.",
+    "Los guardados, seguimientos, reglas, frases seguidas, países, idioma e historial se sincronizan con tu cuenta. Las puntuaciones de interés se quedan en este navegador.",
   ],
   syncError: [
     "Sincronizzazione non riuscita. Riprova prima di uscire per non perdere le modifiche.",
@@ -83,9 +99,9 @@ const words = {
     "Importar lecturas anteriores",
   ],
   importNote: [
-    "Aggiungi alla tua raccolta i salvati, i seguiti, i paesi e la cronologia del precedente profilo anonimo di questo browser. Procedi solo se il profilo era tuo.",
-    "Add bookmarks, follows, countries and history from this browser’s previous anonymous profile. Continue only if this was your profile.",
-    "Añade los guardados, seguimientos, países e historial del perfil anónimo anterior de este navegador. Continúa solo si el perfil era tuyo.",
+    "Aggiungi alla tua raccolta i salvati, i seguiti con le relative regole, le frasi monitorate, i paesi e la cronologia del precedente profilo anonimo di questo browser. Procedi solo se il profilo era tuo.",
+    "Add bookmarks, follows and their rules, watched phrases, countries and history from this browser’s previous anonymous profile. Continue only if this was your profile.",
+    "Añade los guardados, seguimientos con sus reglas, frases seguidas, países e historial del perfil anónimo anterior de este navegador. Continúa solo si el perfil era tuyo.",
   ],
   imported: ["Dati aggiunti.", "Reading data added.", "Datos añadidos."],
   credentials: [

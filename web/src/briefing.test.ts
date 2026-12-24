@@ -223,3 +223,12 @@ it("attributes literal figures and excludes common ones", () => {
     distinctiveFigures({ ...lead, sources: [a, { ...b, origin: a.origin }] }),
   ).toEqual([]);
 });
+
+it("skips oversized leads and selects the shortest overrun only when none fit", () => {
+  const long = { ...lead, summary: "word ".repeat(1800) };
+  const longer = { ...lead, summary: "word ".repeat(2000) };
+  const other = fixture("short", "ES");
+  expect(fit([long, other, lead], 5)).toEqual([other, lead]);
+  expect(fit([longer, long], 5)).toEqual([long]);
+  expect(fit([], 5)).toEqual([]);
+});

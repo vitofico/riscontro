@@ -1,0 +1,191 @@
+//! Conservative numeric witnesses. These keys permit common translations of
+//! quantities, but never perform currency conversion or estimate entailment.
+use std::collections::HashSet;
+
+fn currency(token: &str) -> Option<&'static str> {
+    match token {
+        "€" | "eur" | "euro" | "euros" => Some("EUR"),
+        "$" | "usd" | "dollar" | "dollars" | "dólar" | "dólares" | "dollaro" | "dollari" => {
+            Some("dollar")
+        }
+        "£" | "gbp" | "sterlina" | "sterline" | "libra" | "libras" | "pound" | "pounds" => {
+            Some("GBP")
+        }
+        "chf" => Some("CHF"),
+        "¥" => Some("¥"),
+        _ => None,
+    }
+}
+
+fn unit(words: &[&str]) -> &'static str {
+    match words {
+        ["percentage", "point" | "points", ..]
+        | ["punto" | "puntos", "porcentual" | "porcentuales", ..]
+        | ["punto" | "punti", "percentuale" | "percentuali", ..] => "pp",
+        ["%" | "percent", ..] | ["per", "cent" | "cento", ..] | ["por", "ciento", ..] => "%",
+        [
+            "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" | "kilómetro"
+            | "kilómetros" | "chilometro" | "chilometri",
+            ..,
+        ] => "km",
+        [
+            "mile" | "miles" | "milla" | "millas" | "miglio" | "miglia",
+            ..,
+        ] => "mi",
+        [
+            "kg" | "kilogram" | "kilograms" | "chilogrammi" | "kilogramos",
+            ..,
+        ] => "kg",
+        [
+            "dead" | "killed" | "died" | "deaths" | "fatalities" | "muertos" | "muertas"
+            | "fallecidos" | "muertes" | "murieron" | "morti" | "morte" | "deceduti" | "vittime",
+            ..,
+        ] => "deaths",
+        [
+            "injured" | "injuries" | "hurt" | "wounded" | "heridos" | "heridas" | "lesionados"
+            | "feriti" | "ferite",
+            ..,
+        ] => "injuries",
+        _ => "",
+    }
+}
+
+fn measure(number: &str, before: &str, after: &str, lang: &str) -> String {
+    let (group, decimal) = if lang == "en" { (',', '.') } else { ('.', ',') };
+    let integral = number.split(decimal).next().unwrap();
+    // Only strip a locale grouping mark when every subsequent group has
+    // exactly three digits. Leave compound dates, times and ratios intact.
+    let grouped = integral.contains(group)
+        && integral
+            .split(group)
+            .next()
+            .is_some_and(|s| (1..=3).contains(&s.len()))
+        && integral
+            .split(group)
+            .skip(1)
+            .all(|s| s.len() == 3 && s.chars().all(|c| c.is_ascii_digit()));
+    let value = if grouped {
+        number.replace(group, "")
+    } else {
+        number.into()
+    }
+    .replace(',', ".");
+    let left = before.trim_end();
+    let prefix = left
+        .rsplit(|c: char| !c.is_alphabetic())
+        .next()
+        .unwrap_or_default();
+    let money = left
+        .chars()
+        .next_back()
+        .and_then(|c| currency(&c.to_string()))
+        .or_else(|| currency(prefix));
+    let right = after.trim_start();
+    let words: Vec<_> = right.split(|c: char| !c.is_alphabetic()).take(6).collect();
+    let (scale, tail) = match words.as_slice() {
+        ["mil", "millones", tail @ ..] => ("1e9", tail),
+        [
+            "million" | "millions" | "millón" | "millones" | "milione" | "milioni",
+            tail @ ..,
+        ] => ("1e6", tail),
+        ["billion" | "billions" | "miliardo" | "miliardi", tail @ ..] => ("1e9", tail),
+        ["trillion" | "trillions" | "billón" | "billones", tail @ ..] => ("1e12", tail),
+        ["mil" | "mila" | "thousand", tail @ ..] => ("1e3", tail),
+        other => ("", other),
+    };
+    let suffix = match tail {
+        ["di" | "de" | "of", word, ..] if !scale.is_empty() => currency(word),
+        [word, ..] => currency(word),
+        _ => None,
+    }
+    .or_else(|| right.chars().next().and_then(|c| currency(&c.to_string())));
+    let tail = match tail {
+        [
+            "people" | "person" | "persons" | "personas" | "persone",
+            rest @ ..,
+        ] => rest,
+        x => x,
+    };
+    let tail = match tail {
+        [
+            "were" | "was" | "are" | "sono" | "son" | "fueron",
+            rest @ ..,
+        ] => rest,
+        x => x,
+    };
+    let role = if right.starts_with('%') {
+        "%"
+    } else {
+        unit(tail)
+    };
+    // A currency prefix can sit between the sign and the digits.
+    let left = if money.is_some() {
+        if prefix.is_empty() {
+            left.trim_end_matches(['€', '$', '£', '¥']).trim_end()
+        } else {
+            left.strip_suffix(prefix).unwrap_or(left).trim_end()
+        }
+    } else {
+        left
+    };
+    let sign = if left.ends_with('−')
+        || (left.ends_with('-') && !before.trim_start().starts_with("- "))
+    {
+        "-"
+    } else if left.ends_with('+') {
+        "+"
+    } else {
+        ""
+    };
+    format!(
+        "{sign}{value}{scale}{}{role}",
+        money.or(suffix).unwrap_or_default()
+    )
+}
+
+pub(crate) fn numbers(text: &str, lang: &str) -> HashSet<String> {
+    let text = text.to_lowercase();
+    let mut result = HashSet::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if !c.is_numeric() {
+            continue;
+        }
+        let mut number = c.to_string();
+        while let Some(&(_, next)) = chars.peek() {
+            if next.is_numeric() {
+                number.push(next);
+            } else if matches!(next, '.' | ',' | '/' | '-' | ':' | '–')
+                && chars.clone().nth(1).is_some_and(|(_, v)| v.is_numeric())
+            {
+                number.push(if next == '–' { '-' } else { next });
+            } else if matches!(next, '\u{202f}' | '\u{a0}')
+                && chars
+                    .clone()
+                    .skip(1)
+                    .take_while(|(_, c)| c.is_ascii_digit())
+                    .take(4)
+                    .count()
+                    == 3
+            {
+                // A narrow or nonbreaking space separates groups of thousands.
+            } else {
+                break;
+            }
+            chars.next();
+        }
+        let end = chars.peek().map_or(text.len(), |(i, _)| *i);
+        result.insert(measure(&number, &text[..start], &text[end..], lang));
+    }
+    result
+}
+
+#[test]
+fn signed_currency_is_not_interchangeable() {
+    for currency in ["€", "$", "£", "EUR "] {
+        let positive = numbers(&format!("Balance: {currency}20"), "en");
+        let loss = numbers(&format!("Balance: −{currency}20"), "en");
+        assert_ne!(positive, loss);
+        assert_eq!(loss, numbers(&format!("Balance: -{currency}20"), "en"));
+    }
+}

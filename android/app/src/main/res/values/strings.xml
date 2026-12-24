@@ -60,4 +60,10 @@
     <string name="reaction_story">Reaction</string>
     <string name="wait_for_second">Wait for a second reporting origin</string>
     <string name="follow_until">Following through %1$s</string>
+    <string name="response_too_large">The server response is too large. Try a smaller edition.</string>
+    <string name="connection_security">Could not verify the secure connection. Check the server address and certificate.</string>
+    <string name="browser_missing">No browser available. Install a browser and try again.</string>
+    <string name="cleanup_failed">Device cleanup incomplete. Retry before signing in.</string>
+    <string name="login_expired">Sign-in timed out. Start again.</string>
+    <string name="digest_description">Grouped updates for followed stories and watched phrases.</string>
 </resources>

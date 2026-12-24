@@ -83,6 +83,15 @@ export function FrontPage({
         </div>
       </div>
       <p>{t(note[mode])}</p>
+      {total > minutes * 60 && (
+        <p role="status">
+          {{
+            en: "No story fits this time limit. The shortest option is shown.",
+            es: "Ninguna noticia cabe en este tiempo. Se muestra la más breve.",
+            it: "Nessuna notizia rientra in questo tempo. Vedi la più breve.",
+          }[lang]}
+        </p>
+      )}
       <Listen
         lang={lang}
         stories={soften ? stories.filter((s) => !sensitive(s)) : stories}

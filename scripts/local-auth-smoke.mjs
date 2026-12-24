@@ -39,7 +39,7 @@ child.once("error", (error) => {
   spawnError = error;
 });
 
-async function admin(action, name, input) {
+async function admin(action, name, input, expected = 0) {
   const proc = spawn("./target/debug/riscontro", ["account-" + action, name], {
     cwd: fileURLToPath(new URL("../", import.meta.url)),
     env: { DATABASE_URL, RISCONTRO_MODE: "demo" },
@@ -47,7 +47,7 @@ async function admin(action, name, input) {
   });
   const result = once(proc, "close");
   proc.stdin.end(input ? input + "\n" : "");
-  assert.equal((await result)[0], 0, "Operator command failed: " + action);
+  assert.equal((await result)[0], expected, "Operator command failed: " + action);
 }
 
 async function ready() {
@@ -324,6 +324,8 @@ try {
   await request(oldLogin, edition, undefined, denied);
   await request(anonymous, "/auth/login", managed, [401]);
   const afterReset = await signIn(rotated);
+  await admin("revoke", "ffffffff-ffff-4fff-8fff-ffffffffffff", undefined, 1);
+  await admin("revoke", afterReset.user.id);
   await admin("revoke", afterReset.user.id);
   await request(afterReset, edition, undefined, denied);
   const beforeDisable = await signIn(rotated);

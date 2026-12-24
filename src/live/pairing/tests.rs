@@ -320,3 +320,203 @@ fn preview_and_visit_link_despite_other_places_but_not_across_hosts() {
     assert_eq!(preview.links[0].reason, "visit");
     assert!(card(&cards, "c").links.is_empty());
 }
+
+#[test]
+fn same_day_direction_and_amounts_survive_retrieval_and_translation() {
+    for (a, b) in [
+        ("France sanctions Russia", "Russia sanctions France"),
+        ("Francia sanciona a Rusia", "Russia sanctions France"),
+        ("Spain approves rent law", "Spain approves rent law?"),
+        ("Madrid attack kills 5", "Madrid attack injures 5"),
+        ("Spain budget rises in June", "Spain budget falls in June"),
+        (
+            "Spain and France approve migration deal",
+            "Spain and Germany approve migration deal",
+        ),
+        (
+            "España adopta ley alquileres",
+            "España anula ley alquileres",
+        ),
+        (
+            "Spain tax reform rises to 5.2%",
+            "Spain tax reform rises to 2.5%",
+        ),
+        (
+            "Spain tax reform rises to 5,2 %",
+            "España reforma impuestos 2,5%",
+        ),
+        (
+            "Spain approves budget in Bilbao",
+            "Spain approves budget in Toledo",
+        ),
+        (
+            "Spain denies attack on France",
+            "Spain confirms attack on France",
+        ),
+        ("Spain votes for budget", "Spain votes against budget"),
+        (
+            "Spain first reading budget law",
+            "Spain second reading budget law",
+        ),
+        ("Spain budget January", "Spagna bilancio febbraio"),
+        ("Spain budget approved", "Spain budget proposed"),
+        (
+            "Spain votes to approve rent reform",
+            "Spain votes against rent reform",
+        ),
+        ("Rome rail pass launch", "Rome rail strike"),
+        (
+            "Italy launches regional rail pass",
+            "Italy launches regional rail strike",
+        ),
+        (
+            "Spain will vote to approve rent reform",
+            "Spain approves rent reform",
+        ),
+        (
+            "Madrid approves rent cap",
+            "Madrid approves rent eviction rules",
+        ),
+        ("Senate reviews rent cap", "Senate votes on rent cap"),
+        ("Rome peace talks on truce", "Geneva peace talks on treaty"),
+        ("Nairobi opens seed bank", "Nairobi opens financial bank"),
+        ("Atlantic seabed map", "New map of the Pacific seabed"),
+        ("Madrid approves rent cap", "Madrid approves eviction rules"),
+        ("Spain budget rises 5%", "Spain budget rises -5%"),
+        (
+            "Spain wildfires engulf Galicia",
+            "Spain wildfire engulfs Andalucia",
+        ),
+    ] {
+        let sources = [row("a", a, "en", 1), row("b", b, "es", 1)];
+        let vectors = sources.iter().map(|s| (s.id.clone(), vec![1.0])).collect();
+        for v in [&crate::live::Vectors::new(), &vectors] {
+            assert_eq!(events_with_vectors("it", &sources, v).len(), 2, "{a} / {b}");
+        }
+    }
+}
+
+#[test]
+fn complementary_rates_can_describe_the_same_election() {
+    for (a, b) in [
+        (
+            "Madrid regional election: turnout 65%",
+            "Madrid regional election: party wins 45%",
+        ),
+        (
+            "Madrid regional election: turnout 5.2%",
+            "Madrid regional election: party wins 2.5%",
+        ),
+        (
+            "Madrid regional election: 30% and 45%",
+            "Madrid regional election: 65%",
+        ),
+    ] {
+        let first = row("a", a, "en", 1);
+        let mut second = row("b", b, "en", 1);
+        second.origin = "Other".into();
+        second.outlet = "Other".into();
+        assert_eq!(events("en", &[first, second]).len(), 1, "{a} / {b}");
+    }
+}
+
+#[test]
+fn normalization_preserves_supported_translations_and_updated_counts() {
+    for (a, b) in [
+        ("France sanctions Russia", "Francia sanciona a Rusia"),
+        (
+            "Spain tax reform rises to 5.2%",
+            "Spain tax reform rises to 5,20 %",
+        ),
+        ("Spain budget approved", "Spanish budget proposal approved"),
+        (
+            "Spain votes to approve rent reform",
+            "Spain approves rent reform",
+        ),
+        (
+            "Spain wildfires engulf Galicia",
+            "Spain wildfire engulfs Galicia",
+        ),
+        ("Madrid attack kills 5", "Madrid attack kills 6"),
+        (
+            "Italy launches regional rail pass",
+            "Italia lanza un abono para trenes regionales",
+        ),
+        (
+            "Nairobi opens drought seed bank",
+            "A Nairobi apre la banca dei semi",
+        ),
+        (
+            "New map of the Pacific seabed",
+            "Un nuevo mapa de los fondos del Pacífico",
+        ),
+        (
+            "Spanish Senate reviews rent cap",
+            "El Senado estudia el límite a los alquileres",
+        ),
+    ] {
+        let mut b_row = row("b", b, "es", 1);
+        b_row.origin = "Second".into();
+        b_row.outlet = "Second".into();
+        let articles = [row("a", a, "en", 1), b_row];
+        assert_eq!(events("it", &articles).len(), 1, "{a} / {b}");
+    }
+}
+
+#[test]
+fn aliases_match_composed_input_and_whole_phrases() {
+    use super::headline;
+    assert_eq!(headline("Sánchez"), headline("Sa\u{301}nchez"));
+    for title in ["cease‑fire", "alto  el fuego", "cessate il fuoco"] {
+        assert_eq!(headline(title), headline("cease-fire"));
+    }
+    for title in ["US", "U.S.", "EE. UU.", "United States", "Stati Uniti"] {
+        assert_eq!(headline(title), headline("USA"));
+    }
+    assert!(headline("ask us about disunited states").is_disjoint(&headline("USA")));
+    assert!(!headline("20.26%").contains("26"));
+    assert_eq!(headline("Gennaio"), headline("Enero"));
+    assert_eq!(headline("January"), headline("Enero"));
+    for phrase in ["tetto agli affitti", "rent cap", "tope a los alquileres"] {
+        assert!(headline(phrase).contains("rentcap"));
+    }
+}
+
+#[test]
+fn live_partition_against_curated_fictional_reports() {
+    use std::collections::BTreeSet;
+    fn pairs(cards: &[Event]) -> BTreeSet<(&str, &str)> {
+        cards
+            .iter()
+            .flat_map(|e| {
+                e.sources.iter().flat_map(|a| {
+                    e.sources
+                        .iter()
+                        .filter(move |b| b.id > a.id)
+                        .map(move |b| (a.id.as_str(), b.id.as_str()))
+                })
+            })
+            .collect()
+    }
+    let reports: Vec<Source> =
+        serde_json::from_str(include_str!("../../../fixtures/reports.json")).unwrap();
+    let expected = crate::ingest::events("it");
+    let expected = pairs(&expected);
+    assert_eq!(expected.len(), 24);
+    let actual = events("it", &reports);
+    let found = pairs(&actual);
+    let recovered = found.intersection(&expected).count();
+    eprintln!(
+        "{} groups, {recovered}/24 within-event pairs, {} false positives",
+        actual.len(),
+        found.difference(&expected).count()
+    );
+    for n in [2, 4, 5, 7] {
+        let group = card(&actual, &format!("it{n}"));
+        for lang in ["en", "es"] {
+            assert!(group.sources.iter().any(|s| s.id == format!("{lang}{n}")));
+        }
+    }
+    assert!(found.is_subset(&expected));
+    assert!(recovered >= 17);
+}

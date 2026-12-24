@@ -8,6 +8,12 @@ class WatchTest {
     private val source = Source("r", "Outlet", "es", "Sánchez en Madrid", "2026-03-07", primary = true)
     private val report = Story("1", 1, "Headline", source.date, "Política", "ES", listOf(source))
 
+    @Test fun tagKeysMatchAndSocialLeadsDoNot() {
+        val story = report.copy(tag_keys = listOf("Clean energy"), sources = listOf(source.copy(social = true)))
+        assertEquals("clean energy", story.match(Profile(watch = listOf("Madrid", "clean energy"))))
+        assertNull(story.match(Profile(watch = listOf("Madrid"))))
+    }
+
     @Test fun wholePhrasesAcrossAnEdition() {
         val p = Profile(watch = listOf("SANCHEZ, en Madrid"))
         assertTrue(report.update(p))

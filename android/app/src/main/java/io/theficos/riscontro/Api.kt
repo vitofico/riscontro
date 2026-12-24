@@ -5,6 +5,7 @@ import java.net.URI
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 import okhttp3.*
@@ -28,9 +29,16 @@ internal fun Pending.url(): String {
 }
 
 internal class Failure(val status: Int, val code: String?) : IOException()
-private val defaultHttp = OkHttpClient.Builder()
+internal class ResponseTooLarge(val limit: Long) : IOException()
+internal const val EDITION_BYTES = 12L * 1024 * 1024
+internal val defaultHttp = OkHttpClient.Builder()
     .followRedirects(false).followSslRedirects(false)
     .retryOnConnectionFailure(false).callTimeout(25, TimeUnit.SECONDS).build()
+
+// The model adapter may wait up to 60 s without returning response bytes.
+// Extend both deadlines only for generation. Never retry a paid submission.
+internal val inferenceHttp = defaultHttp.newBuilder()
+    .readTimeout(70, TimeUnit.SECONDS).callTimeout(75, TimeUnit.SECONDS).build()
 
 internal class Api(
     private val host: String,
@@ -39,9 +47,9 @@ internal class Api(
 ) {
     init { require(origin(host) == host && (session == null || session.origin == host)) }
 
-    private data class Reply(val first: String, val cookie: Cookie?, val tag: String?, val unchanged: Boolean = false)
+    private class Reply(val first: String, val cookie: Cookie?, val tag: String?, val unchanged: Boolean = false)
 
-    private fun send(path: String, payload: String? = null, put: Boolean = false, tag: String? = null): Reply {
+    private fun send(path: String, payload: String? = null, put: Boolean = false, tag: String? = null, inference: Boolean = false): Reply {
         val request = Request.Builder().url(host + path)
         session?.let { request.header("Cookie", it.cookie).header("X-Riscontro-Session", it.id) }
         tag?.let { request.header("If-None-Match", it) }
@@ -50,10 +58,21 @@ internal class Api(
             val body = payload.toRequestBody("application/json".toMediaType())
             if (put) request.put(body) else request.post(body)
         }
-        http.newCall(request.build()).execute().use { response ->
-            if (response.code == 304 && tag != null) return Reply("", null, tag, true)
+        val transport = if (inference && http === defaultHttp) inferenceHttp else http
+        transport.newCall(request.build()).execute().use { response ->
+            if (response.code == 304 && tag != null) {
+                val returned = response.header("ETag")
+                if (returned == null || returned == tag) return Reply("", null, tag, true)
+                response.close()
+                return send(path)
+            }
+            val ceiling = when {
+                !response.isSuccessful -> 64L * 1024
+                path.startsWith("/api/v1/edition?") || inference -> EDITION_BYTES
+                else -> 512L * 1024
+            }
             val source = response.body?.source()
-            if (source?.request(12L * 1024 * 1024 + 1) == true) throw IOException()
+            if (source?.request(ceiling + 1) == true) throw ResponseTooLarge(ceiling)
             val text = source?.readUtf8().orEmpty()
             if (!response.isSuccessful) {
                 val code = runCatching { json.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
@@ -67,13 +86,17 @@ internal class Api(
         }
     }
 
+    @Serializable private class Login(val user: Identity)
+    @Serializable private class Identity(val session: String, val name: String)
+
     private fun signIn(path: String, values: Map<String, String>): Session {
-        val (text, cookie) = send(path, json.encodeToString(values))
-        val user = json.parseToJsonElement(text).jsonObject.getValue("user").jsonObject
-        requireNotNull(cookie)
+        val reply = send(path, json.encodeToString(values))
+        val user = json.decodeFromString<Login>(reply.first).user
+        require(user.session.isNotBlank())
+        val cookie = requireNotNull(reply.cookie)
         require(cookie.expiresAt > System.currentTimeMillis() && cookie.value.isNotBlank())
-        return Session(host, cookie.name + "=" + cookie.value, user.getValue("session").jsonPrimitive.content,
-            user.getValue("name").jsonPrimitive.content, cookie.expiresAt)
+        return Session(host, cookie.name + "=" + cookie.value, user.session,
+            user.name, cookie.expiresAt)
     }
 
     fun login(name: String, password: String) =
@@ -82,13 +105,24 @@ internal class Api(
         signIn("/auth/mobile/exchange", mapOf("code" to code, "verifier" to verifier))
     fun logout() { send("/auth/logout", "{}") }
     fun profile(): Revision = json.decodeFromString(send("/api/v1/me/profile").first)
-    fun save(update: Revision): Revision =
-        json.decodeFromString(send("/api/v1/me/profile", json.encodeToString(update), true).first)
+    fun save(update: Revision): Revision {
+        val result = json.decodeFromString<Revision>(send("/api/v1/me/profile", json.encodeToString(update), true).first)
+        require(result.revision == update.revision + 1 && result.profile != null && result.profile == update.profile)
+        return result
+    }
     fun edition(language: String, snapshot: Snapshot): Pair<Edition, String?> {
         require(language in languages)
         val cached = snapshot.edition?.takeIf { snapshot.editionLanguage == language && snapshot.session == session }
         val response = send("/api/v1/edition?lang=$language", tag = cached?.let { snapshot.editionTag })
         val value = if (response.unchanged) requireNotNull(cached) else json.decodeFromString<Edition>(response.first)
+        if (!response.unchanged) {
+            val ids = hashSetOf<String>()
+            for (event in value.events) {
+                require(event.id.isNotBlank() && ids.add(event.id))
+                val sources = hashSetOf<String>()
+                require(event.sources.all { it.id.isNotBlank() && sources.add(it.id) })
+            }
+        }
         return value to response.tag
     }
     fun budget(limit: Int, automatic: Int): Budget {
@@ -106,10 +140,11 @@ internal class Api(
             put("lang", language)
             if (token.isNotBlank()) put("token", token)
         }
-        return json.decodeFromString(send("/api/v1/ask", payload.toString()).first)
+        return json.decodeFromString(send("/api/v1/ask", payload.toString(), inference = true).first)
     }
     fun generate(story: Story, language: String, question: String, token: String): Synthesis {
         require(Regex("[a-zA-Z0-9_-]+").matches(story.id))
+        require(language in languages)
         val action = if (question.isBlank()) "syntheses" else "ask"
         val payload = buildJsonObject {
             put("version", story.version)
@@ -117,6 +152,6 @@ internal class Api(
             if (question.isNotBlank()) put("question", question)
             if (token.isNotBlank()) put("token", token)
         }
-        return json.decodeFromString(send("/api/v1/events/${story.id}/$action", payload.toString()).first)
+        return json.decodeFromString(send("/api/v1/events/${story.id}/$action", payload.toString(), inference = true).first)
     }
 }

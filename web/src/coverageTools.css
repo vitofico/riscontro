@@ -121,3 +121,10 @@
 .listen button:disabled {
   opacity: 0.5;
 }
+
+.matched-stories button {
+  text-align: start;
+  text-decoration: underline;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}

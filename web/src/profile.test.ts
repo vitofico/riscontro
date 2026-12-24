@@ -73,3 +73,34 @@ it("never creates script or credential links", () => {
   expect(originLink("https://x:y@example.org")).toBeNull();
   expect(originLink("https://example.org")).toBe("https://example.org/");
 });
+
+it("terminates at discovery boundaries and retains the first copy of each story", () => {
+  for (const size of [10, 16, 20]) {
+    const rows = fixtures.slice(0, size);
+    const repeated = [...rows, { ...rows[0], title: "Later duplicate" }];
+    for (const chronological of [false, true]) {
+      const profile = { ...empty, chronological };
+      expect(rank(repeated, profile)).toEqual(rank(rows, profile));
+    }
+  }
+});
+
+it("skips scoring for chronological editions and preserves tied order", () => {
+  const profile = {
+    ...empty, chronological: true,
+    get signals(): typeof empty.signals { throw new Error("unexpected scoring"); },
+  };
+  const rows = fixtures.map((s) => ({ ...s, date: fixtures[0].date }));
+  expect(rank(rows, profile).ordered).toEqual(rows);
+});
+
+it("refreshes cached search text and resolves saved aliases on each revision", () => {
+  const saved = { ...empty, saved: ["legacy"] };
+  const original = { ...fixtures[0], aliases: ["legacy"], title: "Árbol" };
+  const revised = { ...original, title: "Bosque" };
+  const rows = [original, fixtures[1]];
+  expect(search(rows, "all", " ", saved, new Set())).toBe(rows);
+  expect(search(rows, "saved", "arbol", saved, new Set())).toEqual([original]);
+  expect(search([revised], "saved", "arbol", saved, new Set())).toEqual([]);
+  expect(search(rows, "saved", "arbol", empty, new Set())).toEqual([]);
+});

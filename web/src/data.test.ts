@@ -63,3 +63,14 @@ it("passes credentials in the generation body and propagates budget rejection wi
     }),
   );
 });
+
+it("keeps UTC date boundaries across formatter reuse and language switches", () => {
+  for (const lang of ["es", "it", "en", "es"] as const) {
+    for (const text of ["2024-02-29", "2026-03-01T00:01:00+02:00", "invalid"]) {
+      expect(date(text, lang)).toBe(new Date(text).toLocaleDateString(lang, {
+        day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+      }));
+    }
+  }
+  expect(filterStories(events, "all")).toBe(events);
+});

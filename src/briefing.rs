@@ -3,10 +3,15 @@ use crate::{Database, Result, types::Event};
 use serde_json::Value;
 
 pub fn defaults() -> Vec<String> {
-    std::env::var("DEFAULT_COUNTRIES")
-        .unwrap_or_default()
+    default_countries(&std::env::var("DEFAULT_COUNTRIES").unwrap_or_default())
+}
+
+fn default_countries(value: &str) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    value
         .split(',')
-        .filter(|v| matches!(*v, "IT" | "ES" | "EU" | "WORLD"))
+        .map(str::trim)
+        .filter(|v| matches!(*v, "IT" | "ES" | "EU" | "WORLD") && seen.insert(*v))
         .take(2)
         .map(str::to_string)
         .collect()
@@ -125,6 +130,12 @@ impl Database {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn pins_count_distinct_supported_countries_in_input_order() {
+        assert_eq!(default_countries("IT,IT,ES"), ["IT", "ES"]);
+        assert_eq!(default_countries("xx, ES, ES, WORLD,IT"), ["ES", "WORLD"]);
+        assert!(default_countries(",bad,").is_empty());
+    }
     #[test]
     fn coverage_with_followed_developments_first_within_a_country() {
         let mut events = crate::ingest::events("it");

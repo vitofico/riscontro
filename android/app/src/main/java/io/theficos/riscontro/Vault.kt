@@ -65,7 +65,6 @@ internal class Vault(
     }
 
     fun erase() {
-        store.deleteEntry(alias)
-        dao.clear()
+        check(attemptAll({ store.deleteEntry(alias) }, { dao.clear() }))
     }
 }

@@ -1,0 +1,295 @@
+use super::*;
+
+fn supported(
+    original: &str,
+    quote: &str,
+    text: &str,
+    kind: &str,
+    input: &str,
+    output: &str,
+) -> bool {
+    let report = Passage {
+        event: "event",
+        id: "a",
+        outlet: "Times",
+        origin: "Times",
+        primary: false,
+        language: input,
+        date: "2025-03-21",
+        title: "",
+        text: original.to_string(),
+        truncated: false,
+    };
+    let answer =
+        json!({"claims":[{"kind":kind,"text":text,"evidence":[{"source":"a","quote":quote}]}]});
+    parse(&answer.to_string(), &[report], false, output).is_ok()
+}
+
+#[test]
+fn rejects_changes_to_quantities_or_context() {
+    for (s, t) in [
+        ("It cost €20.", "It cost $20."),
+        ("It cost 20 million.", "It cost 20 billion."),
+        (
+            "The rate fell by 5 percentage points.",
+            "The rate fell by 5 percent.",
+        ),
+        ("There were 1,200 homes.", "There were 1.200 homes."),
+        (
+            "Only 4 people died and 20 were hurt.",
+            "20 people died and 4 were hurt.",
+        ),
+        ("The distance was 8 km.", "The distance was 8 miles."),
+        ("The rate was − 3% yesterday.", "The rate was 3%."),
+        ("The price rose 10 percent.", "The price rose 10."),
+        ("Article 17 was updated.", "17 deaths were reported."),
+        (
+            "Ballots are being counted.",
+            "The vote occurred on 2025-03-21.",
+        ),
+        (
+            "The proposal was not approved.",
+            "The proposal was approved.",
+        ),
+        (
+            "Ballots are being counted.",
+            "All outlets agree on the result.",
+        ),
+        ("The cost was €20.", "The cost was \u{202e}€20."),
+        ("--------", "There is a decision."),
+    ] {
+        assert!(!supported(s, s, t, "emphasis", "en", "en"), "{s} -> {t}");
+    }
+}
+
+#[test]
+fn supports_multilingual_equivalents() {
+    for (s, t, input, output) in [
+        ("It cost €20.", "Costó 20 euros.", "en", "es"),
+        (
+            "It cost 20 million euros.",
+            "Costó 20 millones de euros.",
+            "en",
+            "es",
+        ),
+        (
+            "Costó 20 mil millones.",
+            "È costato 20 miliardi.",
+            "es",
+            "it",
+        ),
+        (
+            "The rate fell by 5 percentage points.",
+            "La tasa cayó 5 puntos porcentuales.",
+            "en",
+            "es",
+        ),
+        (
+            "There were 1,200 homes.",
+            "Había 1200 viviendas.",
+            "en",
+            "es",
+        ),
+        (
+            "Only 4 people died and 20 were hurt.",
+            "20 feriti e 4 morti.",
+            "en",
+            "it",
+        ),
+        (
+            "El precio subió 10 por ciento.",
+            "The price rose 10%.",
+            "es",
+            "en",
+        ),
+        (
+            "Cresce del 10 per cento.",
+            "El precio subió 10 por ciento.",
+            "it",
+            "es",
+        ),
+        (
+            "The proposal was not approved.",
+            "La propuesta fue rechazada.",
+            "en",
+            "es",
+        ),
+        (
+            "The distance was 8 km.",
+            "La distanza era di 8 chilometri.",
+            "en",
+            "it",
+        ),
+        (
+            "12\u{202f}345 participantes.",
+            "12345 people attended.",
+            "es",
+            "en",
+        ),
+        (
+            "Ballots are being counted.",
+            "Counting was reported on 2025-03-21.",
+            "en",
+            "en",
+        ),
+        ("- 3% of the budget.", "The share is 3%.", "en", "en"),
+    ] {
+        assert!(supported(s, s, t, "emphasis", input, output), "{s} -> {t}");
+    }
+}
+
+#[test]
+fn rejects_partial_words_clipped_numbers_and_negation() {
+    assert!(!anchored(
+        "The rate was 5.2 in May and 5 in August.",
+        "The rate was 5"
+    ));
+    assert!(!anchored("The rate was 5.2 in May.", "2 in May."));
+    assert!(!anchored("Ha votato l’assemblea.", "assemblea."));
+    assert!(!anchored("Not approved today.", "approved today."));
+    assert!(!anchored("No aprobado hoy.", "aprobado hoy."));
+    assert!(!anchored("Non approvato oggi.", "approvato oggi."));
+    assert!(!anchored("Votó Jose\u{301}.", "Votó Jose"));
+    assert!(anchored("Votó José.", "Votó Jose\u{301}"));
+}
+
+#[test]
+fn requires_explicit_correction_in_quote() {
+    for (s, yes) in [
+        ("Ballots are being counted.", false),
+        ("Erratum. The count was corrected.", true),
+        ("Corrección del recuento.", true),
+        ("Rettifica del conteggio.", true),
+    ] {
+        assert_eq!(
+            supported(
+                s,
+                s,
+                "The outlet issued a correction.",
+                "correction",
+                "en",
+                "en"
+            ),
+            yes
+        );
+    }
+}
+
+#[test]
+fn duplicate_claims_combine_independently_validated_citations() {
+    let event = crate::ingest::events("it").remove(0);
+    let reports = passages(&event, &[]).unwrap();
+    let answer = json!({"claims":[
+        {"kind":"emphasis","text":"The vote had 178 supporters.","evidence":[{"source":"es1","quote":"Con 178 votos a favor"}]},
+        {"kind":"emphasis","text":"The vote had  178 supporters.","evidence":[{"source":"en1","quote":"by 178 votes"}]}
+    ]});
+    let claims = parse(&answer.to_string(), &reports, false, "en").unwrap();
+    assert_eq!(claims.len(), 1);
+    assert_eq!(claims[0].sources, ["es1", "en1"]);
+}
+
+#[test]
+fn prompt_does_not_clip_numeric_values_or_repeat_titles() {
+    let mut event = crate::ingest::events("it").remove(0);
+    let s = &mut event.sources[0];
+    s.text = format!("The session opened. {}178 votes.", "x".repeat(1178));
+    let p = passages(&event, &[]).unwrap();
+    assert!(p[0].truncated);
+    assert_eq!(p[0].text, "The session opened.");
+    event.sources[0].text = event.sources[0].title.clone();
+    let p = passages(&event, &[]).unwrap();
+    assert!(p[0].text.is_empty());
+    assert!(!p[0].title.is_empty());
+    event.sources[0].id = " ".into();
+    assert!(passages(&event, &[]).is_err());
+    event.sources[0].id = format!(" {} ", event.sources[1].id);
+    assert!(passages(&event, &[]).is_err());
+}
+
+#[test]
+fn rejects_mutated_numeric_facts_across_translations() {
+    for n in [2, 3, 7, 10, 19, 100, 250, 1234] {
+        let original = format!("The total cost is €{n} million.");
+        let translated = format!("El coste es de {n} millones de euros.");
+        assert!(supported(
+            &original,
+            &original,
+            &translated,
+            "emphasis",
+            "en",
+            "es"
+        ));
+        for changed in [
+            translated.replace("euros", "dólares"),
+            translated.replace("millones", "mil millones"),
+            translated.replace(&n.to_string(), &(n + 1).to_string()),
+        ] {
+            assert!(
+                !supported(&original, &original, &changed, "emphasis", "en", "es"),
+                "{changed}"
+            );
+        }
+        let rate = format!("The increase was +{n} percent.");
+        for changed in [
+            format!("El aumento fue de −{n}%."),
+            format!("El aumento fue de +{n} puntos porcentuales."),
+        ] {
+            assert!(!supported(&rate, &rate, &changed, "emphasis", "en", "es"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn skips_unquotable_prompts_and_limits_ids_to_eligible_evidence() {
+    let mut event = crate::ingest::events("it").remove(0);
+    event.sources.truncate(2);
+    event.sources[1].social = true;
+    let reports = passages(&event, &[]).unwrap();
+    assert_eq!(
+        schema(&reports)["properties"]["claims"]["items"]["properties"]["evidence"]["items"]["properties"]
+            ["source"]["enum"],
+        json!([event.sources[0].id])
+    );
+    let s = &mut event.sources[0];
+    s.title = "Too".into();
+    s.text = "short".into();
+    assert_eq!(
+        compare(&event, "it", ("", "", "")).await.unwrap_err(),
+        "invalid_evidence"
+    );
+    event.sources.push(event.sources[0].clone());
+    assert_eq!(passages(&event, &[]).unwrap().len(), 1);
+    event.sources[2].text.push_str(" and different");
+    assert!(passages(&event, &[]).is_err());
+}
+
+#[test]
+fn rejects_both_directions_of_direct_approval_reversal() {
+    for (original, translation, lang) in [
+        (
+            "No se ha aprobado la propuesta.",
+            "The proposal was approved.",
+            "es",
+        ),
+        (
+            "La proposta non è stata approvata.",
+            "The proposal was approved.",
+            "it",
+        ),
+        ("It wasn’t approved.", "The proposal was approved.", "en"),
+        (
+            "La propuesta fue aprobada.",
+            "The proposal was not approved.",
+            "es",
+        ),
+    ] {
+        assert!(!supported(
+            original,
+            original,
+            translation,
+            "emphasis",
+            lang,
+            "en"
+        ));
+    }
+}

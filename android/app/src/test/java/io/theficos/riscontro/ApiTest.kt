@@ -67,4 +67,141 @@ class ApiTest {
         val revoked = api(session) { it.response("""{"error":"session"}""", 401) }
         assertEquals("session", assertThrows(Failure::class.java) { revoked.edition("it", snapshot) }.code)
     }
+    @Test fun modelCallsHaveSeparateDeadlinesAndNeverRetryOrRedirect() {
+        assertTrue(inferenceHttp.callTimeoutMillis > 60_000)
+        assertTrue(inferenceHttp.readTimeoutMillis > 60_000)
+        assertEquals(25_000, defaultHttp.callTimeoutMillis)
+        for (client in listOf(defaultHttp, inferenceHttp)) {
+            assertFalse(client.retryOnConnectionFailure)
+            assertFalse(client.followRedirects)
+            assertFalse(client.followSslRedirects)
+        }
+    }
+
+    @Test fun conflictingNotModifiedValidatorForcesOneUnconditionalGet() {
+        val session = Session(host, cookie, "one", "Reporter", Long.MAX_VALUE)
+        val snapshot = Snapshot(session, edition = Edition(emptyList(), Budget(0, 0, 0)),
+            editionLanguage = "en", editionTag = "\"old\"")
+        var count = 0
+        val client = api(session) {
+            if (++count == 1) {
+                assertEquals("\"old\"", it.header("If-None-Match"))
+                it.response("", 304, "ETag", "\"unexpected\"")
+            } else {
+                assertNull(it.header("If-None-Match"))
+                it.response(edition, 200, "ETag", "\"new\"")
+            }
+        }
+        val (fresh, tag) = client.edition("en", snapshot)
+        assertEquals(2, count)
+        assertEquals("\"new\"", tag)
+        assertEquals(5, fresh.budget.limit)
+    }
+
+    @Test fun responseLimitsApplyBeforeDecodingAndPreserveCache() {
+        val snapshot = Snapshot(edition = Edition(emptyList(), Budget(0, 9, 0)))
+        val client = api { it.response("x".repeat(EDITION_BYTES.toInt() + 1)) }
+        assertThrows(ResponseTooLarge::class.java) { client.edition("it", snapshot) }
+        assertEquals(9, snapshot.edition?.budget?.limit)
+        assertThrows(ResponseTooLarge::class.java) { api { it.response("x".repeat(530_000)) }.profile() }
+    }
+
+    @Test fun duplicateStoryAndSourceIdentifiersAreRejected() {
+        val source = Source("r", "Desk", "en", "Original", "2026-01-04")
+        val item = Story("id", 1, "Headline", "2026-01-04", "News", "IT", listOf(source))
+        for (events in listOf(listOf(item, item), listOf(item.copy(sources = listOf(source, source))))) {
+            val text = json.encodeToString(Edition.serializer(), Edition(events, Budget(0, 3, 0)))
+            assertThrows(IllegalArgumentException::class.java) { api { it.response(text) }.edition("en", Snapshot()) }
+        }
+    }
+
+    @Test fun initializedProfilesCommitBeforeEditionAndCheckAcknowledgement() {
+        val remote = Revision(5, kotlinx.serialization.json.buildJsonObject {
+            put("initialized", kotlinx.serialization.json.JsonPrimitive(true))
+        })
+        val snapshot = Snapshot().edit(Edit("saved", "news", true))
+        val next = payload(remote, merge(remote, snapshot.edits, "it"))
+        for (reply in listOf(next, next.copy(revision = 6, profile = null), next.copy(revision = 6))) {
+            val requests = mutableListOf<String>()
+            val client = api {
+                requests += it.method + " " + it.url.encodedPath
+                if (it.url.encodedPath.endsWith("/edition")) it.response("{}", 503)
+                else it.response(json.encodeToString(Revision.serializer(), if (it.method == "GET") remote else reply))
+            }
+            if (reply.revision == 5L || reply.profile == null) {
+                assertThrows(IllegalArgumentException::class.java) { client.syncProfile(snapshot, "it") }
+            } else {
+                assertEquals(listOf("news"), client.syncProfile(snapshot, "it").profile.saved)
+            }
+            assertEquals(listOf("GET /api/v1/me/profile", "PUT /api/v1/me/profile"), requests)
+        }
+    }
+
+    @Test fun rebaseRetriesRefreshInitialEditionAndRespectDefaults() {
+        var editions = 0
+        var puts = 0
+        val client = api {
+            when {
+                it.url.encodedPath.endsWith("/edition") -> {
+                    editions++
+                    it.response(edition.replace("{\"events\"", "{\"defaultCountries\":[\"ES\"],\"events\""))
+                }
+                it.method == "PUT" -> {
+                    if (++puts < 3) it.response("""{"error":"conflict"}""", 409)
+                    else {
+                        val body = Buffer().also { b -> it.body!!.writeTo(b) }.readUtf8()
+                        val submitted = json.decodeFromString<Revision>(body)
+                        it.response(json.encodeToString(Revision.serializer(), submitted.copy(revision = submitted.revision + 1)))
+                    }
+                }
+                else -> it.response("""{"revision":$puts}""")
+            }
+        }
+        assertEquals(listOf("ES"), client.syncProfile(Snapshot(), "en").profile.pins)
+        assertEquals(3, puts)
+        assertEquals(3, editions)
+    }
+
+    @Test fun loginProjectionRequiresUserFieldsAndIgnoresExtensions() {
+        for (federated in listOf(false, true)) {
+            fun parse(text: String): Session {
+                val client = api { it.response(text, 200, "Set-Cookie", "$cookie; Path=/; Secure; HttpOnly; Max-Age=600") }
+                return if (federated) client.exchange("code", "proof") else client.login("reader", "password")
+            }
+            assertEquals("one", parse("""{"user":{"session":"one","name":"Reporter","new":true},"other":true}""").id)
+            assertThrows(IllegalArgumentException::class.java) { parse("""{"user":{"session":"one"}}""") }
+            assertThrows(IllegalArgumentException::class.java) { parse("""{"user":{"name":"Reporter"}}""") }
+        }
+    }
+
+    @Test fun switchedServerOrReaderNeverReceivesOldEditionTag() {
+        val session = Session(host, cookie, "one", "Reporter", Long.MAX_VALUE)
+        val snapshot = Snapshot(session, edition = Edition(emptyList(), Budget(0, 9, 0)), editionTag = "old",
+            editionLanguage = "en")
+        val client = api(session) {
+            assertNull(it.header("If-None-Match"))
+            it.response(edition)
+        }
+        client.edition("en", snapshot.copy(session = null))
+        client.edition("en", snapshot.copy(session = session.copy(origin = "https://other.example.org")))
+        client.edition("en", snapshot.copy(session = session.copy(id = "different")))
+    }
+
+    @Test fun rebaseNeverReturnsPreConflictEvidenceAfterAnotherClientInitialized() {
+        var conflict = false
+        val client = api {
+            when {
+                it.url.encodedPath.endsWith("/edition") -> it.response(edition)
+                it.method == "PUT" -> {
+                    conflict = true
+                    it.response("""{"error":"conflict"}""", 409)
+                }
+                conflict -> it.response("""{"revision":1,"profile":{"language":"en","initialized":true}}""")
+                else -> it.response("""{"revision":0}""")
+            }
+        }
+        val result = client.syncProfile(Snapshot(), "en")
+        assertTrue(conflict)
+        assertNull(result.initialEdition)
+    }
 }

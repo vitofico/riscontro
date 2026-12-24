@@ -9,6 +9,16 @@ pub async fn run(
     name: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     const HELP: &str = "Usage: riscontro account-create|account-password USERNAME (password via stdin), account-list, account-disable|account-enable|account-revoke READER_ID";
+    match (command, name.as_deref()) {
+        ("account-list", None) => (),
+        ("account-create" | "account-password", Some(user)) => {
+            password::username(user).map_err(|_| "Invalid username")?;
+        }
+        ("account-enable" | "account-disable" | "account-revoke", Some(id)) => {
+            Uuid::parse_str(id)?;
+        }
+        _ => return Err(HELP.into()),
+    }
     let mut client = db.connect().await.map_err(|_| "Database unavailable")?;
     if command == "account-list" {
         for r in client
@@ -72,7 +82,14 @@ pub async fn run(
         }
         "account-disable" | "account-enable" | "account-revoke" => {
             let id = Uuid::parse_str(&raw)?.to_string();
-            if command != "account-revoke" {
+            if command == "account-revoke" {
+                tx.query_opt(
+                    "SELECT reader FROM accounts WHERE reader=$1 FOR UPDATE",
+                    &[&id],
+                )
+                .await?
+                .ok_or("Unknown account")?;
+            } else {
                 let disabled = command == "account-disable";
                 if tx
                     .execute(

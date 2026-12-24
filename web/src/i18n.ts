@@ -1,5 +1,54 @@
 import type { Language } from "./data";
 const copy = {
+  immediate: [
+    "Le preferenze seguenti si applicano subito.",
+    "The preferences below apply immediately.",
+    "Las preferencias siguientes se aplican de inmediato.",
+  ],
+  skipReader: ["Vai alla lettura", "Skip to reading", "Ir a la lectura"],
+  collections: ["Raccolte", "Collections", "Colecciones"],
+  areas: ["Aree geografiche", "Regions", "Regiones"],
+  matchesCount: ["Risultati", "Results", "Resultados"],
+  readerView: ["Vista della storia", "Story view", "Vista de la historia"],
+  returnClaim: [
+    "Torna alla citazione",
+    "Return to citation",
+    "Volver a la cita",
+  ],
+  unknownReference: [
+    "Riferimento non disponibile",
+    "Reference unavailable",
+    "Referencia no disponible",
+  ],
+  newWindow: [
+    "Si apre in una nuova scheda",
+    "Opens in a new tab",
+    "Se abre en una pestaña nueva",
+  ],
+  restoreDraft: ["Ripristina bozza", "Restore draft", "Restaurar borrador"],
+  noAllowance: [
+    "Nessuna richiesta disponibile",
+    "No requests allowed",
+    "No se permiten solicitudes",
+  ],
+  confirmErase: [
+    "Cancellare cronologia, interessi e correzioni? I salvati e i seguiti rimarranno.",
+    "Clear reading history, interests and corrections? Saves and follows will remain.",
+    "¿Borrar historial, intereses y correcciones? Se conservarán los guardados y seguimientos.",
+  ],
+  erased: [
+    "Cronologia e preferenze apprese cancellate.",
+    "History and learned preferences cleared.",
+    "Se han borrado el historial y las preferencias aprendidas.",
+  ],
+  clearToken: [
+    "Cancella il token della scheda",
+    "Clear tab token",
+    "Borrar el token de la pestaña",
+  ],
+  tokenCleared: ["Token cancellato", "Token cleared", "Token borrado"],
+  budgetSaved: ["Budget salvato", "Budget saved", "Presupuesto guardado"],
+  howPrep: ["Come funziona?", "How does it work?", "¿Cómo funciona?"],
   unknownOrigin: [
     "Origine da verificare",
     "Origin unconfirmed",
@@ -211,6 +260,11 @@ const copy = {
     "Usa solo le prime notizie in questa vista",
     "Use only the first stories in this view",
     "Usar solo las primeras noticias de esta vista",
+  ],
+  addSearchTerms: [
+    "Aggiungi un nome, un luogo o un argomento. Il budget resta invariato.",
+    "Add a name, place or topic. Your budget is unchanged.",
+    "Añade un nombre, lugar o tema. Tu presupuesto sigue igual.",
   ],
   noSearchResults: [
     "Nessuna notizia pertinente. Prova con un nome o un luogo. Il budget resta invariato.",

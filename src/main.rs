@@ -10,6 +10,7 @@ mod embeddings;
 mod ingest;
 mod live;
 mod model;
+mod scheduler;
 mod spending;
 mod store;
 mod survey;
@@ -68,6 +69,7 @@ struct Request {
     token: Option<String>,
     version: Option<i32>,
     ids: Option<Vec<String>>,
+    versions: Option<std::collections::BTreeMap<String, i32>>,
     question: Option<String>,
 }
 #[derive(Deserialize)]
@@ -112,6 +114,9 @@ impl App {
             .as_ref()
             .zip(token)
             .map(|(c, t)| (c.0.as_str(), c.1.as_str(), t));
+        if event.claims.is_empty() {
+            answers::preflight(event, &[])?;
+        }
         let authorized = self.connection.is_none() || connection.is_some();
         let attempt = match self
             .db
@@ -188,27 +193,86 @@ async fn synthesize(
         json!({"claims":claims,"budget":app.db.budget(&owner,None).await?}),
     ))
 }
+// Validate the full selection before the first reservation. A stale
+// preview must not charge the reader for a different edition.
+fn preparation_targets<'a>(
+    events: &'a [Event],
+    req: &Request,
+    live: bool,
+) -> Result<Vec<&'a Event>> {
+    let Some(ids) = &req.ids else {
+        if req.versions.is_some() {
+            return Err(Error("invalid"));
+        }
+        let now = chrono::Utc::now();
+        return Ok(events
+            .iter()
+            .filter(|e| !live || e.recent_comparison(now))
+            .take(3)
+            .collect());
+    };
+    if ids.len() > 5
+        || ids.iter().collect::<std::collections::BTreeSet<_>>().len() != ids.len()
+        || req
+            .versions
+            .as_ref()
+            .is_some_and(|versions| versions.len() != ids.len())
+    {
+        return Err(Error("invalid"));
+    }
+    ids.iter()
+        .map(|id| {
+            let event = events.iter().find(|e| e.id == *id).ok_or(Error("stale"))?;
+            if req
+                .versions
+                .as_ref()
+                .is_some_and(|versions| versions.get(id) != Some(&event.version))
+            {
+                return Err(Error("stale"));
+            }
+            Ok(event)
+        })
+        .collect()
+}
+
+#[test]
+fn preparation_checks_every_selection_before_spending() {
+    let events = ingest::events("it");
+    let mut req: Request =
+        serde_json::from_value(json!({"lang":"it","ids":[events[2].id,events[0].id]})).unwrap();
+    let select = |req: &Request| preparation_targets(&events, req, false);
+    let mut versions = std::collections::BTreeMap::new();
+    for e in select(&req).unwrap() {
+        versions.insert(e.id.clone(), e.version);
+    }
+    req.versions = Some(versions);
+    assert_eq!(select(&req).unwrap()[0].id, events[2].id);
+    req.versions
+        .as_mut()
+        .unwrap()
+        .insert(events[0].id.clone(), events[0].version.wrapping_add(1));
+    assert!(matches!(select(&req), Err(Error("stale"))));
+    req.versions = None;
+    req.ids = Some(vec![events[0].id.clone(), "gone".into()]);
+    assert!(matches!(select(&req), Err(Error("stale"))));
+    req.ids = Some(vec![events[0].id.clone(); 2]);
+    assert!(matches!(select(&req), Err(Error("invalid"))));
+    req.ids = Some(events.iter().take(6).map(|e| e.id.clone()).collect());
+    assert!(matches!(select(&req), Err(Error("invalid"))));
+    req.ids = None;
+    assert_eq!(select(&req).unwrap().len(), 3);
+}
+
 async fn prepare(
     State(app): State<App>,
     Extension(Reader(owner)): Extension<Reader>,
     Json(req): Json<Request>,
 ) -> Result<Json<Value>> {
     let events = app.db.for_reader(&owner, &req.lang).await?;
-    let selected: Vec<_> = match &req.ids {
-        Some(ids) => ids
-            .iter()
-            .take(5)
-            .filter_map(|id| events.iter().find(|e| e.id == *id))
-            .collect(),
-        None => events
-            .iter()
-            .filter(|e| !app.db.live || e.recent_comparison(chrono::Utc::now()))
-            .take(3)
-            .collect(),
-    };
+    let selected = preparation_targets(&events, &req, app.db.live)?;
     for event in selected {
         match app.generate(&owner, event, &req, true).await {
-            Ok(_) | Err(Error("busy")) => (),
+            Ok(_) | Err(Error("busy" | "previous_attempt" | "invalid_evidence")) => (),
             Err(Error("exhausted")) => break,
             Err(e) => return Err(e),
         }
@@ -231,7 +295,8 @@ async fn schedule(
     }
     let id = owner;
     app.db.schedule(&id, &req.lang, req.hour).await?;
-    Ok(Json(json!({"schedule":app.db.scheduled(&id).await?})))
+    let committed = req.hour.map(|hour| json!({"lang":req.lang,"hour":hour}));
+    Ok(Json(json!({"schedule":committed})))
 }
 
 async fn ask(
@@ -265,6 +330,7 @@ async fn ask(
         .filter(|t| !t.trim().is_empty())
         .ok_or(Error("token"))?;
     let c = app.connection.as_ref().ok_or(Error("token"))?;
+    answers::preflight(event, &related)?;
     // Only the hash of the question enters the ledger. Related versions also invalidate answers.
     let key = serde_json::to_string(&("ask", &req.lang, question, &related))
         .map_err(|_| Error("invalid"))?;
@@ -335,12 +401,21 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         _ => return Err("Expected RISCONTRO_MODE live or demo".into()),
     };
     if let Some(command) = env::args().nth(1) {
+        if env::args().nth(3).is_some() {
+            return Err("Unexpected command argument".into());
+        }
         return accounts::run(&db, &command, env::args().nth(2)).await;
     }
     if db.live {
         catalogue::feeds().map_err(|_| "Invalid RISCONTRO_FEEDS_FILE")?;
     }
     db.spending = spending::Ceilings::configured(managed.is_some())?;
+    if managed.is_some() {
+        eprintln!(
+            "Managed inference: {}",
+            spending::Ceilings::status(db.spending)
+        );
+    }
     db.load()
         .await
         .map_err(|_| "Unable to initialize catalogue. Is PostgreSQL running?")?;
@@ -368,45 +443,16 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         });
     }
     if app.managed.is_some() {
-        let worker = app.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                if let Ok(due) = worker.db.due().await {
-                    for (id, lang) in due {
-                        let req = Request {
-                            lang,
-                            token: None,
-                            version: None,
-                            question: None,
-                            ids: None,
-                        };
-                        if let Ok(events) = worker.db.scheduled_stories(&id, &req.lang).await {
-                            let mut completed = !events.is_empty();
-                            for event in events.iter().take(3) {
-                                if let Err(Error("model" | "token" | "database")) =
-                                    worker.generate(&id, event, &req, true).await
-                                {
-                                    completed = false;
-                                    break;
-                                }
-                            }
-                            if completed {
-                                let _ = worker.db.complete(&id).await;
-                            }
-                        }
-                    }
-                }
-            }
-        });
+        tokio::spawn(scheduler::run(app.clone()));
     }
     let health = app.db.clone();
-    let (ready_tx, ready) = tokio::sync::watch::channel(false);
+    let (ready_tx, ready) = tokio::sync::watch::channel(None);
     tokio::spawn(async move {
         loop {
             let state =
                 tokio::time::timeout(std::time::Duration::from_secs(5), health.ready()).await;
-            if ready_tx.send(matches!(state, Ok(Ok(true)))).is_err() {
+            let ok_at = matches!(state, Ok(Ok(true))).then(std::time::Instant::now);
+            if ready_tx.send(ok_at).is_err() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
@@ -431,7 +477,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route(
             "/readyz",
             get(move || async move {
-                if *ready.borrow() {
+                if ready
+                    .borrow()
+                    .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(15))
+                {
                     StatusCode::OK
                 } else {
                     StatusCode::SERVICE_UNAVAILABLE

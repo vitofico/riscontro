@@ -3,9 +3,9 @@ import type { Story } from "./data";
 export const watchLimit = 30;
 export const words = (value: string) =>
   value
+    .toLowerCase()
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
-    .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 export function watched(value: unknown) {
@@ -15,7 +15,12 @@ export function watched(value: unknown) {
       if (typeof item !== "string") continue;
       const phrase = item.trim();
       const length = [...phrase].length;
-      if (length < 2 || length > 64 || /\p{Cc}/u.test(phrase)) continue;
+      if (
+        length < 2 ||
+        length > 64 ||
+        /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u.test(phrase)
+      )
+        continue;
       const key = words(phrase);
       if (key && !valid.has(key)) valid.set(key, phrase);
       if (valid.size === watchLimit) break;
@@ -33,6 +38,7 @@ function corpus(story: Story) {
     story.topic,
     ...(story.tags ?? []),
     ...(story.tag_keys ?? []),
+    ...(story.places ?? []),
     ...(story.regions ?? []),
     story.genre ?? "",
     story.title,
@@ -44,17 +50,30 @@ function corpus(story: Story) {
   index.set(story, text);
   return text;
 }
-const patterns = new WeakMap<string[], string[]>();
-export function matchWatch(watch: string[], story: Story) {
-  if (!watch.length) return;
+const patterns = new WeakMap<string[], { phrase: string; key: string }[]>();
+function compiled(watch: string[]) {
   let keys = patterns.get(watch);
   if (!keys) {
-    keys = watch.map((phrase) => " " + words(phrase) + " ");
+    keys = watched(watch).map((phrase) => ({
+      phrase,
+      key: " " + words(phrase) + " ",
+    }));
     patterns.set(watch, keys);
   }
+  return keys;
+}
+
+// Keep the fast first-hit path for list filters. Detail views can explain
+// every matching phrase without creating duplicate update cards.
+export function matchWatch(watch: string[], story: Story) {
+  if (!watch.length) return;
   const text = corpus(story);
-  const position = keys.findIndex(
-    (key) => key.length > 2 && text.includes(key),
-  );
-  return watch[position];
+  return compiled(watch).find(({ key }) => text.includes(key))?.phrase;
+}
+export function matchWatches(watch: string[], story: Story) {
+  if (!watch.length) return [];
+  const text = corpus(story);
+  return compiled(watch)
+    .filter(({ key }) => text.includes(key))
+    .map(({ phrase }) => phrase);
 }

@@ -21,8 +21,10 @@ pub fn order_sources(sources: &mut [Source], lang: &str) {
     });
 }
 
+mod lexicon;
+
 pub(super) fn headline(title: &str) -> Terms {
-    let mut keys = terms(title);
+    let mut keys = lexicon::tokens(title);
     // Containment supports a regional caption paired to a national report.
     // The country alone never establishes an incident.
     for (region, country) in [
@@ -32,27 +34,11 @@ pub(super) fn headline(title: &str) -> Terms {
         ("paris", "france"),
         ("badalona", "spain"),
         ("badajoz", "spain"),
+        ("bilbao", "spain"),
     ] {
         if keys.contains(region) {
             keys.insert(country.into());
         }
-    }
-    let lower = title.to_lowercase();
-    let mut previous = "";
-    for word in lower
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-    {
-        let unit = match super::alias(word) {
-            "dead" | "deaths" => "dead",
-            "injured" | "injuries" => "injured",
-            "months" | "mesi" | "meses" => "months",
-            _ => "",
-        };
-        if !unit.is_empty() && previous.parse::<u32>().is_ok() {
-            keys.insert(format!("{unit}:{previous}"));
-        }
-        previous = word;
     }
     keys
 }
