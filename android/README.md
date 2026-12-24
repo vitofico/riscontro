@@ -1,6 +1,21 @@
 # Riscontro for Android
 
-Native Kotlin and Jetpack Compose reader for Android 8 or later. This is development source. Device and release verification are pending.
+Native Kotlin and Jetpack Compose reader for Android 8 or later. [Install with Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/vitofico/riscontro) or get `app-release.apk` from [GitHub Releases](https://github.com/vitofico/riscontro/releases/latest).
+
+The application ID is `io.theficos.riscontro`. The release certificate SHA-256 fingerprint is `a9b32251a0380ccaf5e2a8eb27f8acee2a4ea0f0a477837842243be997ac2d77`. Check it with Android SDK Build Tools and verify the checksum alongside the APK.
+
+```sh
+sha256sum -c app-release.apk.sha256
+apksigner verify --print-certs app-release.apk
+```
+
+Debug builds have a different signature. Preserve any local data before uninstalling a debug build.
+
+## Publishing
+
+Android and server source changes on main trigger the Android workflow. The UTC date of the commit and its first-parent commit count form the version name. The count is also the Android version code. Keep main history append-only to keep updates increasing.
+
+After tests, lint and assembly, a separate runner signs the universal APK using the repository secrets `RISCONTRO_KEYSTORE_B64` and `RISCONTRO_STORE_PASSWORD` with the PKCS12 alias `riscontro`. It checks the pinned certificate, package, version, release flags and alignment before publishing. Pull requests only build and test. Keep an encrypted backup of the original keystore for future updates.
 
 ## Development
 

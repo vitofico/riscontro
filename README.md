@@ -29,6 +29,12 @@ Open a story to see which reports agree, where coverage differs and what is stil
 - **Keep the evidence close.** Syndicated copies and translations can share a reporting origin. Bluesky leads stay separate. Free public feeds supply links, headlines and, for selected feeds, short excerpts.
 - **Choose when to use AI.** Use a scoped router token in the current tab or configure a private server credential for scheduled preparation. Set a daily request allowance. Reading original sources, matching and following work without chat inference.
 
+## Android
+
+[Add Riscontro to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/vitofico/riscontro) or [download the signed APK](https://github.com/vitofico/riscontro/releases/latest/download/app-release.apk). For manual setup in Obtainium, add `https://github.com/vitofico/riscontro` as a GitHub source. The universal APK supports Android 8 and later.
+
+Open Riscontro and enter the HTTPS address of your server. See the [Android guide](android/README.md) for sign-in, offline reading and signature verification.
+
 ## Get started
 
 With Docker Compose and OpenSSL, run the following in a fresh checkout. Save the generated password in a password manager before leaving the shell.
@@ -56,7 +62,7 @@ Use the briefing for a 5, 10 or 20-minute selection. Web readers can also review
 
 ## What to expect
 
-Install the web reader from a supporting browser. [Local accounts and Authentik](docs/authentication.md) support synced saves, follows, reading progress and preferences. Interest learning stays on each device. If upgrading, sign in as **owner** first and choose **Account → Link Authentik** to keep your existing reader. The server retains a rolling catalogue, so a saved link can expire. The [native Android client](android/README.md) is in development. It requires an HTTPS server with mobile sign-in support.
+Install the web reader from a supporting browser. [Local accounts and Authentik](docs/authentication.md) support synced saves, follows, reading progress and preferences. Interest learning stays on each device. If upgrading, sign in as **owner** first and choose **Account → Link Authentik** to keep your existing reader. The server retains a rolling catalogue, so a saved link can expire. The [native Android client](android/README.md) requires an HTTPS server with mobile sign-in support.
 
 The original headlines stay in their published languages. AI comparisons and answers use your selected language. Some feeds supply only a title. Single-source reports are common. Matching, provenance and translations can be wrong. Check the original reporting before relying on a claim. Citation validation checks references and evidence anchors, and cannot determine whether a conclusion is true.
 

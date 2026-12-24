@@ -9,9 +9,12 @@ on:
 permissions:
   contents: read
 jobs:
-  debug:
+  build:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    outputs:
+      code: ${{ steps.version.outputs.code }}
+      version: ${{ steps.version.outputs.version }}
     defaults:
       run:
         working-directory: android
@@ -19,6 +22,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Derive version from the source commit
+        id: version
+        run: |
+          code=$(git rev-list --first-parent --count HEAD)
+          day=$(date -u -d "@$(git show -s --format=%ct HEAD)" +%Y.%m.%d)
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "version=$day.$code" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6
         with:
           distribution: temurin
@@ -27,5 +38,79 @@ jobs:
         with:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0 build-tools;34.0.0"
       - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6
-      - name: Check Kotlin tests, lint and debug APKs
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Test, lint and build
+        run: |
+          ./gradlew --no-daemon -PreleaseCode=${{ steps.version.outputs.code }} -PreleaseName=${{ steps.version.outputs.version }} \
+            :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: unsigned-apk
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    needs: build
+    if: github.repository == 'vitofico/riscontro' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: riscontro-android-publish
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      CODE: ${{ needs.build.outputs.code }}
+      CERT: a9b32251a0380ccaf5e2a8eb27f8acee2a4ea0f0a477837842243be997ac2d77
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned-apk
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699
+        with:
+          packages: "build-tools;34.0.0"
+      - name: Sign and verify universal APK
+        env:
+          STORE: ${{ secrets.RISCONTRO_KEYSTORE_B64 }}
+          PASSWORD: ${{ secrets.RISCONTRO_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/34.0.0:$PATH"
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/riscontro.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          test -n "$STORE" && test -n "$PASSWORD" || exit 1
+          printf '%s' "$STORE" | base64 -d > "$key"
+          unset STORE
+          apksigner sign --ks "$key" --ks-key-alias riscontro --ks-pass env:PASSWORD --out app-release.apk app-release-unsigned.apk
+          unset PASSWORD
+          apksigner verify --print-certs app-release.apk > signer.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" signer.txt
+          zipalign -c 4 app-release.apk
+          aapt dump badging app-release.apk > badging.txt
+          grep -F "package: name='io.theficos.riscontro' versionCode='$CODE' versionName='$VERSION' " badging.txt
+          if grep -q '^application-debuggable' badging.txt; then exit 1; fi
+          sha256sum app-release.apk > app-release.apk.sha256
+      - name: Publish once for this revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          tag="v$VERSION"
+          if gh release view "$tag" -R "$repo" >/dev/null 2>&1; then
+            echo "Release already exists. Leaving assets unchanged."
+            exit 0
+          fi
+          test "$(gh api "repos/$repo/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test -z "$(gh api "repos/$repo/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .ref")"
+          gh release create "$tag" -R "$repo" --target "$GITHUB_SHA" --latest --title "Riscontro $VERSION" \
+            --notes "Android 8+. Install app-release.apk or add https://github.com/$repo to Obtainium. Signing certificate SHA-256 is $CERT." \
+            app-release.apk app-release.apk.sha256

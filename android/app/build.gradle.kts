@@ -12,8 +12,8 @@ android {
         applicationId = "io.theficos.riscontro"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 1
+        versionName = providers.gradleProperty("releaseName").getOrElse("0.1.0-dev")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("en", "es", "it")
     }
