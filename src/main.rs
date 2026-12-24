@@ -1,4 +1,8 @@
 mod access;
+mod accounts;
+mod oidc;
+mod password;
+use access::Reader;
 mod answers;
 mod embeddings;
 mod ingest;
@@ -8,9 +12,9 @@ mod store;
 mod types;
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State},
-    http::{HeaderMap, StatusCode, header},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
@@ -20,7 +24,6 @@ use std::{env, sync::Arc};
 use store::{Database, Limits};
 use tower_http::services::ServeDir;
 use types::{Claim, Event};
-use uuid::Uuid;
 
 #[derive(Clone)]
 struct App {
@@ -35,12 +38,13 @@ type Result<T> = std::result::Result<T, Error>;
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = match self.0 {
-            "database" => StatusCode::SERVICE_UNAVAILABLE,
+            "forbidden" => StatusCode::FORBIDDEN,
+            "database" | "unavailable" => StatusCode::SERVICE_UNAVAILABLE,
             "model" => StatusCode::BAD_GATEWAY,
             "missing" => StatusCode::NOT_FOUND,
-            "exhausted" => StatusCode::TOO_MANY_REQUESTS,
-            "busy" | "stale" => StatusCode::CONFLICT,
-            "token" | "session" => StatusCode::UNAUTHORIZED,
+            "exhausted" | "rate_limited" => StatusCode::TOO_MANY_REQUESTS,
+            "busy" | "stale" | "taken" | "identity_changed" | "conflict" => StatusCode::CONFLICT,
+            "token" | "session" | "credentials" => StatusCode::UNAUTHORIZED,
             _ => StatusCode::BAD_REQUEST,
         };
         (status, Json(json!({"error":self.0}))).into_response()
@@ -48,22 +52,9 @@ impl IntoResponse for Error {
 }
 impl From<tokio_postgres::Error> for Error {
     fn from(err: tokio_postgres::Error) -> Self {
-        eprintln!("database: {err}");
+        eprintln!("database operation failed: {:?}", err.code());
         Self("database")
     }
-}
-
-fn reader(headers: &HeaderMap) -> Result<String> {
-    headers
-        .get(header::COOKIE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| {
-            s.split(';')
-                .find_map(|p| p.trim().strip_prefix("riscontro="))
-        })
-        .and_then(|s| Uuid::parse_str(s).ok())
-        .map(|id| id.to_string())
-        .ok_or(Error("session"))
 }
 
 #[derive(Deserialize)]
@@ -139,32 +130,17 @@ impl App {
 
 async fn edition(
     State(app): State<App>,
-    headers: HeaderMap,
+    Extension(Reader(owner)): Extension<Reader>,
     Query(query): Query<Language>,
 ) -> Result<Response> {
-    let session = reader(&headers);
-    let owner = session
-        .as_ref()
-        .cloned()
-        .unwrap_or_else(|_| Uuid::new_v4().to_string());
-    let mut response = Json(app.edition(&owner, &query.lang).await?).into_response();
-    if session.is_err() {
-        response.headers_mut().insert(
-            header::SET_COOKIE,
-            format!("riscontro={owner}; HttpOnly; SameSite=Strict; Path=/api; Max-Age=2592000")
-                .parse()
-                .unwrap(),
-        );
-    }
-    Ok(response)
+    Ok(Json(app.edition(&owner, &query.lang).await?).into_response())
 }
 async fn synthesize(
     State(app): State<App>,
-    headers: HeaderMap,
+    Extension(Reader(owner)): Extension<Reader>,
     Path(id): Path<String>,
     Json(req): Json<Request>,
 ) -> Result<Json<Value>> {
-    let owner = reader(&headers)?;
     let event = app
         .db
         .events(&req.lang)
@@ -182,10 +158,9 @@ async fn synthesize(
 }
 async fn prepare(
     State(app): State<App>,
-    headers: HeaderMap,
+    Extension(Reader(owner)): Extension<Reader>,
     Json(req): Json<Request>,
 ) -> Result<Json<Value>> {
-    let owner = reader(&headers)?;
     let events = app.db.events(&req.lang).await?;
     let selected: Vec<_> = match &req.ids {
         Some(ids) => ids
@@ -212,24 +187,23 @@ struct Schedule {
 
 async fn schedule(
     State(app): State<App>,
-    headers: HeaderMap,
+    Extension(Reader(owner)): Extension<Reader>,
     Json(req): Json<Schedule>,
 ) -> Result<Json<Value>> {
     if app.managed.is_none() {
         return Err(Error("invalid"));
     }
-    let id = reader(&headers)?;
+    let id = owner;
     app.db.schedule(&id, &req.lang, req.hour).await?;
     Ok(Json(json!({"schedule":app.db.scheduled(&id).await?})))
 }
 
 async fn ask(
     State(app): State<App>,
-    headers: HeaderMap,
+    Extension(Reader(owner)): Extension<Reader>,
     Path(id): Path<String>,
     Json(req): Json<Request>,
 ) -> Result<Json<Value>> {
-    let owner = reader(&headers)?;
     let question = req
         .question
         .as_deref()
@@ -280,10 +254,10 @@ async fn ask(
 
 async fn budget(
     State(app): State<App>,
-    headers: HeaderMap,
+    Extension(Reader(owner)): Extension<Reader>,
     Json(limits): Json<Limits>,
 ) -> Result<Json<store::Budget>> {
-    Ok(Json(app.db.budget(&reader(&headers)?, Some(limits)).await?))
+    Ok(Json(app.db.budget(&owner, Some(limits)).await?))
 }
 
 #[tokio::main]
@@ -295,19 +269,17 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         (Err(_), Err(_)) => None,
         _ => return Err("Set both SVINCOLO_BASE and SVINCOLO_ROUTE or neither".into()),
     };
-    let access = access::Access::from_password(env::var("OWNER_PASSWORD").ok());
+
     let bind: std::net::SocketAddr = env::var("BIND")
         .unwrap_or_else(|_| "127.0.0.1:3917".into())
         .parse()?;
-    if !bind.ip().is_loopback() && access.0.is_none() {
-        return Err("Non-loopback listeners require OWNER_PASSWORD".into());
-    }
+
     let managed = env::var("SVINCOLO_TOKEN")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map(Arc::new);
-    if managed.is_some() && (connection.is_none() || access.0.is_none()) {
-        return Err("Managed inference requires OWNER_PASSWORD and a route".into());
+    if managed.is_some() && connection.is_none() {
+        return Err("Managed inference requires a route".into());
     }
     let mut db = Database::new(
         env::var("DATABASE_URL")
@@ -319,9 +291,14 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         "demo" => false,
         _ => return Err("Expected RISCONTRO_MODE live or demo".into()),
     };
+    if let Some(command) = env::args().nth(1) {
+        return accounts::run(&db, &command, env::args().nth(2)).await;
+    }
     db.load()
         .await
         .map_err(|_| "Unable to initialize catalogue. Is PostgreSQL running?")?;
+    let access = access::Access::configure(db.clone(), bind, managed.is_some()).await?;
+    tokio::spawn(access::maintain(db.clone()));
     let app = App {
         db,
         connection,
@@ -396,21 +373,11 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/me/budget", put(budget))
         .route("/events/{id}/syntheses", post(synthesize))
         .layer(DefaultBodyLimit::max(16 * 1024))
-        .layer(axum::middleware::map_response(
-            |mut r: Response| async move {
-                r.headers_mut()
-                    .insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
-                r
-            },
-        ))
         .with_state(app);
-    let router = Router::new()
-        .nest("/api/v1", api)
+    let router = access
+        .routes(api)
         .fallback_service(ServeDir::new("web/dist"))
-        .layer(axum::middleware::from_fn_with_state(
-            access,
-            access::protect,
-        ))
+        .layer(axum::middleware::from_fn(access::security_headers))
         .route("/healthz", get(|| async { "ok" }))
         .route(
             "/readyz",

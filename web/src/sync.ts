@@ -1,0 +1,230 @@
+import { useEffect, useRef, useState } from "react";
+import type { Language } from "./data";
+import type { Profile } from "./profile";
+import type { Requester } from "./session";
+
+export type Preferences = Omit<Profile, "signals"> & { language: Language };
+export type Revision = { revision: number; profile: Preferences | null };
+export type AccountSync = { api: Requester; id: string; initial: Revision };
+export const guestKey = "riscontro.profile.1";
+export const signalKey = (id: string) => "riscontro.interests.1." + id;
+export const isLanguage = (lang: unknown): lang is Language =>
+  lang === "it" || lang === "en" || lang === "es";
+export function local(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function validStrings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === "string");
+}
+// Whitelist all fields. A profile loaded from another device cannot opt into
+// uploading local behavioural signals, passwords or connection credentials.
+export function preferences(value: unknown, language: Language): Preferences {
+  const p = (value ?? {}) as Partial<Profile>;
+  const read: Profile["read"] = {};
+  for (const [id, c] of Object.entries(p.read ?? {})) {
+    if (
+      !c ||
+      !Number.isFinite(c.at) ||
+      !Number.isInteger(c.version) ||
+      typeof c.date !== "string" ||
+      !validStrings(c.ids) ||
+      Object.hasOwn(Object.prototype, id)
+    )
+      continue;
+    read[id] = { at: c.at, date: c.date, version: c.version, ids: c.ids };
+  }
+  return {
+    language,
+    initialized: !!p.initialized,
+    saved: validStrings(p.saved) ? p.saved : [],
+    following: validStrings(p.following) ? p.following : [],
+    pins: validStrings(p.pins)
+      ? p.pins.filter((c) => c === "IT" || c === "ES")
+      : [],
+    paused: !!p.paused,
+    chronological: !!p.chronological,
+    read,
+  };
+}
+export function importedProfile() {
+  try {
+    const raw = local(guestKey);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    if (
+      !p ||
+      !(
+        p.saved?.length ||
+        p.following?.length ||
+        p.pins?.length ||
+        Object.keys(p.read ?? {}).length
+      )
+    )
+      return null;
+    const lang = local("language");
+    return preferences(p, isLanguage(lang) ? lang : "it");
+  } catch {
+    return null;
+  }
+}
+export async function fetchProfile(api: Requester) {
+  const result = await api<Revision>("me/profile");
+  if (!Number.isSafeInteger(result.revision) || result.revision < 0)
+    throw new Error("invalid");
+  if (result.profile) {
+    const lang = result.profile.language;
+    result.profile = preferences(
+      result.profile,
+      isLanguage(lang) ? lang : "it",
+    );
+  }
+  return result;
+}
+const same = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
+function edits(before: string[], mine: string[], remote: string[]) {
+  return Array.from(
+    new Set([
+      ...remote.filter((id) => !before.includes(id) || mine.includes(id)),
+      ...mine.filter((id) => !before.includes(id)),
+    ]),
+  );
+}
+export function merge(
+  before: Preferences,
+  mine: Preferences,
+  remote: Preferences,
+) {
+  const read = { ...remote.read };
+  for (const id of Object.keys(before.read))
+    if (!mine.read[id]) delete read[id];
+  for (const [id, value] of Object.entries(mine.read)) {
+    if (!same(value, before.read[id]) && (!read[id] || read[id].at <= value.at))
+      read[id] = value;
+  }
+  return {
+    ...remote,
+    saved: edits(before.saved, mine.saved, remote.saved),
+    following: edits(before.following, mine.following, remote.following),
+    pins: edits(before.pins, mine.pins, remote.pins),
+    read,
+    initialized:
+      mine.initialized !== before.initialized
+        ? mine.initialized
+        : remote.initialized,
+    language:
+      mine.language !== before.language ? mine.language : remote.language,
+    paused: mine.paused !== before.paused ? mine.paused : remote.paused,
+    chronological:
+      mine.chronological !== before.chronological
+        ? mine.chronological
+        : remote.chronological,
+  };
+}
+export function bounded(p: Preferences) {
+  const read = Object.entries(p.read)
+    .sort((a, b) => b[1].at - a[1].at)
+    .slice(0, 500);
+  const packed = { ...p, read: Object.fromEntries(read) };
+  // Prefer trimming the oldest cursors over losing explicit bookmarks or follows.
+  const bytes = (value: unknown) =>
+    new TextEncoder().encode(JSON.stringify(value)).length;
+  let size = bytes(packed);
+  while (size > 94 * 1024 && read.length) {
+    const [id] = read.pop()!;
+    size -= bytes(id) + bytes(packed.read[id]) + 1;
+    delete packed.read[id];
+  }
+  if (size > 94 * 1024) throw new Error("profile_size");
+  return packed;
+}
+export function useSync(
+  account: AccountSync | undefined,
+  profile: Profile,
+  lang: Language,
+  apply: (p: Preferences) => void,
+) {
+  const [failed, fail] = useState(false);
+  const [syncing, status] = useState(false);
+  const base = useRef(account?.initial.profile ?? preferences(null, lang));
+  const revision = useRef(account?.initial.revision ?? 0);
+  const current = useRef(preferences(profile, lang));
+  const pending = useRef<Promise<void> | null>(null);
+  const latest = useRef(apply);
+  latest.current = apply;
+  const pref = preferences(profile, lang);
+  const key = JSON.stringify(pref);
+  useEffect(() => {
+    current.current = pref;
+    if (account && !same(base.current, pref)) void flush();
+  }, [key]);
+  function accept(next: Revision) {
+    const remote = next.profile ?? preferences(null, lang);
+    const combined = same(base.current, current.current)
+      ? remote
+      : merge(base.current, current.current, remote);
+    base.current = remote;
+    revision.current = next.revision;
+    if (!same(current.current, combined)) {
+      current.current = combined;
+      latest.current(combined);
+    }
+  }
+  function flush(refresh = false): Promise<void> {
+    if (!account) return Promise.resolve();
+    if (pending.current) return pending.current;
+    const { api } = account;
+    status(true);
+    const task = (async () => {
+      if (refresh) accept(await fetchProfile(api));
+      let retries = 0;
+      while (!same(base.current, current.current)) {
+        const sent = current.current;
+        try {
+          const payload = bounded(sent);
+          const next = await api<Revision>("me/profile", {
+            revision: revision.current,
+            profile: payload,
+          });
+          if (!Number.isSafeInteger(next.revision)) throw new Error("invalid");
+          base.current = sent;
+          accept({ revision: next.revision, profile: payload });
+          retries = 0;
+        } catch (error) {
+          if (
+            !(error instanceof Error) ||
+            error.message !== "conflict" ||
+            ++retries > 2
+          )
+            throw error;
+          accept(await fetchProfile(api));
+        }
+      }
+      fail(false);
+    })()
+      .catch(() => fail(true))
+      .finally(() => {
+        pending.current = null;
+        status(false);
+      });
+    pending.current = task;
+    return task;
+  }
+  useEffect(() => {
+    if (!account) return;
+    const refresh = () => {
+      if (!document.hidden) void flush(true);
+    };
+    window.addEventListener("focus", refresh);
+    const timer = setInterval(refresh, 60000);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      clearInterval(timer);
+    };
+  }, []);
+  return { failed, syncing, retry: () => void flush(true) };
+}

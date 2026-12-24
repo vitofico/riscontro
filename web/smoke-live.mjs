@@ -62,6 +62,17 @@ try {
       schedule: null,
     };
     const writes = [];
+    await page.route("**/auth/session", (route) =>
+      route.fulfill({
+        json: {
+          enabled: false,
+          user: null,
+          oidc: false,
+          local: false,
+          signup: false,
+        },
+      }),
+    );
     await page.route("**/api/v1/**", async (route) => {
       const path = new URL(route.request().url()).pathname.split("/").pop();
       const body = route.request().postDataJSON();

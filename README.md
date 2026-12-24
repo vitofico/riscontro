@@ -37,13 +37,13 @@ export OWNER_PASSWORD="$(openssl rand -hex 24)"
 docker compose -f compose.yaml -f compose.live.yaml up -d --build
 ```
 
-Open [the reader](http://127.0.0.1:3917) and sign in as **owner** with the value of OWNER_PASSWORD. Allow the first feed refresh to finish. The default Compose ports bind to loopback. Keep the same password for subsequent Compose commands. Use a TLS reverse proxy for remote access.
+Open [the reader](http://127.0.0.1:3917) and sign in as **owner** with the value of OWNER_PASSWORD. Allow the first feed refresh to finish. The default Compose ports bind to loopback. Keep the same password for subsequent Compose commands. For remote access set PUBLIC_ORIGIN to your external HTTPS origin and use a TLS reverse proxy.
 
 For a reproducible offline tour, set RISCONTRO_MODE=demo before starting the stack. The built-in edition has 22 reports and seven events. Try the housing vote, check the corrected tally, switch languages and open its timeline. The demo simulates usage and needs no model.
 
 ## What to expect
 
-This is an early single-owner web release. The reader can be installed from supporting browsers. Profiles, follows and saves are local to the browser. The server retains a rolling catalogue, so a saved link can expire. A native Android client and multi-user hosting are future work.
+Install the web reader from a supporting browser. [Local accounts and Authentik](docs/authentication.md) support synced saves, follows, reading progress and preferences. Interest learning stays on each device. If upgrading, sign in as **owner** first and choose **Account → Link Authentik** to keep your existing reader. The server retains a rolling catalogue, so a saved link can expire. A native Android client is planned.
 
 The original headlines stay in their published languages. AI comparisons and answers use your selected language. Some feeds supply only a title. Single-source reports are common. Matching, provenance and translations can be wrong. Check the original reporting before relying on a claim. Citation validation checks references and evidence anchors, and cannot determine whether a conclusion is true.
 

@@ -33,3 +33,53 @@ CREATE TABLE IF NOT EXISTS schedules (
     hour_utc int NOT NULL CHECK (hour_utc BETWEEN 0 AND 23),
     last_run date
 );
+
+-- Existing single-owner ledgers retain their original reader ID. Login
+-- identifiers stay separate from the public session ID and cookie secret.
+CREATE TABLE IF NOT EXISTS accounts (
+    reader text PRIMARY KEY REFERENCES readers ON DELETE CASCADE,
+    username text UNIQUE,
+    display_name text NOT NULL,
+    password_hash text,
+    password_version bigint NOT NULL DEFAULT 0,
+    disabled boolean NOT NULL DEFAULT false,
+    profile jsonb,
+    revision bigint NOT NULL DEFAULT 0,
+    CHECK ((password_hash IS NULL) = (username IS NULL))
+);
+CREATE TABLE IF NOT EXISTS identities (
+    issuer text NOT NULL,
+    subject text NOT NULL,
+    reader text NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    PRIMARY KEY (issuer,subject),
+    UNIQUE (reader,issuer)
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    id text PRIMARY KEY,
+    digest bytea NOT NULL UNIQUE,
+    reader text NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    issuer text,
+    method text NOT NULL CHECK(method IN ('local','oidc')),
+    created timestamptz NOT NULL DEFAULT now(),
+    expires timestamptz NOT NULL DEFAULT now()+interval '30 days'
+);
+CREATE INDEX IF NOT EXISTS reader_sessions ON sessions(reader,expires);
+CREATE TABLE IF NOT EXISTS login_flows (
+    state_hash bytea PRIMARY KEY,
+    browser_hash bytea NOT NULL UNIQUE,
+    nonce text NOT NULL,
+    verifier text NOT NULL,
+    password_version bigint,
+    link_session text REFERENCES sessions ON DELETE CASCADE,
+    expires timestamptz NOT NULL DEFAULT now()+interval '5 minutes'
+);
+CREATE TABLE IF NOT EXISTS login_limits (
+    key text PRIMARY KEY,
+    attempts integer NOT NULL,
+    expires timestamptz NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS login_policy (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    fingerprint bytea NOT NULL
+);

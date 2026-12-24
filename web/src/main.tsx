@@ -34,7 +34,6 @@ import {
 } from "./profile";
 import { Artwork, Print } from "./Artwork";
 import {
-  api,
   date,
   filterStories,
   originCount,
@@ -47,6 +46,9 @@ import {
 } from "./data";
 import { translate, type Label } from "./i18n";
 import "./style.css";
+import { AccountButton, AuthGate, type Access } from "./Auth";
+import { authText } from "./authCopy";
+import { importedProfile, isLanguage, local, useSync } from "./sync";
 
 const tabs = { compare: Scale, sources: BookOpen, history: History };
 const scopes: Scope[] = [
@@ -62,17 +64,13 @@ if (import.meta.env.PROD && "serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 const countries = ["all", "IT", "ES", "EU", "WORLD"] as const;
 const languages = { it: "Italiano", es: "Español", en: "English" };
-const saved = (() => {
-  try {
-    return localStorage.getItem("language");
-  } catch {
-    return null;
-  }
-})();
-const initial = saved === "en" || saved === "es" ? saved : "it";
-
-function App() {
-  const [lang, setLang] = useState<Language>(initial);
+function App({ access }: { access: Access }) {
+  const { account, api } = access;
+  const saved = account
+    ? (account.initial.profile?.language ?? local("riscontro.login.language"))
+    : local("language");
+  const [lang, setLang] = useState<Language>(isLanguage(saved) ? saved : "it");
+  const a = authText(lang);
   const t = translate(lang);
   const [edition, setEdition] = useState<Edition>();
   const [country, setCountry] = useState<(typeof countries)[number]>("all");
@@ -99,7 +97,34 @@ function App() {
     open,
     engage,
     pass,
-  } = useProfile();
+  } = useProfile(account);
+  const sync = useSync(account, profile, lang, (next) => {
+    patch({
+      ...next,
+      signals:
+        !Object.keys(next.read).length && Object.keys(profile.read).length
+          ? {}
+          : profile.signals,
+    });
+    if (lang !== next.language) {
+      setEdition(undefined);
+      setLang(next.language);
+    }
+  });
+  const [guest, setGuest] = useState(() =>
+    access.session.user?.owner ? importedProfile() : null,
+  );
+  function importPrevious() {
+    if (!guest || !access.session.user?.owner) return;
+    const combine = (x: string[], y: string[]) => [...new Set([...x, ...y])];
+    patch({
+      saved: combine(profile.saved, guest.saved),
+      following: combine(profile.following, guest.following),
+      pins: combine(profile.pins, guest.pins),
+      read: { ...guest.read, ...profile.read },
+    });
+    setGuest(null);
+  }
   const [scope, setScope] = useState<Scope>("all");
   const [query, setQuery] = useState("");
   const [unsupported, markUnsupported] = useState("");
@@ -211,7 +236,7 @@ function App() {
   function load() {
     document.documentElement.lang = lang;
     try {
-      localStorage.setItem("language", lang);
+      if (!account) localStorage.setItem("language", lang);
     } catch {
       /* session only */
     }
@@ -361,6 +386,15 @@ function App() {
                 </b>
               )}
             </button>
+            {account && (
+              <AccountButton
+                lang={lang}
+                access={access}
+                syncing={sync.syncing}
+                failed={sync.failed}
+                importData={guest ? importPrevious : undefined}
+              />
+            )}
           </div>
         </div>
         <nav className="wrap">
@@ -386,6 +420,11 @@ function App() {
         </nav>
       </header>
       <main className="wrap">
+        {sync.failed && (
+          <div className="sync-warning" role="alert">
+            {a("syncError")} <button onClick={sync.retry}>{t("retry")}</button>
+          </div>
+        )}
         {edition && (
           <div className="filter">
             <div className="scopes">
@@ -721,6 +760,7 @@ function App() {
                 {edition.route && (
                   <div hidden={tab !== "compare"}>
                     <Ask
+                      api={api}
                       key={story.id + lang + story.version}
                       last={earlier?.at}
                       event={story}
@@ -916,8 +956,8 @@ function App() {
             </button>
           </form>
           <section className="preferences">
-            <h3>{t("local")}</h3>
-            <small>{t("privacy")}</small>
+            <h3>{account ? a("sync") : t("local")}</h3>
+            <small>{account ? a("syncNote") : t("privacy")}</small>
             <small>{t("disclosure")}</small>
             {live && (
               <>
@@ -969,4 +1009,6 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <AuthGate>{(access) => <App access={access} />}</AuthGate>,
+);

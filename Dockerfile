@@ -9,7 +9,8 @@ COPY fixtures fixtures
 COPY sources.json .
 RUN touch src/main.rs && cargo build --locked --release && strip target/release/riscontro
 
-FROM node:24-bookworm-slim AS frontend
+# Web assets are platform independent. Run esbuild on the builder CPU.
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS frontend
 WORKDIR /app
 COPY web/package*.json ./
 RUN npm ci

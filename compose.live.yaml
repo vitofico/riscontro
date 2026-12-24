@@ -5,6 +5,7 @@ services:
     environment:
       DATABASE_URL: postgres://riscontro:local-demo@db:5432/riscontro
       OWNER_PASSWORD: ${OWNER_PASSWORD:?Set a random owner password}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://127.0.0.1:3917}
       RISCONTRO_MODE: ${RISCONTRO_MODE:-live}
     depends_on:
       db: {condition: service_healthy}

@@ -1,3 +1,4 @@
+import { guestKey, signalKey, local, type AccountSync } from "./sync";
 import { useEffect, useRef, useState } from "react";
 import { type Story } from "./data";
 
@@ -219,22 +220,40 @@ export function search(
     ? found.sort((a, b) => p.read[b.id].at - p.read[a.id].at)
     : found;
 }
-const key = "riscontro.profile.1";
-function restore(): Profile {
+export function restore(account?: AccountSync): Profile {
+  if (account) {
+    const server = account.initial.profile ?? empty;
+    let signals: Profile["signals"] = {};
+    try {
+      const cached = JSON.parse(local(signalKey(account.id)) ?? "{}");
+      for (const [k, v] of Object.entries(cached as Profile["signals"])) {
+        if (v && Number.isFinite(v.at) && Number.isFinite(v.score))
+          signals[k] = { at: v.at, score: v.score };
+      }
+    } catch {
+      /* No local behavioural data available. */
+    }
+    return { ...server, signals };
+  }
   try {
-    return { ...empty, ...JSON.parse(localStorage.getItem(key) || "{}") };
+    return { ...empty, ...JSON.parse(local(guestKey) ?? "{}") };
   } catch {
     return empty;
   }
 }
-export function useProfile() {
-  const [profile, setProfile] = useState(restore);
+export function useProfile(account?: AccountSync) {
+  const [profile, setProfile] = useState(() => restore(account));
   const [snapshot, snapshotProfile] = useState(profile);
   const impressions = useRef(new Set<string>());
   const opened = useRef(new Set<string>());
   useEffect(() => {
     try {
-      localStorage.setItem(key, JSON.stringify(profile));
+      if (account)
+        localStorage.setItem(
+          signalKey(account.id),
+          JSON.stringify(profile.signals),
+        );
+      else localStorage.setItem(guestKey, JSON.stringify(profile));
     } catch {
       /* In-memory fallback */
     }

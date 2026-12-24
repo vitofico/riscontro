@@ -1,3 +1,4 @@
+import type { Requester } from "./session";
 import { useState } from "react";
 import {
   ArrowUpRight,
@@ -18,7 +19,6 @@ import {
   type Claim,
   type Budget,
   type Story,
-  api,
 } from "./data";
 import { translate, type Label } from "./i18n";
 
@@ -114,6 +114,7 @@ export function Claims({
 }
 
 type AskProps = References & {
+  api: Requester;
   event: Story;
   lang: Language;
   token: string;
@@ -124,6 +125,7 @@ type AskProps = References & {
   last?: number;
 };
 export function Ask({
+  api,
   event,
   lang,
   token,

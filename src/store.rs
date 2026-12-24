@@ -54,7 +54,7 @@ impl Database {
             live: false,
         }
     }
-    async fn connect(&self) -> Result<Client> {
+    pub(crate) async fn connect(&self) -> Result<Client> {
         let (client, connection) = tokio_postgres::connect(&self.url, NoTls).await?;
         tokio::spawn(async move {
             if connection.await.is_err() {
@@ -198,7 +198,7 @@ impl Database {
             .map(|r| json!({"lang":r.get::<_,String>(0),"hour":r.get::<_,i32>(1)})))
     }
     pub async fn due(&self) -> Result<Vec<(String, String)>> {
-        Ok(self.connect().await?.query("SELECT reader,lang FROM schedules WHERE (last_run IS NULL OR last_run<current_date) AND hour_utc=extract(hour from now())",&[]).await?.into_iter().map(|r|(r.get(0),r.get(1))).collect())
+        Ok(self.connect().await?.query("SELECT reader,lang FROM schedules JOIN accounts USING(reader) WHERE NOT disabled AND (last_run IS NULL OR last_run<current_date) AND hour_utc=extract(hour from now())",&[]).await?.into_iter().map(|r|(r.get(0),r.get(1))).collect())
     }
     pub async fn events(&self, lang: &str) -> Result<Vec<Event>> {
         if !matches!(lang, "it" | "es" | "en") {

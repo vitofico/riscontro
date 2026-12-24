@@ -1,0 +1,120 @@
+use super::*;
+use std::collections::BTreeMap;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Update {
+    revision: i64,
+    profile: Value,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Preferences {
+    language: Option<String>,
+    pins: Vec<String>,
+    saved: Vec<String>,
+    following: Vec<String>,
+    read: BTreeMap<String, Cursor>,
+    #[serde(rename = "initialized")]
+    _initialized: bool,
+    #[serde(rename = "paused")]
+    _paused: bool,
+    #[serde(rename = "chronological")]
+    _chronological: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cursor {
+    at: i64,
+    version: i32,
+    date: String,
+    ids: Vec<String>,
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !matches!(id, "__proto__" | "constructor" | "prototype")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn validate(value: &Value) -> Result<()> {
+    if !value.is_object() || value.to_string().len() > 96 * 1024 {
+        return Err(Error("invalid"));
+    }
+    let p: Preferences = serde_json::from_value(value.clone()).map_err(|_| Error("invalid"))?;
+    if p.language
+        .is_some_and(|s| !matches!(s.as_str(), "it" | "es" | "en"))
+        || p.pins.len() > 4
+        || p.pins
+            .iter()
+            .any(|s| !matches!(s.as_str(), "IT" | "ES" | "EU" | "WORLD"))
+        || p.saved.iter().chain(&p.following).any(|s| !valid_id(s))
+        || p.read.len() > 500
+        || p.read.iter().any(|(id, c)| {
+            !valid_id(id)
+                || c.version < 0
+                || c.at < 0
+                || c.ids.len() > 32
+                || c.ids.iter().any(|s| !valid_id(s))
+                || chrono::NaiveDate::parse_from_str(&c.date, "%Y-%m-%d").is_err()
+        })
+    {
+        return Err(Error("invalid"));
+    }
+    Ok(())
+}
+
+pub(super) async fn read(
+    State(a): State<Access>,
+    Extension(user): Extension<User>,
+) -> Result<Json<Value>> {
+    let db = a.0.db.connect().await?;
+    let row = db
+        .query_opt(
+            "SELECT revision,profile FROM accounts WHERE reader=$1 AND NOT disabled",
+            &[&user.id],
+        )
+        .await?
+        .ok_or(Error("session"))?;
+    Ok(Json(
+        json!({"revision":row.get::<_,i64>(0),"profile":row.get::<_,Option<Value>>(1)}),
+    ))
+}
+pub(super) async fn save(
+    State(a): State<Access>,
+    Extension(user): Extension<User>,
+    Json(update): Json<Update>,
+) -> Result<Json<Value>> {
+    validate(&update.profile)?;
+    let db = a.0.db.connect().await?;
+    let row=db.query_opt("UPDATE accounts SET profile=$3, revision=revision+1 WHERE reader=$1 AND revision=$2 AND NOT disabled
+        AND EXISTS(SELECT 1 FROM sessions WHERE id=$4 AND reader=$1 AND expires>now()) RETURNING revision",
+        &[&user.id,&update.revision,&update.profile,&user.session]).await?.ok_or(Error("conflict"))?;
+    Ok(Json(
+        json!({"revision":row.get::<_,i64>(0),"profile":update.profile}),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_sync_preferences() {
+        assert!(
+            validate(&json!({"pins":["IT","ES"],"saved":["rent-vote"],"language":"es"})).is_ok()
+        );
+        for v in [
+            json!({"signals":{}}),
+            json!({"token":"never"}),
+            json!({"pins":["ZZ"]}),
+            json!({"read":{"__proto__":{}}}),
+        ] {
+            assert!(validate(&v).is_err());
+        }
+    }
+}

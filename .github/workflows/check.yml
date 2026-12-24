@@ -41,6 +41,26 @@ jobs:
           cargo test --locked ledger -- --ignored
           node web/smoke.mjs
           node web/smoke-live.mjs
+      - name: Test local accounts, OIDC and sign-in screens
+        env:
+          DATABASE_URL: postgres://riscontro:local-demo@127.0.0.1:53917/authdb
+        run: |
+          docker exec "${{ job.services.db.id }}" createdb -U riscontro authdb
+          RISCONTRO_TEST_PASSWORD="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
+          export RISCONTRO_TEST_PASSWORD
+          docker exec -i "${{ job.services.db.id }}" psql -v ON_ERROR_STOP=1 -U riscontro authdb <<'SQL'
+          CREATE SCHEMA riscontro_demo;
+          CREATE TABLE riscontro_demo.readers (
+            id text PRIMARY KEY,
+            maximum int NOT NULL DEFAULT 18 CHECK (maximum BETWEEN 0 AND 1000),
+            automatic int NOT NULL DEFAULT 60 CHECK (automatic BETWEEN 0 AND 100)
+          );
+          INSERT INTO riscontro_demo.readers VALUES ('00000000-0000-4000-8000-000000000001',37,42);
+          SQL
+          RISCONTRO_TEST_LEGACY=true node scripts/local-auth-smoke.mjs
+          node scripts/oidc-smoke.mjs
+          unset RISCONTRO_TEST_PASSWORD
+          node web/smoke-auth.mjs
   image:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

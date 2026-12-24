@@ -1,3 +1,4 @@
+import { client } from "./session";
 export type Language = "it" | "en" | "es";
 export type Budget = {
   limit: number;
@@ -52,22 +53,7 @@ export type Edition = {
   route: string | null;
 };
 
-export async function api<T>(path: string, body?: object): Promise<T> {
-  const response = await fetch(
-    "/api/v1/" + path,
-    body
-      ? {
-          method:
-            path === "me/budget" || path === "me/schedule" ? "PUT" : "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }
-      : undefined,
-  );
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
-  return result;
-}
+export const api = client(null);
 export function filterStories(events: Story[], country: string) {
   return events.filter(
     (event) => country === "all" || event.country === country,

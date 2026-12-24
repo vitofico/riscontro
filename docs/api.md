@@ -1,9 +1,21 @@
 # Local API v1
 
-The Rust types in [types.rs](../src/types.rs) mirror the [client types](../web/src/data.ts). Dates use YYYY-MM-DD. Supported language codes are it, es and en. Owner mode uses HTTP Basic authentication on every request. Loopback development without a password uses the HttpOnly cookie issued by the first edition request. Send application/json on writes.
+The Rust types in [types.rs](../src/types.rs) mirror the [client types](../web/src/data.ts). Dates use YYYY-MM-DD. Supported language codes are it, es and en. Send JSON bodies and the exact browser Origin on writes. Start with GET /auth/session to read enabled, local, signup, oidc and user. Loopback guests use the cookie issued by the first edition request. In account mode send both the HttpOnly cookie and X-Riscontro-Session from user.session on protected requests. Refresh session state if the account changes in another tab.
+
+| Login and account routes | Purpose |
+| --- | --- |
+| POST /auth/login or /auth/register | Send {username, password} to start a local session |
+| GET /auth/login/oidc and GET /auth/callback | Browser redirects for Authentik |
+| POST /auth/link | Send {password} from a signed-in local account and navigate to the returned authorization URL |
+| GET /auth/sessions | List current account sessions |
+| POST /auth/revoke | Revoke by {id} |
+| POST /auth/password | Send {current, password} to change the local password |
+| POST /auth/logout | End the current session |
 
 | Method and path under /api/v1 | Request | Result |
 | --- | --- | --- |
+| GET /me/profile | Signed-in readers only | {revision, profile} |
+| PUT /me/profile | {revision, profile} | New revision and profile, 409 on conflict. Reconcile with a fresh GET before retrying. |
 | GET /edition | ?lang=it | Ordered events with cached claims, reader budget and route (null in demo mode) |
 | PUT /me/budget | {limit, automatic} | Updated budget |
 | POST /events/{id}/syntheses | {lang, version, token?} | Claims and budget |

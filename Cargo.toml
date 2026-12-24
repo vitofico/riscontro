@@ -21,8 +21,8 @@ feed-rs = "2"
 chrono = "0.4"
 futures = "0.3"
 scraper = "0.24"
-base64 = "0.22"
-subtle = "2"
+argon2 = "0.5"
+openidconnect = { version = "4", default-features = false, features = ["reqwest", "rustls-tls"] }
 
 [profile.release]
 opt-level = 2
