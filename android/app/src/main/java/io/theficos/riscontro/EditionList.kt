@@ -1,0 +1,56 @@
+package io.theficos.riscontro
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun EditionList(
+    list: LazyListState,
+    title: String,
+    busy: Boolean,
+    refresh: () -> Job,
+    content: LazyListScope.() -> Unit
+) {
+    val state = rememberPullToRefreshState()
+    val scope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
+    val label = tr(R.string.refresh)
+
+    fun requestRefresh(): Boolean {
+        if (busy || refreshing) return false
+        refreshing = true
+        val job = refresh()
+        scope.launch {
+            try { job.join() } finally { refreshing = false }
+        }
+        return true
+    }
+
+    Box(Modifier.fillMaxSize().pullToRefresh(
+        isRefreshing = refreshing, state = state, enabled = !busy,
+        onRefresh = { requestRefresh() }
+    )) {
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize().semantics {
+            paneTitle = title
+            isTraversalGroup = true
+            if (!busy && !refreshing) customActions = listOf(CustomAccessibilityAction(label, ::requestRefresh))
+        }, content = content)
+        PullToRefreshDefaults.Indicator(
+            state = state, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter)
+        )
+    }
+}

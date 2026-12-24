@@ -15,25 +15,52 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ComparisonReaderTest {
-    @Test fun groupedComparisonOpensTheCitedOriginal() {
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        fun find(text: String, node: AccessibilityNodeInfo? = automation.rootInActiveWindow): AccessibilityNodeInfo? {
-            node ?: return null
-            if (node.text?.contains(text) == true) return node
-            return (0 until node.childCount).firstNotNullOfOrNull { find(text, node.getChild(it)) }
+
+    private val automation get() = InstrumentationRegistry.getInstrumentation().uiAutomation
+
+    private fun find(text: String, node: AccessibilityNodeInfo? = automation.rootInActiveWindow): AccessibilityNodeInfo? {
+        node ?: return null
+        if (node.text?.contains(text) == true) return node
+        return (0 until node.childCount).firstNotNullOfOrNull { find(text, node.getChild(it)) }
+    }
+
+    private fun awaitText(text: String): AccessibilityNodeInfo {
+        repeat(80) {
+            find(text)?.let { return it }
+            Thread.sleep(100)
         }
-        fun awaitText(text: String): AccessibilityNodeInfo {
-            repeat(80) {
-                find(text)?.let { return it }
-                Thread.sleep(100)
+        error("Missing $text")
+    }
+
+    private fun tap(text: String) {
+        var node = awaitText(text)
+        while (!node.isClickable) node = node.parent ?: error("No action for $text")
+        assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    @Test fun privateReportsCanBeComparedWithoutAi() {
+        val reports = listOf(
+            Source("a", "EL PAÍS", "es", "Primer título", "2026-12-24", local_only = true),
+            Source("b", "El Mundo", "es", "Segundo título", "2026-12-24", text = "Otra perspectiva", local_only = true)
+        )
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        Column(Modifier.safeDrawingPadding()) { LocalComparison(reports) }
+                    }
+                }
             }
-            error("Missing $text")
+            tap("Confronta le fonti")
+            awaitText("Confronto senza IA")
+            awaitText("Primer título")
+            awaitText("Otra perspectiva")
+            tap("Chiudi")
+            awaitText("Confronta le fonti")
         }
-        fun tap(text: String) {
-            var node = awaitText(text)
-            while (!node.isClickable) node = node.parent ?: error("No action for $text")
-            assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-        }
+    }
+
+    @Test fun groupedComparisonOpensTheCitedOriginal() {
         val sources = listOf(
             Source("a", "RaiNews", "it", "Stop agli occhiali di Meta nei Paesi Bassi, si riapre il dibattito", "2026-12-24"),
             Source("b", "elDiario.es", "es", "Países Bajos prohíbe la venta de las gafas de Meta por privacidad", "2026-12-24", origin = "EFE")

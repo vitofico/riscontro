@@ -32,6 +32,7 @@
     <string name="unfollow">Dejar de seguir</string>
     <string name="token">Token para esta solicitud</string>
     <string name="ask">Pregunta sobre esta noticia</string>
+    <string name="local_comparison">Comparación sin IA</string>
     <string name="compare">Comparar fuentes</string>
     <string name="send">Preguntar</string>
     <string name="insufficient">Fuentes insuficientes</string>

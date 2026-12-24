@@ -32,6 +32,7 @@
     <string name="unfollow">Ne plus suivre</string>
     <string name="token">Jeton du routeur pour cette requête</string>
     <string name="ask">Poser une question sur cet article</string>
+    <string name="local_comparison">Comparaison sans IA</string>
     <string name="compare">Comparer les sources</string>
     <string name="send">Demander</string>
     <string name="insufficient">Sources insuffisantes</string>

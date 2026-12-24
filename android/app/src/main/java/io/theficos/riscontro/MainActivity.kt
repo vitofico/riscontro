@@ -299,8 +299,6 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
         Box(Modifier.weight(1f)) {
             if (current == null) Masthead() else TextButton({ selected = null; trail = emptyList() }) { Text("← " + tr(sections[tab])) }
         }
-        if (current == null && snapshot.edition != null)
-            TextButton({ reader.refresh() }, enabled = !screen.busy) { Text(tr(R.string.refresh)) }
         TextButton({ account = true }) { Text(tr(R.string.settings)) }
     }
     ReaderSettings(reader, screen, account, close = { account = false }) {
@@ -366,10 +364,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                     if ((tab in 1..2 || tab == 5) && current == null && !account)
                         key(tab) { Listen(stories, snapshot.editionLanguage, snapshot.edition.live) }
                     val sectionTitle = tr(sections[tab])
-                    LazyColumn(state = list, modifier = Modifier.fillMaxSize().semantics {
-                        paneTitle = sectionTitle
-                        isTraversalGroup = true
-                    }) {
+                    EditionList(list, sectionTitle, screen.busy, reader::refresh) {
                         if (tab == 3 && stories.isNotEmpty()) item {
                             val time = stories.sumOf { it.seconds() }
                             Text(tr(R.string.read_estimate, (time + 59) / 60), Modifier.padding(16.dp))
