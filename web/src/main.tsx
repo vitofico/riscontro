@@ -248,7 +248,7 @@ function App({ access }: { access: Access }) {
         : events;
   const [multiOnly, onlyMultiple] = useState(false);
   const [preferMulti, prioritize] = useState(
-    () => local("riscontro.multiple.first") !== "off",
+    () => local("riscontro.multiple.first") === "on",
   );
   const matches = search(
     filterStories(candidates, country),
@@ -337,9 +337,14 @@ function App({ access }: { access: Access }) {
     earlier &&
     story &&
     story.sources.filter((s) => !earlier.ids.includes(s.id));
+  const modelSources = (e: Story) =>
+    e.sources.filter((s) => !s.social && !s.local_only);
+  const localOnly = story && !modelSources(story).length;
   const prepIds = feed
     .filter(
-      (e) => originCount(e) >= 2 && (scope !== "all" || storyDay(e) === day),
+      (e) =>
+        originCount({ sources: modelSources(e) }) >= 2 &&
+        (scope !== "all" || storyDay(e) === day),
     )
     .slice(0, 5)
     .map((e) => e.id);
@@ -1407,6 +1412,11 @@ function App({ access }: { access: Access }) {
                   </h2>
                   {tab === "compare" && (
                     <>
+                      {story.sources.some((s) => s.local_only) && (
+                        <p className="notice">
+                          {readerCopy(lang)("privatePapers")}
+                        </p>
+                      )}
                       {live && originCount(story) === 1 && (
                         <p className="notice">{t("coverageGap")}</p>
                       )}
@@ -1443,6 +1453,7 @@ function App({ access }: { access: Access }) {
                     </>
                   )}
                   {tab === "compare" &&
+                    !localOnly &&
                     (story.claims.length ? (
                       <>
                         <div className="meta">
@@ -1495,7 +1506,7 @@ function App({ access }: { access: Access }) {
                       </section>
                     ))}
 
-                  {edition.route && (
+                  {edition.route && !localOnly && (
                     <div hidden={tab !== "compare"}>
                       <Ask
                         api={api}

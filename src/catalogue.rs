@@ -8,6 +8,21 @@ use std::{collections::BTreeSet, io::Read, sync::OnceLock};
 mod polls;
 pub(crate) use polls::{recent_articles, record_polls, save_articles};
 
+const NEWSPAPERS: &str = include_str!("newspapers.json");
+
+pub(crate) fn personal_outlet(name: &str) -> bool {
+    static PAPERS: OnceLock<BTreeSet<String>> = OnceLock::new();
+    PAPERS
+        .get_or_init(|| {
+            serde_json::from_str::<Vec<Value>>(NEWSPAPERS)
+                .expect("built-in newspaper list")
+                .iter()
+                .filter_map(|row| row["outlet"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .contains(name)
+}
+
 static CONFIG: OnceLock<Result<Value>> = OnceLock::new();
 
 pub fn feeds() -> Result<Value> {
@@ -22,7 +37,8 @@ pub fn feeds() -> Result<Value> {
                     return Err(Error("feeds"));
                 }
             }
-            combined(&bytes)
+            let personal = std::env::var("RISCONTRO_PERSONAL_NEWSPAPERS").as_deref() == Ok("true");
+            catalogue(&bytes, personal)
         })
         .as_ref()
         .cloned()
@@ -30,9 +46,16 @@ pub fn feeds() -> Result<Value> {
 }
 
 pub(crate) fn combined(bytes: &[u8]) -> Result<Value> {
+    catalogue(bytes, false)
+}
+
+fn catalogue(bytes: &[u8], personal: bool) -> Result<Value> {
     let mut list: Vec<Value> =
         serde_json::from_str(include_str!("../sources.json")).map_err(|_| Error("feeds"))?;
-    if !bytes.is_empty() {
+    for bytes in [if personal { NEWSPAPERS.as_bytes() } else { &[] }, bytes] {
+        if bytes.is_empty() {
+            continue;
+        }
         let extra: Vec<Value> = serde_json::from_slice(bytes).map_err(|_| Error("feeds"))?;
         if extra.len() > 32 {
             return Err(Error("feeds"));
@@ -225,6 +248,27 @@ pub async fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn newspaper_catalogue_is_opt_in_and_headline_only() {
+        let normal = combined(&[]).unwrap();
+        let personal = catalogue(&[], true).unwrap();
+        let outlets = |v: &Value| {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| personal_outlet(r["outlet"].as_str().unwrap()))
+                .count()
+        };
+        assert_eq!(outlets(&normal), 0);
+        let papers: Vec<Value> = serde_json::from_str(NEWSPAPERS).unwrap();
+        assert_eq!(outlets(&personal), papers.len());
+        assert!(
+            papers
+                .iter()
+                .all(|paper| paper.get("excerpt").is_none() && paper.get("social").is_none())
+        );
+        assert!(catalogue(NEWSPAPERS.as_bytes(), true).is_err());
+    }
     #[test]
     fn operator_additions_are_public_headline_feeds() {
         let mut entry = json!({"outlet":"Test","lang":"es","url":"https://news.example.org/rss"});

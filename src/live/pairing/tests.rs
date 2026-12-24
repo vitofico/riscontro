@@ -251,7 +251,17 @@ fn replay_catalogue() {
     let labels = env::var_os("RISCONTRO_REPLAY_LABELS")
         .map(|path| serde_json::from_reader(input(path)).unwrap())
         .unwrap_or_default();
-    let result = crate::live::replay::run(|| events_with_vectors("it", &sources, &vectors), labels);
+    let pivot = env::var_os("RISCONTRO_REPLAY_PIVOT")
+        .map(|path| serde_json::from_reader(input(path)).unwrap())
+        .unwrap_or_default();
+    let result = crate::live::replay::run(
+        || {
+            crate::live::DayCache::default()
+                .build_with_pivot(&sources, &vectors, &[], &pivot)
+                .edition("it")
+        },
+        labels,
+    );
     let mut output =
         BufWriter::new(File::create_new(env::var_os("RISCONTRO_REPLAY_OUTPUT").unwrap()).unwrap());
     serde_json::to_writer(&mut output, &result).unwrap();
@@ -589,4 +599,132 @@ fn duplicate_headline_cannot_split_a_wire_origin() {
         assert_eq!(cards[0].reporting_origins(), 1);
         assert!(cards[0].sources.iter().all(|s| s.origin == "Reuters"));
     }
+}
+
+#[test]
+fn different_newsrooms_require_a_shared_event_and_verified_midnight_window() {
+    let mut first = row("a", "Muere la actriz Elena Rossi a los 76 años", "es", 1);
+    first.published_at = "2026-03-01T23:15:00Z".into();
+    let mut other = row(
+        "b",
+        "Addio a Elena Rossi, la cantante aveva 76 anni",
+        "it",
+        2,
+    );
+    other.outlet = "Independent".into();
+    other.origin = "Independent".into();
+    let check = |second: &Source| events("en", &[first.clone(), second.clone()]);
+    assert_eq!(check(&other).len(), 2);
+    other.published_at = "2026-03-02T13:00:00Z".into();
+    assert_eq!(check(&other).len(), 2);
+    other.published_at = "2026-03-02T01:00:00Z".into();
+    let cards = check(&other);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].reporting_origins(), 2);
+    assert!(
+        cards[0]
+            .sources
+            .iter()
+            .any(|s| s.id == "b" && s.date == "2026-03-02")
+    );
+    for title in [
+        "Addio a Elena Rossi, aveva 67 anni",
+        "Addio a Elena Martelli, aveva 76 anni",
+        "Elena Rossi, cinque successi al cinema",
+    ] {
+        other.title = title.into();
+        assert_eq!(check(&other).len(), 2, "{title}");
+    }
+}
+
+#[test]
+fn matching_names_and_pivot_cannot_override_distinct_people_or_actions() {
+    let pairs = [
+        (
+            "Hollywood actor David Evans dies at 75",
+            "Hollywood actor David Jones dies at 75",
+        ),
+        (
+            "Police arrested Alex Reed in Boston over stolen diamonds",
+            "Police released Alex Reed in Boston over stolen diamonds",
+        ),
+        (
+            "Paris mayor Sofia Rossi opens the central research library",
+            "Madrid mayor Sofia Rossi opens the central research library",
+        ),
+    ];
+    for (a, b) in pairs {
+        let first = row("a", a, "en", 1);
+        let mut second = row("b", b, "de", 1);
+        second.outlet = "Second".into();
+        second.origin = "Second".into();
+        let pivot = crate::live::Pivot::from([("b".into(), a.into())]);
+        let cards = crate::live::DayCache::default()
+            .build_with_pivot(&[first, second], &Default::default(), &[], &pivot)
+            .edition("en");
+        assert_eq!(cards.len(), 2, "{a} / {b}");
+    }
+}
+
+#[test]
+fn english_pivot_requires_original_evidence_and_preserves_wire_credit() {
+    let first = row(
+        "a",
+        "Tokyo museum returns rare bronze sculpture to Milan",
+        "en",
+        1,
+    );
+    let mut second = row("b", "Tokyo: bronzo antico restituito a Milano", "it", 1);
+    second.outlet = "Second".into();
+    second.origin = "Second".into();
+    let pair = [first.clone(), second];
+    let pivot = crate::live::Pivot::from([(
+        "b".into(),
+        "Tokyo museum returns rare bronze sculpture to Milan".into(),
+    )]);
+    assert_eq!(events("it", &pair).len(), 2);
+    let view = crate::live::DayCache::default()
+        .build_with_pivot(&pair, &Default::default(), &[], &pivot)
+        .edition("it");
+    assert_eq!(view.len(), 1);
+    assert_eq!(view[0].sources[0].title, pair[1].title);
+    let mut original = first.clone();
+    original.published_at = "2026-03-01T23:30:00Z".into();
+    let mut wire = row("b", &first.title, "en", 2);
+    wire.published_at = "2026-03-02T01:00:00Z".into();
+    wire.outlet = "Second".into();
+    wire.origin = "dpa".into();
+    let cards = events("en", &[original, wire]);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].reporting_origins(), 1);
+    assert!(cards[0].sources.iter().all(|s| s.origin == "dpa"));
+}
+
+#[test]
+fn matching_a_rare_phrase_requires_consistent_action_and_provenance() {
+    let mut a = row(
+        "a",
+        "Two Danish sailors missing after tanker struck off Madagascar",
+        "en",
+        1,
+    );
+    a.published_at = "2026-03-01T14:00:00Z".into();
+    let mut b = row(
+        "b",
+        "Two Danish seafarers missing after projectile hits oil tanker off Madagascar",
+        "en",
+        1,
+    );
+    b.published_at = "2026-03-01T16:00:00Z".into();
+    b.outlet = "Gazette".into();
+    b.origin = "Gazette".into();
+    let paired = events("en", &[a.clone(), b.clone()]);
+    assert_eq!(paired.len(), 1);
+    assert_eq!(paired[0].reporting_origins(), 2);
+    b.title = b.title.replace("missing", "rescued");
+    assert_eq!(events("en", &[a.clone(), b.clone()]).len(), 2);
+    b.title = format!("{}!", a.title.to_uppercase());
+    let mut group = vec![a];
+    super::add_source(&mut group, b);
+    assert_eq!(group[0].origin, group[1].origin);
 }

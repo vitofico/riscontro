@@ -49,7 +49,7 @@ Check every result against the publisher's own feed directory. Discovery recogni
 
 ## Probe and approval
 
-Check the publisher's terms before requesting a feed. The Rust probe is the only networked step in these commands. It uses the collector's public HTTPS restrictions, pinned DNS, no redirects, 10-second timeout, 2.5 MB response cap, four concurrent fetches, headline-only parsing and same-host article links. It does not initialize PostgreSQL, fetch article pages, use AI or write to the active catalogue.
+Check the publisher's terms before requesting a feed. The Rust probe is the only networked step in these commands. It uses the collector's public HTTPS restrictions, pinned DNS, no redirects, 10-second timeout, 2.5 MB response cap, four concurrent fetches, headline-only parsing and same-host article links with the three reviewed [publisher exceptions](sources.md#operational-limits). It does not initialize PostgreSQL, fetch article pages, use AI or write to the active catalogue.
 
 ```sh
 python3 scripts/review-feeds.py prepare "$work/worksheet.json" > "$work/proposed.json"
@@ -120,3 +120,5 @@ cargo test --locked live::pairing::tests::replay_catalogue -- --ignored --exact
 ```
 
 The test emits cards, sample pairs, stage decisions and a confusion matrix. Keep the output private. Review rejected candidates as well as accepted joins and use held-out dates to estimate generalization. Passing hand-selected examples demonstrates regression coverage only.
+
+For a private replay, run the ignored `live_probe` with `RISCONTRO_PROBE_OUTPUT` set to a new file outside the repository. This saves the non-social reports only. Run the same collection through both builds with `RISCONTRO_REPLAY_SOURCES`. The updated matcher also accepts `RISCONTRO_REPLAY_PIVOT`, a JSON object mapping eligible source IDs to English translations of their matching headline revision. Keep snapshots private and inspect the new cross-publisher pairs before interpreting count changes.

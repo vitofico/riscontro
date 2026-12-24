@@ -10,6 +10,7 @@ pub fn order_sources(sources: &mut [Source], lang: &str) {
         let rank = |s: &Source| {
             (
                 s.lang != lang,
+                s.lang != lang && s.original_only(),
                 s.format == "video" || s.url.contains("/video/"),
                 s.primary,
             )
@@ -21,6 +22,52 @@ pub fn order_sources(sources: &mut [Source], lang: &str) {
     });
 }
 
+pub(super) fn add_source(group: &mut Vec<Source>, mut item: Source) {
+    let s = &item;
+    // An uncredited copy may arrive before the item carrying the
+    // wire credit. Resolve the whole duplicate set together so a
+    // later rewrite from that agency cannot count as a new origin.
+    let normalized = |text: &str| {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    let title = normalized(&s.title);
+    let duplicate = |old: &Source| {
+        (!title.is_empty() && title == normalized(&old.title))
+            || old.title.eq_ignore_ascii_case(&s.title)
+            || (!old.text.is_empty() && old.text == s.text)
+    };
+    if let Some(first) = group.iter().find(|old| duplicate(old)) {
+        let wire = [
+            "Reuters",
+            "ANSA",
+            "AFP",
+            "EFE",
+            "Associated Press",
+            "dpa",
+            "Adnkronos",
+            "Europa Press",
+        ];
+        let mut credits = std::iter::once(s)
+            .chain(group.iter().filter(|old| duplicate(old)))
+            .map(|report| report.origin.as_str())
+            .filter(|origin| wire.contains(origin));
+        let canonical = match credits.next() {
+            Some(name) if credits.all(|other| other == name) => name,
+            Some(_) => "unknown",
+            None => &first.origin,
+        }
+        .to_owned();
+        for old in group.iter_mut().filter(|old| duplicate(old)) {
+            old.origin.clone_from(&canonical);
+        }
+        item.origin = canonical;
+    }
+    group.push(item);
+}
+mod coverage;
 mod lexicon;
 
 pub(super) fn headline(title: &str) -> Terms {
@@ -96,6 +143,7 @@ fn translation(
 pub(super) fn translations(
     groups: impl Iterator<Item = (Terms, Vec<Source>)>,
     vectors: &Vectors,
+    pivot: &super::Pivot,
 ) -> Partition {
     // Bounded per-newsroom index. Match across the day cache so a late
     // translation doesn't invalidate unrelated days. Keep earliest date
@@ -153,7 +201,7 @@ pub(super) fn translations(
             result.push((tokens, group));
         }
     }
-    result
+    coverage::combine(result, pivot)
 }
 
 #[cfg(test)]

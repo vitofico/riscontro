@@ -12,6 +12,7 @@ services:
       LOCAL_AUTH: "true"
       OWNER_PASSWORD:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://127.0.0.1:3917}
+      RISCONTRO_PERSONAL_NEWSPAPERS: ${RISCONTRO_PERSONAL_NEWSPAPERS:-false}
       RISCONTRO_MODE: ${RISCONTRO_MODE:-live}
     depends_on:
       db: {condition: service_healthy}

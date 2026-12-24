@@ -20,8 +20,10 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val id: String, val outlet: String, val lang: String, val title: String, val date: String,
     val url: String = "", val text: String = "", val origin: String = "", val primary: Boolean = false,
     val published_at: String = "", val updated_at: String = "", val format: String = "",
-    val byline: String = "", val social: Boolean = false
-)
+    val byline: String = "", val social: Boolean = false, val local_only: Boolean = false
+) {
+    val aiEligible get() = !local_only && !social && (title.isNotBlank() || text.isNotBlank())
+}
 @Serializable data class StoryLink(val id: String, val kind: String, val reason: String)
 @Serializable data class Claim(val kind: String, val text: String, val sources: List<String>)
 @Serializable data class Story(
@@ -35,10 +37,14 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 ) {
     // Keep this conservative count aligned with web/src/data.ts. Multiple
     // outlets syndicating a wire report are still a single reporting origin.
-    val originCount: Int by lazy {
+    val originCount: Int by lazy { countOrigins(sources) }
+    val aiOriginCount: Int by lazy { countOrigins(sources.filter { it.aiEligible }) }
+    val hasAiSource get() = sources.any { it.aiEligible }
+
+    private fun countOrigins(reports: List<Source>): Int {
         val origins = mutableSetOf<String>()
         val outlets = mutableSetOf<String>()
-        for (report in sources) {
+        for (report in reports) {
             if (report.primary || report.social) continue
             val origin = report.origin.trim().lowercase()
             val outlet = report.outlet.trim().lowercase()
@@ -46,7 +52,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
             origins.add(origin)
             outlets.add(outlet)
         }
-        minOf(origins.size, outlets.size)
+        return minOf(origins.size, outlets.size)
     }
     fun saved(profile: Profile) = id in profile.saved || aliases.any { it in profile.saved }
     val headlineOnly get() = sources.isNotEmpty() && sources.all { it.text.isBlank() }
@@ -210,12 +216,19 @@ internal fun Snapshot.ranked(now: Long): List<Story> {
     val current = if (edition?.live == true) pool.filter { it.localDay() == today } else emptyList()
     if (current.isNotEmpty()) {
         val fresh = current.mapTo(hashSetOf()) { it.id }
-        return ordered(current) + ordered(pool.filterNot { it.id in fresh })
+        return ordered(current, diversify = true) + ordered(pool.filterNot { it.id in fresh })
     }
     return ordered(pool)
 }
 
-private fun Snapshot.ordered(items: List<Story>): List<Story> {
+private val discoveryTopics = listOf(
+    setOf("Technology", "Environment", "Science"),
+    setOf("Culture", "Health", "Education", "Cybersecurity")
+)
+
+private fun Story.subject() = topic_key.ifBlank { topic }
+
+private fun Snapshot.ordered(items: List<Story>, diversify: Boolean = false): List<Story> {
     val used = BooleanArray(items.size)
     var head = 0
     var discovery = 0
@@ -223,12 +236,22 @@ private fun Snapshot.ordered(items: List<Story>): List<Story> {
         while (size < items.size) {
             while (used[head]) head++
             var index = head
+            // Preserve geographic discovery while mixing today's subjects.
+            if (diversify && (size == 2 || size == 6 || size == 8)) {
+                val recent = takeLast(9).map { it.subject() }
+                index = discoveryTopics.firstNotNullOfOrNull { group ->
+                    (head until items.size).firstOrNull { i ->
+                        !used[i] && items[i].subject() in group && items[i].subject() !in recent &&
+                            items[i].sources.any { !it.social }
+                    }
+                } ?: head
+            }
             if (size % 5 == 4) {
                 discovery = maxOf(head, discovery)
                 while (discovery < items.size) {
                     val candidate = discovery++
                     val story = items[candidate]
-                    if (story.country !in profile.pins && (story.knownWorld ||
+                    if (!used[candidate] && story.country !in profile.pins && (story.knownWorld ||
                         (story.country != "WORLD" && (profile.paused || story.interestKey() !in interest)))) {
                         index = candidate
                         break

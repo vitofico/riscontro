@@ -13,6 +13,22 @@ const NEWS: Labels = [
 ];
 const POLITICS: Labels = ["Politica", "Política", "Politics", "Politique", "Politik"];
 const ECONOMY: Labels = ["Economia", "Economía", "Economy", "Économie", "Wirtschaft"];
+const TECHNOLOGY: Labels = [
+    "Tecnologia",
+    "Tecnología",
+    "Technology",
+    "Technologies",
+    "Technologie",
+];
+const CULTURE: Labels = ["Cultura", "Cultura", "Culture", "Culture", "Kultur"];
+const ENVIRONMENT: Labels = [
+    "Ambiente",
+    "Medio ambiente",
+    "Environment",
+    "Environnement",
+    "Umwelt",
+];
+const SCIENCE: Labels = ["Scienza", "Ciencia", "Science", "Sciences", "Wissenschaft"];
 const SUBJECTS: &[(&str, Labels)] = &[
     (
         "cybersecurity cybersicurezza ciberseguridad cyberattack ciberataque databreach",
@@ -39,14 +55,8 @@ const SUBJECTS: &[(&str, Labels)] = &[
         ["Meteo", "Tiempo", "Weather", "Météo", "Wetter"],
     ),
     (
-        "climate environment renewables",
-        [
-            "Ambiente",
-            "Medio ambiente",
-            "Environment",
-            "Environnement",
-            "Umwelt",
-        ],
+        "climate clima climat klima environment ambiente medioambiente environnement umwelt renewables biodiversity biodiversita biodiversidad biodiversite biodiversitat nature natura naturaleza natur wildlife fauna habitat species specie especies especes artenschutz conservation deforestation foreste bosques forets walder ocean oceano oceans oceani oceanos meere butterflies farfalle mariposas papillons schmetterlinge whales balene ballenas baleines wale dolphins delfini delfines dauphins delfine glaciers ghiacciai glaciares gletscher",
+        ENVIRONMENT,
     ),
     (
         "hospital health salute salud sanita sanidad medici healthcare",
@@ -113,18 +123,12 @@ const SUBJECTS: &[(&str, Labels)] = &[
         ],
     ),
     (
-        "starlink satellite satellitare inteligencia intelligenza intelligence artificial technology",
-        [
-            "Tecnologia",
-            "Tecnología",
-            "Technology",
-            "Technologies",
-            "Technologie",
-        ],
+        "deepfakes starlink satellite satelliti satellitare technology tecnologia technologies tecnologie technologie technik software hardware smartphone smartphones robotics robotica robotique robotik robot robots semiconductor semiconductors semiconduttori semiconductores halbleiter microchips android openai chatgpt",
+        TECHNOLOGY,
     ),
     (
         "arte cultura musica music documentary documentario art cinema film cultural song",
-        ["Cultura", "Cultura", "Culture", "Culture", "Kultur"],
+        CULTURE,
     ),
     (
         "police polizia policia morta lanciate gemelline twins",
@@ -187,8 +191,22 @@ pub fn reclassify(card: &mut Event, lang: &str) {
         );
         headlines.push(raw);
     }
-    let has = |words: &str| words.split_whitespace().any(|w| tokens.contains(w));
     let phrase = |p: &str| headlines.iter().any(|t| t.contains(p));
+    if [
+        "data centers",
+        "data centres",
+        "artificial intelligence",
+        "intelligenza artificiale",
+        "inteligencia artificial",
+        "intelligence artificielle",
+        "kunstliche intelligenz",
+    ]
+    .into_iter()
+    .any(phrase)
+    {
+        tokens.insert("technology".into());
+    }
+    let has = |words: &str| words.split_whitespace().any(|w| tokens.contains(w));
     let hint = card
         .sources
         .iter()
@@ -334,8 +352,10 @@ pub fn reclassify(card: &mut Event, lang: &str) {
             "Zivilgesellschaft",
         ]);
     }
-    if has("luna moon eclipse eclissi") {
-        tags.push(["Scienza", "Ciencia", "Science", "Sciences", "Wissenschaft"]);
+    if has(
+        "luna moon mond lune eclipse eclissi science scienza ciencia sciences wissenschaft astronomy astronomia astronomie telescope telescopio teleskop galaxy galaxies galassia galaxia galaxie planets pianeti planetas planetes planeten astronauts astronauti astronautas spacewalk spaziale superluna starship nasa physics fisica physique physik",
+    ) {
+        tags.push(SCIENCE);
     }
     if has("development desarrollo sviluppo") {
         tags.push([
@@ -367,6 +387,20 @@ pub fn reclassify(card: &mut Event, lang: &str) {
             "Dépenses publiques",
             "Staatsausgaben",
         ]);
+    }
+    // Use dedicated desks only when the headline gives no stronger signal.
+    if tags.is_empty() {
+        let desk = card.sources.iter().find_map(|source| {
+            let path = source.url.strip_prefix("https://www.eldiario.es/")?;
+            match path.split_once('/')?.0 {
+                "tecnologia" => Some(TECHNOLOGY),
+                "cultura" => Some(CULTURE),
+                "ballenablanca" => Some(ENVIRONMENT),
+                "ciencia" => Some(SCIENCE),
+                _ => None,
+            }
+        });
+        tags.extend(desk);
     }
     let primary = tags.first().copied().unwrap_or(NEWS);
     card.topic = label(lang, primary).into();
@@ -429,6 +463,34 @@ mod tests {
         reclassify(&mut card, lang);
         card
     }
+    #[test]
+    fn desk_is_only_a_fallback() {
+        let mut card = classify("A new release", "", "en");
+        card.sources[0].url = "https://www.eldiario.es/tecnologia/story".into();
+        reclassify(&mut card, "it");
+        assert_eq!(card.topic_key, "Technology");
+        card.sources[0].title = "Voto in parliament".into();
+        reclassify(&mut card, "es");
+        assert_eq!(card.topic_key, "Politics");
+    }
+
+    #[test]
+    fn discovery_topics_survive_translation() {
+        for (headline, key) in [
+            ("Biodiversità nelle foreste alpine", "Environment"),
+            ("La migrazione delle farfalle monarca", "Environment"),
+            ("Robótica para todos", "Technology"),
+            ("Wildlife returns to the river", "Environment"),
+            ("Des galaxies lointaines", "Science"),
+            ("Künstliche Intelligenz im Alltag", "Technology"),
+            ("Intelligence agency briefs parliament", "Politics"),
+        ] {
+            for lang in crate::LANGUAGES {
+                assert_eq!(classify(headline, "", lang).topic_key, key, "{headline}");
+            }
+        }
+    }
+
     #[test]
     fn location_is_not_language_or_a_generic_building() {
         let card = classify("Parigi, evacuato un palazzo nel centro", "", "it");

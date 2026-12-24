@@ -87,6 +87,7 @@ async fn refresh(
 
     for s in sources {
         if s.social
+            || s.local_only()
             || s.title.trim().is_empty()
             || s.title.len() > 8192
             || current.contains_key(&s.id)
@@ -121,7 +122,7 @@ async fn refresh(
     let mut by_key = HashMap::<[u8; 32], Vec<&String>>::new();
     let mut pending = Vec::new();
     for s in sources {
-        if s.social || vectors.contains_key(&s.id) {
+        if s.social || s.local_only() || vectors.contains_key(&s.id) {
             continue;
         }
         let Some(key) = current.get(&s.id) else {
@@ -322,6 +323,11 @@ mod tests {
             .take(14)
             .collect();
         sources[13].social = true;
+        let mut personal = sources[0].clone();
+        personal.id = "local-only".into();
+        personal.title = "Local headline, never send".into();
+        personal.outlet = "Le Monde".into();
+        sources.push(personal);
         let mut vectors = Vectors::new();
         let mut revisions = Revisions::new();
         for _ in 0..2 {
@@ -332,7 +338,7 @@ mod tests {
         let unique = |items: &[Source]| {
             items
                 .iter()
-                .filter(|s| !s.social)
+                .filter(|s| !s.social && !s.local_only())
                 .map(|s| &s.title)
                 .collect::<std::collections::HashSet<_>>()
                 .len()
@@ -340,6 +346,7 @@ mod tests {
         let initial = unique(&sources);
         assert_eq!(total.load(Ordering::SeqCst), initial);
         assert_eq!(vectors.len(), 13);
+        assert!(!vectors.contains_key("local-only"));
         assert_eq!(vectors[&sources[0].id], vec![0.6, 0.8]);
         sources[0].title.push_str(" edited");
         let removed = sources.remove(2);

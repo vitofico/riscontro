@@ -62,8 +62,28 @@ export function offlineEdition(
 ) {
   const t = translate(lang),
     r = readerCopy(lang);
-  const selected = new Map(stories.map((s) => [s.id, s]));
+  // Personal RSS material stays in the reader. Retain publisher links, but
+  // exclude headlines and presentation strings derived from them.
   const byId = new Map(events.map((s) => [s.id, s]));
+  const redact = (event: Story): Story => {
+    const privateLead = event.sources[0]?.local_only;
+    const restricted = event.sources.some((s) => s.local_only);
+    return {
+      ...event,
+      title: privateLead ? event.sources[0].outlet : event.title,
+      summary:
+        restricted ||
+        (event.summary_kind === "related" &&
+          event.timeline.some((id) => byId.get(id)?.sources[0]?.local_only))
+          ? ""
+          : event.summary,
+      sources: event.sources.map((s) =>
+        s.local_only ? { ...s, title: r("online"), text: "" } : s,
+      ),
+    };
+  };
+  stories = stories.map(redact);
+  const selected = new Map(stories.map((s) => [s.id, s]));
   const topics = new Map<string, string[]>(),
     outlets = new Map<string, string[]>();
   const contents: string[] = [];
@@ -95,7 +115,7 @@ export function offlineEdition(
             expanded = true;
             for (const id of story.timeline) {
               const parent = byId.get(id);
-              if (parent) include(parent);
+              if (parent) include(redact(parent));
             }
           }
           if (!ids.length || ids.some((id) => !available.has(id))) {

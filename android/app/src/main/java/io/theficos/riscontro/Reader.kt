@@ -396,7 +396,9 @@ internal class Reader(private val app: Application) {
         return action {
             val session = data.session ?: return@action
             val edition = data.edition ?: return@action
-            require(data.canDispatch(requested) && edition.events.any { it.id == story.id && it.version == story.version })
+            require(data.canDispatch(requested) && edition.events.any {
+                it.id == story.id && it.version == story.version && (!edition.live || it.hasAiSource)
+            })
             val result = Api(session.origin, session).generate(story, language, question, token)
             val events = edition.events.map {
                 if (it.id == story.id && question == null) it.copy(claims = result.claims) else it

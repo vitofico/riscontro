@@ -58,6 +58,7 @@ use tokio_postgres::Client;
 
 #[derive(Default)]
 pub(super) struct LastEdition {
+    pub(super) headlines: crate::translation::HeadlineCache,
     pub(super) days: crate::live::DayCache,
     published: Option<([u8; 32], i64)>,
 }

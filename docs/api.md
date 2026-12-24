@@ -66,3 +66,7 @@ Events expose localized tags and genre, stable English topic_key and tag_keys, p
 The timeline IDs are accompanied by links with id, kind and reason. A related link supplies context without a follow subscription. An alias identifies a prior card absorbed by a merge. Source controls remove hidden evidence and invalidate dependent links. Profiles may carry up to 500 rules keyed by followed IDs. Each rule accepts an optional inclusive until date and a boolean confirm for independent confirmation. Clients evaluate expiry by local day. The scheduled worker uses UTC.
 
 Live preparation skips single-origin events before reserving budget. The default automatic selection looks for up to three eligible recent events. Explicitly selected IDs can include older comparisons. Direct requests can still ask about one source. Coverage contains per-date and desk arrays indexed by the fields listed in that response. See [collector diagnostics](feed-review.md) for usage.feeds.
+
+### Personal RSS
+
+A source with `local_only: true` contributes to manual comparison and provenance. Exclude it from external inference and saved HTML text. Missing or false preserves existing behavior. Reporting-origin counts can exceed the number of sources eligible for automatic AI preparation.

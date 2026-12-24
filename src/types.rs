@@ -17,6 +17,8 @@ pub struct Source {
     pub url: String,
     #[serde(default)]
     pub social: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_only: bool,
     #[serde(default)]
     pub primary: bool,
     #[serde(default)]
@@ -45,6 +47,19 @@ pub struct Evidence<'a> {
 }
 
 impl Source {
+    pub(crate) fn original_only(&self) -> bool {
+        matches!(
+            self.outlet.as_str(),
+            "EL PAÍS" | "Il Fatto Quotidiano" | "El Mundo" | "Open"
+        )
+    }
+
+    /// Personal RSS headlines can be matched and translated on this host,
+    /// but must never be sent to a configured inference service.
+    pub(crate) fn local_only(&self) -> bool {
+        self.local_only || crate::catalogue::personal_outlet(&self.outlet)
+    }
+
     pub fn evidence(&self) -> Evidence<'_> {
         Evidence {
             id: &self.id,

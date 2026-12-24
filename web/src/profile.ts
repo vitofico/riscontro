@@ -265,20 +265,6 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
     const fresh = calendarDay(instant) === today && instant <= now;
     const source = leadSource(event);
     const outlet = source?.outlet;
-    const civic = [
-      event.topic_key || event.topic,
-      ...(event.tag_keys ?? event.tags ?? []),
-    ].some((tag) =>
-      [
-        "Politica",
-        "Política",
-        "Politics",
-        "Economia",
-        "Economía",
-        "Economy",
-        "Public spending",
-      ].includes(tag),
-    );
     const penalty =
       correction === "duplicate"
         ? 100
@@ -288,7 +274,6 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
     const score = learned - penalty;
     const quality =
       Math.min(2, originCount(event)) +
-      Number(civic) +
       Number(!!source?.text) -
       2 * Number(source?.format === "video") -
       penalty;
@@ -308,6 +293,27 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
     (a, b) => b.score - a.score + (a.index - b.index) * 0.8,
   );
   const unseen = () => pool.filter((c) => !reasons.has(c.event.id));
+  // Reserve only fresh reporting. Mix subjects in the opening ten,
+  // using stable keys even when the displayed topic is translated.
+  const subject = (e: Story) => e.topic_key || e.topic;
+  const variety = () => {
+    const seen = new Set(ordered.slice(-9).map(subject));
+    const eligible = fresh.filter(
+      (c) =>
+        !reasons.has(c.event.id) &&
+        c.correction !== "duplicate" &&
+        !(preferText && leadSource(c.event)?.format === "video") &&
+        !seen.has(subject(c.event)) &&
+        c.event.sources.some((s) => !s.social),
+    );
+    for (const group of [
+      ["Technology", "Environment", "Science"],
+      ["Culture", "Health", "Education", "Cybersecurity"],
+    ]) {
+      const pick = eligible.find((c) => group.includes(subject(c.event)));
+      if (pick) return pick;
+    }
+  };
   const discovery = () => {
     const recent = ordered.slice(-8);
     const topics = new Set(recent.map((e) => e.topic));
@@ -374,7 +380,7 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
       ),
     );
   take(world(), "world");
-  take(discovery(), "discover");
+  take(variety() ?? discovery(), "discover");
   take(
     unseen().find(
       (c) => follows(profile, c.event, now) && updated(profile, c.event, now),
@@ -385,7 +391,10 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
   let cursor = 0;
   while (ordered.length < pool.length) {
     const n = ordered.length % 20;
-    if (n === 10 || n === 16) {
+    const different = (ordered.length === 7 || ordered.length === 9) && variety();
+    if (different) {
+      take(different, "discover");
+    } else if (n === 10 || n === 16) {
       const pick = discovery();
       if (!pick) break;
       take(pick, "discover");

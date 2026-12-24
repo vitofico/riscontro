@@ -85,6 +85,9 @@ impl Access {
         if !enabled && (!bind.ip().is_loopback() || managed) {
             return Err("Configure local or OIDC login for remote or managed instances".into());
         }
+        if signup && std::env::var("RISCONTRO_PERSONAL_NEWSPAPERS").as_deref() == Ok("true") {
+            return Err("Personal newspaper feeds require private registration".into());
+        }
         if signup && (!local || managed) {
             return Err(
                 "Public signup needs local authentication without an operator model token".into(),
