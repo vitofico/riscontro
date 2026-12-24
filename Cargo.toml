@@ -20,7 +20,7 @@ sha2 = "0.11"
 feed-rs = "2"
 chrono = "0.4"
 futures = "0.3"
-scraper = "0.24"
+scraper = "0.29"
 argon2 = "0.5"
 openidconnect = { version = "4", default-features = false, features = ["reqwest", "rustls-tls"] }
 
