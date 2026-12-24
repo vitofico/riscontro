@@ -243,9 +243,48 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
         e.summary = summary;
     }
 }
+// Use the original publisher description only after all matching, filtering,
+// translation and model processing. Older clients already render source text.
+fn show_previews(events: &mut [Event]) {
+    for event in events {
+        for source in &mut event.sources {
+            let preview = std::mem::take(&mut source.private_preview);
+            if source.local_only && !source.social && source.text.is_empty() {
+                source.text = preview;
+            }
+        }
+        if event.summary_kind == "excerpt"
+            || (event.summary_kind.is_empty() && !event.summary.is_empty())
+        {
+            continue;
+        }
+        if let Some((index, source)) = event
+            .sources
+            .iter()
+            .enumerate()
+            .find(|(_, s)| !s.social && !s.text.is_empty())
+        {
+            let translated_title =
+                !event.display_lang.is_empty() && event.display_lang != source.lang;
+            event.summary = if index == 0 && !translated_title {
+                source.text.clone()
+            } else {
+                format!(
+                    "{} · {} — {}",
+                    source.outlet,
+                    source.lang.to_uppercase(),
+                    source.text
+                )
+            };
+            event.summary_kind = "excerpt".into();
+        }
+    }
+}
+
 pub async fn present(events: &mut [Event], lang: &str) {
     let texts = translations(events, lang).await.unwrap_or_default();
     apply(events, lang, &texts);
+    show_previews(events);
 }
 
 // Prepare all five presentations from the shared public feed. Per-reader
@@ -390,4 +429,31 @@ mod tests {
         assert!(!usable("10 votes", "100 Stimmen"));
         assert!(usable("10 votes", "10 Stimmen"));
     }
+}
+
+#[test]
+fn original_preview_replaces_metadata_without_translating_the_publisher() {
+    let source = crate::types::Source {
+        outlet: "Le Monde".into(),
+        lang: "fr".into(),
+        local_only: true,
+        private_preview: "Un aperçu.".into(),
+        ..Default::default()
+    };
+    let mut events = [Event {
+        sources: vec![source],
+        summary_kind: "metadata".into(),
+        display_lang: "it".into(),
+        ..Default::default()
+    }];
+    show_previews(&mut events);
+    let e = &events[0];
+    assert_eq!(e.summary, "Le Monde · FR — Un aperçu.");
+    assert_eq!(e.sources[0].text, "Un aperçu.");
+    assert_eq!(e.summary_kind, "excerpt");
+    assert!(
+        !serde_json::to_string(e)
+            .unwrap()
+            .contains("private_preview")
+    );
 }

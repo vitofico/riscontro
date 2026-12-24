@@ -19,6 +19,10 @@ pub struct Source {
     pub social: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local_only: bool,
+    // Stored separately until presentation. Never part of matching, evidence
+    // versions, embeddings, claims or hosted model inputs.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub private_preview: String,
     #[serde(default)]
     pub primary: bool,
     #[serde(default)]

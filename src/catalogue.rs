@@ -52,7 +52,10 @@ pub(crate) fn combined(bytes: &[u8]) -> Result<Value> {
 fn catalogue(bytes: &[u8], personal: bool) -> Result<Value> {
     let mut list: Vec<Value> =
         serde_json::from_str(include_str!("../sources.json")).map_err(|_| Error("feeds"))?;
-    for bytes in [if personal { NEWSPAPERS.as_bytes() } else { &[] }, bytes] {
+    for (bytes, private) in [
+        (if personal { NEWSPAPERS.as_bytes() } else { &[] }, true),
+        (bytes, false),
+    ] {
         if bytes.is_empty() {
             continue;
         }
@@ -60,7 +63,7 @@ fn catalogue(bytes: &[u8], personal: bool) -> Result<Value> {
         if extra.len() > 32 {
             return Err(Error("feeds"));
         }
-        for entry in extra {
+        for mut entry in extra {
             let item = entry.as_object().ok_or(Error("feeds"))?;
             let name = entry["outlet"].as_str().ok_or(Error("feeds"))?;
             let url = reqwest::Url::parse(entry["url"].as_str().ok_or(Error("feeds"))?)
@@ -92,6 +95,11 @@ fn catalogue(bytes: &[u8], personal: bool) -> Result<Value> {
                 || list.iter().any(|s| s["url"] == entry["url"])
             {
                 return Err(Error("feeds"));
+            }
+            // Only the bundled private catalogue can request RSS descriptions.
+            // Neither operator entries nor an identical outlet name opt in.
+            if private {
+                entry["private_preview"] = json!(true);
             }
             list.push(entry);
         }
@@ -249,7 +257,7 @@ pub async fn update(
 mod tests {
     use super::*;
     #[test]
-    fn newspaper_catalogue_is_opt_in_and_headline_only() {
+    fn newspaper_previews_are_private_and_opt_in() {
         let normal = combined(&[]).unwrap();
         let personal = catalogue(&[], true).unwrap();
         let outlets = |v: &Value| {
@@ -262,6 +270,23 @@ mod tests {
         assert_eq!(outlets(&normal), 0);
         let papers: Vec<Value> = serde_json::from_str(NEWSPAPERS).unwrap();
         assert_eq!(outlets(&personal), papers.len());
+        assert_eq!(
+            personal
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| row["private_preview"] == true)
+                .count(),
+            papers.len()
+        );
+        assert!(
+            !normal
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["private_preview"] == true)
+        );
+        assert!(combined(br#"[{"outlet":"Test","lang":"en","url":"https://news.example.org/feed","private_preview":true}]"#).is_err());
         assert!(
             papers
                 .iter()

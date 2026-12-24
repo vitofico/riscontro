@@ -16,7 +16,7 @@ use std::{
 pub mod review;
 mod validators;
 
-#[derive(Deserialize, serde::Serialize)]
+#[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Feed {
     #[serde(default)]
@@ -26,6 +26,8 @@ struct Feed {
     url: String,
     #[serde(default)]
     excerpt: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    private_preview: bool,
     #[serde(default)]
     country: String,
     #[serde(default)]
@@ -222,6 +224,24 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
     if title.is_empty() {
         return None;
     }
+    // RSS description / Atom summary only. Never fall back to content:encoded.
+    let private_preview = if feed.private_preview && crate::catalogue::personal_outlet(&feed.outlet)
+    {
+        let preview = excerpt(&title, e.summary.as_ref().map(|s| s.content.as_str()), None);
+        let suffix = match feed.outlet.as_str() {
+            "El Mundo" => " Leer",
+            "taz" => " mehr...",
+            _ => "",
+        };
+        let clean = preview.strip_suffix(suffix).unwrap_or(&preview).trim();
+        if clean == title || matches!(clean, "Leer" | "mehr..." | "Read more") {
+            String::new()
+        } else {
+            clean.to_owned()
+        }
+    } else {
+        String::new()
+    };
     let mut text = String::new();
     let mut byline = String::new();
     if feed.excerpt {
@@ -292,6 +312,7 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
         outlet: feed.outlet.clone(),
         lang: feed.lang.clone(),
         social: false,
+        private_preview,
         local_only: crate::catalogue::personal_outlet(&feed.outlet),
         primary: feed.kind == "primary",
     })
@@ -1396,6 +1417,24 @@ mod tests {
         let mut item = reports(feed, test).unwrap().remove(0);
         assert!(item.text.is_empty() && item.byline.is_empty());
         assert_eq!(item.origin, "AFP");
+        assert!(item.private_preview.is_empty());
+        let mut private = feed.clone();
+        private.private_preview = true;
+        assert_ne!(validators::key(feed), validators::key(&private));
+        let with_preview = reports(&private, test).unwrap().remove(0);
+        assert!(with_preview.text.is_empty());
+        assert_eq!(with_preview.private_preview, "Private body");
+        assert_eq!(
+            crate::types::evidence_version(&[item.clone()]),
+            crate::types::evidence_version(&[with_preview])
+        );
+        let body_only = String::from_utf8_lossy(test)
+            .replace("<description>Private body</description>", r#"<content:encoded xmlns:content="http://purl.org/rss/1.0/modules/content/">Full article</content:encoded>"#);
+        assert!(
+            reports(&private, body_only.as_bytes()).unwrap()[0]
+                .private_preview
+                .is_empty()
+        );
         item.outlet = "Renamed".into();
         assert!(item.local_only());
         let titles = Pivot::from([(item.id.clone(), "Localized title".into())]);
@@ -1526,7 +1565,29 @@ mod tests {
             eprintln!("{lang}: {count}");
             assert!(count > 0);
         }
-        let cards = events("it", &rows);
+        let mut cards = events("it", &rows);
+        let before = cards
+            .iter()
+            .filter(|e| e.sources.iter().any(|s| !s.text.is_empty()))
+            .count();
+        crate::translation::present(&mut cards, "it").await;
+        let after = cards
+            .iter()
+            .filter(|e| e.sources.iter().any(|s| !s.text.is_empty()))
+            .count();
+        let displayed = cards
+            .iter()
+            .filter(|e| !e.summary.is_empty() && e.sources.iter().any(|s| !s.text.is_empty()))
+            .count();
+        eprintln!(
+            "Cards with source text: {before} before private previews, {after} after, {displayed} with a summary"
+        );
+        assert!(
+            cards
+                .iter()
+                .flat_map(|e| &e.sources)
+                .all(|s| s.private_preview.is_empty())
+        );
         for country in ["IT", "ES", "EU", "WORLD"] {
             eprintln!(
                 "{country}: {}",
