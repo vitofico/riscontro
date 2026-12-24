@@ -3,7 +3,11 @@ package io.theficos.riscontro
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.text.AnnotatedString
@@ -78,6 +82,21 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             }
         }
     }
+    val sections = remember(story.claims) { comparisonSections(story.claims) }
+    val watchMatch = story.match(profile)
+    val hasPrivate = story.sources.any { it.local_only }
+    val hasRules = story.id in profile.following
+    var awaitingComparison by remember(story.id, story.version) { mutableStateOf(false) }
+    // Only move the reader after a deliberate request, never on a background refresh.
+    LaunchedEffect(awaitingComparison, story.claims, screen.problem) {
+        if (awaitingComparison && (sections.isNotEmpty() || screen.problem != null)) {
+            if (screen.problem == null) {
+                val extra = listOf(hasRules, watchMatch != null, hasPrivate).count { it }
+                list.animateScrollToItem(2 + extra)
+            }
+            awaitingComparison = false
+        }
+    }
     val measure = if (LocalAppearance.current.narrow) 510.dp else 710.dp
     LazyColumn(Modifier.widthIn(max = measure).fillMaxWidth().semantics {
         paneTitle = story.title
@@ -109,24 +128,27 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 }, { Text(tr(if (followed) R.string.unfollow else R.string.follow)) })
             }
         }
-        if (story.id in profile.following) item {
+        if (hasRules) item {
             val confirmation = profile.rules[story.id]?.confirm == true
             FilterChip(confirmation, { reader.edit(Edit("confirmation", story.id, !confirmation)) },
                 { Text(tr(R.string.wait_for_second)) })
             profile.rules[story.id]?.until?.let { Text(tr(R.string.follow_until, displayDay(it))) }
         }
-        story.match(profile)?.let { term -> item {
+        watchMatch?.let { term -> item {
             Text(tr(R.string.matches_watch, term), style = MaterialTheme.typography.labelLarge)
         } }
-        if (story.sources.any { it.local_only }) item {
+        if (hasPrivate) item {
             Text(tr(R.string.personal_headlines), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (story.claims.isNotEmpty()) item {
-            Heading(if (edition.live) R.string.generated_comparison else R.string.demo_comparison)
+        if (sections.isNotEmpty()) item(key = "comparison-heading") {
+            HorizontalDivider()
+            Text(tr(if (edition.live) R.string.generated_comparison else R.string.demo_comparison),
+                Modifier.padding(top = 12.dp).semantics { heading() },
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        itemsIndexed(story.claims, key = { index, claim -> "comparison:$index:${claim.hashCode()}" }, contentType = { _, _ -> "claim" }) { _, claim ->
-            ClaimCard(claim, evidence)
+        items(sections, key = { "comparison:${story.id}:${it.kind}" }) { section ->
+            ComparisonCard(section, evidence)
         }
         if (!archived && (!edition.live || (edition.route != null && story.hasAiSource))) {
             item {
@@ -134,7 +156,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 val enabled = snapshot.canDispatch(snapshot) && !screen.busy && (!needsToken || token.isNotBlank())
                 if (edition.route != null) AiNotice(snapshot, needsToken)
                 if (needsToken) Secret(token, { token = it }, R.string.token)
-                OutlinedButton({
+                if (sections.isEmpty()) Button({
+                    awaitingComparison = true
                     reader.compare(story, token)
                     token = ""
                 }, enabled = enabled && question.isBlank()) {
@@ -241,9 +264,37 @@ private fun Heading(label: Int) {
     Text(tr(label), Modifier.padding(top = 14.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
 }
 
+internal data class ComparisonSection(val kind: String, val claims: List<Claim>, val folded: Boolean = false)
+
+internal fun comparisonSections(claims: List<Claim>): List<ComparisonSection> {
+    val lead = claims.firstOrNull { it.kind == "overview" }
+    return claims.groupBy { it.kind }.map { (kind, points) ->
+        // Older comparisons often repeat the overview as an agreement. Keep
+        // it accessible, and leave additional evidence open by default.
+        val folded = kind == "agreement" && points.size == 1 && lead != null &&
+            lead.sources.isNotEmpty() && points.single().sources.toSet() == lead.sources.toSet()
+        ComparisonSection(kind, points, folded)
+    }
+}
+
 @Composable
-internal fun ClaimCard(claim: Claim, sources: Map<String, Source>) {
-    val label = when (claim.kind) {
+internal fun ClaimCard(claim: Claim, sources: Map<String, Source>) =
+    ComparisonCard(ComparisonSection(claim.kind, listOf(claim)), sources)
+
+@Composable
+private fun DisclosureMark(open: Boolean) {
+    val color = LocalContentColor.current
+    Canvas(Modifier.size(20.dp).rotate(if (open) 180f else 0f)) {
+        val mid = Offset(size.width * .5f, size.height * .64f)
+        for (x in listOf(.24f, .76f)) {
+            drawLine(color, Offset(size.width * x, size.height * .38f), mid, 2.dp.toPx(), StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+internal fun ComparisonCard(section: ComparisonSection, sources: Map<String, Source>) {
+    val label = when (section.kind) {
         "agreement" -> R.string.agreement
         "disputed" -> R.string.disputed
         "emphasis" -> R.string.emphasis
@@ -253,24 +304,56 @@ internal fun ClaimCard(claim: Claim, sources: Map<String, Source>) {
         "overview" -> R.string.overview
         else -> R.string.unknown_claim
     }
-    var expanded by rememberSaveable(claim) { mutableStateOf(false) }
-    val evidence = remember(claim, sources) { claim.sources.distinct().mapNotNull { sources[it] } }
-    val description = tr(if (expanded) R.string.expanded else R.string.collapsed)
-    ElevatedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(tr(label), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            Text(claim.text)
-            val institution = tr(R.string.institution)
-            Text(evidence.joinToString(" · ") { if (it.primary) "${it.outlet} ($institution)" else it.outlet }, color = MaterialTheme.colorScheme.secondary)
-            if (evidence.isNotEmpty()) TextButton({ expanded = !expanded },
-                Modifier.semantics { stateDescription = description }) {
-                Text(tr(R.string.evidence_count, evidence.size) + " · " + description)
+    var open by rememberSaveable(section) { mutableStateOf(!section.folded) }
+    val colors = MaterialTheme.colorScheme
+    val lead = section.kind == "overview"
+    val accent = if (section.kind in setOf("correction", "disputed")) colors.error else colors.primary
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+        color = if (lead) colors.primaryContainer else colors.surfaceContainer,
+        contentColor = if (lead) colors.onPrimaryContainer else colors.onSurface) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            if (section.folded) {
+                val state = tr(if (open) R.string.settings_expanded else R.string.settings_collapsed)
+                TextButton({ open = !open }, Modifier.fillMaxWidth().semantics { stateDescription = state },
+                    contentPadding = PaddingValues(0.dp)) {
+                    Text(tr(label), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                    DisclosureMark(open)
+                }
+            } else {
+                Text(tr(label), Modifier.padding(top = 8.dp, bottom = 6.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = accent)
             }
-            if (expanded) evidence.forEach {
-                HorizontalDivider()
-                Report(it)
+            if (open) section.claims.forEachIndexed { index, claim ->
+                if (index > 0) HorizontalDivider(Modifier.padding(bottom = 12.dp))
+                ClaimPassage(claim, sources)
             }
         }
+    }
+}
+
+@Composable
+private fun ClaimPassage(claim: Claim, sources: Map<String, Source>) {
+    var expanded by rememberSaveable(claim) { mutableStateOf(false) }
+    val ids = claim.sources.distinct()
+    val evidence = ids.mapNotNull { sources[it] }
+    if (evidence.isEmpty() || evidence.size != ids.size) {
+        Text(tr(R.string.insufficient), Modifier.padding(vertical = 12.dp))
+        return
+    }
+    SelectionContainer { Text(claim.text, style = MaterialTheme.typography.bodyLarge) }
+    val institution = tr(R.string.institution)
+    val description = tr(if (expanded) R.string.expanded else R.string.collapsed)
+    val names = evidence.map { if (it.primary) "${it.outlet} ($institution)" else it.outlet }.distinct()
+    TextButton({ expanded = !expanded }, Modifier.fillMaxWidth().semantics { stateDescription = description },
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.secondary),
+        contentPadding = PaddingValues(0.dp)) {
+        Text(names.joinToString(" · "), Modifier.weight(1f).padding(end = 8.dp),
+            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        DisclosureMark(expanded)
+    }
+    if (expanded) evidence.forEach {
+        HorizontalDivider(Modifier.padding(vertical = 10.dp))
+        Report(it)
     }
 }
 

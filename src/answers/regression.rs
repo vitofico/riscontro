@@ -354,3 +354,20 @@ fn compact_labels_are_local_and_preserve_original_citations() {
     assert!(answer("R2").is_err());
     assert!(answer(&event.sources[0].id).is_err());
 }
+
+#[test]
+fn overview_repetition_is_removed_only_after_evidence_validation() {
+    let event = crate::ingest::events("it").remove(0);
+    let reports = passages(&event, &[]).unwrap();
+    let aliases = reports.iter().map(|p| (p.id, p.id)).collect();
+    let citations = json!([{"source":"es1","quote":"Con 178 votos a favor"},{"source":"en1","quote":"by 178 votes"}]);
+    let mut reply = json!({"claims":[
+        {"kind":"overview","text":"The vote had 178 supporters.","evidence":citations},
+        {"kind":"agreement","text":"The vote had  178 supporters.","evidence":citations},
+        {"kind":"emphasis","text":"The vote had 178 supporters.","evidence":[{"source":"es1","quote":"Con 178 votos a favor"}]}
+    ]});
+    let run = |value: &Value| parse(&value.to_string(), &reports, true, "en", &aliases);
+    assert_eq!(run(&reply).unwrap().len(), 1);
+    reply["claims"][1]["evidence"][0]["quote"] = json!("This was never said");
+    assert!(run(&reply).is_err());
+}

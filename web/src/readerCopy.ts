@@ -2,11 +2,11 @@ import type { Language } from "./data";
 
 const copy = {
   privatePapers: [
-    "Puoi confrontare qui i titoli dei giornali per uso personale. Sono esclusi dalle richieste IA esterne.",
-    "You can compare personal RSS headlines here. They are excluded from external AI requests.",
-    "Puedes comparar aquí los titulares de los canales personales. Se excluyen de las consultas a servicios externos de IA.",
-    "Comparez ici les titres de vos flux personnels. Ils sont exclus des requêtes aux services d’IA externes.",
-    "Hier kannst du Schlagzeilen persönlicher RSS-Feeds vergleichen. Sie werden nicht an externe KI-Dienste gesendet.",
+    "Puoi confrontare qui i titoli e le anteprime dei feed personali. Il confronto IA esclude queste fonti.",
+    "Compare personal feed headlines and previews here. AI comparisons exclude these sources.",
+    "Puedes comparar aquí los titulares y extractos de los canales personales. La comparación con IA excluye estas fuentes.",
+    "Comparez ici les titres et les extraits des flux personnels. La comparaison par IA exclut ces sources.",
+    "Hier kannst du Schlagzeilen und Vorschauen persönlicher Feeds vergleichen. Der KI-Vergleich lässt diese Quellen aus.",
   ],
   papers: [
     "Consulta altri giornali",

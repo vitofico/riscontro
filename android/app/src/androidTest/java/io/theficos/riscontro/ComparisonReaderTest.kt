@@ -1,0 +1,73 @@
+package io.theficos.riscontro
+
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Test
+
+class ComparisonReaderTest {
+    @Test fun groupedComparisonOpensTheCitedOriginal() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun find(text: String, node: AccessibilityNodeInfo? = automation.rootInActiveWindow): AccessibilityNodeInfo? {
+            node ?: return null
+            if (node.text?.contains(text) == true) return node
+            return (0 until node.childCount).firstNotNullOfOrNull { find(text, node.getChild(it)) }
+        }
+        fun awaitText(text: String): AccessibilityNodeInfo {
+            repeat(80) {
+                find(text)?.let { return it }
+                Thread.sleep(100)
+            }
+            error("Missing $text")
+        }
+        fun tap(text: String) {
+            var node = awaitText(text)
+            while (!node.isClickable) node = node.parent ?: error("No action for $text")
+            assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        }
+        val sources = listOf(
+            Source("a", "RaiNews", "it", "Stop agli occhiali di Meta nei Paesi Bassi, si riapre il dibattito", "2026-12-24"),
+            Source("b", "elDiario.es", "es", "Países Bajos prohíbe la venta de las gafas de Meta por privacidad", "2026-12-24", origin = "EFE")
+        ).associateBy { it.id }
+        val sections = comparisonSections(listOf(
+            Claim("overview", "Secondo i due titoli, i Paesi Bassi hanno imposto uno stop agli occhiali intelligenti di Meta.", listOf("a", "b")),
+            Claim("agreement", "Entrambe le testate citano lo stop nei Paesi Bassi.", listOf("a", "b")),
+            Claim("emphasis", "elDiario.es precisa che il divieto riguarda la vendita e cita la privacy.", listOf("b")),
+            Claim("emphasis", "RaiNews colloca la notizia nel dibattito sugli occhiali intelligenti.", listOf("a"))
+        ))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        val theme = Appearance(night = Night.AEGEAN)
+                        MaterialTheme(colorScheme = theme.colors(true), typography = theme.typography()) {
+                            Surface(Modifier.fillMaxSize()) {
+                                Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    sections.forEach { ComparisonCard(it, sources) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            awaitText("Punti in comune")
+            assertNull(find("Entrambe le testate"))
+            assertNull(find("Países Bajos"))
+            tap("Punti in comune")
+            awaitText("Entrambe le testate")
+            tap("Punti in comune")
+            tap("RaiNews · elDiario.es")
+            awaitText("Países Bajos")
+        }
+    }
+}

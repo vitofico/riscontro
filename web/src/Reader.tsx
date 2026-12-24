@@ -191,8 +191,13 @@ export function Claims({
     const { kind } = claim;
     if (!counts.has(kind)) counts.set(kind, []);
     counts.get(kind)!.push(i);
-    if (sections.at(-1)?.kind !== kind) sections.push({ kind, indices: [] });
-    sections.at(-1)!.indices.push(i);
+    // Keep answer chronology and original citation indices. Comparisons can
+    // group interleaved points from different outlets under one heading.
+    const section = group === "claim-ref"
+      ? sections.find((part) => part.kind === kind)
+      : sections.at(-1);
+    if (section?.kind === kind) section.indices.push(i);
+    else sections.push({ kind, indices: [i] });
     const refs = evidenceFor(claim, sources, byId);
     if (!refs) return null;
     const reports = refs.map((ref) => ref.source);
@@ -221,19 +226,6 @@ export function Claims({
     <>
       {group === "claim-ref" && (
         <div className="reader-tools">
-          <div className="claim-outline">
-            {Array.from(counts, ([kind, indices]) =>
-              indices.map((index, ordinal) => (
-                <button
-                  key={index}
-                  aria-controls={group + "-text-" + index}
-                  onClick={() => focus(index)}
-                >
-                  {t(kind)} · {ordinal + 1}/{indices.length}
-                </button>
-              )),
-            )}
-          </div>
           {showTip && (
             <small>
               {r("tips")}{" "}
@@ -244,9 +236,21 @@ export function Claims({
           )}
           <details>
             <summary>{r("legend")}</summary>
-            <small>
-              {r("tips")} {r("meanings")}
-            </small>
+            <small>{r("meanings")}</small>
+            <div className="claim-outline">
+              {Array.from(counts, ([kind, indices]) =>
+                indices.map((index, ordinal) => (
+                  <button
+                    key={index}
+                    aria-controls={group + "-text-" + index}
+                    onClick={() => focus(index)}
+                  >
+                    {t(kind)}
+                    {indices.length > 1 && ` · ${ordinal + 1}/${indices.length}`}
+                  </button>
+                )),
+              )}
+            </div>
             <label>
               <input
                 type="checkbox"
@@ -269,7 +273,11 @@ export function Claims({
       {sections.map(({ kind, indices }) => {
         const Icon = icons[kind] ?? BookOpen;
         return (
-          <section key={indices[0]} data-claim={kind}>
+          <section
+            key={indices[0]}
+            data-claim={kind}
+            className={group === "claim-ref" ? "comparison-part" : undefined}
+          >
             <h3>
               <Icon size={19} />
               {t(kind)}
@@ -324,24 +332,16 @@ export function Claims({
                   {item && (
                     <details className="claim-preview">
                       <summary>
-                        {r("preview")} ·{" "}
-                        {item.key === items[i - 1]?.key
-                          ? r("shared")
-                          : t("sources") +
-                            " " +
-                            item.refs.length +
-                            " · " +
-                            item.origins +
-                            " " +
-                            t("origins")}
+                        {names
+                          ? r("preview")
+                          : [...new Set(item.refs.map(({ source }) => source.outlet))].join(" · ")}
                         {item.repeated > 0 &&
                           " · " + item.repeated + " " + r("repeated")}
-                        {kind === "agreement" &&
-                          " · " +
-                            item.refs
-                              .map(({ source }) => source.outlet)
-                              .join(", ")}
                       </summary>
+                      <small>
+                        {t("sources")} {item.refs.length} · {item.origins} {t("origins")}
+                        {item.key === items[i - 1]?.key && " · " + r("shared")}
+                      </small>
                       {item.refs.map(({ index, source: s }) => (
                         <div key={index}>
                           <small>
