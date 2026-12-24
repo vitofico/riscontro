@@ -1,0 +1,190 @@
+//! Contextual edges are deliberately less strict than co-reporting.
+//! A reaction, legislative preview and vote remain separately attributable.
+use super::{Event, Index, Terms, Vectors, matching, similarity};
+use crate::types::Link;
+
+fn has(t: &Terms, words: &str) -> bool {
+    words.split_whitespace().any(|word| t.contains(word))
+}
+
+fn relation(a: &Terms, b: &Terms, same_day: bool, score: f32) -> Option<(usize, &'static str)> {
+    if matching::different_place(a, b) || matching::different_years(a, b) {
+        return None;
+    }
+    let shared = |w: &str| a.contains(w) && b.contains(w);
+    if shared("milleproroghe") && (a.contains("cabinet") || b.contains("cabinet")) {
+        return Some((180, "decree"));
+    }
+    if shared("congress")
+        && shared("deputies")
+        && a.intersection(b)
+            .any(|w| w.parse::<u16>().is_ok_and(|n| n > 100 && n < 1000))
+    {
+        return Some((175, "membership"));
+    }
+    if shared("ceasefire") && matching::common_country(a, b) && shared("christmas") {
+        return Some((165, "truce"));
+    }
+    if matching::common_actor(a, b)
+        && matching::common_country(a, b)
+        && shared("military")
+        && (a.contains("visit") || b.contains("visit"))
+    {
+        return Some((165, "visit"));
+    }
+    if shared("teachers")
+        && shared("walkout")
+        && (matching::common_city(a, b) || (has(a, "madrid ayuso") && has(b, "madrid ayuso")))
+    {
+        return Some((165, "walkout"));
+    }
+    if shared("budget") {
+        let explainer =
+            |t: &Terms| has(t, "irpef bollo") || (t.contains("pensions") && has(t, "auto misure"));
+        let vote = |t: &Terms| has(t, "camera senate") && has(t, "approves vote");
+        if (a.contains("camera") && vote(a) && explainer(b))
+            || (b.contains("camera") && vote(b) && explainer(a))
+        {
+            return Some((168, "budget"));
+        }
+        if vote(a)
+            && vote(b)
+            && (shared("camera") || shared("senate"))
+            && (a.contains("vote") != b.contains("vote") || (!same_day && shared("approves")))
+        {
+            return Some((170, "budget"));
+        }
+    }
+    // Do not infer the order of unrelated same-day votes from URL hashes.
+    if same_day {
+        return None;
+    }
+    let rank = matching::rank(a, b, score, matching::Mode::Timeline)?;
+    let reason = if shared("budget") {
+        "budget"
+    } else if shared("ceasefire") {
+        "truce"
+    } else if shared("walkout") {
+        "walkout"
+    } else if shared("law") || shared("parliament") {
+        "policy"
+    } else {
+        "coverage"
+    };
+    Some((rank, reason))
+}
+
+fn kind(source: &Terms, target: &Terms, reason: &str, order: std::cmp::Ordering) -> &'static str {
+    if target.contains("phonecall") && reason == "truce" {
+        return "reaction";
+    }
+    if source.contains("phonecall") && reason == "truce" {
+        return "background";
+    }
+    if reason == "decree" && source.contains("budget") != target.contains("budget") {
+        return "related";
+    }
+    if reason == "budget" {
+        if source.contains("vote") && target.contains("approves") {
+            return "follow-up";
+        }
+        if target.contains("vote") && source.contains("approves") {
+            return "background";
+        }
+    }
+    match order {
+        std::cmp::Ordering::Less => "follow-up",
+        std::cmp::Ordering::Greater => "background",
+        std::cmp::Ordering::Equal => "related",
+    }
+}
+
+pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
+    let mut index = Index::default();
+    let mut edges = Vec::new();
+    for (i, tokens) in terms.iter().enumerate() {
+        let mut candidates = Vec::new();
+        let mut indices = index.candidates(tokens, 2);
+        // An explainer and a vote can have just one shared policy token.
+        let policy: Terms = tokens
+            .iter()
+            .filter(|s| matches!(s.as_str(), "budget" | "milleproroghe"))
+            .cloned()
+            .collect();
+        if !policy.is_empty() {
+            indices.extend(index.candidates(&policy, 1));
+            indices.sort_unstable();
+            indices.dedup();
+        }
+        for j in indices {
+            let previous = &cards[j];
+            #[cfg(test)]
+            super::replay::record("thread", &previous.sources, &cards[i].sources, "vetoed");
+            if let Some((rank, reason)) = relation(
+                tokens,
+                &terms[j],
+                cards[i].date == previous.date,
+                similarity(vectors, &cards[i].sources[0].id, &previous.sources[0].id),
+            ) {
+                #[cfg(test)]
+                super::replay::record("thread", &previous.sources, &cards[i].sources, "outranked");
+                candidates.push((rank, j, reason));
+            }
+        }
+        candidates.sort_unstable_by(|a, b| b.cmp(a));
+        // Reserve strong context from distinct branches of a compound story.
+        // On repeated ties keep both the first announcement and recent results.
+        let mut chosen = Vec::new();
+        let limit = if policy.len() > 1 { 4 } else { 3 };
+        for &(rank, j, reason) in &candidates {
+            if chosen.len() < limit && !chosen.iter().any(|&(_, _, r)| r == reason) {
+                chosen.push((rank, j, reason));
+            }
+        }
+        if chosen.len() < limit
+            && !tokens.contains("budget")
+            && let Some(&first) = candidates.iter().filter(|x| x.0 >= 130).min_by_key(|x| x.1)
+            && !chosen.contains(&first)
+        {
+            chosen.push(first);
+        }
+        for candidate in candidates {
+            if chosen.len() == limit {
+                break;
+            }
+            if !chosen.contains(&candidate) {
+                chosen.push(candidate);
+            }
+        }
+        for (rank, j, reason) in chosen {
+            edges.push((rank, i, j, reason));
+        }
+        index.insert(tokens, i);
+    }
+    // Score both endpoints before applying the six-link display budget, so
+    // early, weaker connections cannot crowd out a later strong update.
+    edges.sort_unstable_by(|a, b| b.cmp(a));
+    let mut neighbors = vec![vec![]; cards.len()];
+    for (_, i, j, reason) in edges {
+        if neighbors[i].len() < 6 && neighbors[j].len() < 6 {
+            #[cfg(test)]
+            super::replay::record("thread", &cards[j].sources, &cards[i].sources, "selected");
+            neighbors[i].push((j, reason));
+            neighbors[j].push((i, reason));
+        }
+    }
+    for (i, mut neighbors) in neighbors.into_iter().enumerate() {
+        neighbors
+            .sort_unstable_by_key(|&(j, _)| (&cards[j].date, &cards[j].sources[0].published_at, j));
+        for (j, reason) in neighbors {
+            let order = cards[i].date.cmp(&cards[j].date);
+            let id = cards[j].id.clone();
+            cards[i].timeline.push(id.clone());
+            cards[i].links.push(Link {
+                id,
+                reason: reason.into(),
+                kind: kind(&terms[i], &terms[j], reason, order).into(),
+            });
+        }
+    }
+}

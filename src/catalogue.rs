@@ -3,8 +3,10 @@ use crate::{App, Database, Error, Reader, Result, types::Event};
 use axum::{Extension, Json, extract::State};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, io::Read, sync::OnceLock};
+
+mod polls;
+pub(crate) use polls::{recent_articles, record_polls, save_articles};
 
 static CONFIG: OnceLock<Result<Value>> = OnceLock::new();
 
@@ -94,7 +96,8 @@ impl Selection {
         self.outlets.contains(outlet) && !self.muted.contains(outlet)
     }
 
-    fn filter(&self, events: &mut Vec<Event>) {
+    fn filter(&self, events: &mut Vec<Event>, lang: &str) {
+        let mut changed = BTreeSet::new();
         events.retain_mut(|event| {
             let old = event.sources.len();
             event.sources.retain(|s| self.allows(&s.outlet));
@@ -105,16 +108,28 @@ impl Selection {
                 event.title.clone_from(&lead.title);
                 event.summary.clone_from(&lead.text);
                 event.claims.clear();
-                let hash = Sha256::digest(
-                    serde_json::to_vec(&event.sources).expect("serializable sources"),
-                );
-                event.version = i32::from_be_bytes(hash[..4].try_into().unwrap()) & i32::MAX;
+                changed.insert(event.id.clone());
+                event.links.clear();
+                event.aliases.clear();
+                event.timeline.clear();
+                if let Some(earliest) = event.sources.iter().map(|s| &s.date).min() {
+                    event.date.clone_from(earliest);
+                }
+                crate::live::reclassify(event, lang);
+                let mut evidence = event.sources.clone();
+                evidence.sort_by(|a, b| a.id.cmp(&b.id));
+                event.version = crate::types::evidence_version(&evidence);
             }
             true
         });
         let ids: BTreeSet<_> = events.iter().map(|e| e.id.clone()).collect();
         for event in events {
-            event.timeline.retain(|id| ids.contains(id));
+            event
+                .timeline
+                .retain(|id| ids.contains(id) && !changed.contains(id));
+            event
+                .links
+                .retain(|link| ids.contains(&link.id) && !changed.contains(&link.id));
         }
     }
 }
@@ -136,7 +151,7 @@ impl Database {
             .await?;
         let muted = row.map(|r| r.get::<_, Vec<String>>(0)).unwrap_or_default();
         let selection = Selection::new(muted.into_iter().collect())?;
-        selection.filter(&mut events);
+        selection.filter(&mut events, lang);
         Ok((events, Some(selection)))
     }
 
@@ -153,10 +168,15 @@ impl Database {
     }
 
     pub async fn usage_stats(&self, reader: &str) -> Result<Value> {
-        let row=self.connect().await?.query_one(
+        let db = self.connect().await?;
+        let row=db.query_one(
             "SELECT COALESCE((SELECT hits FROM cache_usage WHERE reader=$1 AND day=current_date),0)",
             &[&reader]).await?;
-        Ok(json!({"cacheHits":row.get::<_,i64>(0)}))
+        let mut usage = json!({"cacheHits":row.get::<_,i64>(0)});
+        if self.live {
+            usage["feeds"] = polls::status(&db, reader).await?;
+        }
+        Ok(usage)
     }
 }
 
@@ -232,13 +252,13 @@ mod tests {
         events[0].sources.push(lead);
         let mut choice = Selection::default();
         choice.outlets.insert("Enabled".into());
-        choice.filter(&mut events);
+        choice.filter(&mut events, "it");
         assert_eq!(events[0].title, "Visible");
         assert_eq!(events[0].summary, "New excerpt");
         assert_eq!(events[0].sources.len(), 1);
         assert!(events[0].claims.is_empty() && events[0].timeline.is_empty());
         choice.muted.insert("Enabled".into());
-        choice.filter(&mut events);
+        choice.filter(&mut events, "it");
         assert!(events.is_empty());
     }
 }

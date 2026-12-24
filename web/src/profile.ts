@@ -1,7 +1,16 @@
 import { watched, matchWatch } from "./watch";
 import { guestKey, signalKey, local, type AccountSync } from "./sync";
 import { useEffect, useRef, useState } from "react";
-import { type Story } from "./data";
+import {
+  calendarDay,
+  published,
+  storyDay,
+  international,
+  leadSource,
+  originCount,
+  headlineOnly,
+  type Story,
+} from "./data";
 
 export type Scope =
   | "all"
@@ -13,7 +22,13 @@ export type Scope =
   | "discover";
 type Signal = { score: number; at: number };
 type Cursor = { at: number; version: number; date: string; ids: string[] };
+export type FollowRule = { until?: string; confirm?: boolean };
+export type Correction = "wrongCountry" | "duplicate" | "fewerVideos";
 export type Profile = {
+  rules?: Record<string, FollowRule>;
+  soften?: boolean;
+  exports?: Record<string, number>;
+  corrections?: Record<string, Correction>;
   initialized?: boolean;
   saved: string[];
   following: string[];
@@ -37,22 +52,83 @@ export const empty: Profile = {
 export function toggle(values: string[], id: string) {
   return values.includes(id) ? values.filter((v) => v !== id) : [...values, id];
 }
-export function follows(profile: Profile, story: Story) {
-  return followsThread(profile, story) || !!matchWatch(profile.watch, story);
+export function storyIds(story: Story) {
+  return [story.id, ...(story.aliases ?? [])];
 }
-export function followsThread(profile: Profile, story: Story) {
-  return [story.id, ...story.timeline].some((id) =>
-    profile.following.includes(id),
+export function bookmarked(profile: Profile, story: Story) {
+  return storyIds(story).some((id) => profile.saved.includes(id));
+}
+export function toggleSaved(profile: Profile, story: Story) {
+  return bookmarked(profile, story)
+    ? profile.saved.filter((id) => !storyIds(story).includes(id))
+    : [...profile.saved, story.id];
+}
+export function lastRead(profile: Profile, story: Story) {
+  return storyIds(story)
+    .map((id) => profile.read[id])
+    .filter(Boolean)
+    .sort((a, b) => b.at - a.at)[0];
+}
+// A contextual link, such as a separate decree in a budget liveblog,
+// remains navigable without opting the reader into the other thread.
+export function threadIds(story: Story) {
+  return [
+    ...storyIds(story),
+    ...story.timeline.filter(
+      (id) =>
+        !story.links?.some((link) => link.id === id && link.kind === "related"),
+    ),
+  ];
+}
+export function follows(profile: Profile, story: Story, now = Date.now()) {
+  return (
+    activeThread(profile, story, now) || !!matchWatch(profile.watch, story)
   );
 }
-export function updated(profile: Profile, story: Story) {
-  const last = profile.read[story.id];
+function active(profile: Profile, id: string, now: number) {
+  const until = profile.rules?.[id]?.until;
+  return (
+    profile.following.includes(id) && (!until || calendarDay(now) <= until)
+  );
+}
+export function activeThread(profile: Profile, story: Story, now = Date.now()) {
+  return threadIds(story).some((id) => active(profile, id, now));
+}
+export function followsThread(profile: Profile, story: Story) {
+  return threadIds(story).some((id) => profile.following.includes(id));
+}
+export function updated(profile: Profile, story: Story, now = Date.now()) {
+  const last = lastRead(profile, story);
+  if (
+    !matchWatch(profile.watch, story) &&
+    followsThread(profile, story) &&
+    !threadIds(story).some(
+      (id) =>
+        active(profile, id, now) &&
+        (!profile.rules?.[id]?.confirm ||
+          (originCount(story) > 1 &&
+            (!last ||
+              originCount({
+                ...story,
+                sources: story.sources.filter((s) => last.ids.includes(s.id)),
+              }) < 2))),
+    )
+  )
+    return false;
   if (last) return last.version !== story.version;
   return (
-    follows(profile, story) &&
-    !story.timeline.some(
-      (id) => profile.read[id] && profile.read[id].date > story.date,
-    )
+    follows(profile, story, now) &&
+    !threadIds(story).some((id) => {
+      const cursor = profile.read[id];
+      if (!cursor) return false;
+      return (
+        cursor.date > storyDay(story) ||
+        (cursor.date === storyDay(story) &&
+          story.links?.some(
+            (link) => link.id === id && link.kind === "follow-up",
+          ))
+      );
+    })
   );
 }
 const day = 86400000;
@@ -71,12 +147,22 @@ const canonical = new Map(
     ["News", "Attualità", "Actualidad"],
   ].flatMap((row) => row.map((label) => [label, row[0]] as const)),
 );
-function topics(event: Story) {
-  const topic = canonical.get(event.topic) ?? event.topic;
+function topics(event: Story, profile: Profile) {
+  const topic = event.topic_key || canonical.get(event.topic) || event.topic;
+  const correction = profile.corrections?.[event.id];
+  if (correction === "duplicate") return [];
+  const formats = leadSource(event)?.format === "video" ? ["format:video"] : [];
+  if (event.confidence === "low" || correction === "wrongCountry")
+    return ["topic:" + topic, ...formats];
   return [
     "country:" + event.country,
     "topic:" + topic,
     "joint:" + event.country + ":" + topic,
+    ...(event.tag_keys ?? event.tags ?? [])
+      .filter((tag) => tag !== topic)
+      .slice(0, 3)
+      .map((tag) => "subject:" + event.country + ":" + tag),
+    ...formats,
   ];
 }
 export function learn(
@@ -87,10 +173,18 @@ export function learn(
 ) {
   if (profile.paused) return profile;
   const signals = { ...profile.signals };
-  for (const key of topics(event)) {
+  for (const key of topics(event, profile)) {
     const score = weight(signals[key], now);
+    const delta =
+      change < 0 &&
+      leadSource(event)?.format === "video" &&
+      key !== "format:video"
+        ? 0
+        : key === "format:video"
+          ? change * 0.5
+          : change;
     signals[key] = {
-      score: Math.max(-1, Math.min(10, score + change)),
+      score: Math.max(-1, Math.min(10, score + delta)),
       at: now,
     };
   }
@@ -103,7 +197,7 @@ export function record(profile: Profile, event: Story, now = Date.now()) {
     [event.id]: {
       at: now,
       version: event.version,
-      date: event.date,
+      date: storyDay(event),
       ids: event.sources.map((s) => s.id),
     },
   };
@@ -124,12 +218,52 @@ export type Reason =
   | "personal"
   | "edition";
 export function rank(events: Story[], profile: Profile, now = Date.now()) {
+  const today = calendarDay(now);
+  const preferText =
+    !profile.paused &&
+    Object.values(profile.corrections ?? {}).includes("fewerVideos");
   const candidates = events.map((event, index) => {
-    const score = topics(event).reduce(
-      (sum, key) => sum + weight(profile.signals[key], now),
-      0,
+    const correction = profile.paused
+      ? undefined
+      : profile.corrections?.[event.id];
+    const learned = profile.paused
+      ? 0
+      : topics(event, profile).reduce(
+          (sum, key) => sum + weight(profile.signals[key], now),
+          0,
+        );
+    const instant = published(event);
+    const fresh = calendarDay(instant) === today && instant <= now;
+    const source = leadSource(event);
+    const outlet = source?.outlet;
+    const civic = [
+      event.topic_key || event.topic,
+      ...(event.tag_keys ?? event.tags ?? []),
+    ].some((tag) =>
+      [
+        "Politica",
+        "Política",
+        "Politics",
+        "Economia",
+        "Economía",
+        "Economy",
+        "Public spending",
+      ].includes(tag),
     );
-    return { event, index, score };
+    const penalty =
+      correction === "duplicate"
+        ? 100
+        : preferText && source?.format === "video"
+          ? 5
+          : 0;
+    const score = learned - penalty;
+    const quality =
+      Math.min(2, originCount(event)) +
+      Number(civic) +
+      Number(!!source?.text) -
+      2 * Number(source?.format === "video") -
+      penalty;
+    return { event, index, score, instant, fresh, outlet, quality, correction };
   });
   const ordered: Story[] = [];
   const reasons = new Map<string, Reason>();
@@ -141,62 +275,129 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
   };
   if (profile.chronological) {
     candidates
-      .sort((a, b) => b.event.date.localeCompare(a.event.date))
+      .sort((a, b) => b.instant - a.instant)
       .forEach((item) => take(item, "recent"));
     return { ordered, reasons };
   }
-  // Preserve a fresh lead. Reserve positions for pins, world coverage and unfamiliar topics.
-  const ranked = [...candidates].sort(
-    (a, b) => b.score - a.score + (a.index - b.index) * -0.8,
+  // Never borrow a pin or discovery from the archive while today's news remains.
+  const fresh = candidates.filter((c) => c.fresh);
+  const pool = fresh.length ? fresh : candidates;
+  const ranked = [...pool].sort(
+    (a, b) => b.score - a.score + (a.index - b.index) * 0.8,
   );
-  const unseen = () => candidates.filter((c) => !reasons.has(c.event.id));
+  const unseen = () => pool.filter((c) => !reasons.has(c.event.id));
   const discovery = () => {
-    const seenTopics = new Set(ordered.slice(-8).map((e) => e.topic));
-    return unseen().sort(
-      (a, b) =>
-        Number(seenTopics.has(a.event.topic)) -
-          Number(seenTopics.has(b.event.topic)) ||
-        a.score - b.score ||
-        Number(!!profile.read[a.event.id]) -
-          Number(!!profile.read[b.event.id]) ||
-        a.index - b.index,
-    )[0];
+    const recent = ordered.slice(-8);
+    const topics = new Set(recent.map((e) => e.topic));
+    const places = new Set(recent.map((e) => e.country));
+    const outlets = new Set(recent.map((e) => leadSource(e)?.outlet));
+    const novelty = (c: Item) =>
+      Number(!topics.has(c.event.topic)) * 3 +
+      Number(!places.has(c.event.country)) +
+      Number(!outlets.has(c.outlet));
+    return (
+      unseen()
+        .filter((c) => c.correction !== "duplicate")
+        .sort(
+          (a, b) =>
+            novelty(b) - novelty(a) ||
+            a.score - b.score ||
+            Number(!!profile.read[a.event.id]) -
+              Number(!!profile.read[b.event.id]) ||
+            a.index - b.index,
+        )[0] ?? unseen()[0]
+    );
   };
-  take(candidates[0], "edition");
+  const strongest = (choices: Item[]) => {
+    if (!fresh.length) return choices[0];
+    const recent = ordered.slice(-2).map((s) => leadSource(s)?.outlet);
+    const strength = (c: Item) =>
+      c.quality - (c.outlet && recent.includes(c.outlet) ? 2 : 0);
+    return choices
+      .slice(0, 12)
+      .sort((a, b) => strength(b) - strength(a) || a.index - b.index)[0];
+  };
+  take(strongest(pool), "edition");
   for (const pin of profile.pins)
     if (!ordered.some((s) => s.country === pin))
       take(
-        unseen().find((c) => c.event.country === pin),
+        strongest(
+          unseen().filter(
+            (c) =>
+              c.event.country === pin &&
+              c.correction !== "wrongCountry" &&
+              c.correction !== "duplicate",
+          ),
+        ),
         "pinned",
       );
-  take(
-    unseen().find((c) => c.event.country === "WORLD"),
-    "world",
-  );
+  const world = () =>
+    strongest(
+      unseen().filter(
+        (c) =>
+          international(c.event) &&
+          c.correction !== "duplicate" &&
+          c.correction !== "wrongCountry",
+      ),
+    );
+  take(world(), "world");
   take(discovery(), "discover");
   take(
     unseen().find(
-      (c) => follows(profile, c.event) && updated(profile, c.event),
+      (c) => follows(profile, c.event, now) && updated(profile, c.event, now),
     ),
     "updates",
   );
-  take(
-    unseen().find((c) => c.event.country === "WORLD"),
-    "world",
-  );
-  while (ordered.length < candidates.length) {
+  take(world(), "world");
+  while (ordered.length < pool.length) {
     const n = ordered.length % 20;
     if (n === 10 || n === 16) take(discovery(), "discover");
     else {
-      const next = ranked.find((c) => !reasons.has(c.event.id));
-      if (!next) break;
+      const first = ranked.find((c) => !reasons.has(c.event.id));
+      if (!first) break;
+      const last = ordered.slice(-2).map((s) => leadSource(s)?.outlet);
+      // Avoid three successive cards from one newsroom where alternatives exist.
+      const next =
+        first.outlet &&
+        last.length === 2 &&
+        last.every((v) => v === first.outlet)
+          ? (ranked.find(
+              (c) => !reasons.has(c.event.id) && c.outlet !== first.outlet,
+            ) ?? first)
+          : first;
       take(next, next.score > 0 ? "personal" : "edition");
     }
   }
+  if (fresh.length)
+    candidates
+      .filter((c) => !c.fresh)
+      .sort((a, b) => b.instant - a.instant)
+      .forEach((item) => take(item, "recent"));
   return { ordered, reasons };
 }
 const normalize = (text: string) =>
   text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+// Keep search expansion narrow. Distinct card IDs are matched only once,
+// even when several language variants contain the same term.
+const equivalents = new Map(
+  [
+    ["gobernabilidad", "governance", "governabilita"],
+    ["manovra", "bilancio", "budget", "presupuesto"],
+    ["congreso", "congress", "parlamento", "parliament"],
+    ["healthcare", "health", "sanita", "salute", "salud", "sanidad"],
+    ["tregua", "ceasefire", "truce"],
+    ["migration", "migracion", "migrazione", "migraciones", "migrazioni"],
+    ["education", "educacion", "istruzione"],
+    ["energia", "energy"],
+    ["ambiente", "environment"],
+    ["trade", "commercio", "comercio"],
+    ["justice", "justicia", "giustizia"],
+    ["tecnologia", "technology"],
+    ["cybersecurity", "cybersicurezza", "ciberseguridad"],
+    ["politics", "politica"],
+    ["economy", "economia"],
+  ].flatMap((row) => row.map((word) => [word, row] as const)),
+);
 export function search(
   events: Story[],
   scope: Scope,
@@ -204,30 +405,71 @@ export function search(
   p: Profile,
   discoveries: Set<string>,
 ) {
-  const term = normalize(query.trim());
+  const terms = normalize(query.trim())
+    .replace(/\bmedio\s+ambiente\b/gu, "ambiente")
+    .split(/\s+/u)
+    .filter(Boolean);
   const found = events.filter((e) => {
-    if (scope === "saved" && !p.saved.includes(e.id)) return false;
+    if (scope === "saved" && !bookmarked(p, e)) return false;
     if (scope === "following" && !follows(p, e)) return false;
     if (scope === "updates" && (!follows(p, e) || !updated(p, e))) return false;
-    if (scope === "recent" && !p.read[e.id]) return false;
+    if (scope === "recent" && !lastRead(p, e)) return false;
     if (scope === "discover" && !discoveries.has(e.id)) return false;
-    return (
-      !term ||
-      normalize(
-        [
-          e.topic,
-          e.title,
-          e.summary,
-          ...e.sources.flatMap((s) => [s.outlet, s.title, s.text]),
-        ].join(" "),
-      ).includes(term)
-    );
+    return !terms.length || matches(terms, e);
   });
+  function matches(terms: string[], e: Story) {
+    const corpus = normalize(
+      [
+        e.topic,
+        e.country,
+        storyDay(e),
+        e.genre ?? "",
+        ...(e.places ?? []),
+        ...(e.regions ?? []),
+        ...(e.tags ?? []),
+        ...(e.tag_keys ?? []),
+        e.title,
+        e.summary,
+        ...e.sources.flatMap((s) => [s.outlet, s.title, s.text]),
+      ].join(" "),
+    );
+    const tokens = new Set(corpus.split(/[^\p{L}\p{N}]+/u));
+    return terms.every((term) =>
+      /^\d+$/.test(term)
+        ? tokens.has(term)
+        : corpus.includes(term) ||
+          !!equivalents.get(term)?.some((w) => tokens.has(w)),
+    );
+  }
   if (scope === "updates")
-    return found.sort((a, b) => b.date.localeCompare(a.date));
+    return found.sort((a, b) => published(b) - published(a));
   return scope === "recent"
-    ? found.sort((a, b) => p.read[b.id].at - p.read[a.id].at)
+    ? found.sort((a, b) => lastRead(p, b).at - lastRead(p, a).at)
     : found;
+}
+const localChoicesKey = (id: string) => "riscontro.reader.1." + id;
+function localChoices(id: string) {
+  try {
+    const saved = JSON.parse(local(localChoicesKey(id)) ?? "{}");
+    const corrections = Object.fromEntries(
+      Object.entries(saved.corrections ?? {}).filter(
+        ([, v]) =>
+          v === "duplicate" || v === "wrongCountry" || v === "fewerVideos",
+      ),
+    ) as Record<string, Correction>;
+    const exports: Record<string, number> = {};
+    for (const [key, value] of Object.entries(saved.exports ?? {})) {
+      if (
+        typeof value === "number" &&
+        Number.isInteger(value) &&
+        !Object.hasOwn(Object.prototype, key)
+      )
+        exports[key] = value;
+    }
+    return { soften: saved.soften === true, corrections, exports };
+  } catch {
+    return {};
+  }
 }
 export function restore(account?: AccountSync): Profile {
   if (account) {
@@ -242,7 +484,7 @@ export function restore(account?: AccountSync): Profile {
     } catch {
       /* No local behavioural data available. */
     }
-    return { ...server, signals };
+    return { ...server, signals, ...localChoices(account.id) };
   }
   try {
     const saved = JSON.parse(local(guestKey) ?? "{}");
@@ -258,12 +500,20 @@ export function useProfile(account?: AccountSync) {
   const opened = useRef(new Set<string>());
   useEffect(() => {
     try {
-      if (account)
+      if (account) {
+        localStorage.setItem(
+          localChoicesKey(account.id),
+          JSON.stringify({
+            soften: profile.soften,
+            corrections: profile.corrections,
+            exports: profile.exports,
+          }),
+        );
         localStorage.setItem(
           signalKey(account.id),
           JSON.stringify(profile.signals),
         );
-      else localStorage.setItem(guestKey, JSON.stringify(profile));
+      } else localStorage.setItem(guestKey, JSON.stringify(profile));
     } catch {
       /* In-memory fallback */
     }
@@ -276,7 +526,7 @@ export function useProfile(account?: AccountSync) {
   function forget() {
     opened.current.clear();
     impressions.current.clear();
-    patch({ signals: {}, read: {} });
+    patch({ signals: {}, read: {}, corrections: {} });
   }
   function open(event: Story) {
     opened.current.add(event.id);
@@ -284,6 +534,11 @@ export function useProfile(account?: AccountSync) {
   }
   function engage(event: Story, score: number) {
     setProfile((p) => learn(p, event, score));
+  }
+  function original(event: Story) {
+    if (profile.paused || opened.current.has("out:" + event.id)) return;
+    opened.current.add("out:" + event.id);
+    engage(event, 0.5);
   }
   function pass(event: Story) {
     if (!opened.current.has(event.id) && !impressions.current.has(event.id)) {
@@ -300,8 +555,19 @@ export function useProfile(account?: AccountSync) {
     forget,
     open,
     engage,
+    original,
     pass,
   };
+}
+
+export function readingCredit(
+  delta: number,
+  credited: number,
+  cap: number,
+  thin: boolean,
+) {
+  const elapsed = Math.max(0, Math.min(delta, cap - credited));
+  return { elapsed, score: (elapsed / cap) * (thin ? 0.25 : 2) };
 }
 
 // Count only sustained foreground activity, with a hard upper bound per opening.
@@ -343,9 +609,15 @@ export function useReading(
         120000,
         15000 + target.sources.reduce((a, s) => a + s.text.length, 0) * 35,
       );
-      if (credited >= cap) return;
-      credited += delta;
-      current.current(target, (delta / cap) * 2);
+      const tick = readingCredit(
+        delta,
+        credited,
+        cap,
+        headlineOnly(target) && !target.claims.length,
+      );
+      if (tick.elapsed <= 0) return;
+      credited += tick.elapsed;
+      current.current(target, tick.score);
     }, 5000);
     return () => {
       clearInterval(timer);

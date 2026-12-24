@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed reversed web recency ranking and restricted live daily briefings to the reader’s local date. Older reports remain accessible through catch-up and archive views.
+- Added multilingual subject tags, geography confidence, contextual links, translation grouping, incident updates and merged-story bookmarks.
+- Show headline-only and single-origin coverage. Automatic live comparisons require two reporting newsrooms and two distinct origins.
+- Added optional second-origin alerts, dated follows, source health, coverage audits and an offline matching replay.
+
 - Cited questions across stories, synced watch phrases and local speech playback.
 - Grouped Android updates with quiet hours and conditional edition refreshes.
 - Feed review tools and separate labels for institutional sources.

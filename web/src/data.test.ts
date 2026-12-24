@@ -14,7 +14,11 @@ const lead = {
   country: "ES",
   date: "2026-12-21",
   timeline: ["review", "draft"],
-  sources: [{ origin: "A" }, { origin: "B" }, { origin: "A" }],
+  sources: [
+    { origin: "A", outlet: "One" },
+    { origin: "B", outlet: "Two" },
+    { origin: "A", outlet: "One" },
+  ],
 } as Story;
 const events = [
   lead,

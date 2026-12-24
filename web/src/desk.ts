@@ -1,5 +1,11 @@
-import { originCount, type Story } from "./data";
-import { type Profile } from "./profile";
+import {
+  calendarDay,
+  published,
+  storyDay,
+  originCount,
+  type Story,
+} from "./data";
+import { lastRead, type Profile } from "./profile";
 
 export type Window = "today" | "catchUp" | "week" | "blind";
 export type Minutes = 5 | 10 | 20;
@@ -10,30 +16,35 @@ export function selectWindow(
   mode: Window,
   now = Date.now(),
 ) {
-  if (mode === "today") return events;
+  const upper = calendarDay(now);
+  if (mode === "today")
+    return events.filter((s) => storyDay(s) === upper && published(s) <= now);
   if (mode === "week") {
-    const lower = new Date(now - 6 * 86400000).toISOString().slice(0, 10);
-    const upper = new Date(now).toISOString().slice(0, 10);
+    const start = new Date(now);
+    const lower = calendarDay(start.setDate(start.getDate() - 6));
     return events
-      .filter((s) => s.date >= lower && s.date <= upper)
-      .sort((a, b) => b.date.localeCompare(a.date));
+      .filter((s) => storyDay(s) >= lower && published(s) <= now)
+      .sort((a, b) => published(b) - published(a));
   }
   if (profile.paused) return [];
   const read = Object.values(profile.read);
   if (mode === "catchUp") {
     const last = Math.max(0, ...read.map((c) => c.at));
     if (!Number.isFinite(last) || last <= 0) return [];
-    const lower = new Date(Math.min(last, now)).toISOString().slice(0, 10);
+    const lower = calendarDay(Math.min(last, now));
     return events.filter((s) => {
-      const cursor = profile.read[s.id];
-      return cursor ? cursor.version !== s.version : s.date >= lower;
+      const cursor = lastRead(profile, s);
+      return (
+        published(s) <= now &&
+        (cursor ? cursor.version !== s.version : storyDay(s) >= lower)
+      );
     });
   }
   // Estimate habitual coverage from articles actually opened and still
   // available. Count an outlet once per event, including syndicated copies.
   const counts = new Map<string, number>();
   for (const s of events) {
-    const cursor = profile.read[s.id];
+    const cursor = lastRead(profile, s);
     if (!cursor) continue;
     const seen = new Set(
       s.sources
@@ -53,7 +64,7 @@ export function selectWindow(
   if (!usual.size) return [];
   return events.filter(
     (s) =>
-      !profile.read[s.id] &&
+      !lastRead(profile, s) &&
       originCount(s) >= 2 &&
       s.sources.every((r) => !usual.has(r.outlet)),
   );
@@ -61,15 +72,21 @@ export function selectWindow(
 
 export function seconds(story: Story) {
   const words = [
-    story.title,
-    story.summary,
-    ...story.claims.map((c) => c.text),
-    ...story.sources.flatMap((s) => [s.title, s.text]),
+    ...new Set(
+      [
+        story.title,
+        story.summary,
+        ...story.claims.map((c) => c.text),
+        ...story.sources.flatMap((s) => [s.title, s.text]),
+      ]
+        .map((text) => text.trim())
+        .filter(Boolean),
+    ),
   ]
     .join(" ")
     .trim()
     .split(/\s+/u).length;
-  return Math.max(50, Math.ceil((words * 60) / 190) + 15);
+  return Math.max(6, Math.ceil((words * 60) / 190) + 5);
 }
 
 export function fit(stories: Story[], minutes: Minutes) {
@@ -89,7 +106,7 @@ export function fit(stories: Story[], minutes: Minutes) {
 // different numbers as contradictory or silence as proof of bias.
 export function distinctiveFigures(story: Story) {
   const reports = story.sources.filter((s) => !s.social);
-  if (new Set(reports.map((s) => s.origin)).size < 2) return [];
+  if (originCount(story) < 2) return [];
   const mentions = new Map<string, Set<string>>();
   const figures = reports.map((s) => {
     const numbers = new Set(

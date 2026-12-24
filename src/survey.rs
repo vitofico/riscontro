@@ -82,6 +82,9 @@ fn retrieve(mut events: Vec<Event>, question: &str, ids: Option<&[String]>) -> R
             body.extend(terms(&source.text));
         }
         body.extend(terms(&event.topic));
+        for tag in event.tags.iter().chain(&event.tag_keys) {
+            body.extend(terms(tag));
+        }
         let region = match event.country.as_str() {
             "ES" => "spain",
             "IT" => "italy",

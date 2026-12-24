@@ -56,3 +56,13 @@ Resolve each claim's source IDs against the returned events. The server sends up
 The optional profile field `watch` holds up to 30 phrases of 2–64 characters each. Use trimmed phrases containing at least one letter or digit. Matching ignores case, accents and punctuation, respects word boundaries and stays within a single field. Add separate translations when needed.
 
 An edition response includes a reader-specific ETag. Send its value in If-None-Match with the same account and language to reuse a local copy on HTTP 304. Always authenticate the request. Discard local copies on account change. A source with `primary: true` is first-party material. It can support an attributed statement but does not count towards the two independent origins required for agreement or dispute.
+
+## Edition quality
+
+Live sources may include UTC RFC 3339 publication and update instants, format, credited byline and a publisher-scoped GUID digest. Empty values mean unavailable. Event dates use the original publication day. A later translation retains its own date. For a reader’s local day, use the latest publication instant on the event’s original date and fall back to the stored calendar date for older records.
+
+Events expose localized tags and genre, stable English topic_key and tag_keys, places, regions, a geography confidence band and classification_basis. The coarse country remains IT, ES, EU or WORLD for compatibility. WORLD with low confidence and no places means unresolved. Place codes may denote multiple participants, with numeric 002 for Africa. A directory key offers a contextual official lookup and is never cited as evidence.
+
+The timeline IDs are accompanied by links with id, kind and reason. A related link supplies context without a follow subscription. An alias identifies a prior card absorbed by a merge. Source controls remove hidden evidence and invalidate dependent links. Profiles may carry up to 500 rules keyed by followed IDs. Each rule accepts an optional inclusive until date and a boolean confirm for independent confirmation. Clients evaluate expiry by local day. The scheduled worker uses UTC.
+
+Live preparation skips single-origin events before reserving budget. The default automatic selection looks for up to three eligible recent events. Explicitly selected IDs can include older comparisons. Direct requests can still ask about one source. Coverage contains per-date and desk arrays indexed by the fields listed in that response. See [collector diagnostics](feed-review.md) for usage.feeds.

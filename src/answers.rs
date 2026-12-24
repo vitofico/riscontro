@@ -248,9 +248,9 @@ fn parse(
             return Err(INVALID);
         }
         let mut sources = Vec::new();
-        let mut origins = HashSet::new();
+        let mut origins = crate::types::Reporting::default();
         let mut supported = HashSet::new();
-        let mut witnesses: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut witnesses: HashMap<String, crate::types::Reporting> = HashMap::new();
         let mut events = HashSet::new();
         for reference in evidence {
             let report = by_id.get(reference.source.as_str()).ok_or(INVALID)?;
@@ -281,22 +281,22 @@ fn parse(
                         witnesses
                             .entry(quantity.clone())
                             .or_default()
-                            .insert(origin.clone());
+                            .add(report.outlet, &origin);
                     }
                 }
-                origins.insert(origin);
+                origins.add(report.outlet, &origin);
             }
             supported.extend(local);
             sources.push(reference.source);
         }
         let quantities = numbers(text);
         if sources.is_empty()
-            || (minimum == 2 && (origins.len() < 2 || events.len() != 1))
+            || (minimum == 2 && (origins.count() < 2 || events.len() != 1))
             || !quantities.is_subset(&supported)
             || (kind == "agreement"
                 && quantities
                     .iter()
-                    .any(|q| witnesses.get(q).is_none_or(|w| w.len() < 2)))
+                    .any(|q| witnesses.get(q).is_none_or(|w| w.count() < 2)))
         {
             return Err(INVALID);
         }
@@ -359,6 +359,8 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(json!({"source":"copy","quote":"Con 178 votos a favor"}));
+        assert!(parse(&disputed.to_string(), &passages(&same, &[]).unwrap(), false).is_err());
+        same.sources.last_mut().unwrap().origin = "Different wire".into();
         assert!(parse(&disputed.to_string(), &passages(&same, &[]).unwrap(), false).is_err());
         let release = same.sources.last_mut().unwrap();
         release.origin = "Ministry".into();

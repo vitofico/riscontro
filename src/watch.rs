@@ -41,6 +41,8 @@ impl Watch {
         }
         [&event.title, &event.summary, &event.topic]
             .into_iter()
+            .chain(event.tags.iter())
+            .chain(event.places.iter())
             .chain(event.sources.iter().flat_map(|s| [&s.title, &s.text]))
             .any(|value| {
                 let text = normalize(value);

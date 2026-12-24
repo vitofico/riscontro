@@ -238,6 +238,7 @@ mod tests {
             title: text.into(),
             text: text.into(),
             date: "2026-10-01".into(),
+            ..Default::default()
         })
         .collect();
         Event {
@@ -262,6 +263,7 @@ mod tests {
                     sources: vec!["en".into()],
                 },
             ],
+            ..Default::default()
         }
     }
 

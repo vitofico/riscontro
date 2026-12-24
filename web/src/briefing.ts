@@ -1,5 +1,5 @@
-import { type Story, type Budget } from "./data";
-import { rank, type Profile } from "./profile";
+import { international, type Story, type Budget } from "./data";
+import { rank, threadIds, lastRead, type Profile } from "./profile";
 
 // Reserve each distinct pinned country and an international slot before
 // filling from learned preferences. Prefer one event per thread, but don't
@@ -14,14 +14,15 @@ export function briefing(events: Story[], profile: Profile, limit = 5) {
   const add = (story: Story | undefined) => {
     if (!story || result.length >= limit || result.includes(story)) return;
     result.push(story);
-    represented.add(story.id);
-    for (const id of story.timeline) represented.add(id);
+    for (const id of threadIds(story)) represented.add(id);
   };
   const distinct = (story: Story) =>
     !represented.has(story.id) &&
-    !story.timeline.some((id) => represented.has(id));
+    !threadIds(story).some((id) => represented.has(id));
   for (const country of [...new Set([...profile.pins, "WORLD"])]) {
-    const choices = ordered.filter((s) => s.country === country);
+    const choices = ordered.filter((s) =>
+      country === "WORLD" ? international(s) : s.country === country,
+    );
     add(choices.find(distinct) ?? choices[0]);
   }
   const discoveries = ordered.filter((s) => reasons.get(s.id) === "discover");
@@ -63,7 +64,7 @@ export function coverage(story: Story) {
 }
 
 export function development(profile: Profile, story: Story) {
-  const last = profile.read[story.id];
+  const last = lastRead(profile, story);
   if (!last) return { label: "followUp" as const, count: 0 };
   const count = story.sources.filter((s) => !last.ids.includes(s.id)).length;
   return {

@@ -5,6 +5,13 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.ceil
 
+// Only timestamps on the event day count. A delayed translation cannot
+// make an old event new just because the user switched the lead language.
+internal fun Story.localDay(zone: ZoneId = ZoneId.systemDefault()): String =
+    sources.asSequence().filter { it.date == date && it.published_at.isNotBlank() }
+        .mapNotNull { runCatching { Instant.parse(it.published_at) }.getOrNull() }
+        .maxOrNull()?.atZone(zone)?.toLocalDate()?.toString() ?: date
+
 private val space = Regex("\\s+")
 
 // Estimate only the text available inside Riscontro. Linked newspaper pages
@@ -24,12 +31,14 @@ internal fun Profile.lastReading(today: LocalDate, zone: ZoneId): LocalDate {
 internal fun Snapshot.digest(
     minutes: Int, now: Long, since: LocalDate? = null
 ): List<Story> {
+    val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toString()
     val stories = ranked(now).filter { story ->
+        if (since == null && edition?.live == true && story.localDay() != today) return@filter false
         val read = profile.read[story.id]
         when {
             read != null -> read.version != story.version
             since == null -> true
-            else -> story.date >= since.toString()
+            else -> story.localDay() in since.toString()..today || edition?.live != true && story.date >= since.toString()
         }
     }
     val chosen = mutableListOf<Story>()
@@ -45,7 +54,7 @@ internal fun Snapshot.digest(
         available -= story.seconds()
     }
     for (country in (profile.pins + "WORLD").distinct()) {
-        add(stories.firstOrNull { it.country == country && fits(it) })
+        add(stories.firstOrNull { it.country == country && (country != "WORLD" || it.knownWorld) && fits(it) })
     }
     add(stories.firstOrNull { it.followed(profile) && fits(it) })
     add(stories.firstOrNull { it.country !in profile.pins && (profile.paused || it.interestKey() !in interest) && fits(it) })

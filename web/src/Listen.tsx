@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Headphones, Pause, Play, Square, SkipForward } from "lucide-react";
 import type { Language, Story } from "./data";
 import { translate } from "./i18n";
-import { narration } from "./speech";
+import { narration, narrationSeconds } from "./speech";
 
 export function Listen({
   stories,
@@ -13,6 +13,7 @@ export function Listen({
 }) {
   const t = translate(lang);
   const [voices, updateVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [rate, setRate] = useState(1);
   const [index, show] = useState(-1);
   const [paused, pause] = useState(false);
   const [error, fail] = useState(false);
@@ -61,6 +62,7 @@ export function Listen({
     try {
       const utterance = new SpeechSynthesisUtterance(item.text);
       utterance.voice = item.voice;
+      utterance.rate = rate;
       utterance.lang = item.voice.lang;
       utterance.onend = () => {
         if (id !== generation.current) return;
@@ -123,6 +125,22 @@ export function Listen({
           </button>
         </>
       )}
+      <select
+        aria-label={t("listenRate")}
+        disabled={index >= 0}
+        value={rate}
+        onChange={(e) => setRate(Number(e.target.value))}
+      >
+        {[0.75, 1, 1.25, 1.5, 2].map((n) => (
+          <option key={n} value={n}>
+            {n}×
+          </option>
+        ))}
+      </select>
+      <small>
+        {t("audioLength")} · ≈ {Math.ceil(narrationSeconds(items, rate) / 60)}{" "}
+        min
+      </small>
       {error ? (
         <small role="alert">{t("voiceError")}</small>
       ) : (

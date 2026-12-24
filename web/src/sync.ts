@@ -1,10 +1,13 @@
 import { watched } from "./watch";
 import { useEffect, useRef, useState } from "react";
 import type { Language } from "./data";
-import type { Profile } from "./profile";
+import type { FollowRule, Profile } from "./profile";
 import type { Requester } from "./session";
 
-export type Preferences = Omit<Profile, "signals"> & { language: Language };
+export type Preferences = Omit<
+  Profile,
+  "signals" | "corrections" | "soften" | "exports"
+> & { language: Language };
 export type Revision = { revision: number; profile: Preferences | null };
 export type AccountSync = { api: Requester; id: string; initial: Revision };
 export const guestKey = "riscontro.profile.1";
@@ -20,6 +23,29 @@ export function local(key: string) {
 }
 function validStrings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === "string");
+}
+export function followRules(following: string[], value: Profile["rules"]) {
+  const clean: Record<string, FollowRule> = {};
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    for (const id of following.slice(0, 500)) {
+      if (Object.hasOwn(Object.prototype, id) || !Object.hasOwn(value, id))
+        continue;
+      const rule = value[id];
+      if (!rule || typeof rule !== "object") continue;
+      const next: FollowRule = {};
+      if (rule.confirm === true) next.confirm = true;
+      const until = rule.until;
+      if (
+        typeof until === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(until) &&
+        Number.isFinite(Date.parse(until)) &&
+        new Date(until).toISOString().slice(0, 10) === until
+      )
+        next.until = until;
+      if (next.until || next.confirm) clean[id] = next;
+    }
+  }
+  return Object.keys(clean).length ? clean : undefined;
 }
 // Whitelist all fields. A profile loaded from another device cannot opt into
 // uploading local behavioural signals, passwords or connection credentials.
@@ -38,11 +64,14 @@ export function preferences(value: unknown, language: Language): Preferences {
       continue;
     read[id] = { at: c.at, date: c.date, version: c.version, ids: c.ids };
   }
+  const following = validStrings(p.following) ? p.following : [];
+  const rules = followRules(following, p.rules);
   return {
     language,
+    ...(rules ? { rules } : {}),
     initialized: !!p.initialized,
     saved: validStrings(p.saved) ? p.saved : [],
-    following: validStrings(p.following) ? p.following : [],
+    following,
     watch: watched(p.watch),
     pins: validStrings(p.pins)
       ? p.pins.filter((c) => c === "IT" || c === "ES")
@@ -109,10 +138,26 @@ export function merge(
     if (!same(value, before.read[id]) && (!read[id] || read[id].at <= value.at))
       read[id] = value;
   }
+  const following = edits(before.following, mine.following, remote.following);
+  const merged: Record<string, FollowRule> = {};
+  for (const id of following) {
+    if (Object.hasOwn(Object.prototype, id)) continue;
+    const base = before.rules?.[id],
+      local = mine.rules?.[id],
+      server = remote.rules?.[id];
+    merged[id] = {
+      confirm:
+        local?.confirm !== base?.confirm ? local?.confirm : server?.confirm,
+      until: local?.until !== base?.until ? local?.until : server?.until,
+    };
+  }
+  const rules = followRules(following, merged);
+  const { rules: _previousRules, ...rest } = remote;
   return {
-    ...remote,
+    ...rest,
+    ...(rules ? { rules } : {}),
     saved: edits(before.saved, mine.saved, remote.saved),
-    following: edits(before.following, mine.following, remote.following),
+    following,
     watch: watched(edits(before.watch, mine.watch, remote.watch)),
     pins: edits(before.pins, mine.pins, remote.pins),
     read,

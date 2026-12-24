@@ -178,7 +178,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
     val revisions = remember(snapshot.edition) {
         snapshot.edition?.events?.map { it.id to it.version }
     }
-    val digestIds = remember(tab, minutes, since, revisions, snapshot.profile.pins) {
+    val digestIds = remember(tab, minutes, since, today, revisions, snapshot.profile.pins) {
         if (tab in 1..2) snapshot.digest(minutes, System.currentTimeMillis(),
             since.takeIf { tab == 2 }).map { it.id } else emptyList()
     }
@@ -255,7 +255,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                                 digestIds.mapNotNull { byId[it] }
                             }
                             3 -> snapshot.ranked(now).filter { it.update(snapshot.profile) }
-                            4 -> (snapshot.ranked(now) + snapshot.archived).filter { it.id in snapshot.profile.saved }
+                            4 -> (snapshot.ranked(now) + snapshot.archived).filter { it.saved(snapshot.profile) }.distinctBy { it.id }
                             5 -> snapshot.week(today)
                             6 -> snapshot.ranked(now).filter { it.match(snapshot.profile) != null }
                             7 -> emptyList()
@@ -282,7 +282,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                             }
                         }
                         if (tab <= 2) item {
-                            EditionHeading(day, since.takeIf { tab == 2 }, minutes.takeIf { tab > 0 }) { minutes = it }
+                            EditionHeading(if (tab == 1) today else day, since.takeIf { tab == 2 }, minutes.takeIf { tab > 0 }) { minutes = it }
                         }
                         if (tab != 7 && stories.isEmpty() && !screen.busy) item { Text(tr(R.string.empty), Modifier.padding(20.dp)) }
                         itemsIndexed(stories, key = { _, story -> story.id }) { index, story ->
@@ -293,7 +293,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                                 selected = story.id
                             }.padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("${story.country} · ${story.topic} · ${story.date}",
+                                Text("${story.country} · ${story.topic} · ${story.localDay()}",
                                     color = MaterialTheme.colorScheme.primary,
                                     style = MaterialTheme.typography.labelLarge)
                                 if (tab == 6 || tab == 3) story.match(snapshot.profile)?.let {
@@ -308,6 +308,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                                 if (story.summary.isNotBlank() && !compact) Text(story.summary, maxLines = if (lead) 4 else 2)
                                 if (tab == 1 || tab == 2) Text(tr(R.string.read_estimate, (story.seconds() + 59) / 60),
                                     style = MaterialTheme.typography.labelMedium)
+                                if (snapshot.edition?.live == true) EvidenceLabel(story)
                                 Text(story.sources.map { it.outlet }.distinct().joinToString(" · "),
                                     color = MaterialTheme.colorScheme.secondary,
                                     style = MaterialTheme.typography.labelMedium)

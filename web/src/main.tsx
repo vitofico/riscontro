@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowLeft,
@@ -22,6 +22,15 @@ import {
 } from "lucide-react";
 import "@fontsource-variable/newsreader";
 import "@fontsource-variable/dm-sans";
+import {
+  CardFacts,
+  CoverageNote,
+  EvidenceMap,
+  EvidenceChange,
+  countryName,
+  linkLabel,
+} from "./evidence";
+import { ReferenceDirectory } from "./ReferenceDirectory";
 import { Claims, Ask, Evidence } from "./Reader";
 import { AppearanceControl } from "./AppearanceControl";
 import { EvidenceLens, Evolution, FrontPage } from "./FrontPage";
@@ -42,6 +51,11 @@ import {
   updated,
   follows,
   followsThread,
+  threadIds,
+  bookmarked,
+  toggleSaved,
+  storyIds,
+  lastRead,
   useImpressions,
   useReading,
   type Scope,
@@ -49,6 +63,11 @@ import {
 import { Artwork, Print } from "./Artwork";
 import {
   date,
+  calendarDay,
+  published,
+  preview,
+  storyDay,
+  sensitive,
   filterStories,
   originCount,
   timeline,
@@ -65,7 +84,13 @@ import { AccountButton, AuthGate, type Access } from "./Auth";
 import { WatchSettings, AskEdition } from "./coverageTools";
 import { watched, matchWatch } from "./watch";
 import { authText } from "./authCopy";
-import { importedProfile, isLanguage, local, useSync } from "./sync";
+import {
+  followRules,
+  importedProfile,
+  isLanguage,
+  local,
+  useSync,
+} from "./sync";
 
 const tabs = { compare: Scale, sources: BookOpen, history: History };
 const scopes: Scope[] = [
@@ -91,10 +116,12 @@ function App({ access }: { access: Access }) {
   const a = authText(lang);
   const t = translate(lang);
   const [edition, setEdition] = useState<Edition>();
+  const [prior, setPrior] = useState<Map<string, Story>>(new Map());
   const [country, setCountry] = useState<(typeof countries)[number]>("all");
   const [selected, select] = useState(linkId);
   const [manage, setManage] = useState(false);
   const [detail, showDetail] = useState(!!linkId());
+  const returnAnchor = useRef<string>("");
   const [tab, setTab] = useState<keyof typeof tabs>("compare");
   const [citation, cite] = useState("");
   const [prepared, setPrepared] = useState(false);
@@ -115,11 +142,13 @@ function App({ access }: { access: Access }) {
     forget,
     open,
     engage,
+    original,
     pass,
   } = useProfile(account);
   const sync = useSync(account, profile, lang, (next) => {
     patch({
       ...next,
+      rules: next.rules,
       signals:
         !Object.keys(next.read).length && Object.keys(profile.read).length
           ? {}
@@ -139,6 +168,7 @@ function App({ access }: { access: Access }) {
     patch({
       saved: combine(profile.saved, guest.saved),
       following: combine(profile.following, guest.following),
+      rules: { ...guest.rules, ...profile.rules },
       watch: watched(combine(profile.watch, guest.watch)),
       pins: combine(profile.pins, guest.pins),
       read: { ...guest.read, ...profile.read },
@@ -152,7 +182,22 @@ function App({ access }: { access: Access }) {
   const [previous, setPrevious] = useState<
     (typeof profile.read)[string] | undefined
   >(profile.read[linkId()]);
-  const { ordered, reasons } = rank(edition?.live ? events : [], snapshot);
+  const [day, setDay] = useState(() => calendarDay(Date.now()));
+  useEffect(() => {
+    function refreshDay() {
+      setDay(calendarDay(Date.now()));
+    }
+    const timer = window.setInterval(refreshDay, 30000);
+    window.addEventListener("focus", refreshDay);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshDay);
+    };
+  }, []);
+  const { ordered, reasons } = useMemo(
+    () => rank(edition?.live ? events : [], snapshot),
+    [edition?.live, events, snapshot, day],
+  );
   const discovered = profile.chronological
     ? rank(events, { ...snapshot, chronological: false }).reasons
     : reasons;
@@ -177,7 +222,9 @@ function App({ access }: { access: Access }) {
     profile,
     discoveries,
   );
-  const story = detail ? events.find((e) => e.id === selected) : feed[0];
+  const story = detail
+    ? events.find((e) => storyIds(e).includes(selected))
+    : feed[0];
   const match = story && matchWatch(profile.watch, story);
   const missing = detail && edition && !events.some((e) => e.id === selected);
   const live = !!edition?.live;
@@ -191,15 +238,61 @@ function App({ access }: { access: Access }) {
           .flatMap((e) => e.sources),
       ]
     : [];
-  const earlier = detail ? previous : story && profile.read[story.id];
+  const earlier = detail ? previous : story && lastRead(profile, story);
   const newer =
     earlier &&
     story &&
     story.sources.filter((s) => !earlier.ids.includes(s.id));
-  const prepIds = (daily ? feed : ordered).slice(0, 5).map((e) => e.id);
+  const prepIds = feed
+    .filter(
+      (e) => originCount(e) >= 2 && (scope !== "all" || storyDay(e) === day),
+    )
+    .slice(0, 5)
+    .map((e) => e.id);
+  const followedId =
+    story && threadIds(story).find((id) => profile.following.includes(id));
+  const rule = followedId ? profile.rules?.[followedId] : undefined;
+  const textSource = story?.sources.find(
+    (s) => s.format === "article" && !s.social,
+  );
+  function changeRule(changes: { until?: string; confirm?: boolean }) {
+    if (!followedId) return;
+    patch({
+      rules: followRules(profile.following, {
+        ...profile.rules,
+        [followedId]: { ...rule, ...changes },
+      }),
+    });
+  }
+  const subduedPreview =
+    live && !detail && profile.soften && story && sensitive(story);
   const thread = story ? timeline(events, story) : [];
-  const before = story && thread.filter((e) => e.date < story.date).at(-1);
-  const after = story && thread.find((e) => e.date > story.date);
+  const before =
+    story &&
+    thread
+      .filter(
+        (e) =>
+          published(e) < published(story) ||
+          story.links?.some(
+            (l) =>
+              l.id === e.id &&
+              l.kind === "background" &&
+              published(e) === published(story),
+          ),
+      )
+      .at(-1);
+  const after =
+    story &&
+    thread.find(
+      (e) =>
+        published(e) > published(story) ||
+        story.links?.some(
+          (l) =>
+            l.id === e.id &&
+            l.kind === "follow-up" &&
+            published(e) === published(story),
+        ),
+    );
   const toPrepare = live
     ? events.filter((e) => prepIds.includes(e.id))
     : events.slice(0, 3);
@@ -277,6 +370,22 @@ function App({ access }: { access: Access }) {
     }
     run(async () => {
       const result = await api<Edition>("edition?lang=" + lang);
+      if (edition?.live) {
+        const previous = new Map(edition.events.map((e) => [e.id, e]));
+        const changes = new Map<string, Story>();
+        for (const e of result.events) {
+          const old = previous.get(e.id);
+          // Keep the previous headline only in the open reader. Never show
+          // evidence removed by a source preference change.
+          if (
+            old &&
+            old.version !== e.version &&
+            old.sources.every((s) => e.sources.some((c) => c.id === s.id))
+          )
+            changes.set(e.id, old);
+        }
+        setPrior(changes);
+      } else setPrior(new Map());
       if (result.live && !profile.initialized)
         patch({
           initialized: true,
@@ -286,8 +395,8 @@ function App({ access }: { access: Access }) {
         });
       else rerank();
       setEdition(result);
-      const linked = result.events.find((e) => e.id === linkId());
-      if (linked && profile.read[linked.id]?.version !== linked.version)
+      const linked = result.events.find((e) => storyIds(e).includes(linkId()));
+      if (linked && lastRead(profile, linked)?.version !== linked.version)
         open(linked);
       if (
         !result.live &&
@@ -310,7 +419,8 @@ function App({ access }: { access: Access }) {
   function choose(id: string) {
     const item = events.find((e) => e.id === id);
     if (!item) return;
-    setPrevious(profile.read[id]);
+    if (!detail) returnAnchor.current = id;
+    setPrevious(lastRead(profile, item));
     open(item);
     markCopied(false);
     if (linkId() !== id)
@@ -327,6 +437,7 @@ function App({ access }: { access: Access }) {
     });
   }
   async function saveSources(muted: string[]) {
+    setPrior(new Map());
     await api("me/sources", { muted });
     clear();
     setPrepared(false);
@@ -533,6 +644,7 @@ function App({ access }: { access: Access }) {
                   value={query}
                   aria-label={t("search")}
                   placeholder={t("search")}
+                  title={t("searchTips")}
                   onChange={(e) => {
                     clear();
                     setQuery(e.target.value);
@@ -574,6 +686,9 @@ function App({ access }: { access: Access }) {
               )}
             </div>
           </div>
+        )}
+        {edition?.live && !detail && scope === "all" && (
+          <CoverageNote edition={edition} lang={lang} day={day} />
         )}
         {edition && !detail && scope === "following" && (
           <WatchSettings
@@ -628,6 +743,7 @@ function App({ access }: { access: Access }) {
               setMode={setWindowMode}
               minutes={minutes}
               setMinutes={setMinutes}
+              soften={profile.soften}
               paused={!!profile.paused}
             />
             {!feed.length && <p className="empty">{t("emptyFeed")}</p>}
@@ -659,7 +775,20 @@ function App({ access }: { access: Access }) {
                 <div className="brief-note">
                   <button
                     className="download-saved"
-                    onClick={() => downloadSaved(feed, events, lang, live)}
+                    onClick={() => {
+                      downloadSaved(feed, events, lang, live);
+                      setProfile((p) => ({
+                        ...p,
+                        exports: Object.fromEntries(
+                          [
+                            ...Object.entries(p.exports ?? {}).filter(([id]) =>
+                              p.saved.includes(id),
+                            ),
+                            ...feed.map((e) => [e.id, e.version]),
+                          ].slice(-500),
+                        ),
+                      }));
+                    }}
                   >
                     <Download size={16} /> {t("offline")} · {feed.length}
                   </button>
@@ -680,7 +809,7 @@ function App({ access }: { access: Access }) {
                   )}
                 </p>
               )}
-              {feed.map((e) => (
+              {feed.map((e, index) => (
                 <button
                   key={e.id}
                   className="card"
@@ -690,9 +819,20 @@ function App({ access }: { access: Access }) {
                 >
                   <div>
                     <div className="kicker">
-                      {t(e.country)} <i /> {e.topic}
+                      {live &&
+                        scope === "all" &&
+                        storyDay(e) !== day &&
+                        (!index || storyDay(feed[index - 1]) === day) && (
+                          <span className="archive-day">{t("archiveDay")}</span>
+                        )}
+                      {countryName(e, lang)} <i /> {e.topic}
                     </div>
-                    {daily && <b>{t(daily.reasons.get(e.id) ?? "edition")}</b>}
+                    {scope === "saved" &&
+                      storyIds(e).some(
+                        (id) =>
+                          profile.exports?.[id] !== undefined &&
+                          profile.exports[id] !== e.version,
+                      ) && <b>{t("freshVersion")}</b>}
                     {scope === "updates" && (
                       <b>
                         {t(development(profile, e).label)}{" "}
@@ -700,24 +840,17 @@ function App({ access }: { access: Access }) {
                       </b>
                     )}
                     <strong lang={live ? e.sources[0]?.lang : lang}>
-                      {e.title}
+                      {live && profile.soften && sensitive(e)
+                        ? t("clipWatch")
+                        : e.title}
                     </strong>
-                    {daily &&
-                      (e.claims.find((claim) => claim.kind === "overview")
-                        ?.text ||
-                        e.summary) && (
-                        <span className="brief-summary">
-                          {e.claims.find((claim) => claim.kind === "overview")
-                            ?.text ?? e.summary}
-                        </span>
-                      )}
                     <small>
-                      {date(e.date, lang)} <i />{" "}
-                      {originCount(e) === 0
-                        ? t("institutionsOnly")
-                        : e.sources.length === 1
-                          ? t("oneSource")
-                          : e.sources.length + " " + t("sources").toLowerCase()}
+                      {date(storyDay(e), lang)} <i />{" "}
+                      {live ? (
+                        <CardFacts story={e} lang={lang} />
+                      ) : (
+                        e.sources.length + " " + t("sources").toLowerCase()
+                      )}
                     </small>
                   </div>
                   {live ? <Print id={e.id} /> : <Artwork id={e.id} small />}
@@ -735,13 +868,28 @@ function App({ access }: { access: Access }) {
                   </details>
                 )}
             </aside>
-            {story && (
+            {subduedPreview && story && (
+              <article>
+                <button onClick={() => choose(story.id)}>{t("reveal")}</button>
+              </article>
+            )}
+            {story && !subduedPreview && (
               <article ref={pane} tabIndex={-1}>
                 <button
                   className={daily && detail ? "back back-brief" : "back"}
                   onClick={() => {
                     clear();
-                    window.scrollTo(0, 0);
+                    requestAnimationFrame(() => {
+                      const previous = document.querySelector<HTMLElement>(
+                        '[data-story="' +
+                          CSS.escape(returnAnchor.current) +
+                          '"]',
+                      );
+                      if (previous) {
+                        previous.focus({ preventScroll: true });
+                        previous.scrollIntoView({ block: "center" });
+                      } else window.scrollTo(0, 0);
+                    });
                   }}
                 >
                   <ArrowLeft size={17} />
@@ -749,8 +897,8 @@ function App({ access }: { access: Access }) {
                 </button>
                 {detail && alert}
                 <div className="kicker">
-                  {t(story.country)} <i /> {story.topic}{" "}
-                  <time>{date(story.date, lang)}</time>
+                  {countryName(story, lang)} <i /> {story.topic}{" "}
+                  <time>{date(storyDay(story), lang)}</time>
                 </div>
                 {match && (
                   <span className="watch-match">
@@ -760,6 +908,21 @@ function App({ access }: { access: Access }) {
                 <h1 lang={live ? story.sources[0]?.lang : lang}>
                   {story.title}
                 </h1>
+                {live &&
+                (story.genre || story.tags?.length || story.places?.length) ? (
+                  <small>
+                    {[
+                      ...new Set([
+                        story.genre,
+                        ...(story.tags ?? []),
+                        ...(story.places ?? []),
+                        ...(story.regions ?? []),
+                      ]),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                ) : null}
                 {live && (
                   <small>
                     {story.sources[0]?.outlet} ·{" "}
@@ -773,38 +936,40 @@ function App({ access }: { access: Access }) {
                     className="dek"
                     lang={live ? story.sources[0]?.lang : lang}
                   >
-                    {story.summary}
+                    {preview(story.summary)}
                   </p>
                 )}
                 {!live && <Artwork id={story.id} />}
                 <div className="actions">
                   <button
-                    aria-pressed={profile.saved.includes(story.id)}
-                    onClick={() =>
-                      setProfile({
-                        ...profile,
-                        saved: toggle(profile.saved, story.id),
-                      })
-                    }
+                    aria-pressed={bookmarked(profile, story)}
+                    onClick={() => {
+                      const saved = toggleSaved(profile, story);
+                      const exports = Object.fromEntries(
+                        Object.entries(profile.exports ?? {}).filter(([id]) =>
+                          saved.includes(id),
+                        ),
+                      );
+                      setProfile({ ...profile, saved, exports });
+                    }}
                   >
                     <Bookmark size={16} />
-                    {t(
-                      profile.saved.includes(story.id) ? "unsave" : "saveStory",
-                    )}
+                    {t(bookmarked(profile, story) ? "unsave" : "saveStory")}
                   </button>
                   <button
                     aria-pressed={followsThread(profile, story)}
-                    onClick={() =>
+                    onClick={() => {
+                      const following = followsThread(profile, story)
+                        ? profile.following.filter(
+                            (id) => !threadIds(story).includes(id),
+                          )
+                        : [...profile.following, story.id];
                       setProfile({
                         ...profile,
-                        following: followsThread(profile, story)
-                          ? profile.following.filter(
-                              (id) =>
-                                ![story.id, ...story.timeline].includes(id),
-                            )
-                          : [...profile.following, story.id],
-                      })
-                    }
+                        following,
+                        rules: followRules(following, profile.rules),
+                      });
+                    }}
                   >
                     <Bell size={16} />
                     {t(followsThread(profile, story) ? "unfollow" : "follow")}
@@ -827,6 +992,34 @@ function App({ access }: { access: Access }) {
                     {t(copied ? "copied" : "copy")}
                   </button>
                 </div>
+                {live && followedId && (
+                  <details className="lens">
+                    <summary>{t("followOptions")}</summary>
+                    <div className="follow-controls">
+                      <label>
+                        {t("followUntil")}
+                        <input
+                          type="date"
+                          min={day}
+                          value={rule?.until ?? ""}
+                          onChange={(e) =>
+                            changeRule({ until: e.target.value })
+                          }
+                        />
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={!!rule?.confirm}
+                          onChange={(e) =>
+                            changeRule({ confirm: e.target.checked })
+                          }
+                        />
+                        {t("checkOrigin")}
+                      </label>
+                    </div>
+                  </details>
+                )}
                 {live && (
                   <ReasonPanel
                     key={story.id}
@@ -836,6 +1029,25 @@ function App({ access }: { access: Access }) {
                     }
                     paused={profile.paused}
                     adjust={(n) => engage(story, n)}
+                    correction={profile.corrections?.[story.id]}
+                    correct={(choice) => {
+                      const corrections = { ...profile.corrections };
+                      if (choice) corrections[story.id] = choice;
+                      else delete corrections[story.id];
+                      patch({
+                        corrections: Object.fromEntries(
+                          Object.entries(corrections).slice(-500),
+                        ),
+                      });
+                    }}
+                    video={story.sources[0]?.format === "video"}
+                  />
+                )}
+                {prior.has(story.id) && (
+                  <EvidenceChange
+                    story={story}
+                    old={prior.get(story.id)!}
+                    lang={lang}
                   />
                 )}
                 {earlier && earlier.version !== story.version && (
@@ -860,7 +1072,8 @@ function App({ access }: { access: Access }) {
                         title={before.title}
                         onClick={() => choose(before.id)}
                       >
-                        ← {t("previousStory")} · {date(before.date, lang)}
+                        ← {t("previousStory")} · {date(storyDay(before), lang)}{" "}
+                        · {before.sources[0]?.outlet}
                       </button>
                     )}
                     {after && (
@@ -868,7 +1081,8 @@ function App({ access }: { access: Access }) {
                         title={after.title}
                         onClick={() => choose(after.id)}
                       >
-                        {t("nextStory")} · {date(after.date, lang)} →
+                        {t("nextStory")} · {date(storyDay(after), lang)} ·{" "}
+                        {after.sources[0]?.outlet} →
                       </button>
                     )}
                   </div>
@@ -892,6 +1106,27 @@ function App({ access }: { access: Access }) {
                 </div>
                 {tab === "compare" && (
                   <>
+                    {live && originCount(story) === 1 && (
+                      <p className="notice">{t("coverageGap")}</p>
+                    )}
+                    {live &&
+                      textSource &&
+                      story.sources[0].format === "video" && (
+                        <button
+                          className="prep"
+                          onClick={() => jump(textSource.id)}
+                        >
+                          {t("textFirst")} →
+                        </button>
+                      )}
+                    {story.claims.length > 0 && originCount(story) > 1 && (
+                      <EvidenceMap
+                        story={story}
+                        lang={lang}
+                        sources={refs}
+                        jump={jump}
+                      />
+                    )}
                     <Headlines key={story.id} story={story} jump={jump} t={t} />
                     <EvidenceLens
                       key={"figures-" + story.id}
@@ -973,6 +1208,9 @@ function App({ access }: { access: Access }) {
                     />
                   </div>
                 )}
+                {tab === "sources" && live && (
+                  <ReferenceDirectory story={story} lang={lang} />
+                )}
                 {tab === "sources" &&
                   refs.map((s, i) =>
                     i < story.sources.length || s.id === citation ? (
@@ -982,7 +1220,7 @@ function App({ access }: { access: Access }) {
                         lang={lang}
                         index={i}
                         active={s.id === citation}
-                        onVisit={() => engage(story, 0.5)}
+                        onVisit={() => original(story)}
                       />
                     ) : null,
                   )}
@@ -1010,9 +1248,12 @@ function App({ access }: { access: Access }) {
                                     : "nextStory",
                             )}
                           </b>
-                          {date(e.date, lang)}
+                          {date(storyDay(e), lang)}
                         </time>
                         <strong lang={live ? e.sources[0]?.lang : lang}>
+                          {linkLabel(story, e.id, lang) && (
+                            <small>{linkLabel(story, e.id, lang)} · </small>
+                          )}
                           {e.title}
                           <Evolution story={e} lang={lang} />
                         </strong>
@@ -1196,6 +1437,14 @@ function App({ access }: { access: Access }) {
             <label>
               <input
                 type="checkbox"
+                checked={!!profile.soften}
+                onChange={() => patch({ soften: !profile.soften })}
+              />
+              {t("hideGraphic")} · {t("localOnly")}
+            </label>
+            <label>
+              <input
+                type="checkbox"
                 checked={profile.paused}
                 onChange={() => patch({ paused: !profile.paused })}
               />
@@ -1203,6 +1452,7 @@ function App({ access }: { access: Access }) {
             </label>
             <button
               disabled={
+                !Object.keys(profile.corrections ?? {}).length &&
                 !Object.keys(profile.read).length &&
                 !Object.keys(profile.signals).length
               }

@@ -14,3 +14,5 @@ The Android client keeps a local copy of reading data for offline use. Browser s
 
 
 Appearance settings stay on the device. Web coverage suggestions use the available reading cursors and outlets from the current edition. Shared feed validators and headline embeddings are stored separately from account data. Optional managed spending reservations keep aggregate amounts by month without reader IDs.
+
+Optional follow expiry dates and second-source requirements sync with your follows. Recommendation feedback stays on your device. The collector keeps aggregate feed status and a short history of changed public headlines for up to seven days. The public edition’s coverage counts are calculated after applying source preferences. Opening a linked official directory visits that institution directly without forwarding a search query.

@@ -117,3 +117,22 @@ CREATE TABLE IF NOT EXISTS managed_spending (
     daily bigint NOT NULL DEFAULT 0 CHECK(daily>=0),
     monthly bigint NOT NULL DEFAULT 0 CHECK(monthly>=0)
 );
+
+-- Distinguish publication time (in source JSON) from observation and edits.
+-- Pre-migration rows retain NULL first_seen until their first post-upgrade poll.
+ALTER TABLE articles ADD COLUMN IF NOT EXISTS first_seen timestamptz;
+ALTER TABLE articles ADD COLUMN IF NOT EXISTS changed_at timestamptz;
+CREATE TABLE IF NOT EXISTS headline_history (
+    article_id text NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    replaced_at timestamptz NOT NULL DEFAULT now(),
+    title text NOT NULL,
+    PRIMARY KEY (article_id, replaced_at)
+);
+CREATE TABLE IF NOT EXISTS feed_status (
+    feed_key text PRIMARY KEY,
+    polled timestamptz NOT NULL DEFAULT now(),
+    snapshot_at timestamptz,
+    last_success timestamptz,
+    ids jsonb NOT NULL,
+    stats jsonb NOT NULL
+);
