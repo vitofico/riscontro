@@ -132,14 +132,14 @@ try {
         body?.question === "???"
           ? { events: [], budget, claims: [], status: "insufficient_query" }
           : body?.question === "zzyyxx"
-          ? { events: [], budget, claims: [] }
-          : {
-              events,
-              budget,
-              claims: [
-                { kind: "answer", text: "Approvato", sources: ["ref1"] },
-              ],
-            };
+            ? { events: [], budget, claims: [] }
+            : {
+                events,
+                budget,
+                claims: [
+                  { kind: "answer", text: "Approvato", sources: ["ref1"] },
+                ],
+              };
       await route.fulfill({
         json: path === "budget" ? budget : path === "ask" ? reply : edition,
       });
@@ -173,11 +173,27 @@ try {
         "layout overflow " + width,
       );
     await fits();
+    await page.locator(".origin-filter button").last().click();
+    assert.equal(
+      await page.locator(".card").count(),
+      0,
+      "Institutional sources are not independent newsrooms",
+    );
+    await page.locator(".origin-filter button").first().click();
+    assert.equal(await page.locator(".card").count(), 7);
     await page.locator(".daily-coverage summary").click();
     assert.match(
       await page.locator(".daily-coverage ul").innerText(),
       /Il Quotidiano/,
     );
+    await page.locator(".origin-filter button").last().click();
+    assert.equal(
+      await page.locator(".card").count(),
+      0,
+      "Institutional sources are not independent newsrooms",
+    );
+    await page.locator(".origin-filter button").first().click();
+    assert.equal(await page.locator(".card").count(), 7);
     await page.locator(".daily-coverage summary").click();
     assert.equal(writes.length, 0);
     await page.locator("[data-scope=briefing]").click();
@@ -185,9 +201,9 @@ try {
     await page.locator(".front-grid button").first().waitFor();
     assert.equal(await page.locator(".front-grid [data-story='0']").count(), 0);
     await page.locator(".listen select").selectOption("1.5");
-    await page.locator(".listen button").first().click();
+    await page.locator(".listen > button").first().click();
     assert.equal(await page.evaluate(() => window.voiceUsed), "local");
-    await page.locator(".listen button").last().click();
+    await page.locator(".listen > button").last().click();
     await page.evaluate(() => {
       const synth = window.speechSynthesis;
       const remote = synth.getVoices().filter((v) => !v.localService);
@@ -195,7 +211,7 @@ try {
       synth.dispatchEvent(new Event("voiceschanged"));
     });
     await page.locator(".listen-note").waitFor();
-    assert.equal(await page.locator(".listen button").count(), 0);
+    assert.equal(await page.locator(".listen > button").count(), 0);
     await page.locator(".front [data-window=blind]").click();
     assert.equal(await page.locator(".front-grid button").count(), 0);
     await page.locator(".front [data-window=today]").click();
@@ -236,14 +252,24 @@ try {
       ),
     );
     assert.equal(await page.locator('article a[href*="camera.it"]').count(), 1);
+    await page.locator(".other-papers summary").click();
+    assert.equal(
+      await page.locator('.other-papers a[rel~="noreferrer"]').count(),
+      2,
+    );
+    for (const url of await page
+      .locator(".other-papers a")
+      .evaluateAll((links) => links.map((a) => a.href)))
+      assert.equal(new URL(url).pathname + new URL(url).search, "/");
+    await fits();
     await page.locator(".tabs button").first().click();
     await page.locator(".why summary").click();
     await page.locator(".why button").first().click();
     await page.locator(".why [role=status]").waitFor();
     await page.locator(".question-shortcuts button").first().click();
-    assert.ok((await page.locator(".ask input").inputValue()).length > 20);
+    assert.ok((await page.locator(".ask textarea").inputValue()).length > 20);
     assert.ok(!writes.some((w) => w.path === "ask"));
-    await page.locator(".ask input").fill("What happened?");
+    await page.locator(".ask textarea").fill("What happened?");
     await page.locator(".ask .primary").click();
     await page.locator(".ref").first().click();
     await page.locator("#evidence").waitFor();
@@ -281,6 +307,14 @@ try {
     await page.locator("[data-scope=following]").click();
     await page.locator(".watch-settings input").fill("Politica");
     await page.locator(".watch-settings .primary").click();
+    const conceal = page.locator(".watch-settings > button[aria-pressed]");
+    await conceal.click();
+    await page.locator(".card").first().click();
+    await page.locator("#story-title").waitFor();
+    assert.equal(await page.locator(".watch-match").count(), 0);
+    await page.goBack();
+    assert.equal(await conceal.getAttribute("aria-pressed"), "true");
+    await conceal.click();
     await page.locator(".watch-tags button").click();
     assert.equal(await page.locator(".watch-tags button").count(), 0);
     await page.locator("[data-scope=all]").click();
@@ -301,12 +335,21 @@ try {
     await page.locator(".matched-stories button").first().click();
     await page.locator("#story-title").waitFor();
     await page.goBack();
-    await page.locator(".edition-answer > h2").filter({ hasText: "Which reports mention Parliament?" }).waitFor();
+    await page
+      .locator(".edition-answer > h2")
+      .filter({ hasText: "Which reports mention Parliament?" })
+      .waitFor();
     await page.locator(".edition-question input[type=checkbox]").uncheck();
     await page.locator(".edition-entry input").fill("???");
     await page.locator(".edition-entry .primary").click();
-    await page.locator(".edition-answer h2").filter({ hasText: "???" }).waitFor();
-    assert.equal(await page.locator(".edition-entry input").inputValue(), "???");
+    await page
+      .locator(".edition-answer h2")
+      .filter({ hasText: "???" })
+      .waitFor();
+    assert.equal(
+      await page.locator(".edition-entry input").inputValue(),
+      "???",
+    );
     await page.locator(".edition-entry input").fill("zzyyxx");
     await page.locator(".edition-entry .primary").click();
     await page

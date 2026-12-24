@@ -1,0 +1,11 @@
+<resources>
+    <string name="multi_priority">Plusieurs sources en priorité</string>
+    <string name="multi_only">Au moins 2 sources</string>
+    <string name="multi_help">Aujourd’hui compte les sources journalistiques distinctes. Les reprises d’une même agence comptent une seule fois. Les communiqués officiels, les publications sociales et les sources inconnues sont exclus.</string>
+    <string name="multi_none">Aucun article de cette édition ne présente deux sources journalistiques distinctes.</string>
+    <string name="all_stories">Afficher tous les articles</string>
+    <string name="other_newspapers">Consulter d’autres journaux</string>
+    <string name="other_newspapers_hint">Ces liens ouvrent les pages d’accueil de sites externes. La couverture de ce sujet n’est pas vérifiée. Ces liens ne comptent pas comme sources et le titre n’est pas transmis. Copiez-le pour lancer une recherche manuelle.</string>
+    <string name="copy_headline">Copier le titre</string>
+    <string name="headline_copied">Titre copié</string>
+</resources>

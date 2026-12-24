@@ -1,8 +1,10 @@
+import { Newspapers } from "./Newspapers";
+import { Settings, languages } from "./Settings";
+import { settingsText } from "./settingsCopy";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowLeft,
-  Download,
   ListFilter,
   BookOpen,
   Bookmark,
@@ -18,7 +20,6 @@ import {
   Scale,
   SlidersHorizontal,
   Sparkles,
-  X,
 } from "lucide-react";
 import "@fontsource-variable/newsreader";
 import "@fontsource-variable/dm-sans";
@@ -41,8 +42,10 @@ import {
   type Window as DeskWindow,
 } from "./desk";
 import { briefing, development } from "./briefing";
-import { Headlines, ReasonPanel, Usage, SourcePanel } from "./BriefingTools";
-import { downloadSaved } from "./offline";
+import { Headlines, ReasonPanel, SourcePanel } from "./BriefingTools";
+import { ExportSaved } from "./ExportSaved";
+import { indexReports, evidenceFor } from "./readerEvidence";
+import { readerCopy } from "./readerCopy";
 import {
   useProfile,
   rank,
@@ -70,6 +73,7 @@ import {
   sensitive,
   filterStories,
   originCount,
+  coverageSelection,
   timeline,
   type Budget,
   type Claim,
@@ -106,7 +110,7 @@ const linkId = () => new URLSearchParams(location.search).get("story") || "";
 if (import.meta.env.PROD && "serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 const countries = ["all", "IT", "ES", "EU", "WORLD"] as const;
-const languages = { it: "Italiano", es: "Español", en: "English" };
+
 function App({ access }: { access: Access }) {
   const { account, api } = access;
   const saved = account
@@ -124,11 +128,17 @@ function App({ access }: { access: Access }) {
   const returnAnchor = useRef<string>("");
   const [tab, setTab] = useState<keyof typeof tabs>("compare");
   const [citation, cite] = useState("");
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const [selectedClaim, setSelectedClaim] = useState<{
+    story: Story;
+    claim: Claim;
+    anchor: string;
+  }>();
   const [prepared, setPrepared] = useState(false);
   const [error, setError] = useState<Label>();
   const [busy, setBusy] = useState(false);
   const [token, setToken] = useState("");
-  const modal = useRef<HTMLDialogElement>(null);
+  const [settings, showSettings] = useState(false);
   const pane = useRef<HTMLElement>(null);
   const budget = edition?.budget;
   const events = edition?.events ?? [];
@@ -180,9 +190,9 @@ function App({ access }: { access: Access }) {
   const [unsupported, markUnsupported] = useState("");
   const [copied, markCopied] = useState("");
   const [copySequence, countCopies] = useState(0);
-  const [acceptedLimit, showLimit] = useState<number>();
+  const [settingsNotice, showSettingsNotice] = useState<string>();
   const [announcement, announce] = useState("");
-  const [settingNotice, settingMessage] = useState("");
+
   const [anchor, setAnchor] = useState("");
   const [needsCredential, promptCredential] = useState(false);
   const [previous, setPrevious] = useState<
@@ -214,7 +224,17 @@ function App({ access }: { access: Access }) {
     );
   }, [scope, profile.chronological, events, snapshot, reasons, day]);
   const [windowMode, setWindowMode] = useState<DeskWindow>("today");
-  const [minutes, setMinutes] = useState<Minutes>(5);
+  const [minutes, setMinutes] = useState<Minutes>(() => {
+    const saved = Number(local("riscontro.briefing.minutes"));
+    return saved === 10 || saved === 20 ? saved : 5;
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("riscontro.briefing.minutes", String(minutes));
+    } catch {
+      /* Device storage unavailable. */
+    }
+  }, [minutes]);
   const mode =
     profile.paused && (windowMode === "blind" || windowMode === "catchUp")
       ? "today"
@@ -226,20 +246,38 @@ function App({ access }: { access: Access }) {
       : edition?.live
         ? ordered
         : events;
-  const filtered = search(
+  const [multiOnly, onlyMultiple] = useState(false);
+  const [preferMulti, prioritize] = useState(
+    () => local("riscontro.multiple.first") !== "off",
+  );
+  const matches = search(
     filterStories(candidates, country),
     scope,
     query,
     profile,
     discoveries,
   );
+  const compareView = !!edition?.live && scope === "all";
+  const coverage = coverageSelection(
+    matches,
+    !compareView
+      ? "all"
+      : multiOnly
+        ? "only"
+        : preferMulti && !profile.chronological
+          ? "first"
+          : "all",
+  );
+  const filtered = coverage.stories;
   const daily =
     scope === "briefing" ? briefing(filtered, snapshot, minutes) : null;
   const feed = daily ? fit(daily.stories, minutes) : filtered;
   const story = detail
     ? events.find((e) => storyIds(e).includes(selected))
     : feed[0];
-  const match = story && matchWatches(profile.watch, story).join(" · ");
+  const [watchHidden, setWatchHidden] = useState(false);
+  const match =
+    !watchHidden && story && matchWatches(profile.watch, story).join(" · ");
   const missing = detail && edition && !story;
   const listLabel = t(scope === "all" ? "edition" : scope);
   useEffect(() => {
@@ -266,10 +304,13 @@ function App({ access }: { access: Access }) {
     return () => clearTimeout(timeout);
   }, [copied, copySequence]);
   useEffect(() => {
-    if (acceptedLimit === undefined) return;
-    const timeout = window.setTimeout(() => showLimit(undefined), 5000);
+    if (settingsNotice === undefined) return;
+    const timeout = window.setTimeout(
+      () => showSettingsNotice(undefined),
+      5000,
+    );
     return () => clearTimeout(timeout);
-  }, [acceptedLimit]);
+  }, [settingsNotice]);
   const live = !!edition?.live;
   const needsToken = !!edition?.route && !edition.managed;
   const noAI = live && !edition?.route;
@@ -281,6 +322,16 @@ function App({ access }: { access: Access }) {
           .flatMap((e) => e.sources),
       ]
     : [];
+  const citedBy = new Map<string, { claim: Claim; index: number }[]>();
+  if (tab === "sources" && story) {
+    const indexed = indexReports(refs);
+    story.claims.forEach((claim, index) => {
+      evidenceFor(claim, refs, indexed)?.forEach(({ source }) => {
+        if (!citedBy.has(source.id)) citedBy.set(source.id, []);
+        citedBy.get(source.id)!.push({ claim, index });
+      });
+    });
+  }
   const earlier = detail ? previous : story && lastRead(profile, story);
   const newer =
     earlier &&
@@ -344,10 +395,7 @@ function App({ access }: { access: Access }) {
   function allowed() {
     if (needsToken && !token) {
       promptCredential(true);
-      modal.current?.showModal();
-      requestAnimationFrame(() =>
-        modal.current?.querySelector<HTMLInputElement>("[name=token]")?.focus(),
-      );
+      showSettings(true);
       return false;
     }
     return true;
@@ -381,7 +429,21 @@ function App({ access }: { access: Access }) {
       target?.scrollIntoView({ block: "center" });
     });
   }
-  function jump(id: string, from = "") {
+  function returnToClaim(target: string) {
+    setTab("compare");
+    cite("");
+    requestAnimationFrame(() =>
+      (
+        document.getElementById(target) ||
+        document.querySelector<HTMLElement>(".tabs button")
+      )?.focus(),
+    );
+  }
+  function jump(id: string, from = "", claim?: Claim) {
+    setSelectedClaim(
+      claim && story ? { story, claim, anchor: from } : undefined,
+    );
+    setOpened((previous) => new Set([...previous, id]));
     setAnchor(from);
     cite(id);
     setTab("sources");
@@ -420,7 +482,7 @@ function App({ access }: { access: Access }) {
     try {
       await action();
     } catch (e) {
-      if (edition && !modal.current?.open) {
+      if (edition && !settings) {
         try {
           setEdition(await api<Edition>("edition?lang=" + lang));
         } catch {
@@ -660,7 +722,7 @@ function App({ access }: { access: Access }) {
                 disabled={busy}
                 onChange={(e) => {
                   if (e.target.value === lang) return;
-                  modal.current?.close();
+                  showSettings(false);
                   markUnsupported("");
                   setEdition(undefined);
                   setLang(e.target.value as Language);
@@ -676,14 +738,15 @@ function App({ access }: { access: Access }) {
             <AppearanceControl lang={lang} />
             <button
               className="budget-open"
-              title={t("ai")}
-              aria-label={t("ai")}
+              aria-haspopup="dialog"
+              title={settingsText(lang)("title")}
+              aria-label={settingsText(lang)("title")}
               aria-describedby={budget ? "budget-count" : undefined}
               disabled={busy || !budget}
-              onClick={() => modal.current?.showModal()}
+              onClick={() => showSettings(true)}
             >
               <SlidersHorizontal size={17} />
-              <span>{t("ai")}</span>
+              <span>{settingsText(lang)("title")}</span>
               {budget && (
                 <b id="budget-count">
                   {budget.spent}/{budget.limit}
@@ -721,9 +784,9 @@ function App({ access }: { access: Access }) {
         </nav>
       </header>
       <main id="reading" className="wrap" tabIndex={-1}>
-        {acceptedLimit !== undefined && (
+        {settingsNotice !== undefined && (
           <p className="notice" role="status">
-            {t("budgetSaved")} · {t("limit")} {acceptedLimit}
+            {settingsNotice}
           </p>
         )}
         {sync.failed && (
@@ -808,14 +871,47 @@ function App({ access }: { access: Access }) {
                 </>
               )}
             </div>
+            <details className="search-help">
+              <summary>{t("search")} · ?</summary>
+              {readerCopy(lang)("tipsSearch")}
+              <code>
+                "Roma centro" OR Milano -calcio host:example.org origin:ANSA
+              </code>
+            </details>
           </div>
         )}
         {edition?.live && !detail && scope === "all" && (
-          <CoverageNote edition={edition} lang={lang} day={day} />
+          <>
+            <div className="origin-filter">
+              <button
+                aria-pressed={!multiOnly}
+                onClick={() => onlyMultiple(false)}
+              >
+                {t("all")} · {matches.length}
+              </button>
+              <button
+                aria-pressed={multiOnly}
+                onClick={() => onlyMultiple(true)}
+                aria-describedby="origin-help"
+              >
+                <Scale size={16} />
+                {settingsText(lang)("multiple")} · {coverage.count}
+              </button>
+              <small id="origin-help">
+                {settingsText(lang)("coverageHelp")}
+              </small>
+            </div>
+            <CoverageNote edition={edition} lang={lang} day={day} />
+          </>
         )}
         {edition && !detail && scope === "following" && (
           <WatchSettings
+            hidden={watchHidden}
+            hide={setWatchHidden}
             watch={profile.watch}
+            events={events}
+            choose={choose}
+            unseen={(s) => updated(profile, s)}
             lang={lang}
             change={(watch) => patch({ watch })}
           />
@@ -829,6 +925,8 @@ function App({ access }: { access: Access }) {
             lang={lang}
             api={api}
             feed={feed}
+            scope={listLabel}
+            query={query}
             token={needsToken ? token : ""}
             allowed={allowed}
             busy={busy}
@@ -916,11 +1014,17 @@ function App({ access }: { access: Access }) {
               )}
               {scope === "saved" && feed.length > 0 && (
                 <div className="brief-note">
-                  <button
-                    className="download-saved"
-                    aria-describedby="offline-note"
-                    onClick={() => {
-                      downloadSaved(feed, events, lang, live);
+                  <ExportSaved
+                    key={JSON.stringify([
+                      lang,
+                      live,
+                      feed.map((s) => [s.id, s.version]),
+                    ])}
+                    stories={feed}
+                    events={events}
+                    lang={lang}
+                    live={live}
+                    onDownload={() => {
                       setProfile((p) => ({
                         ...p,
                         exports: Object.fromEntries(
@@ -933,10 +1037,7 @@ function App({ access }: { access: Access }) {
                         ),
                       }));
                     }}
-                  >
-                    <Download size={16} /> {t("offline")} · {feed.length}
-                  </button>
-                  <small id="offline-note">{t("fileNote")}</small>
+                  />
                 </div>
               )}
               {!detail && alert}
@@ -993,7 +1094,7 @@ function App({ access }: { access: Access }) {
                           id={"card-title-" + index}
                           lang={
                             live && !(profile.soften && sensitive(e))
-                              ? e.sources[0]?.lang
+                              ? e.display_lang || e.sources[0]?.lang
                               : lang
                           }
                         >
@@ -1001,6 +1102,16 @@ function App({ access }: { access: Access }) {
                             ? t("clipWatch")
                             : e.title}
                         </strong>
+                        {live &&
+                          e.summary &&
+                          !(profile.soften && sensitive(e)) && (
+                            <span
+                              className="card-excerpt"
+                              lang={e.display_lang || e.sources[0]?.lang}
+                            >
+                              {preview(e.summary)}
+                            </span>
+                          )}
                         <small id={"card-meta-" + index}>
                           {date(storyDay(e), lang)} <i />{" "}
                           {live ? (
@@ -1015,7 +1126,8 @@ function App({ access }: { access: Access }) {
                   </li>
                 ))}
               </ol>
-              {edition.social?.length > 0 &&
+              {!multiOnly &&
+                edition.social?.length > 0 &&
                 scope === "all" &&
                 country === "all" &&
                 !query && (
@@ -1062,7 +1174,9 @@ function App({ access }: { access: Access }) {
                 <h1
                   id="story-title"
                   tabIndex={-1}
-                  lang={live ? story.sources[0]?.lang : lang}
+                  lang={
+                    live ? story.display_lang || story.sources[0]?.lang : lang
+                  }
                 >
                   {story.title}
                 </h1>
@@ -1089,10 +1203,22 @@ function App({ access }: { access: Access }) {
                     {originCount(story) === 1 ? " · " + t("oneOrigin") : ""}
                   </small>
                 )}
+                {live &&
+                  story.display_lang &&
+                  story.display_lang !== story.sources[0]?.lang && (
+                    <small>
+                      {settingsText(lang)("translated")} · {languages[lang]}
+                    </small>
+                  )}
+                {live && !story.summary && (
+                  <small>{settingsText(lang)("noExcerpt")}</small>
+                )}
                 {story.summary && (
                   <p
                     className="dek"
-                    lang={live ? story.sources[0]?.lang : lang}
+                    lang={
+                      live ? story.display_lang || story.sources[0]?.lang : lang
+                    }
                   >
                     {preview(story.summary)}
                   </p>
@@ -1336,6 +1462,7 @@ function App({ access }: { access: Access }) {
                         {live && <small>{t("aiNote")}</small>}
                         <Claims
                           group="claim-ref"
+                          lang={lang}
                           claims={story.claims}
                           sources={refs}
                           t={t}
@@ -1375,6 +1502,8 @@ function App({ access }: { access: Access }) {
                         key={story.id + lang + story.version}
                         last={earlier?.at}
                         event={story}
+                        before={!!before}
+                        after={!!after}
                         lang={lang}
                         token={needsToken ? token : ""}
                         allowed={allowed}
@@ -1392,16 +1521,7 @@ function App({ access }: { access: Access }) {
                   {tab === "sources" && citation && anchor && (
                     <button
                       className="prep citation-return"
-                      onClick={() => {
-                        setTab("compare");
-                        cite("");
-                        requestAnimationFrame(() =>
-                          (
-                            document.getElementById(anchor) ||
-                            document.querySelector<HTMLElement>(".tabs button")
-                          )?.focus(),
-                        );
-                      }}
+                      onClick={() => returnToClaim(anchor)}
                     >
                       ← {t("returnClaim")}
                     </button>
@@ -1418,10 +1538,27 @@ function App({ access }: { access: Access }) {
                           lang={lang}
                           index={i}
                           active={s.id === citation}
+                          opened={opened.has(s.id)}
+                          selected={
+                            s.id === citation &&
+                            selectedClaim?.story === story &&
+                            selectedClaim.anchor === anchor
+                              ? selectedClaim.claim
+                              : undefined
+                          }
+                          cited={citedBy.get(s.id)}
+                          returnTo={returnToClaim}
                           onVisit={() => original(story)}
                         />
                       ) : null,
                     )}
+                  {tab === "sources" && live && (
+                    <Newspapers
+                      key={story.id + lang + story.title}
+                      lang={lang}
+                      title={story.title}
+                    />
+                  )}
                   {tab === "history" &&
                     (thread.length > 1 ? (
                       <ol className="reader-list" role="list">
@@ -1482,248 +1619,48 @@ function App({ access }: { access: Access }) {
           t={t}
         />
       )}
-      {budget && (
-        <dialog
-          onClose={() => {
-            modal.current?.querySelector("form")?.reset();
-            promptCredential(false);
-            settingMessage("");
+      {edition && settings && (
+        <Settings
+          edition={edition}
+          lang={lang}
+          api={api}
+          profile={profile}
+          account={!!account}
+          patch={patch}
+          token={token}
+          setToken={setToken}
+          preferMulti={preferMulti}
+          prioritize={(value) => {
+            prioritize(value);
+            try {
+              localStorage.setItem(
+                "riscontro.multiple.first",
+                value ? "on" : "off",
+              );
+            } catch {
+              /* Session preference only. */
+            }
           }}
-          ref={modal}
-          aria-label={t("ai")}
-        >
-          <div className="line">
-            <h2>{t("ai")}</h2>
-            <button
-              aria-label={t("close")}
-              onClick={() => modal.current?.close()}
-            >
-              <X />
-            </button>
-          </div>
-          <form
-            key={JSON.stringify([
-              lang,
-              budget.limit,
-              budget.automatic,
-              edition?.schedule,
-            ])}
-            onSubmit={(event) => {
-              event.preventDefault();
-              const fields = new FormData(event.currentTarget);
-              run(async () => {
-                const changed = await api<Budget>("me/budget", {
-                  limit: Number(fields.get("limit")),
-                  automatic: Number(fields.get("automatic")),
-                });
-                setEdition((old) => old && { ...old, budget: changed });
-                if (live && edition?.managed) {
-                  const hour =
-                    fields.get("hour") === ""
-                      ? null
-                      : Number(fields.get("hour"));
-                  const language = fields.get("scheduledLanguage");
-                  if (
-                    hour !== (edition.schedule?.hour ?? null) ||
-                    (hour !== null && language !== edition.schedule?.lang)
-                  ) {
-                    const { schedule } = await api<Pick<Edition, "schedule">>(
-                      "me/schedule",
-                      { hour, lang: language },
-                    );
-                    setEdition((old) => old && { ...old, schedule });
-                  }
-                }
-                setToken(String(fields.get("token") ?? "").trim());
-                showLimit(changed.limit);
-                modal.current?.close();
-              });
-            }}
-          >
-            <progress
-              max={budget.limit || 1}
-              value={budget.spent}
-              aria-label={t("limit")}
-              aria-describedby="budget-usage"
-            />
-            <p id="budget-usage">
-              {!budget.limit && <>{t("noAllowance")} · </>}
-              {budget.spent} / {budget.limit} · {t("prepared")}{" "}
-              {budget.prepared}
-            </p>
-            <small>
-              {t("reset")} · {new Date(budget.reset).toLocaleString(lang)}
-            </small>
-            <Usage budget={budget} hits={edition?.usage?.cacheHits} t={t} />
-            <label>
-              {t("limit")}
-              <input
-                required
-                type="number"
-                min="0"
-                max="1000"
-                name="limit"
-                defaultValue={budget.limit}
-              />
-            </label>
-            <label>
-              {t("share")}
-              <input
-                required
-                type="number"
-                min="0"
-                max="100"
-                name="automatic"
-                defaultValue={budget.automatic}
-              />
-            </label>
-            {needsToken && (
-              <>
-                <label>
-                  {t("session")} · {edition?.route}
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    name="token"
-                    aria-describedby="token-guidance"
-                    defaultValue={token}
-                  />
-                </label>
-                <small id="token-guidance">
-                  {needsCredential && <>{t("token")} </>}
-                  {t("hint")}
-                </small>
-                {token && (
-                  <button
-                    type="button"
-                    className="prep"
-                    onClick={() => {
-                      setToken("");
-                      const input =
-                        modal.current?.querySelector<HTMLInputElement>(
-                          "[name=token]",
-                        );
-                      if (input) {
-                        input.value = "";
-                        input.focus();
-                      }
-                      settingMessage(t("tokenCleared"));
-                    }}
-                  >
-                    {t("clearToken")}
-                  </button>
-                )}
-              </>
-            )}
-            {edition?.managed && (
-              <small>
-                {t("managed")} · {edition.route}
-              </small>
-            )}
-            {live && edition?.managed && (
-              <>
-                <label>
-                  {t("auto")}
-                  <select
-                    name="hour"
-                    defaultValue={edition.schedule?.hour ?? ""}
-                  >
-                    <option value="">{t("off")}</option>
-                    {Array.from({ length: 24 }, (_, i) => (
-                      <option value={i} key={i}>
-                        {String(i).padStart(2, "0")}:00 UTC
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  {t("language")}
-                  <select
-                    name="scheduledLanguage"
-                    defaultValue={edition.schedule?.lang ?? lang}
-                  >
-                    {Object.entries(languages).map(([v, n]) => (
-                      <option key={v} value={v}>
-                        {n}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </>
-            )}
-            {alert}
-            <button className="primary" disabled={busy}>
-              {t("save")}
-            </button>
-          </form>
-          <section className="preferences">
-            <h3 id="preferences-title" tabIndex={-1}>
-              {account ? a("sync") : t("local")}
-            </h3>
-            <div role="status">{settingNotice}</div>
-            <small>{t("immediate")}</small>
-            <small>{account ? a("syncNote") : t("privacy")}</small>
-            <small>{t("disclosure")}</small>
-            {live && (
-              <>
-                <fieldset>
-                  <legend>{t("pin")}</legend>
-                  <div className="scopes">
-                    {(["IT", "ES"] as const).map((c) => (
-                      <button
-                        key={c}
-                        aria-pressed={profile.pins.includes(c)}
-                        onClick={() => patch({ pins: toggle(profile.pins, c) })}
-                      >
-                        {t(c)}
-                      </button>
-                    ))}
-                  </div>
-                </fieldset>
-              </>
-            )}
-            <label>
-              <input
-                type="checkbox"
-                checked={!!profile.soften}
-                onChange={() => patch({ soften: !profile.soften })}
-              />
-              {t("hideGraphic")} · {t("localOnly")}
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={profile.paused}
-                onChange={() => patch({ paused: !profile.paused })}
-              />
-              {t("pause")}
-            </label>
-            <button
-              disabled={
-                !Object.keys(profile.corrections ?? {}).length &&
-                !Object.keys(profile.read).length &&
-                !Object.keys(profile.signals).length
-              }
-              onClick={() => {
-                if (!window.confirm(t("confirmErase"))) return;
-                forget();
-                settingMessage(t("erased"));
-                document.getElementById("preferences-title")?.focus();
-                setPrevious(undefined);
-                clear();
-              }}
-            >
-              {t("forget")}
-            </button>
-            <a
-              href="https://github.com/vitofico/riscontro"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Riscontro · GitHub ↗
-            </a>
-          </section>
-        </dialog>
+          prompt={needsCredential}
+          sync={sync}
+          forget={() => {
+            forget();
+            setPrevious(undefined);
+            clear();
+          }}
+          close={(notice) => {
+            showSettings(false);
+            promptCredential(false);
+            showSettingsNotice(notice);
+          }}
+          update={(change) => setEdition((old) => old && { ...old, ...change })}
+          changeLanguage={(value) => {
+            markUnsupported("");
+            setEdition(undefined);
+            setLang(value);
+          }}
+          sources={() => setManage(true)}
+        />
       )}
     </>
   );

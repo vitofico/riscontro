@@ -13,5 +13,12 @@
   {"outlet":"Pressenza","lang":"it","url":"https://www.pressenza.com/it/feed/","excerpt":true},
   {"outlet":"Pressenza","lang":"es","url":"https://www.pressenza.com/es/feed/","excerpt":true},
   {"outlet":"Pressenza","lang":"en","url":"https://www.pressenza.com/feed/","excerpt":true},
+  {"outlet":"RaiNews","lang":"it","url":"https://www.rainews.it/rss/tutti"},
+  {"outlet":"elDiario.es","lang":"es","url":"https://www.eldiario.es/rss/internacional/"},
+  {"outlet":"El Salto","lang":"es","url":"https://www.elsaltodiario.com/general/feed"},
+  {"outlet":"netzpolitik.org","lang":"de","url":"https://netzpolitik.org/feed/"},
+  {"outlet":"Global Voices","lang":"fr","url":"https://fr.globalvoices.org/feed/","excerpt":true},
+  {"outlet":"Pressenza","lang":"fr","url":"https://www.pressenza.com/fr/feed/","excerpt":true},
+  {"outlet":"Pressenza","lang":"de","url":"https://www.pressenza.com/de/feed/","excerpt":true},
   {"outlet":"@globalvoices.org","lang":"en","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=globalvoices.org&limit=5","social":true}
 ]

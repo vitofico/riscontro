@@ -20,10 +20,18 @@ class Riscontro : Application() {
     internal val reader by lazy { Reader(this) }
 }
 
+internal data class Answer(val id: String, val version: Int, val language: String, val question: String, val claims: List<Claim>) {
+    fun matches(story: Story, currentLanguage: String) =
+        id == story.id && version == story.version && language == currentLanguage
+    override fun toString() = "Answer(redacted)"
+}
+
 internal data class Screen(
     val snapshot: Snapshot = Snapshot(), val ready: Boolean = false, val busy: Boolean = false,
-    val problem: Int? = null, val across: Across? = null, val answer: Pair<String, List<Claim>>? = null
+    val problem: Int? = null, val across: Across? = null, val answer: Answer? = null
 )
+
+internal val Screen.locked get() = problem == R.string.unlock_failed || problem == R.string.vault_key_missing
 
 internal class Reader(private val app: Application) {
     private val vault by lazy { Vault(app) }
@@ -34,17 +42,22 @@ internal class Reader(private val app: Application) {
     private val ui = MutableStateFlow(Screen())
     val state = ui.asStateFlow()
     private val data get() = ui.value.snapshot
-    private val defaultLanguage = Locale.getDefault().language.takeIf { it in languages } ?: "en"
+    private val defaultLanguage: String get() {
+        val locales = app.resources.configuration.locales
+        return systemLanguage(List(locales.size()) { locales[it].language })
+    }
 
     private val cleanup by lazy { app.getSharedPreferences("reader_cleanup", Context.MODE_PRIVATE) }
     private var cleanupPending = false
     private var debounce: Job? = null
 
-    private val ready = scope.async {
+    private val ready = scope.async { restore() }
+
+    private fun restore() {
         try {
             if (cleanup.getBoolean("pending", false)) {
                 clear()
-                return@async
+                return
             }
             val restored = vault.read()
             // A source update may have reached the server before our last
@@ -60,12 +73,34 @@ internal class Reader(private val app: Application) {
                 (snapshot.session?.expires ?: Long.MAX_VALUE) <= now -> clear(R.string.expired)
                 snapshot.pending?.validAt(now) == false -> clear(R.string.login_expired)
                 else -> {
-                    ui.update { it.copy(snapshot = snapshot, ready = true) }
+                    ui.update { it.copy(snapshot = snapshot, ready = true, problem = null) }
                     if (snapshot.notifications && snapshot.session != null) scheduleDigest()
+                    if (snapshot.edits.isNotEmpty() && snapshot.session != null) scheduleEdits(ExistingWorkPolicy.KEEP)
                 }
             }
-        } catch (_: Exception) {
-            ui.update { it.copy(ready = true, problem = R.string.unlock_failed) }
+        } catch (e: Exception) {
+            if (!ui.value.ready || data.session == null) {
+                val reason = if (e is MissingDeviceKey || e is android.security.keystore.KeyPermanentlyInvalidatedException)
+                    R.string.vault_key_missing else R.string.unlock_failed
+                ui.update { it.copy(ready = true, problem = reason) }
+            }
+        }
+    }
+
+    fun retryUnlock() = scope.launch {
+        ready.await()
+        lock.withLock {
+            if (ui.value.locked) {
+                ui.update { it.copy(busy = true) }
+                try { restore() } finally { ui.update { it.copy(busy = false) } }
+            }
+        }
+    }
+
+    fun eraseUnavailable() = scope.launch {
+        ready.await()
+        lock.withLock {
+            if (data.session == null && ui.value.locked) clear()
         }
     }
 
@@ -82,6 +117,7 @@ internal class Reader(private val app: Application) {
             { check(cleanup.edit().putBoolean("pending", true).commit()) },
             { manager.cancel(1) },
             { work.cancelUniqueWork("follow-ups") },
+            { work.cancelUniqueWork("profile-edits") },
             { vault.erase() }
         )
         if (cleared && attemptAll({ check(cleanup.edit().remove("pending").remove("sources_pending").commit()) })) {
@@ -109,6 +145,7 @@ internal class Reader(private val app: Application) {
     private suspend fun guarded(block: () -> Unit): Boolean {
         ready.await()
         return lock.withLock {
+            if (ui.value.locked) return@withLock false
             if (cleanupPending) {
                 clear()
                 if (cleanupPending) return@withLock false
@@ -129,6 +166,7 @@ internal class Reader(private val app: Application) {
                         clear(R.string.expired)
                         ui.value.problem ?: R.string.expired
                     }
+                    e is UnsavedSnapshot -> R.string.vault_unsaved
                     e is ResponseTooLarge -> R.string.response_too_large
                     e is javax.net.ssl.SSLException -> R.string.connection_security
                     e is android.content.ActivityNotFoundException -> R.string.browser_missing
@@ -172,7 +210,10 @@ internal class Reader(private val app: Application) {
         }
     }
     fun callback(code: String?) = action {
-        val pending = data.pending ?: return@action
+        val pending = data.pending ?: run {
+            if (data.session == null) ui.update { it.copy(problem = R.string.login_here) }
+            return@action
+        }
         val now = System.currentTimeMillis()
         if (!pending.validAt(now)) {
             clear(R.string.login_expired)
@@ -199,9 +240,24 @@ internal class Reader(private val app: Application) {
         guarded {
             val now = System.currentTimeMillis()
             if (data.pending?.validAt(now) == false) clear(R.string.login_expired)
-            else if (data.needsRefresh(now)) synchronize()
+            else if (data.session != null && data.followSystem == true && data.profile.language != defaultLanguage) {
+                persist(data.withSystemLanguage(defaultLanguage))
+                ui.update { it.copy(answer = null, across = null) }
+                synchronize()
+            } else if (data.needsRefresh(now) || (data.session != null && data.editionLanguage != data.profile.language)) synchronize()
         }
     }
+    fun preferMultiple(enabled: Boolean) = action {
+        if (data.session != null && enabled != data.multipleFirst) persist(data.copy(multipleFirst = enabled))
+    }
+
+    fun useSystemLanguage() = action {
+        if (data.session == null) return@action
+        persist(data.withSystemLanguage(defaultLanguage))
+        ui.update { it.copy(answer = null, across = null) }
+        synchronize()
+    }
+
     fun refresh() = action { synchronize() }
     fun edit(vararg edits: Edit) = action {
         if (data.session == null) return@action
@@ -209,6 +265,7 @@ internal class Reader(private val app: Application) {
         persist(if (next.profile.saved == data.profile.saved) next
             else next.copy(archived = next.archived.filter { it.saved(next.profile) }))
         enqueueSync()
+        scheduleEdits()
     }
     fun skipped(session: String?, ids: Set<String>) = action {
         if (session == null || data.session?.id != session) return@action
@@ -225,6 +282,18 @@ internal class Reader(private val app: Application) {
         persist(data.copy(interest = next.entries.sortedByDescending { it.value.time }
             .take(100).associate { it.key to it.value }))
     }
+    // A connected worker survives process death, independently of digest consent.
+    private fun scheduleEdits(policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE) {
+        work.enqueueUniqueWork("profile-edits", policy,
+            OneTimeWorkRequestBuilder<ProfileWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setInitialDelay(15, TimeUnit.SECONDS).build())
+    }
+
+    suspend fun flushEdits() = guarded {
+        if (data.session != null && data.edits.isNotEmpty()) synchronize(editsOnly = true)
+    }
+
     private fun enqueueSync() {
         if (debounce?.isActive == true) return
         val expectedSession = data.session?.id ?: return
@@ -233,28 +302,33 @@ internal class Reader(private val app: Application) {
             guarded {
                 if (data.session?.id == expectedSession) {
                     debounce = null
-                    if (data.edits.isNotEmpty()) synchronize()
+                    if (data.edits.isNotEmpty()) synchronize(editsOnly = true)
                 }
             }
         }
     }
 
-    private fun synchronize() {
+    private fun synchronize(editsOnly: Boolean = false) {
         val session = data.session ?: return
         val api = Api(session.origin, session)
-        val (merged, initial) = api.syncProfile(data, defaultLanguage)
+        val (merged, initial, conflicted, system) = api.syncProfile(data, defaultLanguage)
+        if (editsOnly && !conflicted && initial == null && data.canReuseEdition(merged, System.currentTimeMillis())) {
+            persist(data.copy(profile = merged, followSystem = system, edits = emptyList(), archived = data.archived.filter { it.saved(merged) }))
+            ui.update { it.copy(problem = null) }
+            return
+        }
         val (edition, tag) = try {
             initial ?: api.edition(merged.language, data)
         } catch (e: Exception) {
             // The profile ack is final even when the subsequent edition GET
             // fails. Replaying a confirmed edit later could undo a web change.
             if (data.edits.isNotEmpty() && !(e is Failure && e.invalidatesSession())) {
-                persist(data.copy(profile = merged, edits = emptyList(), lastRefresh = 0,
+                persist(data.copy(profile = merged, followSystem = system, edits = emptyList(), lastRefresh = 0,
                     archived = data.archived.filter { it.saved(merged) }))
             }
             throw e
         }
-        if (edition === data.edition && tag == data.editionTag && merged == data.profile &&
+        if (edition === data.edition && tag == data.editionTag && merged == data.profile && system == data.followSystem &&
             data.edits.isEmpty() && data.editionLanguage == merged.language) {
             ui.update { it.copy(snapshot = it.snapshot.copy(lastRefresh = System.currentTimeMillis()), problem = null) }
             return
@@ -263,7 +337,7 @@ internal class Reader(private val app: Application) {
             data.editionLanguage != merged.language) {
             ui.update { it.copy(answer = null, across = null) }
         }
-        persist(data.copy(profile = merged, edits = emptyList(), archived = data.archivedFor(edition, merged),
+        persist(data.copy(profile = merged, followSystem = system, edits = emptyList(), archived = data.archivedFor(edition, merged),
             edition = edition, editionLanguage = merged.language, editionTag = tag, lastRefresh = System.currentTimeMillis()))
         if (cleanup.getBoolean("sources_pending", false)) {
             check(cleanup.edit().remove("sources_pending").commit())
@@ -295,27 +369,40 @@ internal class Reader(private val app: Application) {
         }
         synchronize()
     }
-    fun askAcross(question: String, token: String) = action {
-        val session = data.session ?: return@action
-        val edition = data.edition ?: return@action
-        ui.update { it.copy(across = null) }
-        val result = Api(session.origin, session).askAcross(data.editionLanguage, question.trim(), token)
-        // Keep answers in memory only. Do not retain free-text queries or router credentials.
-        persist(data.withLocalEdition(edition.copy(budget = result.budget)))
-        ui.update { it.copy(across = result) }
+    fun askAcross(question: String, token: String): Job {
+        require(validQuestion(question))
+        val requested = data
+        return action {
+            require(data.canDispatch(requested))
+            val session = data.session ?: return@action
+            val edition = data.edition ?: return@action
+            ui.update { it.copy(across = null) }
+            val result = Api(session.origin, session).askAcross(data.editionLanguage, question.trim(), token)
+            // Keep answers in memory only. Do not retain free-text queries or router credentials.
+            persist(data.withLocalEdition(edition.copy(budget = result.budget)))
+            ui.update { it.copy(across = result) }
+        }
     }
-    fun generate(story: Story, question: String, token: String): Job {
-        val language = data.editionLanguage
+    fun compare(story: Story, token: String) = generate(story, null, token)
+
+    fun ask(story: Story, question: String, token: String): Job {
+        require(validQuestion(question))
+        return generate(story, question, token)
+    }
+
+    private fun generate(story: Story, question: String?, token: String): Job {
+        val requested = data
+        val language = requested.editionLanguage
         return action {
             val session = data.session ?: return@action
             val edition = data.edition ?: return@action
-            require(language == data.editionLanguage && edition.events.any { it.id == story.id && it.version == story.version })
+            require(data.canDispatch(requested) && edition.events.any { it.id == story.id && it.version == story.version })
             val result = Api(session.origin, session).generate(story, language, question, token)
             val events = edition.events.map {
-                if (it.id == story.id && question.isBlank()) it.copy(claims = result.claims) else it
+                if (it.id == story.id && question == null) it.copy(claims = result.claims) else it
             }
             persist(data.withLocalEdition(edition.copy(budget = result.budget, events = events)))
-            ui.update { it.copy(answer = if (question.isBlank()) null else story.id to result.claims) }
+            ui.update { it.copy(answer = if (question == null) null else Answer(story.id, story.version, language, question, result.claims)) }
         }
     }
 
@@ -393,3 +480,18 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             Result.success() else Result.retry()
     }
 }
+
+
+internal fun Snapshot.canReuseEdition(merged: Profile, now: Long) =
+    edition != null && merged.language == editionLanguage && lastRefresh > 0 && now - lastRefresh in 0L..REFRESH_INTERVAL_MS
+
+class ProfileWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork() = withContext(Dispatchers.IO) {
+        if ((applicationContext as Riscontro).reader.flushEdits()) Result.success()
+        else if (runAttemptCount >= 5) Result.failure() else Result.retry()
+    }
+}
+
+internal fun Snapshot.canDispatch(requested: Snapshot) =
+    session != null && session == requested.session && editionLanguage == profile.language &&
+        requested.editionLanguage == requested.profile.language && requested.editionLanguage == editionLanguage

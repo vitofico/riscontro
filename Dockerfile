@@ -17,7 +17,14 @@ RUN npm ci
 COPY web/ .
 RUN npm run build
 
-FROM debian:bookworm-slim
+# The optional translation sidecar uses this same verified image. Models
+# are installed by the sidecar only, never redistributed in the image.
+FROM python:3.12-slim-bookworm
+COPY translation/requirements.txt /tmp/translation-requirements.txt
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/* && \
+    pip install --no-cache-dir --only-binary=:all: -r /tmp/translation-requirements.txt && \
+    python -c "import ctranslate2, sentencepiece"
+COPY translation/ /app/translation/
 LABEL org.opencontainers.image.source="https://github.com/vitofico/riscontro" org.opencontainers.image.licenses="AGPL-3.0-only"
 WORKDIR /app
 COPY --from=backend /app/target/release/riscontro /usr/local/bin/

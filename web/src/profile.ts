@@ -1,5 +1,12 @@
-import { watched, matchWatch } from "./watch";
-import { guestKey, signalKey, local, type AccountSync } from "./sync";
+import { compileQuery } from "./query";
+import { matchWatch } from "./watch";
+import {
+  preferences,
+  guestKey,
+  signalKey,
+  local,
+  type AccountSync,
+} from "./sync";
 import { useEffect, useRef, useState } from "react";
 import {
   calendarDay,
@@ -253,10 +260,7 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
       : profile.corrections?.[event.id];
     const learned = profile.paused
       ? 0
-      : topics(event, profile).reduce(
-          (sum, key) => sum + preference(key),
-          0,
-        );
+      : topics(event, profile).reduce((sum, key) => sum + preference(key), 0);
     const instant = published(event);
     const fresh = calendarDay(instant) === today && instant <= now;
     const source = leadSource(event);
@@ -328,7 +332,8 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
         (value === bestNovelty &&
           (item.score < best.score ||
             (item.score === best.score &&
-              !profile.read[item.event.id] && !!profile.read[best.event.id])))
+              !profile.read[item.event.id] &&
+              !!profile.read[best.event.id])))
       ) {
         best = item;
         bestNovelty = value;
@@ -384,8 +389,7 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
       const pick = discovery();
       if (!pick) break;
       take(pick, "discover");
-    }
-    else {
+    } else {
       while (cursor < ranked.length && reasons.has(ranked[cursor].event.id))
         cursor++;
       const first = ranked[cursor];
@@ -410,60 +414,6 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
       .forEach((item) => take(item, "recent"));
   return { ordered, reasons };
 }
-const normalize = (text: string) =>
-  text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-// Keep search expansion narrow. Distinct card IDs are matched only once,
-// even when several language variants contain the same term.
-const equivalents = new Map(
-  [
-    ["gobernabilidad", "governance", "governabilita"],
-    ["manovra", "bilancio", "budget", "presupuesto"],
-    ["congreso", "congress", "parlamento", "parliament"],
-    ["healthcare", "health", "sanita", "salute", "salud", "sanidad"],
-    ["tregua", "ceasefire", "truce"],
-    ["migration", "migracion", "migrazione", "migraciones", "migrazioni"],
-    ["education", "educacion", "istruzione"],
-    ["energia", "energy"],
-    ["ambiente", "environment"],
-    ["trade", "commercio", "comercio"],
-    ["justice", "justicia", "giustizia"],
-    ["tecnologia", "technology"],
-    ["cybersecurity", "cybersicurezza", "ciberseguridad"],
-    ["politics", "politica"],
-    ["economy", "economia"],
-  ].flatMap((row) => row.map((word) => [word, row] as const)),
-);
-// Editions replace story objects on refresh. Never retain a previous
-// reader's catalogue, and invalidate local-day fields after a zone change.
-const searchIndexes = new WeakMap<Story, {
-  day: string;
-  corpus: string;
-  tokens: Set<string>;
-}>();
-function searchIndex(e: Story) {
-  const day = storyDay(e);
-  const cached = searchIndexes.get(e);
-  if (cached?.day === day) return cached;
-  const corpus = normalize(
-    [
-      e.topic,
-      e.country,
-      day,
-      e.genre ?? "",
-      ...(e.places ?? []),
-      ...(e.regions ?? []),
-      ...(e.tags ?? []),
-      ...(e.tag_keys ?? []),
-      e.title,
-      e.summary,
-      ...e.sources.flatMap((s) => [s.outlet, s.title, s.text]),
-    ].join(" "),
-  );
-  const tokens = new Set(corpus.split(/[^\p{L}\p{N}]+/u));
-  const index = { day, corpus, tokens };
-  searchIndexes.set(e, index);
-  return index;
-}
 export function search(
   events: Story[],
   scope: Scope,
@@ -471,11 +421,8 @@ export function search(
   p: Profile,
   discoveries: Set<string>,
 ) {
-  const terms = normalize(query.trim())
-    .replace(/\bmedio\s+ambiente\b/gu, "ambiente")
-    .split(/\s+/u)
-    .filter(Boolean);
-  if (!terms.length && (scope === "all" || scope === "briefing")) return events;
+  const matches = compileQuery(query);
+  if (!matches && (scope === "all" || scope === "briefing")) return events;
   const saved = scope === "saved" ? new Set(p.saved) : null;
   const found = events.filter((e) => {
     if (saved && !storyIds(e).some((id) => saved.has(id))) return false;
@@ -483,17 +430,8 @@ export function search(
     if (scope === "updates" && (!follows(p, e) || !updated(p, e))) return false;
     if (scope === "recent" && !lastRead(p, e)) return false;
     if (scope === "discover" && !discoveries.has(e.id)) return false;
-    return !terms.length || matches(terms, e);
+    return !matches || matches(e);
   });
-  function matches(terms: string[], e: Story) {
-    const { corpus, tokens } = searchIndex(e);
-    return terms.every((term) =>
-      /^\d+$/.test(term)
-        ? tokens.has(term)
-        : corpus.includes(term) ||
-          !!equivalents.get(term)?.some((w) => tokens.has(w)),
-    );
-  }
   if (scope === "updates")
     return found.sort((a, b) => published(b) - published(a));
   return scope === "recent"
@@ -501,20 +439,24 @@ export function search(
     : found;
 }
 const localChoicesKey = (id: string) => "riscontro.reader.1." + id;
-function localChoices(id: string) {
+function localChoices(id?: string) {
   try {
-    const saved = JSON.parse(local(localChoicesKey(id)) ?? "{}");
+    const saved = JSON.parse(
+      local(id === undefined ? guestKey : localChoicesKey(id)) ?? "{}",
+    );
     const corrections = Object.fromEntries(
       Object.entries(saved.corrections ?? {}).filter(
-        ([, v]) =>
-          v === "duplicate" || v === "wrongCountry" || v === "fewerVideos",
+        ([key, v]) =>
+          !Object.hasOwn(Object.prototype, key) &&
+          (v === "duplicate" || v === "wrongCountry" || v === "fewerVideos"),
       ),
     ) as Record<string, Correction>;
     const exports: Record<string, number> = {};
     for (const [key, value] of Object.entries(saved.exports ?? {})) {
       if (
         typeof value === "number" &&
-        Number.isInteger(value) &&
+        Number.isSafeInteger(value) &&
+        value >= 0 &&
         !Object.hasOwn(Object.prototype, key)
       )
         exports[key] = value;
@@ -525,26 +467,40 @@ function localChoices(id: string) {
   }
 }
 export function restore(account?: AccountSync): Profile {
-  if (account) {
-    const server = account.initial.profile ?? empty;
-    let signals: Profile["signals"] = {};
-    try {
-      const cached = JSON.parse(local(signalKey(account.id)) ?? "{}");
-      for (const [k, v] of Object.entries(cached as Profile["signals"])) {
-        if (v && Number.isFinite(v.at) && Number.isFinite(v.score))
-          signals[k] = { at: v.at, score: v.score };
-      }
-    } catch {
-      /* No local behavioural data available. */
-    }
-    return { ...server, signals, ...localChoices(account.id) };
-  }
+  const signals: Profile["signals"] = {};
+  const server = account?.initial.profile ?? empty;
   try {
-    const saved = JSON.parse(local(guestKey) ?? "{}");
-    return { ...empty, ...saved, watch: watched(saved?.watch) };
+    const saved = JSON.parse(
+      local(account ? signalKey(account.id) : guestKey) ?? "{}",
+    );
+    const cached = account ? saved : saved?.signals;
+    for (const [k, v] of Object.entries((cached ?? {}) as Profile["signals"])) {
+      if (
+        !Object.hasOwn(Object.prototype, k) &&
+        v &&
+        Number.isFinite(v.at) &&
+        Number.isFinite(v.score)
+      )
+        signals[k] = { at: v.at, score: v.score };
+    }
+    if (!account) {
+      const { language: _, ...guest } = preferences(saved, "it");
+      return { ...guest, signals, ...localChoices() };
+    }
   } catch {
-    return empty;
+    // Invalid local storage must never hide an authenticated profile.
   }
+  return { ...server, signals, ...localChoices(account?.id) };
+}
+
+const revision = (story: Story) => JSON.stringify([story.id, story.version]);
+export function canSkip(p: Profile, story: Story) {
+  return (
+    !p.paused &&
+    !bookmarked(p, story) &&
+    !follows(p, story) &&
+    !lastRead(p, story)
+  );
 }
 export function useProfile(account?: AccountSync) {
   const [profile, setProfile] = useState(() => restore(account));
@@ -582,7 +538,7 @@ export function useProfile(account?: AccountSync) {
     patch({ signals: {}, read: {}, corrections: {} });
   }
   function open(event: Story) {
-    opened.current.add(event.id);
+    if (!profile.paused) opened.current.add(revision(event));
     setProfile((p) => record(p, event));
   }
   function engage(event: Story, score: number) {
@@ -594,8 +550,13 @@ export function useProfile(account?: AccountSync) {
     engage(event, 0.5);
   }
   function pass(event: Story) {
-    if (!opened.current.has(event.id) && !impressions.current.has(event.id)) {
-      impressions.current.add(event.id);
+    const key = revision(event);
+    if (
+      canSkip(profile, event) &&
+      !opened.current.has(key) &&
+      !impressions.current.has(key)
+    ) {
+      impressions.current.add(key);
       engage(event, -0.05);
     }
   }
@@ -686,20 +647,25 @@ export function useImpressions(
 ) {
   const current = useRef(pass);
   current.current = pass;
-  const ids = events.map((e) => e.id).join(",");
+  const ids = JSON.stringify(events.map(revision));
   useEffect(() => {
     if (!window.IntersectionObserver) return;
+    const stories = new Map(events.map((e) => [e.id, e]));
     const since = new Map<Element, number>();
+    const active = () =>
+      !document.hidden &&
+      document.hasFocus() &&
+      !document.querySelector('dialog[open], [aria-modal="true"]');
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (!document.hidden && entry.intersectionRatio >= 0.5)
+          if (active() && entry.intersectionRatio >= 0.5)
             since.set(entry.target, entry.time);
           else {
             const start = since.get(entry.target);
             since.delete(entry.target);
-            const story = events.find(
-              (e) => e.id === entry.target.getAttribute("data-story"),
+            const story = stories.get(
+              entry.target.getAttribute("data-story") ?? "",
             );
             if (
               story &&
@@ -707,7 +673,7 @@ export function useImpressions(
               entry.time - start >= 2000 &&
               entry.boundingClientRect.bottom <
                 entry.boundingClientRect.height / 2 &&
-              !document.hidden
+              active()
             )
               current.current(story);
           }
@@ -716,12 +682,20 @@ export function useImpressions(
       { threshold: 0.5 },
     );
     const clear = () => since.clear();
+    window.addEventListener("blur", clear);
+    const dialogs = new MutationObserver(clear);
+    dialogs.observe(document.body, {
+      subtree: true,
+      attributeFilter: ["open", "aria-modal"],
+    });
     document.addEventListener("visibilitychange", clear);
     document
       .querySelectorAll("[data-story]")
       .forEach((node) => observer.observe(node));
     return () => {
       observer.disconnect();
+      dialogs.disconnect();
+      window.removeEventListener("blur", clear);
       document.removeEventListener("visibilitychange", clear);
     };
   }, [ids, layout]);

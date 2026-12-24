@@ -15,7 +15,7 @@ android {
         versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 1
         versionName = providers.gradleProperty("releaseName").getOrElse("0.1.0-dev")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        resourceConfigurations += listOf("en", "es", "it")
+        resourceConfigurations += listOf("en", "es", "it", "fr", "de")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

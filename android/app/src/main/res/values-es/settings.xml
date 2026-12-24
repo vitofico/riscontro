@@ -1,0 +1,35 @@
+<resources>
+    <string name="settings">Ajustes</string>
+    <string name="settings_search">Buscar en ajustes</string>
+    <string name="clear_search">Borrar búsqueda</string>
+    <string name="settings_empty">No se encontraron ajustes</string>
+    <string name="reading_language">Idioma de lectura</string>
+    <string name="reading_order">Cobertura y orden</string>
+    <string name="ai_settings">Cuota de IA</string>
+    <string name="device_only">Solo en este dispositivo</string>
+    <string name="synced_setting">Sincronizado entre dispositivos</string>
+    <string name="server_setting">Guardado en el servidor</string>
+    <string name="auto_save">Guardado automático</string>
+    <string name="discard_changes">¿Descartar los ajustes sin guardar?</string>
+    <string name="discard">Descartar</string>
+    <string name="draft">Cambios sin guardar</string>
+    <string name="keep_editing">Seguir editando</string>
+    <string name="sync_now">Sincronizar ahora</string>
+    <string name="pending_edits">Cambios pendientes · %1$d</string>
+    <string name="active_sources">Seleccionados · %1$d / %2$d</string>
+    <string name="source_search">Buscar un medio</string>
+    <string name="all_sources">Seleccionar todo</string>
+    <string name="ai_help">Elige el límite diario y el porcentaje disponible para análisis automáticos.</string>
+    <string name="range_error">Introduce un número entero de 0 a %1$d.</string>
+    <string name="pause_help">Deja de registrar el tiempo y las nuevas lecturas para la personalización.</string>
+    <string name="settings_saved">Ajustes guardados</string>
+    <string name="system_language">Usar idioma del dispositivo</string>
+    <string name="system_help">El idioma del dispositivo solo se aplica aquí. Un idioma específico se sincroniza con tu cuenta.</string>
+    <string name="original_excerpt">Fragmento original · %1$s · %2$s</string>
+    <string name="original_lang">Original · %1$s</string>
+    <string name="display_lang">Lectura en %1$s</string>
+    <string name="settings_expanded">Expandido</string>
+    <string name="settings_collapsed">Contraído</string>
+    <string name="world_region">Mundo</string>
+    <string name="europe_region">Unión Europea</string>
+</resources>

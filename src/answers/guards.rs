@@ -51,7 +51,17 @@ pub(super) fn anchored(passage: &str, quote: &str) -> bool {
             .to_lowercase();
         !matches!(
             previous.as_str(),
-            "not" | "no" | "non" | "never" | "mai" | "nunca"
+            "not"
+                | "no"
+                | "non"
+                | "never"
+                | "mai"
+                | "nunca"
+                | "nicht"
+                | "kein"
+                | "keine"
+                | "pas"
+                | "jamais"
         )
     })
 }
@@ -83,6 +93,12 @@ pub(super) fn explicit_correction(quote: &str) -> bool {
                     | "corrigió"
                     | "corregido"
                     | "corregida"
+                    | "corrigé"
+                    | "corrigée"
+                    | "rectificatif"
+                    | "korrektur"
+                    | "berichtigt"
+                    | "korrigiert"
             )
         })
 }
@@ -94,6 +110,9 @@ pub(super) fn consensus(text: &str) -> bool {
         .collect::<Vec<_>>()
         .join(" ");
     [
+        "toutes les sources concordent",
+        "toutes les sources sont d’accord",
+        "alle quellen stimmen überein",
         "all outlets agree",
         "all sources agree",
         "all reports agree",
@@ -121,11 +140,11 @@ pub(super) fn approval(text: &str) -> Option<bool> {
     {
         match word {
             "not" | "never" | "no" | "non" | "nunca" | "mai" | "wasnt" | "werent" | "isnt"
-            | "didnt" => negated = true,
+            | "didnt" | "pas" | "jamais" | "nicht" | "niemals" => negated = true,
             "è" | "ha" | "stata" | "stato" | "fue" | "sido" | "se" | "been" | "yet" | "ancora"
-            | "todavía" | "aún" => {}
+            | "todavía" | "aún" | "été" | "encore" | "noch" => {}
             "approve" | "approved" | "aprobó" | "aprobado" | "aprobada" | "approvato"
-            | "approvata" => {
+            | "approvata" | "approuvé" | "approuvée" | "genehmigt" | "verabschiedet" => {
                 let positive = !negated;
                 if polarity.is_some_and(|p| p != positive) {
                     return None;
@@ -146,6 +165,11 @@ pub(super) fn publication_date(text: &str, date: &str) -> bool {
     for (before, _) in text.match_indices(date) {
         let prefix = text[..before].trim_end();
         if ![
+            "publié le",
+            "publiée le",
+            "article du",
+            "veröffentlicht am",
+            "bericht vom",
             "reported on",
             "published on",
             "dated",

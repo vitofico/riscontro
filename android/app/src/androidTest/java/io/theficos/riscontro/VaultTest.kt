@@ -1,5 +1,6 @@
 package io.theficos.riscontro
 
+import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
@@ -22,6 +23,25 @@ class VaultTest {
             assertEquals(Snapshot(), vault.read())
         } finally {
             vault.erase()
+        }
+    }
+
+    @Test fun failedSecondChunkRollsBackTheWholeReplacement() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, ReaderDb::class.java).build()
+        try {
+            val dao = db.vault()
+            val original = byteArrayOf(1, 2, 3)
+            val iv = ByteArray(12)
+            dao.put(iv, original)
+            db.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER reject_second BEFORE INSERT ON VaultRow WHEN NEW.slot = 1 " +
+                    "BEGIN SELECT RAISE(ABORT, 'fixture full'); END"
+            )
+            assertTrue(runCatching { dao.put(iv, ByteArray(256 * 1024 + 1)) }.isFailure)
+            assertArrayEquals(original, joinRows(dao.get()))
+        } finally {
+            db.close()
         }
     }
 }

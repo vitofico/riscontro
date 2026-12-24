@@ -1,0 +1,248 @@
+import { expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { calendarDay, type Article, type Story, type Claim } from "./data";
+import { translate } from "./i18n";
+import { Claims, Evidence } from "./Reader";
+import { offlineEdition, downloadSaved } from "./offline";
+import { indexReports, evidenceFor, paragraphs } from "./readerEvidence";
+
+const source: Article = {
+  id: "ref",
+  outlet: "Actualidad",
+  lang: "es",
+  social: false,
+  date: "2026-03-01",
+  url: "https://example.org",
+  text: "Uno\r\n\r\n Dos",
+  title: "La votación",
+  origin: "News",
+};
+const claim: Claim = { kind: "agreement", text: "Readers", sources: ["ref"] };
+const story: Story = {
+  id: "vote",
+  country: "ES",
+  title: source.title,
+  summary: source.title,
+  topic: "<tag>",
+  version: 3,
+  date: source.date,
+  claims: [claim, claim],
+  sources: [source],
+  timeline: [],
+};
+const now = new Date("2026-12-01T01:02:03Z");
+
+it("indexes first occurrences and rejects missing and social support", () => {
+  const sources = [
+    source,
+    { ...source, title: "Other" },
+    { ...source, id: "social", social: true },
+  ];
+  const index = indexReports(sources);
+  expect(evidenceFor(claim, sources, index)).toEqual([{ index: 0, source }]);
+  for (const ids of [[], ["ref", "missing"], ["social"]])
+    expect(evidenceFor({ ...claim, sources: ids }, sources, index)).toBeNull();
+  expect(paragraphs("a\r\n \r\n\r\nb")).toEqual(["a", "b"]);
+});
+
+it("groups claims, preserves citation anchors and suppresses unresolved text in all locales", () => {
+  for (const lang of ["en", "es", "it"] as const) {
+    const html = renderToStaticMarkup(
+      <Claims
+        t={translate(lang)}
+        lang={lang}
+        group="claim-ref"
+        claims={[
+          ...story.claims,
+          {
+            ...claim,
+            kind: "correction",
+            sources: ["x"],
+            text: "Never display",
+          },
+        ]}
+        sources={[source]}
+        jump={() => {}}
+      />,
+    );
+    expect(html.match(/<h3>/g)).toHaveLength(2);
+    expect(html).toContain('id="claim-ref-1-0"');
+    expect(html).toContain('aria-controls="claim-ref-text-1"');
+    expect(html).toContain('id="claim-ref-text-1"');
+    expect(html).not.toContain("Never display");
+    expect(html).toContain("Actualidad");
+    expect(html).toContain(translate(lang)("correction"));
+  }
+  const html = renderToStaticMarkup(
+    <Evidence lang="en" index={0} s={{ ...source, url: "javascript:bad()" }} />,
+  );
+  expect(html).toContain("<p>Uno</p><p>Dos</p>");
+  expect(html).toContain("Invalid or blocked link");
+  expect(html).not.toContain("javascript:");
+});
+
+it("keeps all fragments resolvable across saved events and drops non-public material", () => {
+  const old = {
+    ...story,
+    id: "older",
+    title: "Old report",
+    sources: [{ ...source, id: "before" }],
+    claims: [],
+  };
+  const saved = {
+    ...story,
+    timeline: ["older"],
+    summary_kind: "related",
+    summary: "Earlier context",
+    claims: [
+      ...story.claims,
+      { ...claim, sources: ["before"] },
+      { ...claim, sources: ["absent"], text: "No claims" },
+      { ...claim, text: "Not public", kind: "private" as Claim["kind"] },
+    ],
+  };
+  const html = offlineEdition([saved, old], [old, saved], "en", false, now);
+  for (const [, anchor] of html.matchAll(/href="#([^"]+)"/g))
+    expect(html.split('id="' + anchor + '"')).toHaveLength(2);
+  expect(html).toContain('href="#c0-1"');
+  expect(html).toContain('href="#c0-2"');
+  expect(html).toContain("Comparisons omitted for missing evidence · 1");
+  expect(html).not.toMatch(/<tag>|No claims|Not public/);
+  expect(html).toContain('lang="es"');
+  expect(html).toContain(now.toISOString());
+  expect(html).toContain("Earlier context");
+  expect(html.match(/Demo edition/g)).toHaveLength(3);
+  const reordered = offlineEdition([old, saved], [old, saved], "en", true, now);
+  for (const [, anchor] of html.matchAll(/<article id="([^"]+)"/g))
+    expect(reordered).toContain('<article id="' + anchor + '"');
+  const restricted = offlineEdition([saved], [old, saved], "en", true, now, {
+    current: true,
+    noTime: true,
+    noUrls: true,
+  });
+  expect(restricted).not.toMatch(
+    /Old report|Earlier context|example.org|01:02:03/,
+  );
+  expect(restricted).toContain(calendarDay(now.getTime()));
+  expect(restricted).not.toContain(now.toLocaleString("en"));
+  expect(restricted).toContain('href="#s0-1"');
+  expect(restricted).toContain("Comparisons omitted for missing evidence · 2");
+});
+it("avoids event lookups when all claims resolve locally", () => {
+  const unused = {
+    ...story,
+    get sources(): Article[] {
+      throw Error("unrelated");
+    },
+    id: "other",
+  };
+  expect(
+    offlineEdition(
+      [{ ...story, timeline: ["other"] }],
+      [unused],
+      "en",
+      true,
+      now,
+    ),
+  ).toContain("Readers");
+});
+it("revokes a failed download handle and removes its detached element", () => {
+  const link = {
+    click: () => {
+      throw Error("blocked");
+    },
+    remove: vi.fn(),
+  };
+  vi.stubGlobal("document", {
+    createElement: () => link,
+    body: { append: vi.fn() },
+  });
+  const revoke = vi.spyOn(URL, "revokeObjectURL");
+  try {
+    expect(() =>
+      downloadSaved([story], [story], "en", false, { neutral: true }),
+    ).toThrow("blocked");
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(link.remove).toHaveBeenCalledTimes(1);
+    expect(link).toMatchObject({ download: "riscontro.html" });
+  } finally {
+    vi.unstubAllGlobals();
+    revoke.mockRestore();
+  }
+});
+
+import { localVoices, narration, passages } from "./speech";
+it("chooses a matching local report, removes headline echoes and counts only local languages", () => {
+  const en = { lang: "en-US", localService: true },
+    es = { lang: "es_ES", localService: true },
+    remote = { lang: "es", localService: false };
+  const voices = [remote, en, es, { ...es, lang: "es-MX" }];
+  expect(localVoices(voices).get("es")).toBe(es);
+  const current = {
+    ...story,
+    sources: [
+      { ...source, id: "eng", lang: "en", title: "English" },
+      { ...source, title: "¿Votación?", text: "¿Votación? Detalles." },
+    ],
+  };
+  const [item] = narration([current], "es", voices);
+  expect(item.voice).toBe(es);
+  expect(item.text.match(/Votación/g)).toHaveLength(1);
+  expect(item.text).not.toContain("?.");
+  expect(item.text).toContain("Detalles.");
+  expect(narration([current], "it", voices, true)).toHaveLength(0);
+});
+it("splits local passages at sentence boundaries and caps long unbroken words", () => {
+  const chunks = passages("Hello! Why? " + "😃".repeat(421));
+  expect(chunks.slice(0, 2)).toEqual(["Hello!", "Why?"]);
+  expect(chunks.slice(2).map((chunk) => [...chunk].length)).toEqual([
+    180, 180, 61,
+  ]);
+});
+it("withholds unresolved summaries and includes only sourced corrections in extended mode", () => {
+  const voice = { lang: "en-US", localService: true };
+  const current: Story = {
+    ...story,
+    claims: [
+      { ...claim, kind: "overview", text: "Summary" },
+      { ...claim, kind: "correction", text: "Update" },
+      {
+        ...claim,
+        kind: "disputed",
+        sources: ["absent"],
+        text: "Never display",
+      },
+    ],
+  };
+  const [item] = narration([current], "en", [voice], false, true);
+  expect(item.text.indexOf("Update")).toBeLessThan(
+    item.text.indexOf("Summary"),
+  );
+  expect(item.text).not.toContain("Never display");
+  expect(narration([{ ...current, sources: [] }], "en", [voice])).toHaveLength(
+    0,
+  );
+});
+
+it("uses the displayed French or German story for narration and keeps Spanish evidence in the export", () => {
+  for (const lang of ["fr", "de"] as const) {
+    const localized = {
+      ...story,
+      display_lang: lang,
+      title: lang === "fr" ? "Le vote" : "Die Abstimmung",
+      summary: lang === "fr" ? "Le résultat" : "Das Ergebnis",
+    };
+    const html = offlineEdition([localized], [localized], lang, true, now);
+    expect(html).toContain(`lang="${lang}">${localized.title}`);
+    expect(html).toContain(`lang="${lang}">${localized.summary}`);
+    expect(html).toContain(`lang="es">${source.title}`);
+    expect(html).not.toContain("undefined");
+    const [item] = narration([localized], lang, [
+      { lang, localService: true },
+      { lang: "es", localService: true },
+    ]);
+    expect(item.text).toContain(localized.title);
+    expect(item.text).toContain(localized.summary);
+    expect(item.voice.lang).toBe(lang);
+  }
+});

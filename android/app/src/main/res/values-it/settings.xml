@@ -1,0 +1,35 @@
+<resources>
+    <string name="settings">Impostazioni</string>
+    <string name="settings_search">Cerca nelle impostazioni</string>
+    <string name="clear_search">Cancella ricerca</string>
+    <string name="settings_empty">Nessuna impostazione trovata</string>
+    <string name="reading_language">Lingua di lettura</string>
+    <string name="reading_order">Copertura e ordine</string>
+    <string name="ai_settings">Limiti IA</string>
+    <string name="device_only">Solo su questo dispositivo</string>
+    <string name="synced_setting">Sincronizzato tra dispositivi</string>
+    <string name="server_setting">Salvato sul server</string>
+    <string name="auto_save">Salvataggio automatico</string>
+    <string name="discard_changes">Scartare le impostazioni non salvate?</string>
+    <string name="discard">Scarta</string>
+    <string name="draft">Modifiche non salvate</string>
+    <string name="keep_editing">Continua a modificare</string>
+    <string name="sync_now">Sincronizza ora</string>
+    <string name="pending_edits">Modifiche in attesa · %1$d</string>
+    <string name="active_sources">Selezionate · %1$d / %2$d</string>
+    <string name="source_search">Cerca una testata</string>
+    <string name="all_sources">Seleziona tutto</string>
+    <string name="ai_help">Imposta il limite giornaliero e la percentuale disponibile per le analisi automatiche.</string>
+    <string name="range_error">Inserisci un numero intero da 0 a %1$d.</string>
+    <string name="pause_help">Sospendi la registrazione dei tempi e delle nuove letture per la personalizzazione.</string>
+    <string name="settings_saved">Impostazioni salvate</string>
+    <string name="system_language">Usa la lingua del dispositivo</string>
+    <string name="system_help">La lingua del dispositivo vale solo qui. Una lingua specifica si sincronizza con l’account.</string>
+    <string name="original_excerpt">Estratto originale · %1$s · %2$s</string>
+    <string name="original_lang">Originale · %1$s</string>
+    <string name="display_lang">Lettura in %1$s</string>
+    <string name="settings_expanded">Espanso</string>
+    <string name="settings_collapsed">Ridotto</string>
+    <string name="world_region">Mondo</string>
+    <string name="europe_region">Unione europea</string>
+</resources>

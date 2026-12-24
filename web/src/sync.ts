@@ -13,7 +13,11 @@ export type AccountSync = { api: Requester; id: string; initial: Revision };
 export const guestKey = "riscontro.profile.1";
 export const signalKey = (id: string) => "riscontro.interests.1." + id;
 export const isLanguage = (lang: unknown): lang is Language =>
-  lang === "it" || lang === "en" || lang === "es";
+  lang === "it" ||
+  lang === "en" ||
+  lang === "es" ||
+  lang === "fr" ||
+  lang === "de";
 export function local(key: string) {
   try {
     return localStorage.getItem(key);

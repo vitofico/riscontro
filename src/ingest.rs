@@ -115,7 +115,7 @@ mod tests {
     #[test]
     fn all_reports_group_once_across_languages() {
         let mut titles = HashSet::new();
-        for lang in ["it", "es", "en"] {
+        for lang in ["it", "es", "en", "fr", "de"] {
             let cards = events(lang);
             assert_eq!(cards.len(), 7);
             assert_eq!(

@@ -4,29 +4,45 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import java.util.Locale
+import androidx.compose.ui.platform.LocalContext
+import java.util.Calendar
+import androidx.lifecycle.compose.LifecycleResumeEffect
 
 @Composable
 internal fun WatchControls(reader: Reader, screen: Screen) {
     val profile = screen.snapshot.profile
     var phrase by remember { mutableStateOf("") }
     val name = phrase.trim()
+    val reason = when {
+        name.isNotEmpty() && !validWatch(name) -> R.string.watch_invalid
+        name.isNotEmpty() && profile.watch.any { words(it) == words(name) } -> R.string.watch_duplicate
+        profile.watch.size >= 30 -> R.string.watch_full
+        else -> null
+    }
+    var expanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
         Text(tr(R.string.watch_help), style = MaterialTheme.typography.bodyMedium)
         OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text(tr(R.string.phrase)) },
-            isError = name.isNotEmpty() && !validWatch(name))
+            supportingText = {
+                reason?.let { Text(tr(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            }, isError = reason != null)
         TextButton({
             reader.edit(Edit("watch", name, true))
             phrase = ""
-        }, enabled = !screen.busy && validWatch(name) && profile.watch.size < 30 &&
-            profile.watch.none { words(it) == words(name) }) { Text(tr(R.string.follow)) }
-        profile.watch.forEach { item ->
+        }, enabled = !screen.busy && name.isNotEmpty() && reason == null) { Text(tr(R.string.follow)) }
+        if (profile.watch.isNotEmpty()) TextButton({ expanded = !expanded }, expandedState(expanded)) {
+            Text(tr(R.string.watch) + " · " + profile.watch.size)
+        }
+        if (expanded) profile.watch.forEach { item ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(item, Modifier.weight(1f))
-                TextButton({ reader.edit(Edit("watch", item, false)) }, enabled = !screen.busy) {
+                val action = tr(R.string.unfollow) + " · " + item
+                TextButton({ reader.edit(Edit("watch", item, false)) },
+                    Modifier.semantics { contentDescription = action }, enabled = !screen.busy) {
                     Text(tr(R.string.unfollow))
                 }
             }
@@ -37,12 +53,9 @@ internal fun WatchControls(reader: Reader, screen: Screen) {
 
 @Composable
 internal fun QuietControls(reader: Reader, hours: QuietHours) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(tr(R.string.quiet), Modifier.weight(1f))
-        Switch(hours.enabled, { reader.quiet(hours.copy(enabled = it)) })
-    }
+    SettingSwitch(tr(R.string.quiet), hours.enabled) { reader.quiet(hours.copy(enabled = it)) }
     if (!hours.enabled) return
-    Row(Modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
         Box(Modifier.weight(1f)) {
             PickHour(R.string.quiet_start, hours.start, hours.end) { reader.quiet(hours.copy(start = it)) }
         }
@@ -50,38 +63,54 @@ internal fun QuietControls(reader: Reader, hours: QuietHours) {
             PickHour(R.string.quiet_end, hours.end, hours.start) { reader.quiet(hours.copy(end = it)) }
         }
     }
+    Text(tr(R.string.quiet_distinct), style = MaterialTheme.typography.bodySmall)
     Text(tr(R.string.quiet_help), style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
 private fun PickHour(label: Int, hour: Int, unavailable: Int, change: (Int) -> Unit) {
     var show by remember { mutableStateOf(false) }
-    fun display(value: Int) = String.format(Locale.ROOT, "%02d:00", value)
+    val format = android.text.format.DateFormat.getTimeFormat(LocalContext.current)
+    fun display(value: Int) = format.format(Calendar.getInstance().apply {
+        set(2026, Calendar.JANUARY, 15)
+        set(Calendar.HOUR_OF_DAY, value)
+        set(Calendar.MINUTE, 0)
+    }.time)
     TextButton({ show = true }) { Text(tr(label, display(hour))) }
     DropdownMenu(show, { show = false }) {
-        for (h in 0..23) DropdownMenuItem({ Text(display(h)) },
+        for (h in 0..23) DropdownMenuItem({ Text(display(h), Modifier.semantics { selected = h == hour }) },
             onClick = { show = false; change(h) }, enabled = h != unavailable)
     }
 }
 
 @Composable
-internal fun AcrossSearch(reader: Reader, screen: Screen) {
+internal fun AcrossSearch(reader: Reader, screen: Screen, question: String, edit: (String) -> Unit) {
     val edition = screen.snapshot.edition
     val needsToken = edition?.managed != true
     var token by remember { mutableStateOf("") }
-    var question by remember { mutableStateOf("") }
+    LifecycleResumeEffect(Unit) { onPauseOrDispose { token = "" } }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (edition?.route == null) Text(tr(R.string.no_route)) else {
             Text(tr(R.string.ask_all_help))
+            val current = screen.snapshot.canDispatch(screen.snapshot)
+            if (!current) Text(tr(R.string.refresh_language))
+            AiNotice(screen.snapshot, needsToken)
             if (needsToken) Secret(token, { token = it }, R.string.token)
-            OutlinedTextField(question, { question = it.take(1000) }, Modifier.fillMaxWidth(),
+            OutlinedTextField(question, edit, Modifier.fillMaxWidth(), maxLines = 5,
+                isError = question.length > 1000, supportingText = { QuestionCounter(question) },
                 label = { Text(tr(R.string.ask_all)) })
             Button({
                 reader.askAcross(question, token)
                 token = ""
-            }, enabled = !screen.busy && question.isNotBlank() && (!needsToken || token.isNotBlank())) {
+            }, enabled = current && !screen.busy && validQuestion(question) && (!needsToken || token.isNotBlank())) {
                 Text(tr(R.string.send))
             }
         }
     }
+}
+
+@Composable
+internal fun QuestionCounter(question: String) {
+    if (question.length > 1000) Text(tr(R.string.question_limit), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    else Text("${question.length}/1000")
 }

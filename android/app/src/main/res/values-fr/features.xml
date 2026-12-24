@@ -1,0 +1,19 @@
+<resources>
+    <string name="week">Sept jours</string>
+    <string name="watch">Sujets</string>
+    <string name="watch_help">Suivez jusqu’à 30 personnes, sujets ou expressions sur tous vos appareils. Utilisez de 2 à 64 caractères par entrée. La recherche reprend les termes des articles disponibles.</string>
+    <string name="phrase">Personne ou sujet</string>
+    <string name="matches_watch">Suivi · %1$s</string>
+    <string name="quiet">Heures silencieuses</string>
+    <string name="quiet_help">Heure locale. Les nouveautés non lues sont regroupées lors de la première vérification après les heures silencieuses.</string>
+    <string name="quiet_start">De %1$s</string>
+    <string name="quiet_end">À %1$s</string>
+    <string name="pending_count">Nouveautés non lues · %1$d</string>
+    <string name="listen">Écouter le résumé</string>
+    <string name="stop_voice">Arrêter la lecture</string>
+    <string name="no_voice">Une voix hors connexion manque. Vérifiez les voix installées pour les langues du résumé.</string>
+    <string name="institution">Communiqué officiel</string>
+    <string name="ask_all">Interroger plusieurs articles</string>
+    <string name="ask_all_help">Posez une question sur cette édition. Vérifiez les passages cités. Chaque nouvelle réponse est décomptée de votre quota quotidien d’IA.</string>
+    <string name="no_route">Aucun service d’IA n’est configuré sur ce serveur.</string>
+</resources>

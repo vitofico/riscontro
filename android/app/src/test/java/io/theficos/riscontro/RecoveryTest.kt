@@ -6,6 +6,25 @@ import org.junit.Test
 class RecoveryTest {
     private val session = Session("https://news.example.org", "cookie", "reader", "Reader", Long.MAX_VALUE)
 
+    @Test fun aLateScrollNeverCreditsTheIdleGap() {
+        val exposure = ReadingExposure()
+        exposure.reset(10L)
+        assertEquals(30_000L, exposure.touch(100_010L))
+        assertEquals(32_000L, exposure.touch(102_010L))
+        exposure.reset(120_000L)
+        assertEquals(3_000L, exposure.touch(123_000L))
+    }
+
+    @Test fun queuedQuestionsRequireTheSameAccountAndSelectedEditionLanguage() {
+        val request = Snapshot(session = session, profile = Profile(language = "it"), editionLanguage = "it")
+        val edited = request.copy(profile = Profile(language = "es"))
+        assertTrue(request.canDispatch(request))
+        assertFalse(edited.canDispatch(request))
+        assertFalse(edited.canDispatch(edited))
+        assertFalse(request.copy(session = null).canDispatch(request))
+        assertFalse(edited.copy(editionLanguage = "es").canDispatch(request))
+    }
+
     @Test fun failedDeletionStillAttemptsOtherIndependentCleanup() {
         val steps = mutableListOf<Int>()
         assertFalse(attemptAll(

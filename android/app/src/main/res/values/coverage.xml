@@ -1,0 +1,11 @@
+<resources>
+    <string name="multi_priority">Multiple sources first</string>
+    <string name="multi_only">Only 2+ reporting sources</string>
+    <string name="multi_help">Today counts distinct reporting sources. Reprints of one agency count once. Official statements, social posts and unknown sources do not count.</string>
+    <string name="multi_none">No stories have two distinct reporting sources in this edition.</string>
+    <string name="all_stories">Show all stories</string>
+    <string name="other_newspapers">Check other newspapers</string>
+    <string name="other_newspapers_hint">These links open external home pages. Coverage is unverified. These links do not count as sources and the headline is not sent. Copy it to search manually.</string>
+    <string name="copy_headline">Copy headline</string>
+    <string name="headline_copied">Headline copied</string>
+</resources>

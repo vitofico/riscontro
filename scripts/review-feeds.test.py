@@ -10,6 +10,19 @@ page = "https://news.example.org/press/"
 
 
 class ReviewTest(unittest.TestCase):
+    def test_catalogue_keeps_publisher_identity_across_languages_and_desks(self):
+        rows = review["load"](Path(__file__).parents[1] / "sources.json")
+        self.assertEqual(len(rows), len({row["url"] for row in rows}))
+        publishers = {"globalvoices.org": "Global Voices", "pressenza.com": "Pressenza",
+                      "rainews.it": "RaiNews", "eldiario.es": "elDiario.es"}
+        for row in rows:
+            self.assertIn(row["lang"], {"it", "es", "en", "fr", "de"})
+            for domain, outlet in publishers.items():
+                if review["publisher_url"](row["url"], domain):
+                    self.assertEqual(row["outlet"], outlet)
+            if row["outlet"] in {"El Salto", "netzpolitik.org", "RaiNews", "elDiario.es"}:
+                self.assertFalse(row.get("excerpt", False))
+
     def test_discovery_limits_destinations(self):
         parser = review["Discovery"](publisher, page)
         parser.feed("""

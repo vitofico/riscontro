@@ -58,6 +58,8 @@ reader() (
   cargo test --locked ledger -- --ignored
   node web/smoke.mjs
   node web/smoke-a11y.mjs
+  node web/smoke-shell.mjs
+  node web/smoke-settings.mjs
 )
 
 catalogue() {

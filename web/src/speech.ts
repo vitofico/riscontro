@@ -1,56 +1,158 @@
-import type { Language, Story } from "./data";
+import { leadSource, type Language, type Story } from "./data";
 import { translate } from "./i18n";
+import { readerCopy } from "./readerCopy";
+import { evidenceFor, indexReports } from "./readerEvidence";
 
-// Never leave voice selection to the OS default. The default may use a
-// remote text-to-speech service even when local voices are installed.
-export function narration<
-  V extends Pick<SpeechSynthesisVoice, "lang" | "localService">,
->(stories: Story[], lang: Language, voices: V[]) {
-  const local = (language: string) =>
-    voices.find(
-      (voice) =>
-        voice.localService === true &&
-        voice.lang.toLowerCase().split(/[-_]/)[0] === language,
-    );
+type Voice = Pick<SpeechSynthesisVoice, "lang" | "localService">;
+export function localVoices<V extends Voice>(voices: V[]) {
+  const map = new Map<string, V>();
+  for (const voice of voices) {
+    const key = voice.lang.toLowerCase().split(/[-_]/)[0];
+    if (voice.localService === true && !map.has(key)) map.set(key, voice);
+  }
+  return map;
+}
+
+export function passages(text: string) {
+  const chunks: string[] = [];
+  for (const sentence of text.trim().split(/(?<=[.!?…])\s+/u)) {
+    let rest = [...sentence];
+    while (rest.length > 180) {
+      const boundary = rest.lastIndexOf(" ", 180);
+      const length = boundary > 0 ? boundary : 180;
+      chunks.push(rest.splice(0, length).join(""));
+      if (rest[0] === " ") rest.shift();
+    }
+    if (rest.length) chunks.push(rest.join(""));
+  }
+  return chunks;
+}
+function join(parts: string[]) {
+  return parts
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => (/[.!?…]$/u.test(part) ? part : part + "."))
+    .join(" ");
+}
+
+export function narration<V extends Voice>(
+  stories: Story[],
+  lang: Language,
+  voices: V[],
+  single = false,
+  extended = false,
+) {
+  const local = localVoices(voices);
   const items = [];
   const seen = new Set<string>();
   for (const story of stories) {
     if (seen.has(story.id)) continue;
     seen.add(story.id);
-    const overview = story.claims.find(
-      (c) => c.kind === "overview" && c.text.trim() && c.sources.length,
+    const indexed = indexReports(story.sources);
+    const t = translate(lang);
+    const valid = story.claims.filter(
+      (c) => c.text.trim() && evidenceFor(c, story.sources, indexed),
     );
-    const target = local(lang);
+    const overview = valid.find((c) => c.kind === "overview");
+    const target = local.get(lang);
+    const titleLang = story.display_lang || leadSource(story)?.lang;
     if (overview && target) {
+      const labels = extended ? ["correction", "disputed", "uncertain"] : [];
+      const additions = labels.flatMap((kind) =>
+        valid
+          .filter((c) => c.kind === kind)
+          .flatMap((c) => [t(c.kind), c.text]),
+      );
+      const outlets = [
+        ...new Set(
+          evidenceFor(overview, story.sources, indexed)!.map(
+            ({ source }) => source.outlet,
+          ),
+        ),
+      ].join(", ");
+      const text = join([
+        t("aiNote"),
+        ...additions,
+        outlets,
+        titleLang === lang ? story.title : "",
+        overview.text,
+      ]);
       items.push({
         id: story.id,
+        title: story.title,
+        titleLang,
         voice: target,
-        text: translate(lang)("aiNote") + " " + overview.text,
+        text,
+        chunks: passages(text),
       });
       continue;
     }
-    const source = [...story.sources]
-      .sort(
-        (a, b) => Number(a.format === "video") - Number(b.format === "video"),
+    if (
+      story.display_lang === lang &&
+      target &&
+      story.title.trim() &&
+      story.sources.some((s) => !s.social)
+    ) {
+      const lead = leadSource(story);
+      const text = join([
+        lead?.outlet ?? "",
+        story.title,
+        story.summary.trim() === story.title.trim() ? "" : story.summary,
+      ]);
+      items.push({
+        id: story.id,
+        title: story.title,
+        titleLang,
+        voice: target,
+        text,
+        chunks: passages(text),
+      });
+      continue;
+    }
+    const score = (s: Story["sources"][number]) =>
+      Number(s.lang !== lang) * 2 + Number(s.format === "video");
+    const source = story.sources
+      .filter(
+        (s) =>
+          !s.social &&
+          s.title.trim() &&
+          local.has(s.lang) &&
+          (!single || s.lang === lang),
       )
-      .find((s) => !s.social && s.title.trim() && local(s.lang));
+      .sort((a, b) => score(a) - score(b))[0];
     if (!source) continue;
-    const voice = local(source.lang);
+    const voice = local.get(source.lang);
     if (!voice) continue;
+    const language = ["it", "es", "en", "fr", "de"].includes(source.lang)
+      ? (source.lang as Language)
+      : undefined;
+    const r = language && readerCopy(language);
+    const title = source.title.trim();
+    let excerpt = source.text.trim();
+    if (
+      excerpt.startsWith(title) &&
+      (!excerpt[title.length] || /[\s.!?…]/u.test(excerpt[title.length]))
+    )
+      excerpt = excerpt.slice(title.length).replace(/^[\s.!?…]+/u, "");
+    const text = join([
+      language && source.primary ? translate(language)("institution") : "",
+      source.outlet,
+      r ? r("headline") : "",
+      title,
+      r && excerpt ? r("excerpt") : "",
+      excerpt,
+      story.sources.some((s) => s.format === "video" && s.id !== source.id) &&
+      language
+        ? translate(language)("otherFormats")
+        : "",
+    ]);
     items.push({
       id: story.id,
+      title: story.display_lang ? story.title : source.title,
+      titleLang: story.display_lang || source.lang,
       voice,
-      text: [
-        source.outlet,
-        source.title,
-        source.text,
-        story.sources.some((s) => s.format === "video" && s.id !== source.id) &&
-        ["it", "es", "en"].includes(source.lang)
-          ? translate(source.lang as Language)("otherFormats")
-          : "",
-      ]
-        .filter(Boolean)
-        .join(". "),
+      text,
+      chunks: passages(text),
     });
   }
   return items;

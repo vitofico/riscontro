@@ -136,3 +136,46 @@ CREATE TABLE IF NOT EXISTS feed_status (
     ids jsonb NOT NULL,
     stats jsonb NOT NULL
 );
+
+-- Verification advances only with an atomic edition swap or a successful
+-- unchanged check, never with intermediate article ingestion.
+CREATE TABLE IF NOT EXISTS publication (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    basis bytea NOT NULL CHECK(octet_length(basis)=32),
+    verified_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS article_retention ON articles(seen_at);
+CREATE INDEX IF NOT EXISTS attempt_retention ON attempts(started);
+CREATE INDEX IF NOT EXISTS schedule_due ON schedules(hour_utc,reader) INCLUDE(last_run);
+CREATE INDEX IF NOT EXISTS latest_result ON attempts(reader,fingerprint,id DESC) WHERE state='done';
+
+-- NOT VALID keeps legacy malformed results isolated without making deployment
+-- depend on rewriting the ledger. All new writes must satisfy this check.
+DO $$ BEGIN
+    IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='attempts'::regclass
+                  AND conname='attempt_result_state') THEN
+        ALTER TABLE attempts ADD CONSTRAINT attempt_result_state CHECK (
+            (state='done' AND result IS NOT NULL AND jsonb_typeof(result)='array')
+            OR (state<>'done' AND result IS NULL)
+        ) NOT VALID;
+    END IF;
+END $$;
+
+-- A lease and its optimistic xmin revision expire within one UTC window.
+ALTER TABLE schedules ADD COLUMN IF NOT EXISTS attempted_at timestamptz;
+ALTER TABLE schedules ADD COLUMN IF NOT EXISTS retry_after timestamptz;
+ALTER TABLE schedules ADD COLUMN IF NOT EXISTS attempts_today integer NOT NULL DEFAULT 0;
+ALTER TABLE schedules ADD COLUMN IF NOT EXISTS outcome text;
+ALTER TABLE schedules ADD COLUMN IF NOT EXISTS prepared integer NOT NULL DEFAULT 0;
+ALTER TABLE schedules ADD COLUMN IF NOT EXISTS skipped integer NOT NULL DEFAULT 0;
+ALTER TABLE schedules ADD COLUMN IF NOT EXISTS completed_at timestamptz;
+ALTER TABLE attempts ADD COLUMN IF NOT EXISTS scheduled boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    revision integer PRIMARY KEY,
+    migration text NOT NULL UNIQUE,
+    oldest_compatible integer NOT NULL CHECK(oldest_compatible BETWEEN 1 AND revision),
+    applied_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+INSERT INTO schema_migrations(revision,migration,oldest_compatible)
+VALUES (1,'publication-scheduler-and-ledger',1) ON CONFLICT(revision) DO NOTHING;

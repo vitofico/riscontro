@@ -2,7 +2,7 @@
 <h1 align="center">Riscontro</h1>
 <p align="center">
   <strong>Follow a story across newspapers, languages and time.</strong><br>
-  A self-hosted reader in Italiano, Español and English. Optional AI through Svincolo.
+  A self-hosted reader in Italiano, Español, English, Français and Deutsch. Optional AI through Svincolo.
 </p>
 <p align="center">
   <a href="#get-started">Get started</a> ·
@@ -37,16 +37,17 @@ Open Riscontro and enter the HTTPS address of your server. See the [Android guid
 
 ## Get started
 
-With Docker Compose and OpenSSL, run the following in a fresh checkout. Save the generated password in a password manager before leaving the shell.
+Use a current Docker Compose with support for `!reset` and OpenSSL. For a fresh installation, generate two different passwords and save both in a password manager before leaving this shell. For an existing volume, [rotate the database password first](docs/operations.md#existing-compose-volumes).
 
 ```sh
 git clone https://github.com/vitofico/riscontro.git
 cd riscontro
+export RISCONTRO_DB_PASSWORD="$(openssl rand -hex 32)"
 export OWNER_PASSWORD="$(openssl rand -hex 24)"
 docker compose -f compose.yaml -f compose.live.yaml up -d --build
 ```
 
-Open [the reader](http://127.0.0.1:3917) and sign in as **owner** with the value of OWNER_PASSWORD. Allow the first feed refresh to finish. The default Compose ports bind to loopback. Keep the same password for subsequent Compose commands. For remote access set PUBLIC_ORIGIN to your external HTTPS origin and use a TLS reverse proxy.
+Open [the reader](http://127.0.0.1:3917) and sign in as **owner** with the value of OWNER_PASSWORD. Allow the first feed refresh to finish. The default Compose ports bind to loopback. After sign-in, run `unset OWNER_PASSWORD` and repeat the Compose command to remove the bootstrap secret from the app container. Keep RISCONTRO_DB_PASSWORD available for subsequent Compose commands. The database is reachable only inside the live Compose network. For remote access set PUBLIC_ORIGIN to your external HTTPS origin and use a TLS reverse proxy.
 
 For a reproducible offline tour, set RISCONTRO_MODE=demo before starting the stack. The built-in edition has 22 reports and seven events. Try the housing vote, check the corrected tally, switch languages and open its timeline. The demo simulates usage and needs no model.
 
@@ -54,7 +55,15 @@ For a reproducible offline tour, set RISCONTRO_MODE=demo before starting the sta
 
 Pin Italy and Spain to keep both in your briefing alongside international coverage. Open a story to compare reports and follow the thread to receive updates. The web reader can export available saved stories and their evidence as a standalone HTML file. Check the usage panel for remaining AI requests. [Choose publications](docs/sources.md) independently of the language you read in.
 
+### Search the web edition
+
+Search for `affitti Roma` in either order. Use straight or curly double quotes for a phrase within one field, such as `"Banco de España"`. Combine alternatives with uppercase `OR` or `O`. Try `Roma -calcio OR Milano -calcio` to exclude football from both groups. Use `origin:ANSA` for a reporting origin and `host:example.org` for a publisher domain and its subdomains. Country names work in all five interface languages. Social posts are excluded.
+
+The browser stores public interface files for reconnecting. Opening a story without a network connection shows a retry link that keeps your address. Export your saved stories before disconnecting to read them offline. Anyone with the exported file can read it.
+
 ## Reading preferences
+
+Open **Settings** to search for reading, privacy, source and budget controls. Reading choices take effect immediately. Review and save your budget and schedule together. On Android, a new reader follows the system language until a language is selected.
 
 Open **Appearance** on the sign-in screen or in the reader to choose day and night colors independently. Edicola and Riviera are daytime options. Vespro and Fondale are designed for night reading. **Aegean** pairs blue with terracotta across both modes. Choose it for day and night in one step, or mix it with another palette. Adjust text size, column width and list density on each device.
 
@@ -64,7 +73,7 @@ Use the briefing for a 5, 10 or 20-minute selection. Web readers can also review
 
 Install the web reader from a supporting browser. [Local accounts and Authentik](docs/authentication.md) support synced saves, follows, reading progress and preferences. Interest learning stays on each device. If upgrading, sign in as **owner** first and choose **Account → Link Authentik** to keep your existing reader. The server retains a rolling catalogue, so a saved link can expire. The [native Android client](android/README.md) requires an HTTPS server with mobile sign-in support.
 
-The original headlines stay in their published languages. AI comparisons and answers use your selected language. Some feeds supply only a title. Single-source reports are common. Matching, provenance and translations can be wrong. Check the original reporting before relying on a claim. Citation validation checks references and evidence anchors, and cannot determine whether a conclusion is true.
+When [local translation](docs/operations.md#local-translation) is enabled, headlines and available context appear in your reading language. Evidence retains the original wording. If translation is unavailable or changes a number, the original stays visible. AI comparisons and answers use your selected language. Some feeds supply only a title. Use the two-source filter to see stories with at least two reporting origins. Wire copies, translations from the same outlet, social posts and institutional statements do not add independent reporting. The Sources view also links to newspapers for manual searches. Opening these links does not send the headline or add to the source count. Single-source reports remain common. Matching, provenance and translations can be wrong. Check the original reporting before relying on a claim. Citation validation checks references and evidence anchors, and cannot determine whether a conclusion is true.
 
 ## Project
 

@@ -1,0 +1,35 @@
+<resources>
+    <string name="settings">Réglages</string>
+    <string name="settings_search">Rechercher un réglage</string>
+    <string name="clear_search">Effacer la recherche</string>
+    <string name="settings_empty">Aucun réglage trouvé</string>
+    <string name="reading_language">Langue de lecture</string>
+    <string name="reading_order">Couverture et ordre</string>
+    <string name="ai_settings">Quota d’IA</string>
+    <string name="device_only">Sur cet appareil uniquement</string>
+    <string name="synced_setting">Synchronisé sur vos appareils</string>
+    <string name="server_setting">Enregistré sur le serveur</string>
+    <string name="auto_save">Enregistrement automatique</string>
+    <string name="discard_changes">Abandonner les réglages non enregistrés ?</string>
+    <string name="discard">Abandonner</string>
+    <string name="draft">Modifications non enregistrées</string>
+    <string name="keep_editing">Continuer la modification</string>
+    <string name="sync_now">Synchroniser</string>
+    <string name="pending_edits">Modifications en attente · %1$d</string>
+    <string name="active_sources">Sélectionnés · %1$d / %2$d</string>
+    <string name="source_search">Rechercher un média</string>
+    <string name="all_sources">Tout sélectionner</string>
+    <string name="ai_help">Fixez le quota quotidien et le pourcentage disponible pour les analyses automatiques.</string>
+    <string name="range_error">Saisissez un entier de 0 à %1$d.</string>
+    <string name="pause_help">Suspendez l’enregistrement du temps de lecture et des nouveaux articles lus pour la personnalisation.</string>
+    <string name="settings_saved">Réglages enregistrés</string>
+    <string name="system_language">Langue de l’appareil</string>
+    <string name="system_help">La langue de l’appareil ne s’applique qu’ici. Une langue précise est synchronisée avec votre compte.</string>
+    <string name="original_excerpt">Extrait original · %1$s · %2$s</string>
+    <string name="original_lang">Original · %1$s</string>
+    <string name="display_lang">Lecture en %1$s</string>
+    <string name="settings_expanded">Déplié</string>
+    <string name="settings_collapsed">Replié</string>
+    <string name="world_region">Monde</string>
+    <string name="europe_region">Union européenne</string>
+</resources>

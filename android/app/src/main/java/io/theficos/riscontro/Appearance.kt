@@ -161,8 +161,6 @@ internal fun ComponentActivity.ReaderTheme(content: @Composable () -> Unit) {
 @Composable
 internal fun AppearanceButton() {
     var open by remember { mutableStateOf(false) }
-    val appearance = LocalAppearance.current
-    val change = LocalSetAppearance.current
     TextButton(onClick = { open = true }) { Text(tr(R.string.appearance)) }
     if (!open) return
     AlertDialog(
@@ -170,52 +168,11 @@ internal fun AppearanceButton() {
         title = { Text(tr(R.string.appearance)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(tr(R.string.tagline), style = MaterialTheme.typography.headlineSmall)
-                Text(tr(R.string.display_mode), Modifier.semantics { heading() })
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Mode.entries.forEach { mode ->
-                        FilterChip(mode == appearance.mode, { change(appearance.copy(mode = mode)) },
-                            { Text(tr(mode.label)) })
-                    }
-                }
-                Text(tr(R.string.day_color), Modifier.semantics { heading() })
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Day.entries.forEach { choice ->
-                        PaletteChip(choice.label, choice.sheet, choice == appearance.day) {
-                            change(appearance.copy(day = choice))
-                        }
-                    }
-                }
-                Text(tr(R.string.night_color), Modifier.semantics { heading() })
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Night.entries.forEach { choice ->
-                        PaletteChip(choice.label, choice.sheet, choice == appearance.night) {
-                            change(appearance.copy(night = choice))
-                        }
-                    }
-                }
-                TextButton(onClick = { change(appearance.aegeanPair()) }) {
-                    Text(tr(R.string.aegean_pair))
-                }
-                val sizeLabel = tr(R.string.reading_size, appearance.size)
-                Text(sizeLabel, Modifier.semantics { heading() })
-                Slider(appearance.size.toFloat(), { change(appearance.copy(size = it.toInt())) },
-                    modifier = Modifier.semantics { contentDescription = sizeLabel },
-                    valueRange = 15f..23f, steps = 7)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(appearance.serif, { change(appearance.copy(serif = true)) },
-                        { Text(tr(R.string.serif), fontFamily = FontFamily.Serif) })
-                    FilterChip(!appearance.serif, { change(appearance.copy(serif = false)) },
-                        { Text(tr(R.string.sans), fontFamily = FontFamily.SansSerif) })
-                    FilterChip(appearance.compact, { change(appearance.copy(compact = !appearance.compact)) },
-                        { Text(tr(R.string.compact)) })
-                    FilterChip(appearance.narrow, { change(appearance.copy(narrow = !appearance.narrow)) },
-                        { Text(tr(R.string.narrow)) })
-                }
+                AppearanceControls()
+
             }
         },
-        confirmButton = { TextButton({ open = false }) { Text(tr(R.string.close)) } },
-        dismissButton = { TextButton({ change(Appearance()) }) { Text(tr(R.string.defaults)) } }
+        confirmButton = { TextButton({ open = false }) { Text(tr(R.string.close)) } }
     )
 }
 
@@ -257,4 +214,55 @@ private fun ColorScheme.aegeanDetails(dark: Boolean): ColorScheme {
         inverseOnSurface = tint(0xFFFAF7EF, 0xFF1E2B36),
         inversePrimary = tint(0xFF9AC7E8, 0xFF25578A)
     )
+}
+
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AppearanceControls() {
+    val appearance = LocalAppearance.current
+    val change = LocalSetAppearance.current
+    Text(tr(R.string.tagline), style = MaterialTheme.typography.headlineSmall)
+    Text(tr(R.string.display_mode), Modifier.semantics { heading() })
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Mode.entries.forEach { mode ->
+            FilterChip(mode == appearance.mode, { change(appearance.copy(mode = mode)) },
+                { Text(tr(mode.label)) })
+        }
+    }
+    Text(tr(R.string.day_color), Modifier.semantics { heading() })
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Day.entries.forEach { choice ->
+            PaletteChip(choice.label, choice.sheet, choice == appearance.day) {
+                change(appearance.copy(day = choice))
+            }
+        }
+    }
+    Text(tr(R.string.night_color), Modifier.semantics { heading() })
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Night.entries.forEach { choice ->
+            PaletteChip(choice.label, choice.sheet, choice == appearance.night) {
+                change(appearance.copy(night = choice))
+            }
+        }
+    }
+    TextButton(onClick = { change(appearance.aegeanPair()) }) {
+        Text(tr(R.string.aegean_pair))
+    }
+    val sizeLabel = tr(R.string.reading_size, appearance.size)
+    Text(sizeLabel, Modifier.semantics { heading() })
+    Slider(appearance.size.toFloat(), { change(appearance.copy(size = it.toInt())) },
+        modifier = Modifier.semantics { contentDescription = sizeLabel },
+        valueRange = 15f..23f, steps = 7)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(appearance.serif, { change(appearance.copy(serif = true)) },
+            { Text(tr(R.string.serif), fontFamily = FontFamily.Serif) })
+        FilterChip(!appearance.serif, { change(appearance.copy(serif = false)) },
+            { Text(tr(R.string.sans), fontFamily = FontFamily.SansSerif) })
+        FilterChip(appearance.compact, { change(appearance.copy(compact = !appearance.compact)) },
+            { Text(tr(R.string.compact)) })
+        FilterChip(appearance.narrow, { change(appearance.copy(narrow = !appearance.narrow)) },
+            { Text(tr(R.string.narrow)) })
+    }
+    TextButton({ change(Appearance()) }, enabled = appearance != Appearance()) { Text(tr(R.string.defaults)) }
 }

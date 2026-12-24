@@ -16,7 +16,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 internal fun origin(input: String): String {
     val raw = input.trim()
     val uri = URI(raw)
-    require(uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
+    require(uri.scheme.equals("https", ignoreCase = true) && uri.host != null && uri.userInfo == null &&
         uri.query == null && uri.fragment == null && uri.rawPath in listOf("", "/"))
     return raw.toHttpUrl().toString().removeSuffix("/")
 }
@@ -134,7 +134,7 @@ internal class Api(
         send("/api/v1/me/sources", json.encodeToString(mapOf("muted" to muted)), true)
     }
     fun askAcross(language: String, question: String, token: String): Across {
-        require(language in languages && question.isNotBlank())
+        require(language in languages && validQuestion(question))
         val payload = buildJsonObject {
             put("question", question)
             put("lang", language)
@@ -142,16 +142,19 @@ internal class Api(
         }
         return json.decodeFromString(send("/api/v1/ask", payload.toString(), inference = true).first)
     }
-    fun generate(story: Story, language: String, question: String, token: String): Synthesis {
+    fun generate(story: Story, language: String, question: String?, token: String): Synthesis {
         require(Regex("[a-zA-Z0-9_-]+").matches(story.id))
         require(language in languages)
-        val action = if (question.isBlank()) "syntheses" else "ask"
+        require(question == null || validQuestion(question))
+        val action = if (question == null) "syntheses" else "ask"
         val payload = buildJsonObject {
             put("version", story.version)
             put("lang", language)
-            if (question.isNotBlank()) put("question", question)
+            if (question != null) put("question", question)
             if (token.isNotBlank()) put("token", token)
         }
         return json.decodeFromString(send("/api/v1/events/${story.id}/$action", payload.toString(), inference = true).first)
     }
 }
+
+internal fun validQuestion(text: String) = text.isNotBlank() && text.length <= 1000

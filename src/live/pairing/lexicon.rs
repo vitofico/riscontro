@@ -6,6 +6,14 @@ use unicode_normalization::UnicodeNormalization;
 
 fn word(raw: &str) -> &str {
     match raw {
+        "lagerhalle" | "lagerhaus" | "entrepôt" => "warehouse",
+        "effondrement" | "effondre" | "effondree" | "eingestürzt" | "einsturz" => "collapse",
+        "mexique" | "mexiko" => "mexico",
+        "kalifornien" | "californie" => "california",
+        "morts" | "tote" | "toten" => "dead",
+        "blesses" | "verletzte" | "verletzten" => "injured",
+        "waffenstillstand" => "ceasefire",
+        "kein" | "keine" | "keinen" => "negation",
         "sanziona" | "sanciona" => "sanctions",
         "adopta" | "adotta" | "adopts" => "adopts",
         "anula" | "annulla" | "repeals" | "annuls" | "deroga" | "abroga" => "repeals",
@@ -46,6 +54,11 @@ fn word(raw: &str) -> &str {
 
 fn phrase(words: &[&str]) -> Option<(&'static str, usize)> {
     match words {
+        ["cessez", "le", "feu", ..] => Some(("ceasefire", 3)),
+        ["pas", "de", "cessez", "le", "feu", ..] => Some(("negation", 2)),
+        ["etats", "unis", ..] | ["vereinigte" | "vereinigten", "staaten", ..] => {
+            Some(("america", 2))
+        }
         ["via", "libera", ..] => Some(("approves", 2)),
         ["votes", "to", "approve", ..] => Some(("approves", 3)),
         ["consiglio", "dei", "ministri", ..] => Some(("cabinet", 3)),
@@ -119,7 +132,8 @@ pub(super) fn tokens(title: &str) -> Terms {
         .nfd()
         .filter(|c| !matches!(c, '\u{300}' | '\u{301}' | '\u{303}'))
         .collect();
-    let text = percentages(&folded, &mut keys);
+    // Recompose remaining marks so umlauts and circumflexes stay within a word.
+    let text = percentages(&folded.nfc().collect::<String>(), &mut keys);
     let text = text
         .split_whitespace()
         .map(|w| {
@@ -144,11 +158,24 @@ pub(super) fn tokens(title: &str) -> Terms {
             rest = &rest[n..];
             continue;
         }
+        // Preserve both components of compound nouns as independent anchors.
+        if let Some(pair) = match raw {
+            "busunglück" | "busunfall" => Some(["bus", "crash"]),
+            "waffenstillstandsabkommen" => Some(["ceasefire", "deal"]),
+            _ => None,
+        } {
+            keys.extend(pair.map(String::from));
+            rest = tail;
+            continue;
+        }
         let concept = word(raw);
         if !concept.is_empty() {
             keys.insert(concept.to_owned());
         }
         rest = tail;
+    }
+    if keys.contains("ceasefire") && words.iter().any(|w| matches!(*w, "accord" | "abkommen")) {
+        keys.insert("deal".into());
     }
     if words
         .windows(2)

@@ -16,7 +16,8 @@ import org.junit.runner.RunWith
 class ReaderLanguageTest {
     @Test fun readerLocaleKeepsPermissionLauncherAndTranslatesDialogs() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            for ((language, expected) in mapOf("it" to "Aspetto", "es" to "Apariencia", "en" to "Appearance")) {
+            for ((language, expected) in mapOf("it" to "Aspetto", "es" to "Apariencia", "en" to "Appearance",
+                "fr" to "Apparence", "de" to "Darstellung")) {
                 val shown = CountDownLatch(1)
                 var ownerFound = false
                 var label = ""

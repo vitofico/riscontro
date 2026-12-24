@@ -3,42 +3,78 @@
 use super::{Event, label, terms};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-type Labels = [&'static str; 3];
-const NEWS: Labels = ["Attualità", "Actualidad", "News"];
-const POLITICS: Labels = ["Politica", "Política", "Politics"];
-const ECONOMY: Labels = ["Economia", "Economía", "Economy"];
+type Labels = [&'static str; 5];
+const NEWS: Labels = [
+    "Attualità",
+    "Actualidad",
+    "News",
+    "Actualités",
+    "Nachrichten",
+];
+const POLITICS: Labels = ["Politica", "Política", "Politics", "Politique", "Politik"];
+const ECONOMY: Labels = ["Economia", "Economía", "Economy", "Économie", "Wirtschaft"];
 const SUBJECTS: &[(&str, Labels)] = &[
     (
         "cybersecurity cybersicurezza ciberseguridad cyberattack ciberataque databreach",
-        ["Cybersicurezza", "Ciberseguridad", "Cybersecurity"],
+        [
+            "Cybersicurezza",
+            "Ciberseguridad",
+            "Cybersecurity",
+            "Cybersécurité",
+            "Cybersicherheit",
+        ],
     ),
     (
         "landslide frana derrumbe deslizamiento earthquake floods",
-        ["Calamità", "Desastres", "Disasters"],
+        [
+            "Calamità",
+            "Desastres",
+            "Disasters",
+            "Catastrophes",
+            "Katastrophen",
+        ],
     ),
     (
         "weather meteo nieblas lluvia lluvias viento maltempo neve snow",
-        ["Meteo", "Tiempo", "Weather"],
+        ["Meteo", "Tiempo", "Weather", "Météo", "Wetter"],
     ),
     (
         "climate environment renewables",
-        ["Ambiente", "Medio ambiente", "Environment"],
+        [
+            "Ambiente",
+            "Medio ambiente",
+            "Environment",
+            "Environnement",
+            "Umwelt",
+        ],
     ),
     (
         "hospital health salute salud sanita sanidad medici healthcare",
-        ["Salute", "Salud", "Health"],
+        ["Salute", "Salud", "Health", "Santé", "Gesundheit"],
     ),
     (
         "justice investigation indagato investiga giudice jueza judge court tribunale",
-        ["Giustizia", "Justicia", "Justice"],
+        ["Giustizia", "Justicia", "Justice", "Justice", "Justiz"],
     ),
     (
         "migrantes immigration migration migrants asylum refugees",
-        ["Migrazioni", "Migraciones", "Migration"],
+        [
+            "Migrazioni",
+            "Migraciones",
+            "Migration",
+            "Migrations",
+            "Migration",
+        ],
     ),
     (
         "autobus pullman camion bus treno tren railway road transport",
-        ["Trasporti", "Transporte", "Transport"],
+        [
+            "Trasporti",
+            "Transporte",
+            "Transport",
+            "Transports",
+            "Verkehr",
+        ],
     ),
     (
         "operai obreros workers",
@@ -46,15 +82,17 @@ const SUBJECTS: &[(&str, Labels)] = &[
             "Sicurezza sul lavoro",
             "Seguridad laboral",
             "Workplace safety",
+            "Sécurité au travail",
+            "Arbeitsschutz",
         ],
     ),
     (
         "war peace ceasefire attack gaza ukraine israel sanctions military defence",
-        ["Esteri", "Internacional", "World"],
+        ["Esteri", "Internacional", "World", "International", "Welt"],
     ),
     (
         "tariffs trade chip chips comercio commercio",
-        ["Commercio", "Comercio", "Trade"],
+        ["Commercio", "Comercio", "Trade", "Commerce", "Handel"],
     ),
     (
         "budget tariffs energy economy pensions inflation tax employment prices trade milioni millones million cuentas spending euro euros",
@@ -66,19 +104,37 @@ const SUBJECTS: &[(&str, Labels)] = &[
     ),
     (
         "school educatori educativo education curriculum teachers profesorado",
-        ["Istruzione", "Educación", "Education"],
+        [
+            "Istruzione",
+            "Educación",
+            "Education",
+            "Éducation",
+            "Bildung",
+        ],
     ),
     (
         "starlink satellite satellitare inteligencia intelligenza intelligence artificial technology",
-        ["Tecnologia", "Tecnología", "Technology"],
+        [
+            "Tecnologia",
+            "Tecnología",
+            "Technology",
+            "Technologies",
+            "Technologie",
+        ],
     ),
     (
         "arte cultura musica music documentary documentario art cinema film cultural song",
-        ["Cultura", "Cultura", "Culture"],
+        ["Cultura", "Cultura", "Culture", "Culture", "Kultur"],
     ),
     (
         "police polizia policia morta lanciate gemelline twins",
-        ["Cronaca", "Sucesos", "Public safety"],
+        [
+            "Cronaca",
+            "Sucesos",
+            "Public safety",
+            "Faits divers",
+            "Öffentliche Sicherheit",
+        ],
     ),
 ];
 const PLACES: &[(&str, &str)] = &[
@@ -261,16 +317,34 @@ pub fn reclassify(card: &mut Event, lang: &str) {
         tags.push(ECONOMY);
     }
     if has("donazioni donaciones donations") {
-        tags.push(["Aiuti umanitari", "Ayuda humanitaria", "Humanitarian aid"]);
+        tags.push([
+            "Aiuti umanitari",
+            "Ayuda humanitaria",
+            "Humanitarian aid",
+            "Aide humanitaire",
+            "Humanitäre Hilfe",
+        ]);
     }
     if has("associazione asociacion association") {
-        tags.push(["Società civile", "Sociedad civil", "Civil society"]);
+        tags.push([
+            "Società civile",
+            "Sociedad civil",
+            "Civil society",
+            "Société civile",
+            "Zivilgesellschaft",
+        ]);
     }
     if has("luna moon eclipse eclissi") {
-        tags.push(["Scienza", "Ciencia", "Science"]);
+        tags.push(["Scienza", "Ciencia", "Science", "Sciences", "Wissenschaft"]);
     }
     if has("development desarrollo sviluppo") {
-        tags.push(["Sviluppo", "Desarrollo", "Development"]);
+        tags.push([
+            "Sviluppo",
+            "Desarrollo",
+            "Development",
+            "Développement",
+            "Entwicklung",
+        ]);
     }
     for &(keys, labels) in SUBJECTS {
         if has(keys) && !tags.contains(&labels) {
@@ -286,7 +360,13 @@ pub fn reclassify(card: &mut Event, lang: &str) {
         tags.push(ECONOMY);
     }
     if has("millones milioni million") && has("government gobierno governo ayuso") {
-        tags.push(["Spesa pubblica", "Gasto público", "Public spending"]);
+        tags.push([
+            "Spesa pubblica",
+            "Gasto público",
+            "Public spending",
+            "Dépenses publiques",
+            "Staatsausgaben",
+        ]);
     }
     let primary = tags.first().copied().unwrap_or(NEWS);
     card.topic = label(lang, primary).into();
@@ -298,24 +378,36 @@ pub fn reclassify(card: &mut Event, lang: &str) {
         || format == "interview"
         || excerpt("exclusive", "conversation")
     {
-        ["Intervista", "Entrevista", "Interview"]
+        [
+            "Intervista",
+            "Entrevista",
+            "Interview",
+            "Entretien",
+            "Interview",
+        ]
     } else if has("donazioni donaciones donations") {
-        ["Appello", "Llamamiento", "Appeal"]
+        ["Appello", "Llamamiento", "Appeal", "Appel", "Aufruf"]
     } else if card.sources.iter().all(|s| s.primary) {
-        ["Fonte primaria", "Fuente primaria", "Primary source"]
+        [
+            "Fonte primaria",
+            "Fuente primaria",
+            "Primary source",
+            "Source primaire",
+            "Primärquelle",
+        ]
     } else if has("editorial editoriale opinion opinione")
         || card
             .sources
             .iter()
             .any(|s| s.url.contains("/blog/") || s.url.contains("/opinion/"))
     {
-        ["Opinione", "Opinión", "Opinion"]
+        ["Opinione", "Opinión", "Opinion", "Opinion", "Meinung"]
     } else {
         match format {
-            "video" => ["Video", "Vídeo", "Video"],
-            "live" => ["Diretta", "Directo", "Live"],
-            "article" => ["Articolo", "Artículo", "Article"],
-            _ => ["", "", ""],
+            "video" => ["Video", "Vídeo", "Video", "Vidéo", "Video"],
+            "live" => ["Diretta", "Directo", "Live", "En direct", "Live"],
+            "article" => ["Articolo", "Artículo", "Article", "Article", "Artikel"],
+            _ => ["", "", "", "", ""],
         }
     };
     card.genre = label(lang, genre).into();

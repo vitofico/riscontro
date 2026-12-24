@@ -36,11 +36,18 @@ pub fn coverage(events: &[Event]) -> Value {
 
 fn prioritize(events: &mut [Event], profile: &Value, defaults: &[String]) {
     let pins: Vec<_> = match profile["pins"].as_array() {
-        Some(values) => values.iter().filter_map(Value::as_str).take(2).collect(),
-        None => defaults.iter().map(String::as_str).collect(),
+        Some(values) if !values.is_empty() || profile["initialized"] == true => {
+            values.iter().filter_map(Value::as_str).take(2).collect()
+        }
+        _ => defaults.iter().map(String::as_str).collect(),
     };
     let watch = crate::watch::Watch::from_profile(profile);
-    let following = profile["following"].as_array();
+    let following: std::collections::HashSet<_> = profile["following"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
     let today = chrono::Utc::now().date_naive().to_string();
     let priority = |event: &Event| {
         let direct = std::iter::once(&event.id)
@@ -48,25 +55,6 @@ fn prioritize(events: &mut [Event], profile: &Value, defaults: &[String]) {
             .map(|id| &profile["read"][id])
             .max_by_key(|row| row["at"].as_i64())
             .unwrap_or(&Value::Null);
-        let tracked = watch.matches(event)
-            || following.is_some_and(|ids| {
-                ids.iter().filter_map(Value::as_str).any(|id| {
-                    let rule = &profile["rules"][id];
-                    (id == event.id
-                        || event.aliases.iter().any(|other| other == id)
-                        || event.timeline.iter().any(|other| {
-                            id == other
-                                && !event
-                                    .links
-                                    .iter()
-                                    .any(|link| link.id == id && link.kind == "related")
-                        }))
-                        && rule["until"]
-                            .as_str()
-                            .is_none_or(|day| day >= today.as_str())
-                        && (rule["confirm"] != true || event.comparable())
-                })
-            });
         let unseen = if direct.is_null() {
             !event.timeline.iter().any(|id| {
                 let kind = event
@@ -82,10 +70,38 @@ fn prioritize(events: &mut [Event], profile: &Value, defaults: &[String]) {
         } else {
             direct["version"].as_i64() != Some(i64::from(event.version))
         };
-        let independent = event.comparable();
-        (tracked && unseen, unseen && independent, unseen)
+        if !unseen {
+            return (false, false, false);
+        }
+        let direct_follow = std::iter::once(&event.id)
+            .chain(&event.aliases)
+            .chain(event.timeline.iter().filter(|id| {
+                !event
+                    .links
+                    .iter()
+                    .any(|link| link.id.as_str() == id.as_str() && link.kind == "related")
+            }))
+            .any(|id| {
+                if !following.contains(id.as_str()) {
+                    return false;
+                }
+                let rule = &profile["rules"][id];
+                rule["until"]
+                    .as_str()
+                    .is_none_or(|day| day >= today.as_str())
+                    && (rule["confirm"] != true || event.comparable())
+            });
+        (
+            true,
+            direct_follow || watch.matches(event),
+            event.comparable(),
+        )
     };
     events.sort_by_cached_key(|e| std::cmp::Reverse(priority(e)));
+    // Reservations are only for new developments. Once all are read, fall
+    // back to the existing editorial order.
+    let unseen = events.partition_point(|e| priority(e).0);
+    let events = &mut events[..unseen];
     let mut next = 0;
     let mut countries = std::collections::BTreeSet::new();
     for country in pins.into_iter().chain(["WORLD"]) {
@@ -109,7 +125,10 @@ impl Database {
             .connect()
             .await?
             .query_opt(
-                "SELECT profile FROM accounts WHERE reader=$1 AND NOT disabled",
+                "SELECT jsonb_build_object('pins',profile->'pins','initialized',profile->'initialized',
+                   'following',profile->'following','watch',profile->'watch',
+                   'rules',profile->'rules','read',profile->'read')
+                 FROM accounts WHERE reader=$1 AND NOT disabled",
                 &[&reader],
             )
             .await?;
@@ -119,7 +138,8 @@ impl Database {
         let profile = row.get::<_, Option<Value>>(0).unwrap_or_default();
         if self.live {
             let now = chrono::Utc::now();
-            events.retain(|e| e.recent_comparison(now));
+            events
+                .retain(|e| e.recent_comparison(now) && crate::answers::preflight(e, &[]).is_ok());
         }
         prioritize(&mut events, &profile, &defaults());
         Ok(events)
@@ -135,6 +155,37 @@ mod tests {
         assert_eq!(default_countries("IT,IT,ES"), ["IT", "ES"]);
         assert_eq!(default_countries("xx, ES, ES, WORLD,IT"), ["ES", "WORLD"]);
         assert!(default_countries(",bad,").is_empty());
+    }
+    #[test]
+    fn fresh_follow_displaces_read_pins_and_world() {
+        let mut events = crate::ingest::events("it");
+        events.truncate(4);
+        let mut profile = json!({"pins":["IT","ES"],"following":[events[3].id]});
+        for (i, country) in ["IT", "ES", "WORLD", "EU"].iter().enumerate() {
+            events[i].country = country.to_string();
+            events[i].timeline.clear();
+            if i < 3 {
+                profile["read"][&events[i].id] = json!({"at":42,"version":events[i].version});
+            }
+        }
+        prioritize(&mut events, &profile, &[]);
+        assert_eq!(events[0].country, "EU");
+    }
+    #[test]
+    fn empty_pins_use_defaults_only_before_initialization() {
+        for initialized in [false, true] {
+            let mut events = crate::ingest::events("it");
+            events.truncate(2);
+            events[0].country = "WORLD".into();
+            events[0].confidence = "high".into();
+            events[1].country = "ES".into();
+            prioritize(
+                &mut events,
+                &json!({"initialized":initialized,"pins":[]}),
+                &["ES".to_string()],
+            );
+            assert_eq!(events[0].country, if initialized { "WORLD" } else { "ES" });
+        }
     }
     #[test]
     fn coverage_with_followed_developments_first_within_a_country() {

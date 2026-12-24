@@ -1,0 +1,25 @@
+<resources>
+    <string name="appearance">Darstellung</string>
+    <string name="day_color">Farben am Tag</string>
+    <string name="night_color">Farben bei Nacht</string>
+    <string name="aegean">Ägäis</string>
+    <string name="display_mode">Anzeige</string>
+    <string name="system_mode">System</string>
+    <string name="light_mode">Hell</string>
+    <string name="dark_mode">Dunkel</string>
+    <string name="reading_size">Textgröße · %1$d</string>
+    <string name="serif">Mit Serifen</string>
+    <string name="sans">Ohne Serifen</string>
+    <string name="compact">Kompakte Ansicht</string>
+    <string name="narrow">Schmale Spalten</string>
+    <string name="defaults">Standardwerte wiederherstellen</string>
+    <string name="briefing">Überblick</string>
+    <string name="catchup">Nachlesen</string>
+    <string name="digest_help">Ungelesene Artikel aus Ihren Regionen und aller Welt. Wählen Sie eine Lesezeit.</string>
+    <string name="catchup_help">Ungelesene Artikel seit dem %1$s und Neues zu bereits gelesenen Artikeln.</string>
+    <string name="minutes">%1$d Min.</string>
+    <string name="read_estimate">Etwa %1$d Min.</string>
+    <string name="expanded">Belege eingeblendet</string>
+    <string name="collapsed">Belege anzeigen</string>
+    <string name="aegean_pair">Ägäis bei Tag und Nacht verwenden</string>
+</resources>

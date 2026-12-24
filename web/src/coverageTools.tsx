@@ -1,26 +1,93 @@
 import { useRef, useState } from "react";
 import { BellPlus, Send, Sparkles, X } from "lucide-react";
-import { type Story, type Claim, type Budget, type Language } from "./data";
+import {
+  date,
+  published,
+  leadSource,
+  type Story,
+  type Claim,
+  type Budget,
+  type Language,
+} from "./data";
 import { translate } from "./i18n";
 import { Claims, Evidence } from "./Reader";
 import { type Requester } from "./session";
-import { watchLimit, watched } from "./watch";
+import { readerCopy } from "./readerCopy";
+import { indexReports, evidenceFor } from "./readerEvidence";
+import { watchLimit, watched, words, matchWatches } from "./watch";
 import "./coverageTools.css";
 
 export function WatchSettings({
   lang,
   watch,
   change,
+  events,
+  choose,
+  unseen,
+  hidden,
+  hide,
 }: {
+  hidden: boolean;
+  hide: (hidden: boolean) => void;
   lang: Language;
   watch: string[];
   change: (list: string[]) => void;
+  events: Story[];
+  choose: (id: string) => void;
+  unseen: (s: Story) => boolean;
 }) {
-  const t = translate(lang);
+  const t = translate(lang),
+    r = readerCopy(lang);
   const [value, setValue] = useState("");
-  const next = watched([...watch, value]);
-  const full = watch.length >= watchLimit;
-  const invalid = !!value.trim() && next.length === watch.length;
+  const [editing, edit] = useState("");
+  const [removed, remember] = useState<{ index: number; phrase: string }>();
+  const [notice, announce] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const active = watch.includes(editing) ? editing : "";
+  const full = watch.length >= watchLimit && !active;
+  const candidate = watched([value])[0];
+  const duplicate = watch.find(
+    (p) => p !== active && words(p) === words(value),
+  );
+  const length = [...value.trim()].length;
+  const invalid = !!value.trim() && (!candidate || !!duplicate);
+  const valid = !!candidate && !invalid && !full;
+  const matches = new Map<string, Story[]>();
+  if (!hidden) {
+    for (const event of events) {
+      for (const phrase of matchWatches(watch, event)) {
+        if (!matches.has(phrase)) matches.set(phrase, []);
+        matches.get(phrase)!.push(event);
+      }
+    }
+  }
+  const examples =
+    valid && !hidden
+      ? events.filter((e) => matchWatches([candidate], e).length)
+      : [];
+  function preview(stories: Story[]) {
+    return (
+      <ul>
+        {stories.map((s) => (
+          <li key={s.id}>
+            <button
+              type="button"
+              className="citation-index"
+              onClick={() => choose(s.id)}
+              lang={s.display_lang || leadSource(s)?.lang}
+            >
+              {s.title}
+            </button>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  function reset() {
+    edit("");
+    setValue("");
+    requestAnimationFrame(() => input.current?.focus());
+  }
   return (
     <section className="watch-settings">
       <h3>
@@ -30,59 +97,166 @@ export function WatchSettings({
           {watch.length}/{watchLimit}
         </small>
       </h3>
-      <p>{t("watchHint")}</p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (next.length <= watch.length) return;
-          change(next);
-          setValue("");
-        }}
+      <p>
+        {t("watchHint")} {r("watchNote")}
+      </p>
+      <button
+        className="prep"
+        aria-pressed={hidden}
+        onClick={() => hide(!hidden)}
       >
-        <input
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          disabled={full}
-          aria-label={t("watchTitle")}
-          placeholder={t("watchExample")}
-          autoComplete="off"
-        />
-        <button
-          className="primary"
-          disabled={full || next.length === watch.length}
-        >
-          {t("follow")}
-        </button>
-      </form>
-      {full ? (
-        <small role="status">{t("watchFull")}</small>
-      ) : (
-        invalid && <small role="status">{t("watchValid")}</small>
-      )}
-      {watch.length > 0 && (
-        <div className="watch-tags">
-          {watch.map((phrase) => (
-            <button
-              key={phrase}
-              type="button"
-              aria-label={t("unfollow") + " " + phrase}
-              onClick={() => change(watch.filter((s) => s !== phrase))}
-            >
-              <span>{phrase}</span>
-              <X size={15} />
+        {r("conceal")}
+      </button>
+      {!hidden && (
+        <>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!valid) return;
+              const next = active
+                ? watch.map((p) => (p === active ? candidate : p))
+                : [...watch, candidate];
+              change(next);
+              announce(
+                (active ? r("edit") : r("added")) +
+                  " · " +
+                  candidate +
+                  " · " +
+                  next.length +
+                  "/" +
+                  watchLimit,
+              );
+              reset();
+            }}
+          >
+            <input
+              ref={input}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              disabled={full}
+              aria-label={t("watchTitle")}
+              placeholder={t("watchExample")}
+              autoComplete="off"
+              aria-invalid={invalid}
+              aria-describedby="phrase-validation"
+            />
+            <button className="primary" disabled={!valid}>
+              {active ? r("edit") : t("follow")}
             </button>
-          ))}
-        </div>
+            {active && (
+              <button type="button" className="prep" onClick={reset}>
+                {t("close")}
+              </button>
+            )}
+          </form>
+          <small id="phrase-validation" role="status">
+            {full ? (
+              t("watchFull")
+            ) : (
+              <>
+                {" "}
+                {length}/64{" "}
+                {length > 64 && " · " + (length - 64) + " " + r("excess")}{" "}
+                {duplicate
+                  ? r("duplicate") + " · " + duplicate
+                  : invalid
+                    ? t("watchValid")
+                    : ""}
+              </>
+            )}
+          </small>
+          {valid && (
+            <div>
+              <small>
+                {active &&
+                  active + " · " + (matches.get(active)?.length ?? 0) + " → "}
+                {r("matched")} · {examples.length}
+              </small>
+              {preview(examples.slice(0, 3))}
+            </div>
+          )}
+          <small role="status">{notice}</small>
+          {watch.map((phrase, index) => {
+            const hits = matches.get(phrase) ?? [];
+            const last = hits.reduce<Story | undefined>(
+              (latest, s) =>
+                !latest || published(s) > published(latest) ? s : latest,
+              undefined,
+            );
+            return (
+              <div key={phrase} className="watch-row">
+                <details>
+                  <summary>
+                    {phrase} · {r("matched")} {hits.length} · {t("updates")}{" "}
+                    {hits.filter(unseen).length}{" "}
+                    {last && " · " + date(last.date, lang)}
+                  </summary>
+                  {preview(hits)}
+                </details>
+                <button
+                  type="button"
+                  className="prep"
+                  aria-label={r("edit") + " " + phrase}
+                  onClick={() => {
+                    edit(phrase);
+                    setValue(phrase);
+                    requestAnimationFrame(() => input.current?.focus());
+                  }}
+                >
+                  {r("edit")}
+                </button>
+                <div className="watch-tags">
+                  <button
+                    type="button"
+                    aria-label={t("unfollow") + " " + phrase}
+                    onClick={() => {
+                      change(watch.filter((s) => s !== phrase));
+                      remember({ phrase, index });
+                      announce("");
+                      reset();
+                    }}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          {removed &&
+            watch.length < watchLimit &&
+            watched([...watch, removed.phrase]).length > watch.length && (
+              <button
+                className="prep"
+                type="button"
+                onClick={() => {
+                  const next = [...watch];
+                  next.splice(removed.index, 0, removed.phrase);
+                  change(next);
+                  remember(undefined);
+                  reset();
+                }}
+              >
+                {r("undo")} · {removed.phrase}
+              </button>
+            )}
+        </>
       )}
     </section>
   );
 }
 
-type Response = { status?: "insufficient_query"; claims: Claim[]; events: Story[]; budget: Budget };
+type Response = {
+  status?: "insufficient_query";
+  claims: Claim[];
+  events: Story[];
+  budget: Budget;
+};
 type Props = {
   lang: Language;
   api: Requester;
   feed: Story[];
+  scope: string;
+  query: string;
   choose: (id: string) => void;
   hidden: boolean;
   events: Story[];
@@ -97,6 +271,8 @@ export function AskEdition({
   lang,
   api,
   feed,
+  scope,
+  query,
   choose,
   hidden,
   events,
@@ -108,26 +284,91 @@ export function AskEdition({
 }: Props) {
   const t = translate(lang);
   const [question, setQuestion] = useState("");
-  const [explicit, restrict] = useState(false);
-  const [previous, setAnswer] = useState<Response & { question: string }>();
+  const r = readerCopy(lang);
+  const [selection, select] = useState<Story[]>();
+  const explicit = !!selection;
+  const [pending, setPending] = useState(false);
+  const [pinned, pin] = useState("");
+  const [trigger, setTrigger] = useState("");
+  const [previous, setAnswer] = useState<
+    Response & {
+      question: string;
+      receipt: string;
+      at: Date;
+      selected?: Story[];
+    }
+  >();
   const [expanded, setExpanded] = useState(false);
   const answer = previous?.events.every((match) =>
-    events.some((item) => item.id === match.id && item.version === match.version)
-  ) ? previous : undefined;
+    events.some(
+      (item) => item.id === match.id && item.version === match.version,
+    ),
+  )
+    ? previous
+    : undefined;
   const [source, show] = useState("");
   const panel = useRef<HTMLDivElement>(null);
-  const stories = feed.slice(0, 8);
-  const sources =
-    answer?.events.flatMap((s) => s.sources).filter((s) => !s.social) ?? [];
-  const active = sources.findIndex((s) => s.id === source);
-  function jump(id: string) {
+  const stories = selection ?? feed.slice(0, 8);
+  const stale =
+    explicit &&
+    stories.some(
+      (s) =>
+        !feed.some((item) => item.id === s.id && item.version === s.version),
+    );
+  const size = [...question.trim()].length;
+  const reports =
+    answer?.events.flatMap((event) =>
+      event.sources
+        .filter((s) => !s.social)
+        .map((source) => ({ source, event })),
+    ) ?? [];
+  const sources = reports.map((item) => item.source);
+  const sourceIndex = indexReports(sources);
+  const cited = new Set(
+    answer?.claims.flatMap(
+      (c) =>
+        evidenceFor(c, sources, sourceIndex)?.map(
+          (ref) => reports[ref.index].event.id,
+        ) ?? [],
+    ),
+  );
+  const active = sourceIndex.get(source) ?? -1;
+  const second = sourceIndex.get(pinned) ?? -1;
+  const scopeText = explicit
+    ? scope +
+      " · " +
+      stories.length +
+      "/" +
+      feed.length +
+      (query ? " · " + query : "")
+    : r("automatic");
+  const dates = feed.map((s) => s.date).sort();
+  function jump(id: string, anchor?: string) {
+    if (anchor) setTrigger(anchor);
     show(id);
     requestAnimationFrame(() => panel.current?.focus());
   }
+  function report(index: number) {
+    const { event, source } = reports[index];
+    return (
+      <div>
+        <button className="citation-index" onClick={() => choose(event.id)}>
+          <span lang={event.display_lang || leadSource(event)?.lang}>
+            {event.title}
+          </span>{" "}
+          · {date(event.date, lang)}
+        </button>
+        <Evidence lang={lang} s={source} index={index} />
+      </div>
+    );
+  }
   if (hidden) return null;
   return (
-    <details className="edition-question" open={expanded}
-      onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <details
+      className="edition-question"
+      open={expanded}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
       <summary>
         <Sparkles size={16} /> {t("askEdition")}
       </summary>
@@ -136,20 +377,38 @@ export function AskEdition({
           onSubmit={(e) => {
             e.preventDefault();
             const text = question.trim();
-            if (busy || !text || (explicit && !stories.length) || !allowed())
+            if (
+              busy ||
+              !text ||
+              size > 1000 ||
+              stale ||
+              (explicit && !stories.length) ||
+              !allowed()
+            )
               return;
-            setAnswer(undefined);
-            show("");
             run(async () => {
-              const response = await api<Response>("ask", {
-                lang,
-                question: text,
-                token: token || undefined,
-                ids: explicit ? stories.map((s) => s.id) : undefined,
-              });
-              onBudget(response.budget);
-              setAnswer({ ...response, question: text });
-              if (response.status !== "insufficient_query") setQuestion("");
+              setPending(true);
+              try {
+                const response = await api<Response>("ask", {
+                  lang,
+                  question: text,
+                  token: token || undefined,
+                  ids: explicit ? stories.map((s) => s.id) : undefined,
+                });
+                onBudget(response.budget);
+                setAnswer({
+                  ...response,
+                  question: text,
+                  at: new Date(),
+                  receipt: scopeText,
+                  selected: selection,
+                });
+                show("");
+                pin("");
+                if (response.status !== "insufficient_query") setQuestion("");
+              } finally {
+                setPending(false);
+              }
             });
           }}
         >
@@ -158,26 +417,77 @@ export function AskEdition({
               type="checkbox"
               checked={explicit}
               disabled={busy}
-              onChange={(e) => restrict(e.target.checked)}
+              onChange={(e) =>
+                select(e.target.checked ? feed.slice(0, 8) : undefined)
+              }
             />
-            {t("limitScope")} ({stories.length})
+            {t("limitScope")} · {scope} · {stories.length}/{feed.length}
           </label>
+          <small>
+            {r("selection")} {r("exclude")} ·{" "}
+            {Math.max(0, feed.length - stories.length)}{" "}
+            {dates.length > 0 &&
+              " · " + date(dates[0], lang) + " – " + date(dates.at(-1)!, lang)}
+          </small>
           {explicit && (
-            <ol>
-              {stories.map((s) => (
-                <li key={s.id} lang={s.sources[0]?.lang}>
-                  {s.title}
-                </li>
-              ))}
-            </ol>
+            <>
+              {stale && <small role="alert">{t("stale")}</small>}
+              <button
+                type="button"
+                disabled={busy}
+                className="prep"
+                onClick={() => select(feed.slice(0, 8))}
+              >
+                {r("reset")}
+              </button>
+              <ol className="edition-selection">
+                {feed.map((s) => {
+                  const included = stories.some((item) => item.id === s.id);
+                  const linked = stories.some(
+                    (item) =>
+                      item.id !== s.id &&
+                      (item.timeline.includes(s.id) ||
+                        s.timeline.includes(item.id)),
+                  );
+                  return (
+                    <li key={s.id}>
+                      <button
+                        type="button"
+                        aria-pressed={included}
+                        disabled={busy || (!included && stories.length >= 8)}
+                        onClick={() =>
+                          select(
+                            included
+                              ? stories.filter((item) => item.id !== s.id)
+                              : [...stories, s],
+                          )
+                        }
+                      >
+                        <span lang={s.display_lang || leadSource(s)?.lang}>
+                          {s.title}
+                        </span>
+                        <small>
+                          {date(s.date, lang)} · {t(s.country)} ·{" "}
+                          {leadSource(s)?.outlet}
+                          {linked && " · " + t("history")}
+                        </small>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            </>
           )}
-          {!explicit && <small>{t("retrievalNote")}</small>}
+          <small id="edition-context">
+            {scopeText} · {!explicit && t("retrievalNote")} {t("external")}
+          </small>
           <div className="edition-entry">
             <input
               required
               autoComplete="off"
               disabled={busy}
-              maxLength={1000}
+              aria-describedby="edition-context edition-length"
+              aria-invalid={size > 1000}
               aria-label={t("askEdition")}
               placeholder={t("editionExample")}
               value={question}
@@ -186,36 +496,80 @@ export function AskEdition({
             <button
               className="primary"
               disabled={
-                busy || !question.trim() || (explicit && !stories.length)
+                busy ||
+                !question.trim() ||
+                size > 1000 ||
+                stale ||
+                (explicit && !stories.length)
               }
             >
               <Send size={16} />
               {t(busy ? "loading" : "send")}
             </button>
           </div>
-          <small>{t("external")}</small>
+          <small id="edition-length" role="status">
+            {size >= 800 && (
+              <>
+                {" "}
+                {size}/1000{" "}
+                {size > 1000 && " · " + (size - 1000) + " " + r("excess")}
+              </>
+            )}
+          </small>
         </form>
         {previous && !answer && <p role="status">{t("stale")}</p>}
         {answer && (
           <div className="edition-answer">
             <h2>{answer.question}</h2>
+            {pending && <small>{r("hold")}</small>}
+            <small>
+              {answer.receipt} · {answer.at.toLocaleString(lang)}
+            </small>
+            {!!answer.selected?.length && (
+              <details>
+                <summary>
+                  {t("limitScope")} · {answer.selected.length}
+                </summary>
+                <ol>
+                  {answer.selected.map((s) => (
+                    <li key={s.id} lang={s.display_lang || leadSource(s)?.lang}>
+                      {s.title}
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
+            <button
+              type="button"
+              className="prep"
+              disabled={busy}
+              onClick={() => setQuestion(answer.question)}
+            >
+              {r("askAgain")}
+            </button>
             <small role="status">
               {answer.status === "insufficient_query"
                 ? t("addSearchTerms")
                 : answer.claims.length
-                ? t("aiNote")
-                : answer.events.length
-                  ? t("unsupported")
-                  : t("noSearchResults")}
+                  ? t("aiNote")
+                  : answer.events.length
+                    ? r("insufficient")
+                    : t("noSearchResults")}
             </small>
             {answer.events.length > 0 && (
               <details className="matched-stories">
-                <summary>{t("matchesCount")} · {answer.events.length}</summary>
+                <summary>
+                  {t("matchesCount")} · {answer.events.length}
+                </summary>
                 <ol>
                   {answer.events.map((event) => (
                     <li key={event.id}>
-                      <button type="button" lang={event.sources[0]?.lang}
-                        onClick={() => choose(event.id)}>
+                      {cited.has(event.id) && <b>{r("citedStory")}</b>}
+                      <button
+                        type="button"
+                        lang={event.display_lang || leadSource(event)?.lang}
+                        onClick={() => choose(event.id)}
+                      >
                         {event.title}
                       </button>
                     </li>
@@ -224,6 +578,7 @@ export function AskEdition({
               </details>
             )}
             <Claims
+              lang={lang}
               claims={answer.claims}
               sources={sources}
               jump={jump}
@@ -231,7 +586,43 @@ export function AskEdition({
             />
             {active >= 0 && (
               <div ref={panel} tabIndex={-1} className="edition-evidence">
-                <Evidence lang={lang} s={sources[active]} index={active} />
+                <div className="claim-outline">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      show("");
+                      pin("");
+                      requestAnimationFrame(() =>
+                        document.getElementById(trigger)?.focus(),
+                      );
+                    }}
+                  >
+                    {t("close")} · {t("returnClaim")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={active === 0}
+                    onClick={() => jump(sources[active - 1].id)}
+                  >
+                    ← {t("previousStory")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={active + 1 === sources.length}
+                    onClick={() => jump(sources[active + 1].id)}
+                  >
+                    {t("nextStory")} →
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={second >= 0}
+                    onClick={() => pin(second >= 0 ? "" : source)}
+                  >
+                    {r("pin")}
+                  </button>
+                </div>
+                {second >= 0 && second !== active && report(second)}
+                {report(active)}
               </div>
             )}
           </div>

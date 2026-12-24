@@ -520,3 +520,73 @@ fn live_partition_against_curated_fictional_reports() {
     assert!(found.is_subset(&expected));
     assert!(recovered >= 17);
 }
+
+#[test]
+fn same_day_french_and_german_incidents_keep_incompatible_reports_apart() {
+    for (english, french, german, distinct) in [
+        (
+            "Texas warehouse collapse",
+            "Effondrement d’un entrepôt au Texas",
+            "Lagerhalle in Texas eingestürzt",
+            "Lagerhalle in Kalifornien eingestürzt",
+        ),
+        (
+            "Mexico bus crash in Chiapas: 11 dead",
+            "Mexique : accident de bus au Chiapas, 11 morts",
+            "Busunglück in Chiapas, Mexiko: 11 Tote",
+            "Busunglück in Chiapas, Mexiko: 11 Verletzte",
+        ),
+        (
+            "Ukraine Russia ceasefire deal",
+            "Accord de cessez-le-feu entre l’Ukraine et la Russie",
+            "Ukraine und Russland: Waffenstillstandsabkommen",
+            "Ukraine und Russland: kein Waffenstillstandsabkommen",
+        ),
+    ] {
+        let mut sources = [
+            row("a", english, "en", 1),
+            row("b", french, "fr", 1),
+            row("c", german, "de", 1),
+        ];
+        for s in &mut sources {
+            s.outlet.clone_from(&s.id);
+            s.origin.clone_from(&s.id);
+        }
+        let cards = events("de", &sources);
+        assert_eq!(cards.len(), 1, "{english}");
+        assert_eq!(cards[0].reporting_origins(), 3);
+        assert_eq!(cards[0].sources[0].lang, "de");
+        let mut other = row("d", distinct, "de", 1);
+        other.outlet = "Other".into();
+        let vectors = [("a".to_string(), vec![1.]), ("d".to_string(), vec![1.])]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            events_with_vectors("en", &[sources[0].clone(), other], &vectors).len(),
+            2,
+            "{distinct}"
+        );
+    }
+}
+
+#[test]
+fn duplicate_headline_cannot_split_a_wire_origin() {
+    let mut articles = [
+        row("a", "Texas warehouse collapse", "en", 1),
+        row("b", "Texas warehouse collapse", "en", 1),
+        row("c", "Warehouse collapse in Texas", "en", 1),
+    ];
+    for item in &mut articles {
+        item.outlet.clone_from(&item.id);
+        item.origin = "Reuters".into();
+    }
+    for i in 0..2 {
+        articles[0].origin = if i == 0 { "a" } else { "Reuters" }.into();
+        articles[1].origin = if i == 0 { "Reuters" } else { "b" }.into();
+        let cards = events("en", &articles);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].sources.len(), 3);
+        assert_eq!(cards[0].reporting_origins(), 1);
+        assert!(cards[0].sources.iter().all(|s| s.origin == "Reuters"));
+    }
+}

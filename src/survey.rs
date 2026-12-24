@@ -1,6 +1,6 @@
 //! Retrieval uses the current reader's filtered edition only. Rank locally,
 //! then spend at most one chat request on grounded answers.
-use crate::{App, Error, Event, Reader, Request, Result, answers, live, store};
+use crate::{App, Error, Event, Mode, Reader, Result, answers, live, normalized_question};
 use axum::{Extension, Json, extract::State};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashSet};
@@ -42,6 +42,19 @@ fn terms(input: &str) -> BTreeSet<String> {
                 | "pasado"
                 | "cambiado"
                 | "compara"
+                | "quels"
+                | "quelles"
+                | "quelle"
+                | "comment"
+                | "pourquoi"
+                | "actualites"
+                | "comparer"
+                | "welche"
+                | "warum"
+                | "nachrichten"
+                | "passiert"
+                | "vergleiche"
+                | "zwischen"
         )
     });
     terms
@@ -177,13 +190,24 @@ impl Query {
                     matches!(
                         (chunk[0], chunk[1]),
                         ("only" | "exclusively", "in" | "from")
+                            | ("nur" | "ausschliesslich", "in" | "aus")
+                            | ("seulement" | "uniquement", "en" | "de")
                             | ("solo" | "sólo" | "solamente", "en" | "in" | "de" | "da")
                     ) && live::terms(chunk[2])
                         .iter()
                         .any(|term| region(term) == Some(countries[0]))
                 });
         if exclusive_region {
-            for modifier in ["only", "exclusively", "solo", "solamente"] {
+            for modifier in [
+                "only",
+                "exclusively",
+                "solo",
+                "solamente",
+                "nur",
+                "ausschliesslich",
+                "seulement",
+                "uniquement",
+            ] {
                 words.remove(modifier);
             }
         }
@@ -320,18 +344,21 @@ struct Ranked<'a> {
     index: usize,
 }
 
+#[derive(serde::Deserialize)]
+pub(crate) struct Survey {
+    lang: String,
+    question: String,
+    token: Option<String>,
+    ids: Option<Vec<String>>,
+}
+
 pub(crate) async fn ask(
     State(app): State<App>,
     Extension(Reader(owner)): Extension<Reader>,
-    Json(req): Json<Request>,
+    Json(req): Json<Survey>,
 ) -> Result<Json<Value>> {
-    let question = req
-        .question
-        .as_deref()
-        .map(str::trim)
-        .filter(|q| !q.is_empty() && q.chars().count() <= 1000)
-        .ok_or(Error("invalid"))?;
-    if !matches!(req.lang.as_str(), "en" | "es" | "it") {
+    let question = normalized_question(&req.question)?;
+    if !crate::LANGUAGES.contains(&req.lang.as_str()) {
         return Err(Error("invalid"));
     }
     let scope = Scope::parse(question, req.ids.as_deref())?;
@@ -340,48 +367,41 @@ pub(crate) async fn ask(
             json!({"claims":[],"events":[],"status":"insufficient_query","budget":app.db.budget(&owner,None).await?}),
         ));
     }
-    let selected = scope.select(app.db.for_reader(&owner, &req.lang).await?)?;
+    let mut selected = scope.select(app.db.for_reader(&owner, &req.lang).await?)?;
     let Some((lead, others)) = selected.split_first() else {
         return Ok(Json(
             json!({"claims":[],"events":[],"budget":app.db.budget(&owner,None).await?}),
         ));
     };
-    let token = app
-        .managed
-        .as_ref()
-        .map(|s| s.as_str())
-        .or(req.token.as_deref())
-        .filter(|t| !t.trim().is_empty());
+    let token = app.payer(req.token.as_deref())?.token();
     answers::preflight(lead, others)?;
     let route = app.connection.as_ref().ok_or(Error("token"))?;
     let key = serde_json::to_string(&("survey-v1", &req.lang, question, &selected))
         .map_err(|_| Error("invalid"))?;
-    let claims = match app
-        .db
-        .reserve(&owner, lead, &key, false, token.is_some())
-        .await?
-    {
-        store::Reservation::Cached(claims) => claims,
-        store::Reservation::New(attempt) => {
-            let result = answers::generate(
+    let claims = app
+        .infer(&owner, lead, &key, Mode::Manual, token.is_some(), async {
+            answers::generate(
                 lead,
                 others,
                 &req.lang,
                 Some(question),
                 true,
-                (&route.0, &route.1, token.ok_or(Error("token"))?),
+                (&route.0, &route.1, token.unwrap_or_default()),
             )
-            .await;
-            app.db.finish(attempt, result.as_ref().ok()).await?;
-            result.map_err(|e| {
-                if e == "model_unauthorized" {
-                    Error("token")
-                } else {
-                    Error("model")
-                }
-            })?
+            .await
+        })
+        .await?;
+    if app.db.live {
+        let current = app.db.for_reader(&owner, &req.lang).await?;
+        if selected.iter().any(|e| {
+            !current
+                .iter()
+                .any(|c| c.id == e.id && c.version == e.version)
+        }) {
+            return Err(Error("stale"));
         }
-    };
+        crate::translation::present(&mut selected, &req.lang).await;
+    }
     Ok(Json(
         json!({"claims":claims,"events":selected,"budget":app.db.budget(&owner,None).await?}),
     ))

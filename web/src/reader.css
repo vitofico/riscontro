@@ -1,0 +1,126 @@
+.report-number {
+  border: 1px solid currentColor;
+  display: inline-block;
+  min-width: 24px;
+  text-align: center;
+  line-height: 1.15;
+}
+.social-lead,
+.selected-claim,
+.guided {
+  padding: 0.8rem;
+  border-inline-start: 4px solid var(--green);
+  background: var(--sunken);
+}
+.social-lead {
+  border-inline-start-style: dashed;
+}
+.reader-tools,
+.claim-preview,
+.export-saved,
+.search-help,
+.citation-index {
+  font: 500 0.9rem/1.5 var(--body-face);
+  overflow-wrap: anywhere;
+}
+.reader-tools summary,
+.claim-preview summary,
+.export-saved summary,
+.search-help summary {
+  min-height: 28px;
+  padding-block: 0.35rem;
+}
+.claim-preview > div {
+  padding: 0.65rem 0;
+  border-top: 1px solid var(--rule);
+}
+.claim-preview > div > p,
+.report blockquote p,
+.social-lead blockquote p,
+.ask blockquote {
+  white-space: pre-line;
+}
+.claim-preview > div > small,
+.reader-tools > small,
+.citation-index {
+  display: block;
+  text-align: start;
+}
+.citation-index {
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+.claim-outline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.6rem 0;
+}
+.claim-outline button,
+.reader-tools small button {
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--rule);
+  border-radius: 0.5rem;
+  color: var(--green);
+  font: 600 0.85rem/1.3 var(--body-face);
+}
+.claim-outline [aria-current] {
+  background: var(--mint);
+  border-color: currentColor;
+}
+.reader-tools label,
+.export-saved label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding-block: 0.3rem;
+}
+.reader-tools input,
+.export-saved input {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+}
+.ask textarea {
+  min-width: 0;
+  width: 100%;
+  padding: 0.5rem;
+  font: inherit;
+  line-height: 1.45;
+  color: inherit;
+  background: var(--raised);
+  border: 1px solid var(--field);
+  border-radius: 0.45rem;
+  resize: vertical;
+  field-sizing: content;
+  max-height: 12rem;
+}
+.search-help {
+  max-width: 28rem;
+  min-width: 0;
+}
+.search-help summary {
+  color: var(--green);
+}
+.search-help code {
+  display: block;
+  white-space: normal;
+}
+.other-papers {
+  margin-block: 1.5rem;
+  border-top: 1px solid currentColor;
+  padding-block: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.other-papers summary {
+  cursor: pointer;
+  font-weight: 650;
+  padding-block: 0.8rem;
+}
+.other-papers a {
+  display: block;
+  color: inherit;
+  padding-block: 0.85rem;
+  text-underline-offset: 0.2em;
+}

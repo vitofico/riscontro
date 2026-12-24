@@ -13,6 +13,12 @@ cargo run --locked
 
 The native server defaults to the demo at http://127.0.0.1:3917 and serves web/dist. Start npm run dev --prefix web in another terminal for hot reload. To test public feeds use RISCONTRO_MODE=live cargo run --locked. The catalogue refreshes every 30 minutes. On failure it retries in five minutes. It hides editions after 24 hours without a successful refresh. Health endpoints expose process status at /healthz and a cached database and edition check at /readyz. Readiness requires an edition in each supported language. Samples expire after 15 seconds. The managed worker checks for due jobs immediately at startup and then waits 60 seconds between scans. Failed scans and deferred jobs are logged without reader identifiers. A previous attempt blocks automatic recharging for that fingerprint while retained, including comparisons saved under the former evidence rules.
 
+## Existing Compose volumes
+
+The base file is for development and publishes the demo database on loopback. Always use both files together for live services. Live Compose removes the host database port and requires RISCONTRO_DB_PASSWORD. Use a unique random 64-character hexadecimal string so it is safe in the connection URL. Changing the environment alone cannot change an initialized PostgreSQL role.
+
+Before upgrading, use your existing Compose files to take a backup, close ingress and stop the app. In the existing database container run `docker compose exec db psql -U riscontro -d riscontro` under the same project name. Use `\password riscontro` and paste the new value twice at the prompts. Store it in your password manager and set RISCONTRO_DB_PASSWORD to that same value. Exit psql with `\q`. Remove OWNER_PASSWORD from the environment after initial bootstrap. Check the merged file without printing credentials using `docker compose -f compose.yaml -f compose.live.yaml config --quiet`. Recreate both services with the same project and volume. Check readiness and sign in before reopening ingress. If rolling back, keep the same database credential in the previous application configuration.
+
 ## Configuration
 
 | Variable | Meaning |
@@ -49,6 +55,9 @@ Request allowances count dispatches. For managed chat you can also set all three
 | AI_CALL_MAX_MICROS | Positive maximum charge reserved for each new request. |
 | AI_DAY_MAX_MICROS | Aggregate allowance across readers per UTC day. Zero blocks new requests. |
 | AI_MONTH_MAX_MICROS | Aggregate allowance across readers per UTC calendar month. |
+| AI_INTERACTIVE_RESERVE_MICROS | Optional portion of each shared ceiling protected from automatic work. Defaults to zero and must fit both ceilings. Manual requests draw from the remaining total. |
+
+AI_READER_DAY_MAX_CALLS independently caps the effective daily request count for each reader. Set an integer from 0 to 1000. Zero stops new dispatches and does not erase individual preferences. The default upper bound is 1000.
 
 Each dispatch reserves the entire configured amount in the same transaction as the reader debit. Timeouts and failures retain the reservation. Cached results require no additional reservation. These totals track configured allowances from activation, not provider invoices. Configure provider limits separately. Embedding work is independent of the reading allowance. Use a local model for this route.
 
@@ -59,6 +68,25 @@ The collector revalidates eligible RSS feeds for up to 24 hours and skips publis
 Back up the dedicated Postgres database and secrets separately before upgrades. With the default local database running, use docker compose exec -T db pg_dump -U riscontro -Fc riscontro to write an archive to a protected location via shell redirection. Restore to an empty database with pg_restore. Test the restore before switching traffic. Keep browser storage intact to retain device interests and guest saves. Demo and live data use separate schemas.
 
 Build a reviewed commit from source and deploy its image by digest. Check /readyz and perform an authenticated edition request. Keep the previous image and restore the matching database backup if needed. The GitHub workflow builds the tested main revision for linux/amd64. The source build does not depend on registry visibility.
+
+### Recovery checklist
+
+1. Close ingress and stop all writers, including scheduled workers. Wait for in-flight requests to finish. Record the UTC cutoff, deployed digest, schema revision, last accepted profile revisions and the final backup checksum. Keep secrets in a separately access-controlled backup.
+2. Encrypt each archive before transferring it off the host. Keep the decryption key separately with a recovery custodian. Use daily snapshots with 14-day expiry and four weekly generations with 28-day expiry, including replicas. Audit expiry weekly. Treat archives as sensitive even after account deletion.
+3. On an isolated host, retrieve the matching digest and encrypted archive. Verify the checksum against the protected record, obtain the recovery key independently and decrypt into a restricted temporary directory. Restore to a new empty database with `pg_restore --exit-on-error --single-transaction`. Block outbound traffic, including feeds, inference and notification delivery. Leave all managed credentials unset.
+4. Before starting any app, invalidate restored access and pause delivery. For the live schema run the following **only on the isolated restore**. Repeat for riscontro_demo if used. This requires fresh sign-in and explicit schedule opt-in.
+
+```sql
+BEGIN;
+DELETE FROM riscontro_live.mobile_grants;
+DELETE FROM riscontro_live.login_flows;
+DELETE FROM riscontro_live.sessions;
+DELETE FROM riscontro_live.schedules;
+COMMIT;
+```
+
+5. Reconcile all account deletions, disables, password resets and consent withdrawals since the archive cutoff from the authoritative change record. Keep access closed where that record is incomplete. Check each language, a fresh login, rejection of an old session, saves and revision counts. Record elapsed recovery time. Remove the isolated copy after the drill.
+6. If the previous image passed an isolated read and write test against the upgraded schema, revert the image while retaining current data. Otherwise restore its matching pre-upgrade snapshot and reconcile every acknowledged write after the cutoff before reopening. Never switch to a stale snapshot while clients can write. Re-enable integrations individually after verification.
 
 ## Checks
 
@@ -71,6 +99,7 @@ cargo test --locked
 DATABASE_URL=postgres://riscontro:local-demo@127.0.0.1:53917/riscontro cargo test --locked ledger -- --ignored
 npm test --prefix web
 node web/smoke.mjs
+node web/smoke-shell.mjs
 node web/smoke-live.mjs
 ```
 
@@ -90,3 +119,11 @@ For the live source isolation fixture set RISCONTRO_CATALOGUE_TEST_URL to an add
 
 
 After source_isolation, run `cargo test --locked refresh_cache -- --ignored` against the same disposable database. Run `node web/smoke-appearance.mjs` with the built web assets to exercise theme switching and persistence.
+
+## Local translation
+
+To offer translated editions, run a second container from the same verified image, sharing only the reader’s network namespace. Override its entry point with `python -B /app/translation/worker.py`. Give the worker a writable /models directory, a CPU limit and about 1 GiB of RAM. Keep database and provider credentials out of this container. Set RISCONTRO_LOCAL_TRANSLATION=true on the reader. The worker listens only on 127.0.0.1:53941. Leave the option unset for original-language headlines.
+
+The first run downloads eight Argos language packages over HTTPS, verifies their SHA-256 digests against [the pinned manifest](../translation/models.sha256) and extracts only translation weights and tokenizers. Allow 2 GiB of disk. A persistent model directory avoids repeat downloads. No model is included in the repository. Review publisher and model terms before enabling. To test a prepared installation, run `python -B /app/translation/worker.py --test` inside the worker container.
+
+Only public headlines and permitted excerpts are translated. Non-English pairs go through English. The worker uses a bounded in-memory cache. While models or translations load, readers can see original text. Refresh the edition to pick up completed translations. An unavailable worker never triggers a paid request. Comparisons and personal questions use the separate allowance described above.

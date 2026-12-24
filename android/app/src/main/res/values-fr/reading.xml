@@ -1,0 +1,25 @@
+<resources>
+    <string name="appearance">Apparence</string>
+    <string name="day_color">Couleurs de jour</string>
+    <string name="night_color">Couleurs de nuit</string>
+    <string name="aegean">Égée</string>
+    <string name="display_mode">Affichage</string>
+    <string name="system_mode">Système</string>
+    <string name="light_mode">Clair</string>
+    <string name="dark_mode">Sombre</string>
+    <string name="reading_size">Taille du texte · %1$d</string>
+    <string name="serif">Avec empattements</string>
+    <string name="sans">Sans empattements</string>
+    <string name="compact">Fil compact</string>
+    <string name="narrow">Colonnes étroites</string>
+    <string name="defaults">Rétablir les réglages par défaut</string>
+    <string name="briefing">Résumé</string>
+    <string name="catchup">Rattrapage</string>
+    <string name="digest_help">Sélection d’articles non lus de vos régions et du monde entier. Choisissez une durée de lecture.</string>
+    <string name="catchup_help">Articles non lus depuis le %1$s et nouveautés sur les articles déjà lus.</string>
+    <string name="minutes">%1$d min</string>
+    <string name="read_estimate">Environ %1$d min</string>
+    <string name="expanded">Sources affichées</string>
+    <string name="collapsed">Afficher les sources</string>
+    <string name="aegean_pair">Utiliser Égée jour et nuit</string>
+</resources>

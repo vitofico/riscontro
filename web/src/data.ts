@@ -1,5 +1,5 @@
 import { client } from "./session";
-export type Language = "it" | "en" | "es";
+export type Language = "it" | "en" | "es" | "fr" | "de";
 export type Budget = {
   limit: number;
   automatic: number;
@@ -37,6 +37,8 @@ export type Article = {
   date: string;
 };
 export type Story = {
+  display_lang?: string;
+  summary_kind?: string;
   id: string;
   version: number;
   date: string;
@@ -76,7 +78,7 @@ export type Edition = {
     }[];
   };
   defaultCountries?: string[];
-  schedule: { lang: Language; hour: number } | null;
+  schedule: { lang: Language; hour: number; active?: boolean } | null;
   social: Article[];
   live: boolean;
   managed: boolean;
@@ -89,9 +91,7 @@ export const api = client(null);
 export function filterStories(events: Story[], country: string) {
   if (country === "all") return events;
   return events.filter(
-    (event) =>
-      event.country === country ||
-      !!event.places?.includes(country),
+    (event) => event.country === country || !!event.places?.includes(country),
   );
 }
 export function timeline(events: Story[], story: Story) {
@@ -117,11 +117,14 @@ export function date(text: string, lang: Language) {
   }
   return format.format(instant);
 }
-export function originCount(story: Story) {
+export function originCount(story: Pick<Story, "sources">) {
   const reports = story.sources.filter(
-    (s) => !s.primary && !s.social && [s.origin, s.outlet].every(
-      (value) => value.trim() && value.trim().toLowerCase() !== "unknown",
-    ),
+    (s) =>
+      !s.primary &&
+      !s.social &&
+      [s.origin, s.outlet].every(
+        (value) => value.trim() && value.trim().toLowerCase() !== "unknown",
+      ),
   );
   const origins = new Set(
     reports
@@ -194,4 +197,25 @@ export function sensitive(story: Story) {
         s.title,
       ),
   );
+}
+
+// Keep existing ordering within each group. Chronological order is explicit
+// and must never be overridden by the comparison preference.
+export function coverageSelection(
+  rows: Story[],
+  mode: "all" | "first" | "only",
+) {
+  const multiple: Story[] = [],
+    remaining: Story[] = [];
+  for (const story of rows)
+    (originCount(story) > 1 ? multiple : remaining).push(story);
+  return {
+    count: multiple.length,
+    stories:
+      mode === "only"
+        ? multiple
+        : mode === "first" && multiple.length
+          ? [...multiple, ...remaining]
+          : rows,
+  };
 }

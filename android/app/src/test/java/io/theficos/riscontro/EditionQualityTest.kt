@@ -34,4 +34,47 @@ class EditionQualityTest {
         assertTrue(Edit("following","1",false).applyTo(prefs).rules.isEmpty())
         assertFalse(Edit("confirmation","1",false).applyTo(prefs).rules.getValue("1").confirm)
     }
+
+    @Test fun reportingOriginsMatchWebRulesForSyndicationAndUnverifiedReports() {
+        val agency = source.copy(origin = " Wire ")
+        val syndicated = source.copy(origin = "wire", outlet = "Second")
+        val unusable = listOf(source.copy(primary = true), source.copy(social = true),
+            source.copy(origin = " UNKNOWN "), source.copy(origin = " "),
+            source.copy(outlet = " Unknown "), source.copy(outlet = ""))
+        assertEquals(0, story.copy(sources = unusable).originCount)
+        assertEquals(1, story.copy(sources = unusable + agency + syndicated).originCount)
+        assertEquals(1, story.copy(sources = listOf(agency, source.copy(outlet = " daily "))).originCount)
+        assertEquals(2, story.copy(sources = listOf(agency, syndicated, source.copy(outlet = "Third"))).originCount)
+    }
+
+    @Test fun multipleFirstIsLocalStableAndKeepsTodayAheadOfOlderCoverage() {
+        val now = LocalDate.parse(story.date).atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val single = story.copy(sources = listOf(source.copy(published_at = "")))
+        val multi = single.copy(id = "2", sources = single.sources + source.copy(id = "other", origin = "B", outlet = "Second", published_at = ""))
+        val old = multi.copy(id = "3", date = "2026-03-26")
+        val state = Snapshot(edition = Edition(listOf(single, multi, old), Budget(0, 0, 0), live = true))
+        assertEquals(listOf(single, multi, old), state.todayStories(now, false))
+        val preferred = state.copy(multipleFirst = true)
+        val restored = json.decodeFromString<Snapshot>(json.encodeToString(Snapshot.serializer(), preferred))
+        assertEquals(listOf(multi, single, old), restored.todayStories(now, false))
+        assertEquals(listOf(multi, old), restored.todayStories(now, true))
+        assertEquals(listOf(single, multi, old), restored.ranked(now))
+        assertFalse(json.decodeFromString<Snapshot>("{}").multipleFirst)
+        assertTrue(state.copy(edition = state.edition!!.copy(events = listOf(single))).todayStories(now, true).isEmpty())
+    }
+
+    @Test fun newspaperLinksAreLanguageSpecificHomePagesWithoutQueries() {
+        val homes = languages.flatMap { language ->
+            newspaperHomes(language).also { assertEquals(2, it.size) }
+        }
+        assertEquals(10, homes.map { it.second }.distinct().size)
+        for ((_, address) in homes) {
+            val uri = java.net.URI(address)
+            assertEquals("https", uri.scheme)
+            assertEquals("/", uri.path)
+            assertNull(uri.query)
+            assertNull(uri.fragment)
+        }
+        assertEquals(newspaperHomes("en"), newspaperHomes("unknown"))
+    }
 }

@@ -2,12 +2,15 @@ import {
   calendarDay,
   date,
   storyDay,
+  leadSource,
   originLink,
-  timeline,
   type Language,
   type Story,
+  type Article,
 } from "./data";
 import { translate } from "./i18n";
+import { readerCopy } from "./readerCopy";
+import { publishable, paragraphs } from "./readerEvidence";
 
 const escape = (text: string) =>
   text
@@ -17,64 +20,180 @@ const escape = (text: string) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
 
-// Generate a self-contained, read-only file. Include only selected public
-// evidence and resolved citations. Never serialize the profile or AI questions.
+export type ExportOptions = Partial<
+  Record<
+    "noTime" | "neutral" | "current" | "noUrls" | "revisit" | "narrow" | "sans",
+    boolean
+  >
+>;
+const fragment = (story: Story) =>
+  "story-" +
+  Array.from(story.id, (c) => c.codePointAt(0)!.toString(16)).join("-");
+const title = (s: Story) =>
+  `<span lang="${escape(s.display_lang || leadSource(s)?.lang || "")}">${escape(s.title)}</span>`;
+const storyLink = (s: Story) => `<a href="#${fragment(s)}">${title(s)}</a>`;
+type Evidence = { source: Article; parent: Story };
+function directory(label: string, items: Map<string, string[]>) {
+  return items.size
+    ? `<details><summary>${label}</summary><dl>${Array.from(items)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(
+          ([key, links]) =>
+            `<dt>${escape(key)}</dt>${links.map((link) => `<dd>${link}</dd>`).join("")}`,
+        )
+        .join("")}</dl></details>`
+    : "";
+}
+function append<K, V>(map: Map<K, V[]>, key: K, value: V) {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
+// Export public evidence only. Resolve outside reports within the selected
+// story's timeline, and only add them after every citation has resolved.
 export function offlineEdition(
   stories: Story[],
   events: Story[],
   lang: Language,
   live: boolean,
   now: Date,
+  options: ExportOptions = {},
 ) {
-  const t = translate(lang);
-  const contents = stories
+  const t = translate(lang),
+    r = readerCopy(lang);
+  const selected = new Map(stories.map((s) => [s.id, s]));
+  const byId = new Map(events.map((s) => [s.id, s]));
+  const topics = new Map<string, string[]>(),
+    outlets = new Map<string, string[]>();
+  const contents: string[] = [];
+  const articles = stories
     .map((story, i) => {
-      const reports = [...story.sources];
-      const related = timeline(events, story).flatMap((e) => e.sources);
+      const available = new Map<string, Evidence>();
+      function include(parent: Story) {
+        for (const source of parent.sources)
+          if (!source.social && !available.has(source.id))
+            available.set(source.id, { source, parent });
+      }
+      include(story);
+      const register = new Map(
+        Array.from(available, ([id, ref], j) => [id, { ...ref, n: j + 1 }]),
+      );
+      const backlinks = new Map<string, string[]>();
+      let expanded = false,
+        omitted = 0,
+        count = 0;
       const claims = story.claims
         .map((claim) => {
-          if (claim.kind === "answer" || !claim.sources.length) return "";
-          const cited = claim.sources.map((id) =>
-            related.find((s) => s.id === id),
-          );
-          if (cited.some((s) => !s)) return "";
-          for (const s of cited)
-            if (s && !reports.some((r) => r.id === s.id)) reports.push(s);
-          const notes = claim.sources.map((id) => {
-            const n = reports.findIndex((s) => s.id === id) + 1;
-            return `<a href="#s${i}-${n}">[${n}]</a>`;
+          if (!publishable(claim)) return "";
+          const ids = [...new Set(claim.sources)];
+          if (
+            !expanded &&
+            !options.current &&
+            ids.some((id) => !available.has(id))
+          ) {
+            expanded = true;
+            for (const id of story.timeline) {
+              const parent = byId.get(id);
+              if (parent) include(parent);
+            }
+          }
+          if (!ids.length || ids.some((id) => !available.has(id))) {
+            omitted++;
+            return "";
+          }
+          const anchor = `c${i}-${++count}`;
+          const notes = ids.map((id) => {
+            if (!register.has(id))
+              register.set(id, { ...available.get(id)!, n: register.size + 1 });
+            const { n, source } = register.get(id)!;
+            append(
+              backlinks,
+              id,
+              `<a href="#${anchor}">${t(claim.kind)} ${count}</a>`,
+            );
+            return `<a href="#s${i}-${n}" aria-label="[${n}] ${escape(source.outlet)} · ${escape(story.title)}">[${n}]</a>`;
           });
-          return `<h3>${t(claim.kind)}</h3><p>${escape(claim.text)} ${notes.join(" ")}</p>`;
+          return `<section id="${anchor}"><h3>${t(claim.kind)} ${count}</h3><p>${escape(claim.text)} ${notes.join(" ")}</p></section>`;
         })
         .join("");
-      const evidence = reports
-        .map((s, j) => {
-          const url = originLink(s.url);
-          const title = escape(s.title);
-          return `<li id="s${i}-${j + 1}"><b>${escape(s.outlet)}</b> · ${date(s.date, lang)}
-      · ${t(s.primary ? "institution" : "origin")} ${escape(s.origin)}
-      <p lang="${escape(s.lang)}">${url ? `<a href="${escape(url)}" rel="noreferrer noopener">${title}</a>` : title}</p>
-      <p lang="${escape(s.lang)}">${s.text ? escape(s.text) : t("titleOnly")}</p></li>`;
-        })
-        .join("");
-      return `<article id="story${i}">
-      <small>${date(storyDay(story), lang)} · ${t(story.country)} · ${escape(story.topic)} · ${t("storyVersion")} ${story.version}</small>
-      <h2>${escape(story.title)}</h2><p>${escape(story.summary)}</p>
-      ${claims && live ? `<small>${t("aiNote")}</small>` : ""}${claims}
-      <h3>${t("sources")}</h3><ol>${evidence}</ol><a href="#top">↑ ${t("saved")}</a></article>`;
+      const heading = `${date(storyDay(story), lang)} · ${t(story.country)} · ${escape(story.topic)}`;
+      contents.push(
+        `<li>${storyLink(story)}<br><small>${heading} · ${t("sources")} ${register.size} · ${t("compare")} ${count}</small></li>`,
+      );
+      append(topics, story.topic, storyLink(story));
+      const groups = new Map<Story, string[]>();
+      for (const { source: s, parent, n } of register.values()) {
+        const anchor = `s${i}-${n}`;
+        append(
+          outlets,
+          s.outlet,
+          `<a href="#${anchor}">${title(story)} [${n}]</a>`,
+        );
+        const url = options.noUrls ? null : originLink(s.url);
+        const blocks = paragraphs(s.text);
+        const back = backlinks.get(s.id);
+        append(
+          groups,
+          parent,
+          `<li id="${anchor}" value="${n}"><small>[${n}] · ${title(story)}</small>
+    <h4>${escape(s.outlet)} · <span lang="${escape(s.lang)}">${escape(s.title)}</span></h4>
+    <small>${date(s.date, lang)} · ${t(s.primary ? "institution" : "origin")} ${escape(s.origin)} · ${escape(s.id)} · ${t("storyVersion")} ${escape(String(parent.version))}</small>
+    <small>${blocks.length ? r("excerpt") : t("titleOnly")}</small>
+    ${blocks.map((p) => `<p lang="${escape(s.lang)}">${escape(p)}</p>`).join("")}
+    ${url ? `<a href="${escape(url)}" rel="noreferrer noopener">${t("original")} · ${r("online")} · ${escape(new URL(url).hostname)}</a>` : ""}
+    ${back ? `<small>${r("cited")} · ${back.join(" · ")}</small>` : ""}</li>`,
+        );
+      }
+      const evidence = Array.from(
+        groups,
+        ([parent, items]) =>
+          `<h3>${parent === story ? t("sources") : `${t("history")} · ${date(storyDay(parent), lang)} · ${title(parent)}`}</h3><ol class="reports">${items.join("")}</ol>`,
+      ).join("");
+      const related = story.timeline.flatMap((id) =>
+        id !== story.id && selected.has(id)
+          ? [storyLink(selected.get(id)!)]
+          : [],
+      );
+      const revisit =
+        options.revisit &&
+        !options.noUrls &&
+        typeof location !== "undefined" &&
+        location.protocol === "https:"
+          ? `<a href="${escape(location.origin)}/?story=${encodeURIComponent(story.id)}" rel="noreferrer noopener">Riscontro · ${r("online")}</a>`
+          : "";
+      return `<article id="${fragment(story)}">
+   <small>${live ? t("downloaded") : t("demo")} · ${heading}</small>
+   <h2>${title(story)}</h2><small>${escape(story.id)} · ${t("storyVersion")} ${escape(String(story.version))}</small>
+   ${!(options.current && story.summary_kind === "related") && story.summary.trim() && story.summary.trim() !== story.title.trim() ? `<p lang="${escape(story.display_lang || leadSource(story)?.lang || lang)}">${escape(story.summary)}</p>` : ""}
+   ${claims && live ? `<small>${t("aiNote")}</small>` : ""}${claims}
+   ${omitted ? `<small>${r("omitted")} · ${omitted}</small>` : ""}
+   ${evidence}
+   ${related.length ? `<p>${t("history")} · ${related.join(" · ")}</p>` : ""}
+   <small>${r("snapshot")} ${revisit}</small>
+   <footer>${i ? `<a rel="prev" href="#${fragment(stories[i - 1])}">← ${t("previousStory")}</a>` : ""}
+   <a href="#top">↑ ${t("saved")}</a>
+   ${i + 1 < stories.length ? `<a rel="next" href="#${fragment(stories[i + 1])}">${t("nextStory")} →</a>` : ""}</footer></article>`;
     })
     .join("");
+  const label = `Riscontro · ${t("saved")} (${stories.length}) · ${calendarDay(now.getTime())}`;
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Riscontro · ${t("saved")}</title>
-  <style>body{margin:2rem auto;max-width:42rem;padding:0 1rem;font:1.15rem/1.5 Georgia,serif;color:#172e2a;background:#fcfbf7;overflow-wrap:anywhere}
-  a,h3{color:#14695d}article{border-top:1px solid;padding:2rem 0}li{margin-bottom:1rem}
-  small,h3{font:600 .94rem/1.5 system-ui,sans-serif}:target{background:#e7f1e9}</style></head>
-  <body id="top"><h1>Riscontro · ${t("saved")}</h1>
-  <small>${live ? t("downloaded") : t("demo")} · ${now.toLocaleString(lang)}</small>
-  <ol>${stories.map((s, i) => `<li><a href="#story${i}">${escape(s.title)}</a></li>`).join("")}</ol>
-  ${contents}</body></html>`;
+ <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+ <meta name="viewport" content="width=device-width, initial-scale=1"><title>${label}</title>
+ <style>
+ body{margin:2rem auto;max-width:${options.narrow ? 34 : 42}rem;padding:0 1rem;font:1.15rem/1.5 ${options.sans ? "system-ui,sans-serif" : "Georgia,serif"};color:#172e2a;background:#fcfbf7;overflow-wrap:anywhere}
+ a,h3{color:#14695d}article{border-top:1px solid;padding:2rem 0}li{margin-bottom:1rem}
+ small,h3,summary,footer{font:600 .94rem/1.5 system-ui,sans-serif}small{display:block}footer{display:flex;flex-wrap:wrap;justify-content:space-between;margin-top:1rem}
+ .reports{list-style:none;padding:0}summary{cursor:pointer;padding:.5rem}p{white-space:pre-line}
+ :target{background:#e7f1e9;outline:2px solid currentColor;outline-offset:3px}
+ @media screen and (prefers-color-scheme:dark){body{background:#162322;color:#f2efe9}a,h3{color:#89e1ce}:target{background:#24473e}}
+ @media(forced-colors:active){:target{outline-color:Highlight}}
+ @media print{body{margin:0;max-width:none;background:white;color:black}h1,h2,h3,h4,small{break-after:avoid}p{orphans:3;widows:3}footer,details{display:none}:target{outline:none;background:none}article{break-before:page}}
+ </style></head>
+ <body id="top"><h1 id="index">${label}</h1>
+ <small>${live ? t("downloaded") : t("demo")} ${options.noTime ? "" : `· ${now.toLocaleString(lang)} · ${now.toISOString()}`}</small>
+ <nav aria-labelledby="index">${directory(r("topics"), topics)}${directory(t("sources"), outlets)}<ol>${contents.join("")}</ol></nav>
+ <main aria-label="${t("saved")}">${articles}</main></body></html>`;
 }
 
 export function downloadSaved(
@@ -82,17 +201,32 @@ export function downloadSaved(
   events: Story[],
   lang: Language,
   live: boolean,
+  options: ExportOptions = {},
 ) {
   const now = new Date();
-  const html = offlineEdition(stories, events, lang, live, now);
+  const html = offlineEdition(stories, events, lang, live, now, options);
+  const link = document.createElement("a");
   const url = URL.createObjectURL(
     new Blob([html], { type: "text/html;charset=utf-8" }),
   );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `riscontro-${lang}-${calendarDay(now.getTime())}.html`;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+  const time = [now.getHours(), now.getMinutes(), now.getSeconds()]
+    .map((n) => String(n).padStart(2, "0"))
+    .join("-");
+  const filename = options.neutral
+    ? "riscontro.html"
+    : options.noTime
+      ? `riscontro-${lang}-${calendarDay(now.getTime())}.html`
+      : `riscontro-${lang}-${calendarDay(now.getTime())}-${time}.html`;
+  try {
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    return { url, filename };
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  } finally {
+    link.remove();
+  }
 }

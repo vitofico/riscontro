@@ -77,6 +77,11 @@ pub struct Claim {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Event {
+    // Presentation only. Original evidence and revision identifiers stay intact.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub display_lang: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub summary_kind: String,
     #[serde(default)]
     pub places: Vec<String>,
     #[serde(default)]

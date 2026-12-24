@@ -1,6 +1,6 @@
 # Local API v1
 
-The Rust types in [types.rs](../src/types.rs) mirror the [client types](../web/src/data.ts). Dates use YYYY-MM-DD. Supported language codes are it, es and en. Send JSON bodies and the exact browser Origin on writes. Start with GET /auth/session to read enabled, local, signup, oidc and user. Loopback guests use the cookie issued by the first edition request. In account mode send both the HttpOnly cookie and X-Riscontro-Session from user.session on protected requests. Refresh session state if the account changes in another tab.
+The Rust types in [types.rs](../src/types.rs) mirror the [client types](../web/src/data.ts). Dates use YYYY-MM-DD. Supported language codes are it, es, en, fr and de. On live stories, optional `display_lang` describes the presentation title and summary. When absent, fall back to the lead report’s language. The original source fields, evidence version and citation IDs remain unchanged by translation. Send JSON bodies and the exact browser Origin on writes. Start with GET /auth/session to read enabled, local, signup, oidc and user. Loopback guests use the cookie issued by the first edition request. In account mode send both the HttpOnly cookie and X-Riscontro-Session from user.session on protected requests. Refresh session state if the account changes in another tab.
 
 | Login and account routes | Purpose |
 | --- | --- |

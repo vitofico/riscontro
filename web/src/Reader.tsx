@@ -1,9 +1,12 @@
+import { readerCopy } from "./readerCopy";
+import { indexReports, evidenceFor, paragraphs } from "./readerEvidence";
+import "./reader.css";
 import type { Requester } from "./session";
 import { useId, useRef, useState } from "react";
 import {
   ArrowUpRight,
   BookOpen,
-  CheckCircle2,
+  Newspaper,
   CircleHelp,
   Layers,
   PenLine,
@@ -14,7 +17,7 @@ import {
 import {
   date,
   originLink,
-  preview,
+  originCount,
   type Language,
   type Article,
   type Claim,
@@ -24,7 +27,7 @@ import {
 import { translate, type Label } from "./i18n";
 
 const icons = {
-  agreement: CheckCircle2,
+  agreement: Newspaper,
   emphasis: Layers,
   disputed: Scale,
   uncertain: CircleHelp,
@@ -39,34 +42,70 @@ export function Evidence({
   index,
   active,
   onVisit,
+  opened,
+  selected,
+  cited,
+  returnTo,
 }: {
   s: Article;
   lang: Language;
   index: number;
   active?: boolean;
   onVisit?: () => void;
+  opened?: boolean;
+  selected?: Claim;
+  cited?: { claim: Claim; index: number }[];
+  returnTo?: (id: string) => void;
 }) {
   const t = translate(lang),
     url = originLink(s.url);
   const titleId = useId();
+  const r = readerCopy(lang),
+    blocks = paragraphs(s.text);
+  const published = Date.parse(s.published_at ?? "");
   return (
     <section
+      className={s.social ? "social-lead" : "report"}
       tabIndex={-1}
       aria-labelledby={titleId}
       id={active ? "evidence" : undefined}
     >
+      {selected && (
+        <div className="selected-claim">
+          <small>
+            {t(selected.kind)} · {r("cited")}
+          </small>
+          <p>{selected.text}</p>
+        </div>
+      )}
       <h2 className="source-heading" id={titleId}>
         <span>
-          {index + 1}. {s.outlet} <b>{s.lang.toUpperCase()}</b>
+          <b className="report-number">{index + 1}</b> {s.outlet}{" "}
+          <b>{s.lang.toUpperCase()}</b> {opened && <b>{r("opened")}</b>}
         </span>
         <span lang={s.lang}>{s.title}</span>
       </h2>
       <small>
-        {date(s.date, lang)} <i />{" "}
-        {s.social
-          ? t("social")
-          : (s.primary ? t("institution") : t("origin")) + " · " + s.origin}
+        {s.social ? t("social") : blocks.length ? r("excerpt") : t("titleOnly")}{" "}
+        ·{" "}
+        {Number.isFinite(published) ? (
+          <time dateTime={s.published_at}>
+            {r("published")} ·{" "}
+            {new Date(published).toLocaleString(lang, {
+              dateStyle: "medium",
+              timeStyle: "long",
+            })}
+          </time>
+        ) : (
+          r("day") + " · " + date(s.date, lang)
+        )}
       </small>
+      {!s.social && (
+        <small>
+          {t(s.primary ? "institution" : "origin")} ·{" "}
+          {s.origin || t("unknownOrigin")}
+        </small>
+      )}
       {s.updated_at &&
         Date.parse(s.updated_at) > Date.parse(s.published_at ?? "") && (
           <small>
@@ -76,11 +115,18 @@ export function Evidence({
       {s.byline && <small>{s.byline}</small>}
       {!s.social && (
         <small>
-          {t(s.text ? "publishedBy" : "titleOnly")}
+          {blocks.length ? t("publishedBy") : url ? t("headlineOnly") : null}
           {s.format === "video" && " · " + t("clip")}
         </small>
       )}
-      {s.text && <blockquote lang={s.lang}>{preview(s.text)}</blockquote>}
+      {blocks.length > 0 && (
+        <blockquote lang={s.lang}>
+          {blocks.map((text, i) => (
+            <p key={i}>{text}</p>
+          ))}
+        </blockquote>
+      )}
+      {!url && <small>{r(s.url ? "unsafe" : "noLink")}</small>}
       {url && (
         <a
           href={url}
@@ -89,7 +135,7 @@ export function Evidence({
           rel="noopener noreferrer"
           onClick={onVisit}
         >
-          {t("original")} <ArrowUpRight size={16} />
+          {t("original")} · {new URL(url).hostname} <ArrowUpRight size={16} />
           <span className="visually-hidden">
             {" "}
             · {s.outlet} · <span lang={s.lang}>{s.title}</span> ·{" "}
@@ -97,59 +143,230 @@ export function Evidence({
           </span>
         </a>
       )}
+      {cited?.length && returnTo ? (
+        <details>
+          <summary>
+            {r("cited")} · {cited.length}
+          </summary>
+          {cited.map(({ claim, index }) => (
+            <button
+              type="button"
+              className="citation-index"
+              key={index}
+              onClick={() => returnTo("claim-ref-text-" + index)}
+            >
+              {t(claim.kind)} · {claim.text}
+            </button>
+          ))}
+        </details>
+      ) : null}
     </section>
   );
 }
 
 type References = {
   t: T;
+  lang: Language;
   sources: Article[];
-  jump: (id: string, anchor?: string) => void;
+  jump: (id: string, anchor?: string, claim?: Claim) => void;
 };
+
 export function Claims({
   claims,
   sources,
   jump,
   t,
-  group,
+  lang,
+  group = "edition-ref",
 }: References & { claims: Claim[]; group?: string }) {
-  return claims.map((claim, i) => {
-    const Icon = icons[claim.kind] ?? BookOpen;
-    return (
-      <section key={i} data-claim={claim.kind}>
-        <h3>
-          <Icon size={19} />
-          {t(claim.kind)}
-        </h3>
-        <p>
-          {claim.text}{" "}
-          {claim.sources.map((id, position) => {
-            const index = sources.findIndex((s) => s.id === id);
-            const source = sources[index];
-            const anchor = group && group + "-" + i + "-" + position;
-            if (!source)
-              return <small key={position}>{t("unknownReference")}</small>;
-            return (
-              <button
-                key={position}
-                id={anchor}
-                title={source.outlet + " · " + source.title}
-                className="ref"
-                onClick={() => jump(id, anchor)}
-              >
-                {index + 1}
-                <span className="visually-hidden">
-                  {" "}
-                  · {source.outlet} ·{" "}
-                  <span lang={source.lang}>{source.title}</span>
-                </span>
-              </button>
-            );
-          })}
-        </p>
-      </section>
-    );
+  const r = readerCopy(lang);
+  const [names, setNames] = useState(false);
+  const [guide, setGuide] = useState(false);
+  const [current, setCurrent] = useState(0);
+  const [showTip, setTip] = useState(true);
+  const byId = indexReports(sources);
+  const counts = new Map<Claim["kind"], number[]>();
+  const sections: { kind: Claim["kind"]; indices: number[] }[] = [];
+  const items = claims.map((claim, i) => {
+    const { kind } = claim;
+    if (!counts.has(kind)) counts.set(kind, []);
+    counts.get(kind)!.push(i);
+    if (sections.at(-1)?.kind !== kind) sections.push({ kind, indices: [] });
+    sections.at(-1)!.indices.push(i);
+    const refs = evidenceFor(claim, sources, byId);
+    if (!refs) return null;
+    const reports = refs.map((ref) => ref.source);
+    const origins = reports
+      .filter(
+        (s) =>
+          !s.primary &&
+          [s.origin, s.outlet].every(
+            (v) => v.trim() && v.trim().toLowerCase() !== "unknown",
+          ),
+      )
+      .map((s) => s.origin.trim().toLowerCase());
+    return {
+      refs,
+      key: JSON.stringify(refs.map((ref) => ref.index).sort()),
+      origins: originCount({ sources: reports }),
+      repeated: origins.length - new Set(origins).size,
+    };
   });
+  if (!claims.length) return null;
+  function focus(i: number) {
+    setCurrent(i);
+    document.getElementById(group + "-text-" + i)?.focus();
+  }
+  return (
+    <>
+      {group === "claim-ref" && (
+        <div className="reader-tools">
+          <div className="claim-outline">
+            {Array.from(counts, ([kind, indices]) =>
+              indices.map((index, ordinal) => (
+                <button
+                  key={index}
+                  aria-controls={group + "-text-" + index}
+                  onClick={() => focus(index)}
+                >
+                  {t(kind)} · {ordinal + 1}/{indices.length}
+                </button>
+              )),
+            )}
+          </div>
+          {showTip && (
+            <small>
+              {r("tips")}{" "}
+              <button onClick={() => setTip(false)} aria-label={t("close")}>
+                ×
+              </button>
+            </small>
+          )}
+          <details>
+            <summary>{r("legend")}</summary>
+            <small>
+              {r("tips")} {r("meanings")}
+            </small>
+            <label>
+              <input
+                type="checkbox"
+                checked={names}
+                onChange={(e) => setNames(e.target.checked)}
+              />
+              {r("names")}
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={guide}
+                onChange={(e) => setGuide(e.target.checked)}
+              />
+              {r("guide")}
+            </label>
+          </details>
+        </div>
+      )}
+      {sections.map(({ kind, indices }) => {
+        const Icon = icons[kind] ?? BookOpen;
+        return (
+          <section key={indices[0]} data-claim={kind}>
+            <h3>
+              <Icon size={19} />
+              {t(kind)}
+            </h3>
+            {indices.map((i) => {
+              const item = items[i],
+                claim = claims[i];
+              return (
+                <div
+                  key={i}
+                  className={guide && i === current ? "guided" : undefined}
+                >
+                  <p
+                    id={group + "-text-" + i}
+                    tabIndex={guide ? 0 : -1}
+                    onFocus={() => setCurrent(i)}
+                    onClick={() => setCurrent(i)}
+                  >
+                    {!item ? (
+                      r("missing")
+                    ) : (
+                      <>
+                        {claim.text}{" "}
+                        {item.refs.map(({ index, source }, position) => {
+                          const anchor = group + "-" + i + "-" + position;
+                          return (
+                            <button
+                              key={source.id}
+                              id={anchor}
+                              title={source.outlet + " · " + source.title}
+                              className="ref"
+                              onClick={() => jump(source.id, anchor, claim)}
+                            >
+                              {index + 1}{" "}
+                              <span
+                                className={
+                                  names ? undefined : "visually-hidden"
+                                }
+                              >
+                                · {source.outlet}
+                              </span>
+                              <span className="visually-hidden">
+                                {" "}
+                                · <span lang={source.lang}>{source.title}</span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </>
+                    )}
+                  </p>
+                  {item && (
+                    <details className="claim-preview">
+                      <summary>
+                        {r("preview")} ·{" "}
+                        {item.key === items[i - 1]?.key
+                          ? r("shared")
+                          : t("sources") +
+                            " " +
+                            item.refs.length +
+                            " · " +
+                            item.origins +
+                            " " +
+                            t("origins")}
+                        {item.repeated > 0 &&
+                          " · " + item.repeated + " " + r("repeated")}
+                        {kind === "agreement" &&
+                          " · " +
+                            item.refs
+                              .map(({ source }) => source.outlet)
+                              .join(", ")}
+                      </summary>
+                      {item.refs.map(({ index, source: s }) => (
+                        <div key={index}>
+                          <small>
+                            <b className="report-number">{index + 1}</b>{" "}
+                            {s.outlet} · {date(s.date, lang)} ·{" "}
+                            {s.text.trim() ? r("excerpt") : t("titleOnly")}
+                          </small>
+                          <strong lang={s.lang}>{s.title}</strong>
+                          {paragraphs(s.text).map((text, j) => (
+                            <p key={j} lang={s.lang}>
+                              {text}
+                            </p>
+                          ))}
+                        </div>
+                      ))}
+                    </details>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+        );
+      })}
+    </>
+  );
 }
 
 type AskProps = References & {
@@ -162,6 +379,8 @@ type AskProps = References & {
   run: (action: () => Promise<void>) => void;
   onBudget: (b: Budget) => void;
   last?: number;
+  before: boolean;
+  after: boolean;
 };
 export function Ask({
   api,
@@ -173,10 +392,13 @@ export function Ask({
   run,
   onBudget,
   last,
+  before,
+  after,
   ...refs
 }: AskProps) {
   const { t } = refs;
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const r = readerCopy(lang);
   const [draft, setDraft] = useState("");
   function suggest(text: string) {
     setDraft((old) => old || question);
@@ -184,7 +406,12 @@ export function Ask({
     input.current?.focus();
   }
   const [question, edit] = useState("");
-  const [answer, setAnswer] = useState<{ question: string; claims: Claim[] }>();
+  const [answers, setAnswers] = useState<
+    { question: string; claims: Claim[] }[]
+  >([]);
+  const [selected, select] = useState(0);
+  const answer = answers[selected];
+  const size = [...question.trim()].length;
   return (
     <div className="ask">
       <h3>
@@ -197,21 +424,51 @@ export function Ask({
       {answer && (
         <>
           <h3 className="submitted-question" tabIndex={-1} id="story-answer">
-            {t("answer")} · {answer.question}
+            {t("answer")} · {selected + 1}/{answers.length}
           </h3>
+          <blockquote>{answer.question}</blockquote>
+          <button
+            type="button"
+            className="prep"
+            disabled={busy}
+            onClick={() => suggest(answer.question)}
+          >
+            {r("askAgain")}
+          </button>
+          {answers.length > 1 && (
+            <div className="claim-outline">
+              {answers.map((a, i) => (
+                <button
+                  type="button"
+                  key={i}
+                  disabled={busy}
+                  aria-current={i === selected ? "step" : undefined}
+                  onClick={() => select(i)}
+                >
+                  {t("answer")} {i + 1}
+                </button>
+              ))}
+            </div>
+          )}
+          <small>{r("answer")}</small>
           {answer.claims.length ? (
-            <Claims group="answer-ref" claims={answer.claims} {...refs} />
+            <Claims
+              key={selected}
+              lang={lang}
+              group="answer-ref"
+              claims={answer.claims}
+              {...refs}
+            />
           ) : (
-            <p>{t("unsupported")}</p>
+            <p>{r("insufficient")}</p>
           )}
         </>
       )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (!question.trim() || !allowed()) return;
+          if (busy || !size || size > 1000 || !allowed()) return;
           const focusAnswer = e.currentTarget.contains(document.activeElement);
-          setAnswer(undefined);
           run(async () => {
             const reply = await api<{ claims: Claim[]; budget: Budget }>(
               "events/" + encodeURIComponent(event.id) + "/ask",
@@ -223,7 +480,11 @@ export function Ask({
               },
             );
             onBudget(reply.budget);
-            setAnswer({ claims: reply.claims, question });
+            setAnswers([
+              ...answers.slice(-9),
+              { claims: reply.claims, question },
+            ]);
+            select(Math.min(answers.length, 9));
             setDraft("");
             edit("");
             if (focusAnswer)
@@ -238,7 +499,7 @@ export function Ask({
         }}
       >
         <div className="question-shortcuts">
-          {event.sources[0]?.lang !== lang && (
+          {event.sources[0] && event.sources[0].lang !== lang && (
             <>
               <button
                 type="button"
@@ -251,25 +512,25 @@ export function Ask({
               <small>{t("requestCost")}</small>
             </>
           )}
-          {event.timeline.length > 0 && (
-            <>
-              <button
-                type="button"
-                className="prep"
-                disabled={busy}
-                onClick={() => suggest(t("contextQuestion"))}
-              >
-                {t("askBefore")} →
-              </button>
-              <button
-                type="button"
-                className="prep"
-                disabled={busy}
-                onClick={() => suggest(t("laterQuestion"))}
-              >
-                {t("askLater")} →
-              </button>
-            </>
+          {before && (
+            <button
+              type="button"
+              className="prep"
+              disabled={busy}
+              onClick={() => suggest(t("contextQuestion"))}
+            >
+              {t("askBefore")} →
+            </button>
+          )}
+          {after && (
+            <button
+              type="button"
+              className="prep"
+              disabled={busy}
+              onClick={() => suggest(t("laterQuestion"))}
+            >
+              {t("askLater")} →
+            </button>
           )}
           <button
             type="button"
@@ -286,17 +547,11 @@ export function Ask({
               disabled={busy}
               onClick={() =>
                 suggest(
-                  {
-                    it: "Quali sviluppi sono documentati dopo il ",
-                    es: "¿Qué novedades se documentan después del ",
-                    en: "What developments are documented after ",
-                  }[lang] +
-                    new Date(last).toLocaleString(lang, {
+                  r("since") +
+                    " " +
+                    new Date(last).toLocaleDateString(lang, {
                       dateStyle: "long",
-                      timeStyle: "long",
-                      timeZone: "UTC",
-                    }) +
-                    "?",
+                    }),
                 )
               }
             >
@@ -320,7 +575,18 @@ export function Ask({
         )}
         <label htmlFor="story-question">{t("question")}</label>
         <div>
-          <input
+          <textarea
+            rows={Math.min(7, Math.max(1, Math.ceil(question.length / 38)))}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
             ref={input}
             id="story-question"
             aria-describedby="question-notice"
@@ -330,19 +596,28 @@ export function Ask({
               setDraft("");
             }}
             aria-label={t("question")}
-            maxLength={1000}
+            aria-invalid={size > 1000}
             disabled={busy}
             required
           />
           <button
             className="primary"
             aria-label={t("send")}
-            disabled={!question.trim() || busy}
+            disabled={!size || size > 1000 || busy}
           >
             <Send size={17} />
           </button>
         </div>
-        <small id="question-notice">{t("external")}</small>
+        <small id="question-notice">
+          {size >= 800 && (
+            <>
+              {" "}
+              {Math.abs(1000 - size)} {r(size > 1000 ? "excess" : "left")}{" "}
+              ·{" "}
+            </>
+          )}
+          {t("external")}
+        </small>
       </form>
     </div>
   );

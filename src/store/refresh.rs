@@ -1,4 +1,59 @@
-use serde_json::Value;
+use crate::{Error, types::Event};
+use std::collections::{BTreeMap, BTreeSet};
+use tokio_postgres::types::Json;
+
+#[derive(Eq, PartialEq)]
+struct Node {
+    version: i32,
+    sources: BTreeSet<String>,
+    neighbors: BTreeSet<String>,
+}
+type Graph = BTreeMap<String, Node>;
+
+fn graph(events: &[Event]) -> crate::Result<Graph> {
+    let mut graph = Graph::new();
+    let mut assigned = BTreeSet::new();
+    if events.is_empty() {
+        return Err(Error("build"));
+    }
+    for event in events {
+        if event.id.is_empty()
+            || event.sources.is_empty()
+            || event
+                .sources
+                .iter()
+                .any(|s| s.id.is_empty() || !assigned.insert(&s.id))
+        {
+            return Err(Error("build"));
+        }
+        let neighbors: BTreeSet<_> = event.timeline.iter().cloned().collect();
+        if neighbors.len() != event.timeline.len()
+            || neighbors.contains(&event.id)
+            || !event.timeline.iter().eq(event.links.iter().map(|l| &l.id))
+        {
+            return Err(Error("build"));
+        }
+        let node = Node {
+            version: event.version,
+            sources: event.sources.iter().map(|s| s.id.clone()).collect(),
+            neighbors,
+        };
+        if graph.insert(event.id.clone(), node).is_some() {
+            return Err(Error("build"));
+        }
+    }
+    for (id, node) in &graph {
+        if !node.neighbors.iter().all(|other| {
+            graph
+                .get(other)
+                .is_some_and(|peer| peer.neighbors.contains(id))
+        }) {
+            return Err(Error("build"));
+        }
+    }
+    Ok(graph)
+}
+
 use tokio_postgres::Client;
 
 #[derive(Default)]
@@ -22,40 +77,130 @@ impl LastEdition {
             return Ok(false);
         }
         let matches = db
-            .query_one(
-                "SELECT COUNT(*)=$1 AND COUNT(DISTINCT lang)=3 FROM reports",
-                &[&count],
+            .execute(
+                "UPDATE publication SET verified_at=clock_timestamp()
+                 WHERE basis=$2 AND (SELECT COUNT(*)=$1 AND COUNT(DISTINCT lang)=5 FROM reports)",
+                &[&count, &basis.as_slice()],
             )
             .await?;
-        Ok(matches.get(0))
+        Ok(matches == 1)
     }
 
     pub(super) async fn publish(
         &mut self,
-        db: &Client,
+        db: &mut Client,
         basis: [u8; 32],
-        events: Vec<Value>,
-    ) -> Result<(), tokio_postgres::Error> {
-        let count = events.len() as i64;
-        // One statement swaps the complete edition. Only write rows that have
-        // moved or changed, retaining all other versions and their indexes.
-        db.execute(
-            "WITH next_edition AS MATERIALIZED (
-                SELECT * FROM jsonb_populate_recordset(NULL::reports,$1)
-            ), expired AS (
-                DELETE FROM reports r WHERE NOT EXISTS (
-                    SELECT 1 FROM next_edition n WHERE n.lang=r.lang AND n.id=r.id
+        edition: impl Fn(&str) -> Vec<Event>,
+    ) -> crate::Result<usize> {
+        // Keep only one localized view in memory. PostgreSQL readers see
+        // the entire old edition until every checked batch has committed.
+        let tx = db.transaction().await?;
+        let mut baseline = None;
+        let mut count = 0;
+        for lang in crate::LANGUAGES {
+            let events = edition(lang);
+            let current = graph(&events)?;
+            if let Some(first) = baseline.as_ref() {
+                if first != &current {
+                    return Err(Error("build"));
+                }
+            } else {
+                count = events.len();
+                let ids: Vec<_> = current.keys().collect();
+                tx.execute(
+                    "DELETE FROM reports WHERE NOT (id=ANY($1)) OR lang NOT IN ('it','es','en','fr','de')",
+                    &[&ids],
                 )
+                .await?;
+                baseline = Some(current);
+            }
+            write_batches(&tx, lang, &events).await?;
+        }
+        tx.execute("INSERT INTO publication(basis) VALUES ($1)
+                    ON CONFLICT(singleton) DO UPDATE SET basis=excluded.basis,verified_at=excluded.verified_at",
+                    &[&basis.as_slice()]).await?;
+        tx.commit().await?;
+        self.published = Some((basis, crate::LANGUAGES.len() as i64 * count as i64));
+        Ok(count)
+    }
+}
+
+async fn write_batches(
+    tx: &tokio_postgres::Transaction<'_>,
+    lang: &str,
+    events: &[Event],
+) -> Result<(), tokio_postgres::Error> {
+    for (index, chunk) in events.chunks(64).enumerate() {
+        tx.execute(
+                    "INSERT INTO reports AS r(lang,id,position,evidence)
+                     SELECT $1,item->>'id',($2::integer+ord-1)::integer,item
+                     FROM jsonb_array_elements($3) WITH ORDINALITY AS batch(item,ord)
+                     ON CONFLICT(lang,id) DO UPDATE SET position=excluded.position,evidence=excluded.evidence
+                     WHERE (r.position,r.evidence) IS DISTINCT FROM (excluded.position,excluded.evidence)",
+                    &[&lang,&((index*64) as i32),&Json(chunk)],
+                ).await?;
+    }
+    Ok(())
+}
+
+// A legacy database has no successful-publication clock. Carry a complete
+// and consistent three-language graph for at most one hour, without adding
+// any lifetime to its most recent matching piece of evidence.
+pub(super) async fn adopt_legacy(
+    tx: &tokio_postgres::Transaction<'_>,
+) -> Result<(), tokio_postgres::Error> {
+    let mut baseline = None;
+    let mut original = Vec::new();
+    for lang in ["it", "es", "en"] {
+        let rows = tx
+            .query(
+                "SELECT id,evidence FROM reports WHERE lang=$1 ORDER BY position,id",
+                &[&lang],
             )
-            INSERT INTO reports AS r SELECT * FROM next_edition
-            ON CONFLICT(lang,id) DO UPDATE SET position=excluded.position,evidence=excluded.evidence
-            WHERE (r.position,r.evidence) IS DISTINCT FROM (excluded.position,excluded.evidence)",
-            &[&Value::Array(events)],
+            .await?;
+        let mut events = Vec::with_capacity(rows.len());
+        for row in rows {
+            let Ok(Json(event)) = row.try_get::<_, Json<Event>>(1) else {
+                return Ok(());
+            };
+            if event.id != row.get::<_, &str>(0) {
+                return Ok(());
+            }
+            events.push(event);
+        }
+        let Ok(current) = graph(&events) else {
+            return Ok(());
+        };
+        if let Some(first) = baseline.as_ref() {
+            if first != &current {
+                return Ok(());
+            }
+        } else {
+            original = events;
+            baseline = Some(current);
+        }
+    }
+    let adopted = tx
+        .execute(
+            "INSERT INTO publication(basis,verified_at)
+         SELECT $1,LEAST(now()-interval '23 hours',max(a.seen_at))
+         FROM reports r CROSS JOIN LATERAL jsonb_array_elements(r.evidence->'sources') s
+         JOIN articles a ON a.id=s->>'id' AND a.data->>'title'=s->>'title'
+         WHERE r.lang='it' AND a.data->>'social'='false'
+         HAVING max(a.seen_at)>now()-interval '24 hours'
+         ON CONFLICT DO NOTHING",
+            &[&[0u8; 32].as_slice()],
         )
         .await?;
-        self.published = Some((basis, count));
-        Ok(())
+    if adopted == 1 {
+        for lang in ["fr", "de"] {
+            for event in &mut original {
+                crate::live::reclassify(event, lang);
+            }
+            write_batches(tx, lang, &original).await?;
+        }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -79,24 +224,62 @@ mod tests {
         assert_ne!(initial, fingerprint(&sources, &HashMap::new()));
     }
 
+    #[test]
+    fn rejects_dangling_links_and_duplicate_membership() {
+        let mut event = crate::ingest::events("it").remove(0);
+        event.timeline.clear();
+        event.links.clear();
+        assert!(graph(std::slice::from_ref(&event)).is_ok());
+        let mut other = event.clone();
+        other.id = "other".into();
+        assert!(graph(&[event.clone(), other]).is_err());
+        event.timeline.push("missing".into());
+        event.links.push(crate::types::Link {
+            id: "missing".into(),
+            kind: "related".into(),
+            reason: String::new(),
+        });
+        assert!(graph(&[event]).is_err());
+    }
     #[tokio::test]
     #[ignore = "requires initialized disposable catalogue database"]
     async fn refresh_cache_atomic_publication() {
-        let db = crate::store::cache_test_db().await;
+        let mut db = crate::store::cache_test_db().await;
         let edition = |id: &str| {
-            ["it","en","es"].into_iter().map(|lang|
-          serde_json::json!({"lang":lang,"id":id,"position":1,"evidence":{"id":id}})).collect::<Vec<_>>()
+            let mut event = crate::ingest::events("it").remove(0);
+            event.id = id.into();
+            event.timeline.clear();
+            event.links.clear();
+            vec![event]
         };
         let mut state = LastEdition::default();
         assert!(!state.unchanged(&db, [1; 32]).await.unwrap());
-        state.publish(&db, [1; 32], edition("one")).await.unwrap();
+        state
+            .publish(&mut db, [1; 32], |_| edition("one"))
+            .await
+            .unwrap();
         assert!(state.unchanged(&db, [1; 32]).await.unwrap());
         assert!(!state.unchanged(&db, [2; 32]).await.unwrap());
-        let mut invalid = edition("two");
-        invalid.push(serde_json::json!({"lang":"it"}));
-        assert!(state.publish(&db, [2; 32], invalid).await.is_err());
+        let invalid = |lang: &str| {
+            let mut events = edition("two");
+            if lang == "en" {
+                events[0].version += 1;
+            }
+            events
+        };
+        assert!(state.publish(&mut db, [2; 32], invalid).await.is_err());
+        assert_eq!(
+            db.query_one("SELECT COUNT(*) FROM reports WHERE id='one'", &[])
+                .await
+                .unwrap()
+                .get::<_, i64>(0),
+            5
+        );
         assert!(state.unchanged(&db, [1; 32]).await.unwrap());
-        state.publish(&db, [2; 32], edition("two")).await.unwrap();
+        state
+            .publish(&mut db, [2; 32], |_| edition("two"))
+            .await
+            .unwrap();
         assert!(state.unchanged(&db, [2; 32]).await.unwrap());
         assert_eq!(
             db.query_one("SELECT COUNT(*) FROM reports WHERE id='one'", &[])
@@ -105,6 +288,52 @@ mod tests {
                 .get::<_, i64>(0),
             0
         );
+        db.execute("UPDATE publication SET basis=$1", &[&[3u8; 32].as_slice()])
+            .await
+            .unwrap();
+        assert!(!state.unchanged(&db, [2; 32]).await.unwrap());
+        db.execute("UPDATE publication SET basis=$1", &[&[2u8; 32].as_slice()])
+            .await
+            .unwrap();
+        let tx = db.transaction().await.unwrap();
+        tx.batch_execute(
+            "DELETE FROM reports WHERE lang IN ('fr','de');DELETE FROM publication;
+            CREATE TEMP TABLE articles (LIKE riscontro_live.articles INCLUDING ALL);
+            INSERT INTO articles(id,data,seen_at)
+              SELECT evidence->'sources'->0->>'id',evidence->'sources'->0,now()-interval '25 hours'
+              FROM reports WHERE lang='it'",
+        )
+        .await
+        .unwrap();
+        adopt_legacy(&tx).await.unwrap();
+        assert_eq!(
+            tx.query_one("SELECT COUNT(*) FROM publication", &[])
+                .await
+                .unwrap()
+                .get::<_, i64>(0),
+            0
+        );
+        tx.execute("UPDATE articles SET seen_at=now()", &[])
+            .await
+            .unwrap();
+        adopt_legacy(&tx).await.unwrap();
+        assert_eq!(
+            tx.query_one("SELECT COUNT(DISTINCT lang) FROM reports", &[])
+                .await
+                .unwrap()
+                .get::<_, i64>(0),
+            5
+        );
+        assert!(
+            tx.query_one(
+                "SELECT verified_at<=now()-interval '23 hours' FROM publication",
+                &[]
+            )
+            .await
+            .unwrap()
+            .get::<_, bool>(0)
+        );
+        tx.rollback().await.unwrap();
         db.execute("DELETE FROM reports WHERE lang='es'", &[])
             .await
             .unwrap();

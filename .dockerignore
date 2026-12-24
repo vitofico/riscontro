@@ -9,3 +9,5 @@ web/dist
 web/node_modules
 web/.env*
 web/test-results
+!translation/
+translation/__pycache__
