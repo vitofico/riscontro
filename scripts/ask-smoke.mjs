@@ -18,11 +18,10 @@ const question = "What happened with rent controls?";
 const ids = ["rent-proposal", "rent-vote"];
 const replies = [
   [
-    "es6",
     "El porcentaje sigue abierto.",
     "The proposal did not specify a percentage.",
   ],
-  ["es1", "Con 178 votos a favor", "The bill received 178 votes in favor."],
+  ["Con 178 votos a favor", "The bill received 178 votes in favor."],
 ];
 let calls = 0;
 const model = createServer(async (req, res) => {
@@ -35,11 +34,16 @@ const model = createServer(async (req, res) => {
     assert.ok(!text.includes(token));
     const input = JSON.parse(JSON.parse(text).messages[1].content);
     assert.equal(input.question, question);
-    assert.deepEqual(new Set(input.reports.map((r) => r.event)), new Set(ids));
-    const claims = replies.map(([source, quote, text]) => ({
+    assert.deepEqual(
+      new Set(input.reports.map((r) => r.event)),
+      new Set(["E1", "E2"]),
+    );
+    const claims = replies.map(([quote, text]) => ({
       kind: "emphasis",
       text,
-      evidence: [{ source, quote }],
+      evidence: [
+        { source: input.reports.find((r) => r.text.includes(quote)).id, quote },
+      ],
     }));
     res.setHeader("Content-Type", "application/json");
     res.end(

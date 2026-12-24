@@ -22,7 +22,14 @@ fn supported(
     };
     let answer =
         json!({"claims":[{"kind":kind,"text":text,"evidence":[{"source":"a","quote":quote}]}]});
-    parse(&answer.to_string(), &[report], false, output).is_ok()
+    parse(
+        &answer.to_string(),
+        &[report],
+        false,
+        output,
+        &HashMap::from([("a", "a")]),
+    )
+    .is_ok()
 }
 
 #[test]
@@ -183,7 +190,14 @@ fn duplicate_claims_combine_independently_validated_citations() {
         {"kind":"emphasis","text":"The vote had 178 supporters.","evidence":[{"source":"es1","quote":"Con 178 votos a favor"}]},
         {"kind":"emphasis","text":"The vote had  178 supporters.","evidence":[{"source":"en1","quote":"by 178 votes"}]}
     ]});
-    let claims = parse(&answer.to_string(), &reports, false, "en").unwrap();
+    let claims = parse(
+        &answer.to_string(),
+        &reports,
+        false,
+        "en",
+        &reports.iter().map(|p| (p.id, p.id)).collect(),
+    )
+    .unwrap();
     assert_eq!(claims.len(), 1);
     assert_eq!(claims[0].sources, ["es1", "en1"]);
 }
@@ -246,9 +260,9 @@ async fn skips_unquotable_prompts_and_limits_ids_to_eligible_evidence() {
     event.sources[1].social = true;
     let reports = passages(&event, &[]).unwrap();
     assert_eq!(
-        schema(&reports)["properties"]["claims"]["items"]["properties"]["evidence"]["items"]["properties"]
-            ["source"]["enum"],
-        json!([event.sources[0].id])
+        schema(&reports_for_model(&event.id, &reports))["properties"]["claims"]["items"]["properties"]
+            ["evidence"]["items"]["properties"]["source"]["enum"],
+        json!(["R1"])
     );
     let s = &mut event.sources[0];
     s.title = "Too".into();
@@ -292,4 +306,51 @@ fn rejects_both_directions_of_direct_approval_reversal() {
             "en"
         ));
     }
+}
+
+#[test]
+fn question_cache_ignores_presentation_but_tracks_order_and_evidence() {
+    let mut context = crate::ingest::events("it");
+    context.truncate(2);
+    let key = |events: &[Event]| question_key("ask", "it", "What happened?", events).unwrap();
+    let original = key(&context);
+    context[0].display_lang = "de".into();
+    context[0].timeline.push("unrelated".into());
+    context[0].claims.clear();
+    assert_eq!(key(&context), original);
+    context.reverse();
+    assert_ne!(key(&context), original);
+    context.reverse();
+    context[0].version += 1;
+    assert_ne!(key(&context), original);
+    context[0].version -= 1;
+    context[0].sources[0].text.push_str(" Correction.");
+    assert_ne!(key(&context), original);
+}
+
+#[test]
+fn compact_labels_are_local_and_preserve_original_citations() {
+    let mut event = crate::ingest::events("it").remove(0);
+    event.id = "1234567890abcdef12345678".into();
+    event.sources.truncate(1);
+    event.sources[0].id = "abcdef1234567890abcdef12".into();
+    let evidence = checked_passages(&event, &[]).unwrap();
+    let reports = reports_for_model(&event.id, &evidence);
+    let wire = json!(reports);
+    assert_eq!(wire[0]["event"], "E1");
+    assert_eq!(wire[0]["id"], "R1");
+    assert_eq!(wire[0]["text"], event.sources[0].text);
+    let aliases = reports
+        .iter()
+        .map(|r| (r.id.as_str(), r.passage.id))
+        .collect();
+    let answer = |id: &str| {
+        parse(&json!({"claims":[{"kind":"emphasis","text":"The vote had 178 supporters.","evidence":[{"source":id,"quote":"Con 178 votos a favor"}]}]}).to_string(), &evidence,false,"en",&aliases)
+    };
+    assert_eq!(
+        answer("R1").unwrap()[0].sources,
+        [event.sources[0].id.clone()]
+    );
+    assert!(answer("R2").is_err());
+    assert!(answer(&event.sources[0].id).is_err());
 }

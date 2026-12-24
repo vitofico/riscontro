@@ -509,8 +509,7 @@ async fn ask(
     let c = app.connection.as_ref().ok_or(Error("token"))?;
     answers::preflight(event, &related)?;
     // Only the hash of the question enters the ledger. Related versions also invalidate answers.
-    let key = serde_json::to_string(&("ask", &req.lang, question, &related))
-        .map_err(|_| Error("invalid"))?;
+    let key = answers::question_key("ask", &req.lang, question, &related)?;
     let claims = app
         .infer(&owner, event, &key, Mode::Manual, token.is_some(), async {
             answers::ask(
