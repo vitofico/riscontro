@@ -1,0 +1,262 @@
+//! Revalidate RSS with publisher-supplied validators. Never send validators to
+//! a different feed, reuse expired data, or substitute old rows on errors.
+use super::{Feed, Source, article, digest};
+use reqwest::{RequestBuilder, header::*};
+use serde::{Deserialize, Serialize};
+use tokio_postgres::Client;
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Snapshot {
+    etag: Option<String>,
+    modified: Option<String>,
+    rows: Vec<Source>,
+}
+
+pub(super) fn key(feed: &Feed) -> String {
+    // Change the revision on parser changes to force a fresh representation.
+    digest(serde_json::to_vec(&("rss-v1", feed)).expect("serializable feed"))
+}
+
+fn etag(value: &str) -> bool {
+    let tag = value.strip_prefix("W/").unwrap_or(value);
+    (2..=512).contains(&tag.len())
+        && tag.starts_with('"')
+        && tag.ends_with('"')
+        && tag.as_bytes()[1..tag.len() - 1]
+            .iter()
+            .all(|&b| matches!(b, b'!' | b'#'..=b'~'))
+}
+
+fn modified(value: &str) -> bool {
+    value.len() == 29
+        && value.ends_with(" GMT")
+        && chrono::DateTime::parse_from_rfc2822(value).is_ok()
+}
+
+pub(super) fn storable(headers: &HeaderMap) -> bool {
+    // Request headers are stable. Do not retain personalized representations.
+    for value in headers.get_all(CACHE_CONTROL) {
+        let Ok(raw) = value.to_str() else {
+            return false;
+        };
+        if raw.split(',').any(|p| {
+            let rule = p.split('=').next().unwrap_or_default().trim();
+            rule.eq_ignore_ascii_case("no-store") || rule.eq_ignore_ascii_case("private")
+        }) {
+            return false;
+        }
+    }
+    headers.get_all(VARY).iter().all(|v| {
+        v.to_str().is_ok_and(|s| {
+            s.split(',').all(|field| {
+                ["Accept-Encoding", "Accept", "User-Agent"]
+                    .iter()
+                    .any(|name| field.trim().eq_ignore_ascii_case(name))
+            })
+        })
+    })
+}
+
+impl Snapshot {
+    fn new(headers: &HeaderMap, rows: &[Source]) -> Option<Self> {
+        if rows.is_empty() || rows.len() > 28 || !storable(headers) {
+            return None;
+        }
+        let etag = headers
+            .get(ETAG)
+            .and_then(|v| v.to_str().ok())
+            .filter(|v| etag(v))
+            .map(str::to_owned);
+        let modified = headers
+            .get(LAST_MODIFIED)
+            .and_then(|v| v.to_str().ok())
+            .filter(|v| modified(v))
+            .map(str::to_owned);
+        if etag.is_none() && modified.is_none() {
+            return None;
+        }
+        Some(Self {
+            etag,
+            modified,
+            rows: rows.to_vec(),
+        })
+    }
+
+    fn valid(&self, feed: &Feed) -> bool {
+        !feed.social
+            && (self.etag.is_some() || self.modified.is_some())
+            && self.etag.as_deref().is_none_or(etag)
+            && self.modified.as_deref().is_none_or(modified)
+            && (1..=28).contains(&self.rows.len())
+            && self.rows.iter().all(|row| {
+                !row.social
+                    && row.primary == (feed.kind == "primary")
+                    && row.outlet == feed.outlet
+                    && row.lang == feed.lang
+                    && row.id == digest(&row.url)
+                    && article(&row.url, feed).as_deref() == Some(row.url.as_str())
+            })
+    }
+
+    pub(super) fn conditional(&self, mut req: RequestBuilder) -> RequestBuilder {
+        if let Some(value) = &self.etag {
+            req = req.header(IF_NONE_MATCH, value);
+        }
+        if let Some(value) = &self.modified {
+            req = req.header(IF_MODIFIED_SINCE, value);
+        }
+        req
+    }
+
+    pub(super) fn revalidated(self, headers: &HeaderMap) -> Option<Vec<Source>> {
+        if let (Some(sent), Some(received)) = (self.etag.as_deref(), headers.get(ETAG)) {
+            let received = received.to_str().ok()?;
+            if !etag(received) || sent.trim_start_matches("W/") != received.trim_start_matches("W/")
+            {
+                return None;
+            }
+        }
+        Some(self.rows)
+    }
+}
+
+pub(super) async fn prune(db: &Client, feeds: &[Feed]) {
+    let active: Vec<_> = feeds.iter().filter(|f| !f.social).map(key).collect();
+    if db.execute("DELETE FROM rss_cache WHERE NOT (feed_key=ANY($1)) OR fetched<=now()-interval '24 hours'", &[&active]).await.is_err() {
+        eprintln!("Unable to prune RSS validators");
+    }
+}
+
+pub(super) async fn read(db: Option<&Client>, feed: &Feed) -> Option<Snapshot> {
+    if feed.social {
+        return None;
+    }
+    let row = db?
+        .query_opt(
+            "SELECT payload FROM rss_cache WHERE feed_key=$1 AND fetched>now()-interval '24 hours'",
+            &[&key(feed)],
+        )
+        .await
+        .ok()??;
+    let snapshot: Snapshot = serde_json::from_value(row.get(0)).ok()?;
+    snapshot.valid(feed).then_some(snapshot)
+}
+
+pub(super) async fn save(db: Option<&Client>, feed: &Feed, headers: &HeaderMap, rows: &[Source]) {
+    let Some(db) = db else {
+        return;
+    };
+    if feed.social {
+        return;
+    }
+    let payload = Snapshot::new(headers, rows)
+        .and_then(|entry| serde_json::to_value(entry).ok())
+        .filter(|value| value.to_string().len() < 160 * 1024);
+    let result = if let Some(value) = payload {
+        db.execute(
+            "INSERT INTO rss_cache(feed_key,payload) VALUES ($1,$2)
+                    ON CONFLICT(feed_key) DO UPDATE SET fetched=now(),payload=excluded.payload",
+            &[&key(feed), &value],
+        )
+        .await
+    } else {
+        db.execute("DELETE FROM rss_cache WHERE feed_key=$1", &[&key(feed)])
+            .await
+    };
+    if result.is_err() {
+        eprintln!("Unable to update RSS validators");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_unsuitable_headers() {
+        assert!(etag("W/\"revision\""));
+        for invalid in ["*", "raw", "\"one\",\"two\"", "\"header\r\n\""] {
+            assert!(!etag(invalid));
+        }
+        assert!(modified("Wed, 21 Oct 2015 07:28:00 GMT"));
+        assert!(!modified("Wed, 21 Oct 2015 07:28:00 GMT\r\n"));
+        let mut h = HeaderMap::new();
+        assert!(storable(&h));
+        h.insert(
+            VARY,
+            HeaderValue::from_static("Accept-Encoding, User-Agent"),
+        );
+        assert!(storable(&h));
+        h.append(VARY, HeaderValue::from_static("Cookie"));
+        assert!(!storable(&h));
+        h.clear();
+        h.insert(
+            CACHE_CONTROL,
+            HeaderValue::from_static("max-age=20, No-Store"),
+        );
+        assert!(!storable(&h));
+    }
+
+    #[test]
+    fn previous_results_are_bound_to_feed_and_revision() {
+        let mut feed: Feed = serde_json::from_value(
+            serde_json::json!({"outlet":"Test","url":"https://news.example.org/feed","lang":"en"}),
+        )
+        .unwrap();
+        let mut source = crate::ingest::events("it")[0].sources[0].clone();
+        source.url = "https://news.example.org/1".into();
+        source.id = digest(&source.url);
+        source.lang = feed.lang.clone();
+        source.outlet = feed.outlet.clone();
+        let mut headers = HeaderMap::new();
+        headers.insert(ETAG, HeaderValue::from_static("\"one\""));
+        let snapshot = Snapshot::new(&headers, &[source]).unwrap();
+        assert!(snapshot.valid(&feed));
+        let original = key(&feed);
+        feed.lang = "es".into();
+        assert_ne!(original, key(&feed));
+        assert!(!snapshot.valid(&feed));
+        headers.insert(ETAG, HeaderValue::from_static("\"two\""));
+        assert!(snapshot.revalidated(&headers).is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires initialized disposable catalogue database"]
+    async fn refresh_cache_feed_restores_only_valid_representations() {
+        let db = crate::store::cache_test_db().await;
+        let feed: Feed = serde_json::from_value(
+            serde_json::json!({"outlet":"Test","url":"https://news.example.org/feed","lang":"en"}),
+        )
+        .unwrap();
+        let mut source = crate::ingest::events("it")[0].sources[0].clone();
+        source.url = "https://news.example.org/1".into();
+        source.id = digest(&source.url);
+        source.lang = feed.lang.clone();
+        source.outlet = feed.outlet.clone();
+        let mut headers = HeaderMap::new();
+        headers.insert(ETAG, HeaderValue::from_static(r#""one""#));
+        headers.insert(
+            LAST_MODIFIED,
+            HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT"),
+        );
+        save(Some(&db), &feed, &headers, std::slice::from_ref(&source)).await;
+        let snapshot = read(Some(&db), &feed).await.unwrap();
+        let req = snapshot
+            .conditional(reqwest::Client::new().get(&feed.url))
+            .build()
+            .unwrap();
+        assert_eq!(req.headers()[IF_NONE_MATCH], headers[ETAG]);
+        assert_eq!(req.headers()[IF_MODIFIED_SINCE], headers[LAST_MODIFIED]);
+        assert_eq!(snapshot.revalidated(&headers).unwrap()[0].id, source.id);
+        db.execute(
+            "UPDATE rss_cache SET fetched=now()-interval '25 hours'",
+            &[],
+        )
+        .await
+        .unwrap();
+        assert!(read(Some(&db), &feed).await.is_none());
+        save(Some(&db), &feed, &headers, std::slice::from_ref(&source)).await;
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        save(Some(&db), &feed, &headers, &[source]).await;
+        assert!(read(Some(&db), &feed).await.is_none());
+    }
+}

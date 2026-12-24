@@ -7,3 +7,10 @@ The app server sees requests including the selected language, story IDs, prepara
 The collector polls public feeds independently of your reading. It stores headlines, attribution, dates, links and limited excerpts. Live articles absent from feeds for seven days are removed on refresh. Bluesky leads expire separately. Opening an original goes to that publisher. It will see your visit and may set its own cookies.
 
 A reader-supplied AI router token is held in tab memory and forwarded through the server to the configured router. Managed mode uses an operator credential. Inference sends the relevant passages, dates, source labels, output language and question to that router and its configured upstream. Optional indexing sends headlines to the configured embedding service. Personal ranking weights stay on the device. Check the operator and model provider's privacy policies before enabling AI. Only public shell resources are eligible for service worker caching.
+
+The database stores muted outlets and a daily count of cached responses per reader. Scheduled preparation uses synced country pins, follows and reading cursors. The shared collector continues to fetch muted outlets. Downloaded HTML editions include saved reporting and citations. They remain on disk after logout. Treat them as private files.
+
+The Android client keeps a local copy of reading data for offline use. Browser sign-in sends the app a short-lived, single-use grant. Background refresh can contact the configured server while the app is closed. Device notification settings affect what appears on the lock screen.
+
+
+Appearance settings stay on the device. Web coverage suggestions use the available reading cursors and outlets from the current edition. Shared feed validators and headline embeddings are stored separately from account data. Optional managed spending reservations keep aggregate amounts by month without reader IDs.

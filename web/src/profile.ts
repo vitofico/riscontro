@@ -1,9 +1,11 @@
+import { watched, matchWatch } from "./watch";
 import { guestKey, signalKey, local, type AccountSync } from "./sync";
 import { useEffect, useRef, useState } from "react";
 import { type Story } from "./data";
 
 export type Scope =
   | "all"
+  | "briefing"
   | "saved"
   | "following"
   | "updates"
@@ -15,6 +17,7 @@ export type Profile = {
   initialized?: boolean;
   saved: string[];
   following: string[];
+  watch: string[];
   pins: string[];
   read: Record<string, Cursor>;
   signals: Record<string, Signal>;
@@ -24,6 +27,7 @@ export type Profile = {
 export const empty: Profile = {
   saved: [],
   following: [],
+  watch: [],
   pins: [],
   read: {},
   signals: {},
@@ -34,6 +38,9 @@ export function toggle(values: string[], id: string) {
   return values.includes(id) ? values.filter((v) => v !== id) : [...values, id];
 }
 export function follows(profile: Profile, story: Story) {
+  return followsThread(profile, story) || !!matchWatch(profile.watch, story);
+}
+export function followsThread(profile: Profile, story: Story) {
   return [story.id, ...story.timeline].some((id) =>
     profile.following.includes(id),
   );
@@ -44,7 +51,7 @@ export function updated(profile: Profile, story: Story) {
   return (
     follows(profile, story) &&
     !story.timeline.some(
-      (id) => profile.read[id] && profile.read[id].date >= story.date,
+      (id) => profile.read[id] && profile.read[id].date > story.date,
     )
   );
 }
@@ -216,6 +223,8 @@ export function search(
       ).includes(term)
     );
   });
+  if (scope === "updates")
+    return found.sort((a, b) => b.date.localeCompare(a.date));
   return scope === "recent"
     ? found.sort((a, b) => p.read[b.id].at - p.read[a.id].at)
     : found;
@@ -236,7 +245,8 @@ export function restore(account?: AccountSync): Profile {
     return { ...server, signals };
   }
   try {
-    return { ...empty, ...JSON.parse(local(guestKey) ?? "{}") };
+    const saved = JSON.parse(local(guestKey) ?? "{}");
+    return { ...empty, ...saved, watch: watched(saved?.watch) };
   } catch {
     return empty;
   }
@@ -344,7 +354,11 @@ export function useReading(
     };
   }, [event?.id, event?.version]);
 }
-export function useImpressions(events: Story[], pass: (event: Story) => void) {
+export function useImpressions(
+  events: Story[],
+  pass: (event: Story) => void,
+  layout = "list",
+) {
   const current = useRef(pass);
   current.current = pass;
   const ids = events.map((e) => e.id).join(",");
@@ -385,5 +399,5 @@ export function useImpressions(events: Story[], pass: (event: Story) => void) {
       observer.disconnect();
       document.removeEventListener("visibilitychange", clear);
     };
-  }, [ids]);
+  }, [ids, layout]);
 }

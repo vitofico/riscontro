@@ -44,13 +44,13 @@ try {
     }
     await page.locator(".tabs button").last().click();
     await page.locator(".event:enabled").first().click();
-    await page.locator(".tools button").click();
+    await page.locator(".tools .budget-open").click();
     await page.locator("[name=limit]").fill("10");
     await page.locator("dialog .primary").click();
     await page.locator("dialog").waitFor({ state: "hidden" });
     await page.goto("http://127.0.0.1:3917/");
     await page.waitForSelector(".prep:enabled");
-    await page.locator(".tools button").click();
+    await page.locator(".tools .budget-open").click();
     assert.equal(
       await page.locator("dialog progress").getAttribute("value"),
       "9",
@@ -60,7 +60,7 @@ try {
     await page.locator(".card").nth(3).click();
     await page.locator("article .primary").click();
     await page.locator(".ref").first().waitFor();
-    await page.locator(".tools button").click();
+    await page.locator(".tools .budget-open").click();
     assert.equal(
       await page.locator("dialog progress").getAttribute("value"),
       "10",

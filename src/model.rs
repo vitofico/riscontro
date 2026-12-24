@@ -1,6 +1,9 @@
 //! Fixture comparisons use reviewed claims. For live events use the cited
 //! generation path, leaving original sources visible without a connection.
-use crate::types::{Claim, Event};
+use crate::{
+    answers::numbers,
+    types::{Claim, Event},
+};
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,6 +42,8 @@ fn validate(event: &Event) -> Result<(), &'static str> {
             s.id.trim().is_empty()
                 || !ids.insert(&s.id)
                 || s.origin.trim().is_empty()
+                || s.origin.trim().eq_ignore_ascii_case("unknown")
+                || s.social
                 || s.text.trim().is_empty()
         })
     {
@@ -52,28 +57,34 @@ fn validate(event: &Event) -> Result<(), &'static str> {
         };
         let mut origins = HashSet::new();
         let mut cited = HashSet::new();
-        let mut numbers = HashSet::new();
+        let mut quantities = std::collections::HashMap::<String, HashSet<String>>::new();
         for id in &claim.sources {
             let source = event.sources.iter().find(|s| &s.id == id).ok_or(BAD)?;
             if !cited.insert(id) {
                 return Err(BAD);
             }
-            origins.insert(&source.origin);
-            numbers.extend(digits(&source.title).chain(digits(&source.text)));
+            let origin = source.origin.trim().to_lowercase();
+            for number in numbers(&source.title)
+                .into_iter()
+                .chain(numbers(&source.text))
+            {
+                quantities.entry(number).or_default().insert(origin.clone());
+            }
+            origins.insert(origin);
         }
+        let witnesses = if claim.kind == "agreement" { 2 } else { 1 };
         if claim.text.trim().is_empty()
             || origins.len() < minimum
-            || digits(&claim.text).any(|n| !numbers.contains(n))
+            || numbers(&claim.text).iter().any(|n| {
+                quantities
+                    .get(n)
+                    .is_none_or(|sources| sources.len() < witnesses)
+            })
         {
             return Err(BAD);
         }
     }
     Ok(())
-}
-
-fn digits(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !c.is_ascii_digit())
-        .filter(|s| !s.is_empty())
 }
 
 fn request(event: &Event, lang: &str, route: &str) -> Value {
@@ -219,6 +230,7 @@ mod tests {
             id: lang.into(),
             url: String::new(),
             social: false,
+            primary: false,
             country_hint: String::new(),
             outlet: lang.into(),
             origin: lang.into(),
@@ -269,6 +281,19 @@ mod tests {
         let mut event = sample();
         event.sources.pop();
         assert!(compare(&event, "it", None).await.is_err());
+    }
+
+    #[test]
+    fn numbers_use_exact_units_and_copies_do_not_create_consensus() {
+        let mut event = sample();
+        event.claims[0].text = "Aperte 4% scuole.".to_owned();
+        assert!(validate(&event).is_err());
+        let mut event = sample();
+        event.sources[0].origin = " IT ".to_owned();
+        assert!(validate(&event).is_err());
+        let mut event = sample();
+        event.sources[0].social = true;
+        assert!(validate(&event).is_err());
     }
 
     #[test]

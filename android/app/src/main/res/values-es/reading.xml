@@ -1,0 +1,25 @@
+<resources>
+    <string name="appearance">Apariencia</string>
+    <string name="day_color">Colores de día</string>
+    <string name="night_color">Colores de noche</string>
+    <string name="aegean">Aegean</string>
+    <string name="display_mode">Pantalla</string>
+    <string name="system_mode">Sistema</string>
+    <string name="light_mode">Claro</string>
+    <string name="dark_mode">Oscuro</string>
+    <string name="reading_size">Tamaño del texto · %1$d</string>
+    <string name="serif">Con remates</string>
+    <string name="sans">Sin remates</string>
+    <string name="compact">Lista compacta</string>
+    <string name="narrow">Columnas estrechas</string>
+    <string name="defaults">Restablecer</string>
+    <string name="briefing">Resumen</string>
+    <string name="catchup">Al día</string>
+    <string name="digest_help">Noticias por leer de tus países y del mundo. Elige el tiempo de lectura.</string>
+    <string name="catchup_help">Noticias pendientes desde el %1$s y novedades de lo que ya leíste.</string>
+    <string name="minutes">%1$d min</string>
+    <string name="read_estimate">Unos %1$d min</string>
+    <string name="expanded">Fuentes visibles</string>
+    <string name="collapsed">Mostrar fuentes</string>
+    <string name="aegean_pair">Usar Aegean de día y de noche</string>
+</resources>

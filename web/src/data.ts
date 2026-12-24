@@ -24,6 +24,7 @@ export type Article = {
   outlet: string;
   url: string;
   social: boolean;
+  primary?: boolean;
   origin: string;
   lang: string;
   title: string;
@@ -42,7 +43,10 @@ export type Story = {
   timeline: string[];
   claims: Claim[];
 };
+export type SourceSettings = { outlets: string[]; muted: string[] };
 export type Edition = {
+  sources?: SourceSettings | null;
+  usage?: { cacheHits: number };
   defaultCountries?: string[];
   schedule: { lang: Language; hour: number } | null;
   social: Article[];
@@ -75,7 +79,11 @@ export function date(text: string, lang: Language) {
   });
 }
 export function originCount(story: Story) {
-  return new Set(story.sources.map((source) => source.origin)).size;
+  return new Set(
+    story.sources
+      .filter((s) => !s.primary && !s.social)
+      .map((source) => source.origin),
+  ).size;
 }
 
 export function originLink(raw: string) {

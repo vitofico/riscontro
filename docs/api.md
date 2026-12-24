@@ -20,6 +20,7 @@ The Rust types in [types.rs](../src/types.rs) mirror the [client types](../web/s
 | PUT /me/budget | {limit, automatic} | Updated budget |
 | POST /events/{id}/syntheses | {lang, version, token?} | Claims and budget |
 | POST /prepare | {lang, token?, ids?} | Edition with available comparisons for up to five IDs, defaulting to the first three events |
+| POST /ask | {lang, question, ids?, token?} | Matching events, cited claims and budget |
 | POST /events/{id}/ask | {lang, version, token?, question} | Claims citing the selected event or its timeline, and budget |
 | PUT /me/schedule | {lang, hour} | Managed preparation schedule, 0 to 23 UTC or null to disable |
 
@@ -30,3 +31,28 @@ A budget reports limit (0–1000 requests per UTC day), automatic (0–100 perce
 A reader token is required for new inference on unmanaged configured routes. Never include it in URLs or store it on disk. A successful response contains source IDs pointing to the event's original passages. The timeline lists related event IDs in chronological order. Changing language keeps event IDs stable.
 
 Application errors carry an error code. Stale versions and busy attempts return HTTP 409. Exhaustion returns 429 on interactive generation. Preparation stops at its allowance and returns the available edition. Invalid limits or languages return 400, missing credentials or sessions 401, missing events 404, model failures 502 and database errors 503. Axum may reject malformed requests before the handler.
+
+## Source preferences and usage
+
+Live editions include `sources` with `outlets` and `muted` arrays of exact outlet names. Demo editions return null. PUT /api/v1/me/sources accepts `{"muted":["DIRE"]}` and returns the complete selection. An empty array restores all outlets. Leave at least one newspaper enabled. Fetch a fresh edition after changes. The server filters articles before looking up comparisons, preparing stories or answering questions. A stale event version requires a refresh.
+
+Edition `usage.cacheHits` counts explicit requests satisfied by previously generated results for that reader since UTC midnight. Loading an edition with prepared claims does not increase this count. Monetary costs depend on the upstream route.
+
+## Mobile sessions
+
+1. Select an HTTPS server origin. Generate 32 random bytes, encode as 64 lowercase hex characters and keep this verifier private, bound to that origin. Compute the lowercase hex SHA-256 digest of the ASCII verifier.
+2. Open the system browser at /auth/login/oidc?mobile_challenge=DIGEST. The server handles the Authentik callback. Its success redirect to `riscontro://auth/callback?code=CODE` carries a one-use grant valid for 60 seconds. A denied sign-in can return `?error=denied`.
+3. Accept only the expected callback during a pending sign-in. POST /auth/mobile/exchange with JSON fields code and verifier to the original server. Send its Origin header and disable network redirects. The response has the same session shape and cookie as local sign-in.
+4. Discard the pending verifier. Keep the cookie private and send X-Riscontro-Session on subsequent requests. Use /auth/logout to end the device session. Never send provider tokens or a password through the callback URL.
+
+## Questions across stories
+
+POST /api/v1/ask accepts a trimmed question of 1–1,000 characters. Omit ids to rank up to eight stories by terms in the current filtered edition. Matching uses a limited multilingual vocabulary. It can miss synonyms or translations. Supply one to eight distinct event IDs to restrict the search to specific stories. An unavailable ID returns 409. The server uses the latest available versions.
+
+Resolve each claim's source IDs against the returned events. The server sends up to 24 non-social passages to the configured model. An empty events array means no evidence was found and no inference was requested. An empty claims array with matching events means the model returned no supported answer and the attempt can still count against the allowance. Repeating an identical cached request for the same reader and evidence uses no further allowance.
+
+## Watch phrases and refreshes
+
+The optional profile field `watch` holds up to 30 phrases of 2–64 characters each. Use trimmed phrases containing at least one letter or digit. Matching ignores case, accents and punctuation, respects word boundaries and stays within a single field. Add separate translations when needed.
+
+An edition response includes a reader-specific ETag. Send its value in If-None-Match with the same account and language to reuse a local copy on HTTP 304. Always authenticate the request. Discard local copies on account change. A source with `primary: true` is first-party material. It can support an attributed statement but does not count towards the two independent origins required for agreement or dispute.

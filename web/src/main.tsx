@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowLeft,
+  Download,
+  ListFilter,
   BookOpen,
   Bookmark,
   Bell,
@@ -21,6 +23,17 @@ import {
 import "@fontsource-variable/newsreader";
 import "@fontsource-variable/dm-sans";
 import { Claims, Ask, Evidence } from "./Reader";
+import { AppearanceControl } from "./AppearanceControl";
+import { EvidenceLens, Evolution, FrontPage } from "./FrontPage";
+import {
+  fit,
+  selectWindow,
+  type Minutes,
+  type Window as DeskWindow,
+} from "./desk";
+import { briefing, development } from "./briefing";
+import { Headlines, ReasonPanel, Usage, SourcePanel } from "./BriefingTools";
+import { downloadSaved } from "./offline";
 import {
   useProfile,
   rank,
@@ -28,6 +41,7 @@ import {
   toggle,
   updated,
   follows,
+  followsThread,
   useImpressions,
   useReading,
   type Scope,
@@ -46,7 +60,10 @@ import {
 } from "./data";
 import { translate, type Label } from "./i18n";
 import "./style.css";
+import "./briefing.css";
 import { AccountButton, AuthGate, type Access } from "./Auth";
+import { WatchSettings, AskEdition } from "./coverageTools";
+import { watched, matchWatch } from "./watch";
 import { authText } from "./authCopy";
 import { importedProfile, isLanguage, local, useSync } from "./sync";
 
@@ -55,6 +72,7 @@ const scopes: Scope[] = [
   "all",
   "discover",
   "saved",
+  "briefing",
   "following",
   "updates",
   "recent",
@@ -75,6 +93,7 @@ function App({ access }: { access: Access }) {
   const [edition, setEdition] = useState<Edition>();
   const [country, setCountry] = useState<(typeof countries)[number]>("all");
   const [selected, select] = useState(linkId);
+  const [manage, setManage] = useState(false);
   const [detail, showDetail] = useState(!!linkId());
   const [tab, setTab] = useState<keyof typeof tabs>("compare");
   const [citation, cite] = useState("");
@@ -120,6 +139,7 @@ function App({ access }: { access: Access }) {
     patch({
       saved: combine(profile.saved, guest.saved),
       following: combine(profile.following, guest.following),
+      watch: watched(combine(profile.watch, guest.watch)),
       pins: combine(profile.pins, guest.pins),
       read: { ...guest.read, ...profile.read },
     });
@@ -139,14 +159,26 @@ function App({ access }: { access: Access }) {
   const discoveries = new Set(
     [...discovered].filter(([, r]) => r === "discover").map(([id]) => id),
   );
+  const [windowMode, setWindowMode] = useState<DeskWindow>("today");
+  const [minutes, setMinutes] = useState<Minutes>(5);
+  const mode =
+    profile.paused && (windowMode === "blind" || windowMode === "catchUp")
+      ? "today"
+      : windowMode;
+  const daily =
+    scope === "briefing"
+      ? briefing(selectWindow(events, snapshot, mode), snapshot, minutes)
+      : null;
+  const picks = daily && fit(daily.stories, minutes);
   const feed = search(
-    filterStories(edition?.live ? ordered : events, country),
+    filterStories(picks ?? (edition?.live ? ordered : events), country),
     scope,
     query,
     profile,
     discoveries,
   );
   const story = detail ? events.find((e) => e.id === selected) : feed[0];
+  const match = story && matchWatch(profile.watch, story);
   const missing = detail && edition && !events.some((e) => e.id === selected);
   const live = !!edition?.live;
   const needsToken = !!edition?.route && !edition.managed;
@@ -164,11 +196,14 @@ function App({ access }: { access: Access }) {
     earlier &&
     story &&
     story.sources.filter((s) => !earlier.ids.includes(s.id));
-  const prepIds = ordered.slice(0, 5).map((e) => e.id);
+  const prepIds = (daily ? feed : ordered).slice(0, 5).map((e) => e.id);
+  const thread = story ? timeline(events, story) : [];
+  const before = story && thread.filter((e) => e.date < story.date).at(-1);
+  const after = story && thread.find((e) => e.date > story.date);
   const toPrepare = live
     ? events.filter((e) => prepIds.includes(e.id))
     : events.slice(0, 3);
-  useImpressions(feed, pass);
+  useImpressions(feed, pass, daily && !detail ? "front" : "list");
   useReading(detail && !missing && !profile.paused ? story : undefined, engage);
   function allowed() {
     if (needsToken && !token) {
@@ -291,6 +326,24 @@ function App({ access }: { access: Access }) {
       window.scrollTo(0, 0);
     });
   }
+  async function saveSources(muted: string[]) {
+    await api("me/sources", { muted });
+    clear();
+    setPrepared(false);
+    setError(undefined);
+    markUnsupported("");
+    // Never leave stale excluded headlines on screen after a successful write.
+    setManage(false);
+    setBusy(true);
+    setEdition(undefined);
+    try {
+      setEdition(await api<Edition>("edition?lang=" + lang));
+    } catch {
+      setError("error");
+    } finally {
+      setBusy(false);
+    }
+  }
   function prepare() {
     if (needsToken && !token) {
       modal.current?.showModal();
@@ -342,6 +395,21 @@ function App({ access }: { access: Access }) {
       </p>
     )
   );
+  const prepareAction = !noAI && toPrepare.length > 0 && (
+    <button
+      className="prep"
+      disabled={busy}
+      title={t("prepNote")}
+      onClick={prepare}
+    >
+      {busy ? (
+        <LoaderCircle className="spin" size={15} />
+      ) : (
+        <Sparkles size={15} />
+      )}
+      {t("ready")}
+    </button>
+  );
   return (
     <>
       <header>
@@ -372,7 +440,9 @@ function App({ access }: { access: Access }) {
                 ))}
               </select>
             </label>
+            <AppearanceControl lang={lang} />
             <button
+              className="budget-open"
               title={t("ai")}
               aria-label={t("ai")}
               disabled={busy || !budget}
@@ -429,10 +499,11 @@ function App({ access }: { access: Access }) {
           <div className="filter">
             <div className="scopes">
               {scopes
-                .filter((s) => live || s !== "discover")
+                .filter((s) => live || (s !== "discover" && s !== "briefing"))
                 .map((s) => (
                   <button
                     key={s}
+                    data-scope={s}
                     aria-pressed={scope === s}
                     onClick={() => {
                       clear();
@@ -470,6 +541,17 @@ function App({ access }: { access: Access }) {
               </label>
               {live && (
                 <>
+                  {edition.sources && (
+                    <button
+                      className="source-settings"
+                      title={t("manageOutlets")}
+                      aria-label={t("manageOutlets")}
+                      disabled={busy}
+                      onClick={() => setManage(true)}
+                    >
+                      <ListFilter size={17} />
+                    </button>
+                  )}
                   <button
                     title={t("order")}
                     aria-label={t("order")}
@@ -493,6 +575,26 @@ function App({ access }: { access: Access }) {
             </div>
           </div>
         )}
+        {edition && !detail && scope === "following" && (
+          <WatchSettings
+            watch={profile.watch}
+            lang={lang}
+            change={(watch) => patch({ watch })}
+          />
+        )}
+        {edition?.route && !detail && (
+          <AskEdition
+            key={lang + "-" + scope + "-" + country}
+            lang={lang}
+            api={api}
+            feed={feed}
+            token={needsToken ? token : ""}
+            allowed={allowed}
+            busy={busy}
+            run={run}
+            onBudget={(b) => setEdition((old) => old && { ...old, budget: b })}
+          />
+        )}
         {missing && (
           <p role="alert">
             {t("unknown")} <button onClick={clear}>{t("back")}</button>
@@ -508,6 +610,28 @@ function App({ access }: { access: Access }) {
               </button>
             )}
           </div>
+        ) : daily && !detail ? (
+          <>
+            <div className="line">
+              <h2>
+                <Newspaper size={20} />
+                {t("briefing")}
+              </h2>
+              {prepareAction}
+            </div>
+            {alert}
+            <FrontPage
+              stories={feed}
+              lang={lang}
+              choose={choose}
+              mode={mode}
+              setMode={setWindowMode}
+              minutes={minutes}
+              setMinutes={setMinutes}
+              paused={!!profile.paused}
+            />
+            {!feed.length && <p className="empty">{t("emptyFeed")}</p>}
+          </>
         ) : (
           <div className={"layout " + (detail ? "opened" : "")}>
             <aside>
@@ -522,26 +646,38 @@ function App({ access }: { access: Access }) {
                       : scope,
                   )}
                 </h2>
-                {!noAI && toPrepare.length > 0 && (
-                  <button
-                    className="prep"
-                    disabled={busy}
-                    title={t("prepNote")}
-                    onClick={prepare}
-                  >
-                    {busy ? (
-                      <LoaderCircle className="spin" size={15} />
-                    ) : (
-                      <Sparkles size={15} />
-                    )}
-                    {t("ready")}
-                  </button>
-                )}
+                {prepareAction}
               </div>
+              {scope === "updates" && feed.length > 0 && (
+                <div className="brief-note">
+                  <small>
+                    {t(profile.paused ? "pausedNote" : "inboxNote")}
+                  </small>
+                </div>
+              )}
+              {scope === "saved" && feed.length > 0 && (
+                <div className="brief-note">
+                  <button
+                    className="download-saved"
+                    onClick={() => downloadSaved(feed, events, lang, live)}
+                  >
+                    <Download size={16} /> {t("offline")} · {feed.length}
+                  </button>
+                  <small>{t("fileNote")}</small>
+                </div>
+              )}
               {!detail && alert}
               {!feed.length && (
                 <p className="empty">
-                  {t(!events.length ? "noFeeds" : "emptyFeed")}
+                  {t(
+                    !events.length
+                      ? "noFeeds"
+                      : scope === "updates" && !query
+                        ? profile.following.length || profile.watch.length
+                          ? "caughtUp"
+                          : "followPrompt"
+                        : "emptyFeed",
+                  )}
                 </p>
               )}
               {feed.map((e) => (
@@ -556,14 +692,32 @@ function App({ access }: { access: Access }) {
                     <div className="kicker">
                       {t(e.country)} <i /> {e.topic}
                     </div>
+                    {daily && <b>{t(daily.reasons.get(e.id) ?? "edition")}</b>}
+                    {scope === "updates" && (
+                      <b>
+                        {t(development(profile, e).label)}{" "}
+                        {development(profile, e).count || ""}
+                      </b>
+                    )}
                     <strong lang={live ? e.sources[0]?.lang : lang}>
                       {e.title}
                     </strong>
+                    {daily &&
+                      (e.claims.find((claim) => claim.kind === "overview")
+                        ?.text ||
+                        e.summary) && (
+                        <span className="brief-summary">
+                          {e.claims.find((claim) => claim.kind === "overview")
+                            ?.text ?? e.summary}
+                        </span>
+                      )}
                     <small>
                       {date(e.date, lang)} <i />{" "}
-                      {e.sources.length === 1
-                        ? t("oneSource")
-                        : e.sources.length + " " + t("sources").toLowerCase()}
+                      {originCount(e) === 0
+                        ? t("institutionsOnly")
+                        : e.sources.length === 1
+                          ? t("oneSource")
+                          : e.sources.length + " " + t("sources").toLowerCase()}
                     </small>
                   </div>
                   {live ? <Print id={e.id} /> : <Artwork id={e.id} small />}
@@ -584,7 +738,7 @@ function App({ access }: { access: Access }) {
             {story && (
               <article ref={pane} tabIndex={-1}>
                 <button
-                  className="back"
+                  className={daily && detail ? "back back-brief" : "back"}
                   onClick={() => {
                     clear();
                     window.scrollTo(0, 0);
@@ -598,6 +752,11 @@ function App({ access }: { access: Access }) {
                   {t(story.country)} <i /> {story.topic}{" "}
                   <time>{date(story.date, lang)}</time>
                 </div>
+                {match && (
+                  <span className="watch-match">
+                    {t("watchReason")} · {match}
+                  </span>
+                )}
                 <h1 lang={live ? story.sources[0]?.lang : lang}>
                   {story.title}
                 </h1>
@@ -605,6 +764,7 @@ function App({ access }: { access: Access }) {
                   <small>
                     {story.sources[0]?.outlet} ·{" "}
                     {story.sources[0]?.lang.toUpperCase()}{" "}
+                    {story.sources[0]?.primary && " · " + t("institution")}
                     {originCount(story) === 1 ? " · " + t("oneOrigin") : ""}
                   </small>
                 )}
@@ -633,11 +793,11 @@ function App({ access }: { access: Access }) {
                     )}
                   </button>
                   <button
-                    aria-pressed={follows(profile, story)}
+                    aria-pressed={followsThread(profile, story)}
                     onClick={() =>
                       setProfile({
                         ...profile,
-                        following: follows(profile, story)
+                        following: followsThread(profile, story)
                           ? profile.following.filter(
                               (id) =>
                                 ![story.id, ...story.timeline].includes(id),
@@ -647,7 +807,7 @@ function App({ access }: { access: Access }) {
                     }
                   >
                     <Bell size={16} />
-                    {t(follows(profile, story) ? "unfollow" : "follow")}
+                    {t(followsThread(profile, story) ? "unfollow" : "follow")}
                   </button>
                   <button
                     onClick={async () => {
@@ -668,13 +828,15 @@ function App({ access }: { access: Access }) {
                   </button>
                 </div>
                 {live && (
-                  <details className="why">
-                    <summary>{t("why")}</summary>
-                    <small>
-                      {t(reasons.get(story.id) ?? "edition")} ·{" "}
-                      {t(story.country)} · {story.topic}
-                    </small>
-                  </details>
+                  <ReasonPanel
+                    key={story.id}
+                    t={t}
+                    reason={
+                      (daily?.reasons ?? reasons).get(story.id) ?? "edition"
+                    }
+                    paused={profile.paused}
+                    adjust={(n) => engage(story, n)}
+                  />
                 )}
                 {earlier && earlier.version !== story.version && (
                   <button
@@ -691,6 +853,26 @@ function App({ access }: { access: Access }) {
                   </button>
                 )}
 
+                {(before || after) && (
+                  <div className="thread-links">
+                    {before && (
+                      <button
+                        title={before.title}
+                        onClick={() => choose(before.id)}
+                      >
+                        ← {t("previousStory")} · {date(before.date, lang)}
+                      </button>
+                    )}
+                    {after && (
+                      <button
+                        title={after.title}
+                        onClick={() => choose(after.id)}
+                      >
+                        {t("nextStory")} · {date(after.date, lang)} →
+                      </button>
+                    )}
+                  </div>
+                )}
                 <div className="tabs">
                   {Object.entries(tabs).map(([id, Icon]) => (
                     <button
@@ -708,15 +890,28 @@ function App({ access }: { access: Access }) {
                     </button>
                   ))}
                 </div>
+                {tab === "compare" && (
+                  <>
+                    <Headlines key={story.id} story={story} jump={jump} t={t} />
+                    <EvidenceLens
+                      key={"figures-" + story.id}
+                      story={story}
+                      lang={lang}
+                      jump={jump}
+                    />
+                  </>
+                )}
                 {tab === "compare" &&
                   (story.claims.length ? (
                     <>
                       <div className="meta">
                         <span>{edition.route ?? t("trial")}</span>
                         <span>
-                          {originCount(story) === 1
-                            ? t("oneOrigin")
-                            : originCount(story) + " " + t("origins")}{" "}
+                          {originCount(story) === 0
+                            ? t("institutionsOnly")
+                            : originCount(story) === 1
+                              ? t("oneOrigin")
+                              : originCount(story) + " " + t("origins")}{" "}
                           <i />{" "}
                           {[...new Set(story.sources.map((s) => s.lang))]
                             .join(" · ")
@@ -792,8 +987,8 @@ function App({ access }: { access: Access }) {
                     ) : null,
                   )}
                 {tab === "history" &&
-                  (story.timeline.length ? (
-                    timeline(events, story).map((e) => (
+                  (thread.length > 1 ? (
+                    thread.map((e) => (
                       <button
                         className="event"
                         key={e.id}
@@ -803,9 +998,23 @@ function App({ access }: { access: Access }) {
                           choose(e.id);
                         }}
                       >
-                        <time>{date(e.date, lang)}</time>
+                        <time>
+                          <b>
+                            {t(
+                              e.id === story.id
+                                ? "here"
+                                : e.date === story.date
+                                  ? "sameDay"
+                                  : e.date < story.date
+                                    ? "previousStory"
+                                    : "nextStory",
+                            )}
+                          </b>
+                          {date(e.date, lang)}
+                        </time>
                         <strong lang={live ? e.sources[0]?.lang : lang}>
                           {e.title}
+                          <Evolution story={e} lang={lang} />
                         </strong>
                       </button>
                     ))
@@ -817,6 +1026,14 @@ function App({ access }: { access: Access }) {
           </div>
         )}
       </main>
+      {manage && edition?.sources && (
+        <SourcePanel
+          settings={edition.sources}
+          save={saveSources}
+          close={() => setManage(false)}
+          t={t}
+        />
+      )}
       {budget && (
         <dialog
           onClose={() => modal.current?.querySelector("form")?.reset()}
@@ -878,6 +1095,7 @@ function App({ access }: { access: Access }) {
             <small>
               {t("reset")} · {new Date(budget.reset).toLocaleString(lang)}
             </small>
+            <Usage budget={budget} hits={edition?.usage?.cacheHits} t={t} />
             <label>
               {t("limit")}
               <input

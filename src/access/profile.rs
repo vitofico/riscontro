@@ -15,6 +15,7 @@ struct Preferences {
     pins: Vec<String>,
     saved: Vec<String>,
     following: Vec<String>,
+    watch: Vec<String>,
     read: BTreeMap<String, Cursor>,
     #[serde(rename = "initialized")]
     _initialized: bool,
@@ -54,6 +55,13 @@ fn validate(value: &Value) -> Result<()> {
             .iter()
             .any(|s| !matches!(s.as_str(), "IT" | "ES" | "EU" | "WORLD"))
         || p.saved.iter().chain(&p.following).any(|s| !valid_id(s))
+        || p.watch.len() > 30
+        || p.watch.iter().any(|phrase| {
+            !(2..=64).contains(&phrase.chars().count())
+                || phrase.trim() != phrase
+                || !phrase.chars().any(char::is_alphanumeric)
+                || phrase.chars().any(char::is_control)
+        })
         || p.read.len() > 500
         || p.read.iter().any(|(id, c)| {
             !valid_id(id)
@@ -106,9 +114,12 @@ mod tests {
     #[test]
     fn only_sync_preferences() {
         assert!(
-            validate(&json!({"pins":["IT","ES"],"saved":["rent-vote"],"language":"es"})).is_ok()
+            validate(&json!({"pins":["IT","ES"],"saved":["rent-vote"],"language":"es","watch":["Pedro Sánchez","Sénat"]})).is_ok()
         );
         for v in [
+            json!({"watch":[" "]}),
+            json!({"watch":["x".repeat(65)]}),
+            json!({"watch":vec!["word";31]}),
             json!({"signals":{}}),
             json!({"token":"never"}),
             json!({"pins":["ZZ"]}),

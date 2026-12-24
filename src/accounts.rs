@@ -9,10 +9,7 @@ pub async fn run(
     name: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     const HELP: &str = "Usage: riscontro account-create|account-password USERNAME (password via stdin), account-list, account-disable|account-enable|account-revoke READER_ID";
-    let mut client = db
-        .connect()
-        .await
-        .map_err(|_| "database connection failed")?;
+    let mut client = db.connect().await.map_err(|_| "Database unavailable")?;
     if command == "account-list" {
         for r in client
             .query(
@@ -105,6 +102,8 @@ async fn revoke(
     tx: &mut tokio_postgres::Transaction<'_>,
     id: &str,
 ) -> Result<(), tokio_postgres::Error> {
+    tx.execute("DELETE FROM mobile_grants WHERE reader=$1", &[&id])
+        .await?;
     tx.execute("DELETE FROM sessions WHERE reader=$1", &[&id])
         .await?;
     Ok(())

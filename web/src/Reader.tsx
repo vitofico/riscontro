@@ -54,7 +54,9 @@ export function Evidence({
       </h3>
       <small>
         {date(s.date, lang)} <i />{" "}
-        {s.social ? t("social") : t("origin") + " · " + s.origin}
+        {s.social
+          ? t("social")
+          : (s.primary ? t("institution") : t("origin")) + " · " + s.origin}
       </small>
       <h2 lang={s.lang}>{s.title}</h2>
       {s.text && <p lang={s.lang}>{s.text}</p>}
@@ -175,25 +177,48 @@ export function Ask({
           });
         }}
       >
-        {last && (
-          <button
-            type="button"
-            className="prep"
-            onClick={() =>
-              edit(
-                {
-                  it: "Quali sviluppi sono documentati dopo il ",
-                  es: "¿Qué novedades se documentan después del ",
-                  en: "What developments are documented after ",
-                }[lang] +
-                  new Date(last).toISOString() +
-                  "?",
-              )
-            }
-          >
-            {t("since")} →
-          </button>
-        )}
+        <div className="question-shortcuts">
+          {event.timeline.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="prep"
+                disabled={busy}
+                onClick={() => edit(t("contextQuestion"))}
+              >
+                {t("askBefore")} →
+              </button>
+              <button
+                type="button"
+                className="prep"
+                disabled={busy}
+                onClick={() => edit(t("laterQuestion"))}
+              >
+                {t("askLater")} →
+              </button>
+            </>
+          )}
+          {last && (
+            <button
+              type="button"
+              className="prep"
+              disabled={busy}
+              onClick={() =>
+                edit(
+                  {
+                    it: "Quali sviluppi sono documentati dopo il ",
+                    es: "¿Qué novedades se documentan después del ",
+                    en: "What developments are documented after ",
+                  }[lang] +
+                    new Date(last).toISOString() +
+                    "?",
+                )
+              }
+            >
+              {t("since")} →
+            </button>
+          )}
+        </div>
         <div>
           <input
             value={question}

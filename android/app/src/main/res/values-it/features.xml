@@ -1,0 +1,19 @@
+<resources>
+    <string name="week">Sette giorni</string>
+    <string name="watch">Argomenti</string>
+    <string name="watch_help">Segui fino a 30 persone, temi o frasi sui tuoi dispositivi. Usa da 2 a 64 caratteri. Le corrispondenze si basano sul testo disponibile.</string>
+    <string name="phrase">Persona o argomento</string>
+    <string name="matches_watch">Segui · %1$s</string>
+    <string name="quiet">Orario silenzioso</string>
+    <string name="quiet_help">Ora locale. Le novità non lette vengono raggruppate al controllo successivo alla fine del silenzio.</string>
+    <string name="quiet_start">Dalle %1$s</string>
+    <string name="quiet_end">Alle %1$s</string>
+    <string name="pending_count">Novità da leggere · %1$d</string>
+    <string name="listen">Ascolta la rassegna</string>
+    <string name="stop_voice">Interrompi ascolto</string>
+    <string name="no_voice">Voce offline non disponibile. Controlla le voci installate per le lingue della rassegna.</string>
+    <string name="institution">Comunicato istituzionale</string>
+    <string name="ask_all">Chiedi tra le notizie</string>
+    <string name="ask_all_help">Fai una domanda sulle notizie disponibili. Verifica i passaggi citati. Le nuove risposte consumano la quota IA giornaliera.</string>
+    <string name="no_route">Nessun servizio IA configurato sul server.</string>
+</resources>

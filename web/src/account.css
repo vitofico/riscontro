@@ -32,11 +32,11 @@
   width: 100%;
 }
 .signin .sheet {
-  background: #fffefa;
+  background: var(--raised);
   padding: clamp(22px, 3.2vw, 44px);
   border: 1px solid var(--rule);
   border-top: 4px solid var(--green);
-  box-shadow: 0 12px 35px #17372b09;
+  box-shadow: 0 12px 35px rgb(var(--shadow) / 0.06);
 }
 .signin .sheet h2 {
   font-size: 32px;
@@ -87,7 +87,7 @@
   height: 1px;
 }
 .signin .sheet .alert {
-  color: #972e19;
+  color: var(--danger);
 }
 .signin .sheet button.switch {
   margin: 20px auto 0;
@@ -121,7 +121,7 @@
 }
 .account-sheet .exit,
 .account-sheet .device button {
-  color: #972e19;
+  color: var(--danger);
   font-size: 14px;
   font-weight: 600;
 }
@@ -139,7 +139,7 @@
 }
 .sync-warning {
   padding: 12px 0;
-  color: #972e19;
+  color: var(--danger);
   font-size: 14px;
 }
 .sync-warning button {

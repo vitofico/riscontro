@@ -1,0 +1,150 @@
+.front {
+  padding: 1.2rem 0;
+  border-bottom: 3px double var(--ink);
+  margin-bottom: 1.5rem;
+}
+.front-date,
+.front-controls,
+.front-controls > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.front-date {
+  font: 600 1.15rem var(--serif);
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 0.65rem;
+}
+.front-date time {
+  color: var(--secondary-accent);
+}
+.front-date time:first-letter {
+  text-transform: uppercase;
+}
+.front-controls {
+  padding: 0.85rem 0;
+}
+.front-controls button {
+  border: 1px solid var(--rule);
+  border-radius: 1.5rem;
+  font-size: 0.88rem;
+  padding: 0.45rem 0.8rem;
+}
+.front-controls button[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--green);
+  border-color: var(--green);
+}
+.front p,
+.lens p {
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--fade);
+  max-width: 85ch;
+}
+.front-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.3rem;
+  margin-top: 1.2rem;
+}
+.front-grid > button {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  text-align: left;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.front-grid > button:first-child {
+  grid-row: span 2;
+  justify-content: center;
+  padding-right: 1.25rem;
+  border-right: 1px solid var(--rule);
+}
+.front-grid > button:only-child {
+  grid-column: span 2;
+  border: 0;
+}
+.front-grid > button + button + button {
+  border-top: 1px solid var(--rule);
+  padding-top: 1.1rem;
+}
+.front-grid strong {
+  font: 630 1.55rem/1.1 var(--serif);
+}
+.front-grid > button:first-child strong {
+  font-size: clamp(1.9rem, 3vw, 3rem);
+  letter-spacing: -0.03em;
+}
+.front-grid small,
+.evolution small {
+  font-size: 0.8rem;
+  color: var(--fade);
+}
+.lens {
+  border-bottom: 1px solid var(--rule);
+  padding: 0.8rem 0;
+}
+.lens summary {
+  cursor: pointer;
+  color: var(--green);
+  font-weight: 600;
+}
+.lens button {
+  padding: 0.5rem 0;
+  justify-content: space-between;
+  width: 100%;
+  flex-wrap: wrap;
+}
+.lens p {
+  margin: 0.65rem 0;
+}
+.event .evolution {
+  display: block;
+  color: var(--fade);
+  font:
+    400 0.94rem/1.45 "DM Sans Variable",
+    sans-serif;
+  margin-top: 0.4rem;
+}
+.evolution small {
+  display: block;
+  margin-top: 0.35rem;
+}
+@media (max-width: 720px) {
+  .front-grid {
+    display: block;
+  }
+  .front-grid > button {
+    width: 100%;
+    padding: 0.85rem 0;
+  }
+  .front-grid > button:first-child {
+    border: 0;
+    padding: 0 0 0.85rem;
+  }
+  .front-grid > button + button {
+    border-top: 1px solid var(--rule);
+  }
+}
+.layout .back.back-brief {
+  display: flex;
+}
+.front-grid > button strong {
+  font-family: var(--reading-face);
+  font-size: calc(1.55rem * var(--reading-scale));
+}
+.front-grid > button:first-child strong {
+  font-size: calc(clamp(1.9rem, 3vw, 3rem) * var(--reading-scale));
+}
+.front-grid > button span {
+  font-size: calc(1rem * var(--reading-scale));
+}
+.front-grid > button:hover strong {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}

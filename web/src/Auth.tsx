@@ -8,6 +8,7 @@ import {
   Monitor,
   X,
 } from "lucide-react";
+import { AppearanceControl } from "./AppearanceControl";
 import { Artwork } from "./Artwork";
 import { translate } from "./i18n";
 import { authText, authFailure, type AuthLabel } from "./authCopy";
@@ -160,6 +161,7 @@ export function AuthGate({
           <img src="/mark.svg" alt="" />
           Riscontro
         </a>
+        <AppearanceControl lang={lang} />
         <label>
           <Globe2 size={16} />
           <select

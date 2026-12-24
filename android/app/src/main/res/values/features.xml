@@ -1,0 +1,19 @@
+<resources>
+    <string name="week">Seven days</string>
+    <string name="watch">Topics</string>
+    <string name="watch_help">Follow up to 30 people, topics or phrases across your devices. Each can have 2–64 characters. Matches use the wording in the available reports.</string>
+    <string name="phrase">Person or topic</string>
+    <string name="matches_watch">Following · %1$s</string>
+    <string name="quiet">Quiet hours</string>
+    <string name="quiet_help">Local time. Unread updates are grouped at the next check after quiet hours.</string>
+    <string name="quiet_start">From %1$s</string>
+    <string name="quiet_end">To %1$s</string>
+    <string name="pending_count">Unread updates · %1$d</string>
+    <string name="listen">Listen to briefing</string>
+    <string name="stop_voice">Stop reading aloud</string>
+    <string name="no_voice">An offline voice is unavailable. Check installed voices for the languages in this briefing.</string>
+    <string name="institution">Institutional release</string>
+    <string name="ask_all">Ask across stories</string>
+    <string name="ask_all_help">Ask about the available edition. Check the cited passages. New answers use your daily AI allowance.</string>
+    <string name="no_route">This server has no AI route configured.</string>
+</resources>

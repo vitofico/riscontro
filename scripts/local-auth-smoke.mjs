@@ -35,7 +35,20 @@ const child = spawn("./target/debug/riscontro", [], {
 });
 const closed = new Promise((resolve) => child.once("close", resolve));
 let spawnError;
-child.once("error", (error) => { spawnError = error; });
+child.once("error", (error) => {
+  spawnError = error;
+});
+
+async function admin(action, name, input) {
+  const proc = spawn("./target/debug/riscontro", ["account-" + action, name], {
+    cwd: fileURLToPath(new URL("../", import.meta.url)),
+    env: { DATABASE_URL, RISCONTRO_MODE: "demo" },
+    stdio: ["pipe", "ignore", "inherit"],
+  });
+  const result = once(proc, "close");
+  proc.stdin.end(input ? input + "\n" : "");
+  assert.equal((await result)[0], 0, "Operator command failed: " + action);
+}
 
 async function ready() {
   const end = Date.now() + 30_000;
@@ -63,9 +76,16 @@ const anonymous = {};
 const denied = [401, 409];
 
 async function request(client, path, body, expected = [200], extra = {}) {
-  const method = body === undefined ? "GET" : [profile, budget].includes(path) ? "PUT" : "POST";
+  const method =
+    body === undefined
+      ? "GET"
+      : [profile, budget].includes(path)
+        ? "PUT"
+        : "POST";
   const headers = {
-    ...(body === undefined ? {} : { Origin: origin, "Content-Type": "application/json" }),
+    ...(body === undefined
+      ? {}
+      : { Origin: origin, "Content-Type": "application/json" }),
     ...(client.cookie ? { Cookie: client.cookie } : {}),
     ...(client.session ? { "X-Riscontro-Session": client.session } : {}),
     ...extra,
@@ -79,27 +99,49 @@ async function request(client, path, body, expected = [200], extra = {}) {
     signal: AbortSignal.timeout(15_000),
   });
   assert.equal(response.headers.get("www-authenticate"), null);
+  if (path === edition && response.ok && client !== anonymous) {
+    client.tag = response.headers.get("etag");
+    assert.ok(client.tag);
+  }
   const raw = await response.text();
   // Never emit credentials, cookies, session IDs or raw response payloads.
-  assert.ok(expected.includes(response.status), method + " " + path + " returned " + response.status);
+  assert.ok(
+    expected.includes(response.status),
+    method + " " + path + " returned " + response.status,
+  );
   if (!response.ok) return;
   const data = raw ? JSON.parse(raw) : null;
-  const cookies = response.headers.getSetCookie().filter((c) => /^[^=;]+=[^;]+/.test(c));
+  const cookies = response.headers
+    .getSetCookie()
+    .filter((c) => /^[^=;]+=[^;]+/.test(c));
   if (cookies.length && client !== anonymous) {
-    assert.ok(cookies.some((c) => /;\s*HttpOnly\b/i.test(c)), "Missing HttpOnly");
+    assert.ok(
+      cookies.some((c) => /;\s*HttpOnly\b/i.test(c)),
+      "Missing HttpOnly",
+    );
     client.cookie = cookies.map((c) => c.split(";")[0]).join("; ");
   }
-  if (data?.user?.session && client !== anonymous) client.session = data.user.session;
+  if (data?.user?.session && client !== anonymous)
+    client.session = data.user.session;
   return data;
 }
 
 async function signIn(credentials, register = false) {
   const client = {};
-  const data = await request(client, register ? "/auth/register" : "/auth/login",
-    credentials, register ? [200, 201] : [200]);
-  assert.ok(client.cookie && client.session && data.user.id, "Incomplete session");
+  const data = await request(
+    client,
+    register ? "/auth/register" : "/auth/login",
+    credentials,
+    register ? [200, 201] : [200],
+  );
+  assert.ok(
+    client.cookie && client.session && data.user.id,
+    "Incomplete session",
+  );
   const check = await request({ cookie: client.cookie }, "/auth/session");
-  assert.ok(check.user?.id === data.user.id && check.user.session === client.session);
+  assert.ok(
+    check.user?.id === data.user.id && check.user.session === client.session,
+  );
   return { ...client, user: data.user };
 }
 
@@ -112,7 +154,9 @@ const ok = [200, 204];
 try {
   await ready();
   const startup = await request(anonymous, "/auth/session");
-  assert.ok(startup.enabled && startup.local && startup.signup && !startup.oidc);
+  assert.ok(
+    startup.enabled && startup.local && startup.signup && !startup.oidc,
+  );
   assert.equal(startup.user, null);
   await request(anonymous, edition, undefined, [401]);
   const owner = await signIn({ username: "owner", password: ownerPassword });
@@ -136,38 +180,100 @@ try {
   assert.ok(tablet.user.id === a.user.id && tablet.session !== a.session);
   await request({ cookie: a.cookie }, edition, undefined, denied);
   await request({ session: a.session }, edition, undefined, denied);
-  await request({ cookie: a.cookie, session: b.session }, edition, undefined, denied);
-  await request({ cookie: a.cookie, session: tablet.session }, edition, undefined, denied);
+  await request(
+    { cookie: a.cookie, session: b.session },
+    edition,
+    undefined,
+    denied,
+  );
+  await request(
+    { cookie: a.cookie, session: tablet.session },
+    edition,
+    undefined,
+    denied,
+  );
 
+  await request(a, edition);
+  const oldTag = a.tag;
+  await request(tablet, edition, undefined, [304], { "If-None-Match": oldTag });
+  await request(b, edition, undefined, [200], { "If-None-Match": oldTag });
+  await request(anonymous, edition, undefined, [401], {
+    "If-None-Match": oldTag,
+  });
+  const none = await request(a, "/api/v1/ask", {
+    lang: "it",
+    question: "zzyyxx",
+  });
+  assert.deepEqual(none.events, []);
+  assert.deepEqual(none.claims, []);
+  assert.equal(none.budget.spent, 0);
+  await request(
+    a,
+    "/api/v1/ask",
+    { lang: "it", question: "affitti", ids: ["missing"] },
+    [409],
+  );
+  await request(
+    a,
+    "/api/v1/ask",
+    { lang: "it", question: "affitti", ids: [] },
+    [400],
+  );
+  await request(a, "/api/v1/ask", { lang: "it", question: "affitti" }, [401]);
   const original = await request(a, profile);
   assert.equal(original.profile, null);
-  const write = { revision: original.revision, profile: { pins: ["IT"], saved: ["abc"] } };
+  const write = {
+    revision: original.revision,
+    profile: {
+      pins: ["IT"],
+      saved: ["abc"],
+      watch: ["Pedro Sánchez", "Parlamento europeo"],
+    },
+  };
   await request(a, profile, write, [403], { Origin: null });
   await request(a, profile, write, [403], { Origin: "https://other.invalid" });
   await request(a, profile, write, [403], { Origin: "null" });
   await request(a, profile, write, [403], { "Sec-Fetch-Site": "cross-site" });
-  await request({ cookie: a.cookie, session: b.session }, profile, write, denied);
+  await request(
+    { cookie: a.cookie, session: b.session },
+    profile,
+    write,
+    denied,
+  );
   const saved = await request(a, profile, write);
   assert.ok(saved.revision > original.revision);
   assert.deepEqual(saved.profile, write.profile);
-  await request(tablet, profile, { ...write, profile: { pins: ["ES"] } }, [409]);
+  await request(
+    tablet,
+    profile,
+    { ...write, profile: { pins: ["ES"] } },
+    [409],
+  );
   assert.deepEqual(await request(tablet, profile), saved);
   assert.equal((await request(b, profile)).profile, null);
 
   await request(a, budget, { limit: 1, automatic: 0 });
   await request(b, budget, { limit: 0, automatic: 0 });
-  const view = await request(tablet, edition);
+  const view = await request(tablet, edition, undefined, [200], {
+    "If-None-Match": oldTag,
+  });
   assert.equal(view.budget.limit, 1);
   assert.equal(view.budget.spent, 0);
   const [event, next] = view.events;
   const synth = (client, story, status) =>
-    request(client, "/api/v1/events/" + story.id + "/syntheses",
-      { lang: "it", version: story.version }, status);
+    request(
+      client,
+      "/api/v1/events/" + story.id + "/syntheses",
+      { lang: "it", version: story.version },
+      status,
+    );
   const comparison = await synth(a, event);
   assert.ok(comparison.claims.length > 0);
   const replay = await synth(tablet, event);
   assert.deepEqual(replay.claims, comparison.claims);
   assert.equal(replay.budget.spent, 1);
+  assert.equal((await request(tablet, edition)).usage.cacheHits, 1);
+  assert.equal((await request(b, edition)).usage.cacheHits, 0);
   await synth(a, next, [429]);
   await synth(b, event, [429]);
   const isolated = await request(b, edition);
@@ -180,11 +286,25 @@ try {
   assert.ok(!list.some((s) => s.id === b.session));
   await request(a, "/auth/revoke", { id: tablet.session }, ok);
   await request(tablet, edition, undefined, denied);
-  assert.ok(!(await request(a, "/auth/sessions")).sessions.some((s) => s.id === tablet.session));
+  assert.ok(
+    !(await request(a, "/auth/sessions")).sessions.some(
+      (s) => s.id === tablet.session,
+    ),
+  );
 
   const replacement = { username: first.username, password: secret() };
-  await request(a, "/auth/password", { current: secret(), password: replacement.password }, [401]);
-  await request(a, "/auth/password", { current: first.password, password: replacement.password }, ok);
+  await request(
+    a,
+    "/auth/password",
+    { current: secret(), password: replacement.password },
+    [401],
+  );
+  await request(
+    a,
+    "/auth/password",
+    { current: first.password, password: replacement.password },
+    ok,
+  );
   const current = await request(a, "/auth/session");
   assert.ok(current.user?.id === a.user.id);
   await request(anonymous, "/auth/login", first, [401]);
@@ -196,7 +316,26 @@ try {
   await request(stale, profile, undefined, denied);
   assert.ok((await request(stale, "/auth/session")).user === null);
   assert.equal((await request(b, profile)).profile, null);
-  console.log("Local authentication, CSRF, revocation, profile and budget isolation passed");
+  const managed = fresh();
+  await admin("create", managed.username, managed.password);
+  const oldLogin = await signIn(managed);
+  const rotated = { username: managed.username, password: secret() };
+  await admin("password", rotated.username, rotated.password);
+  await request(oldLogin, edition, undefined, denied);
+  await request(anonymous, "/auth/login", managed, [401]);
+  const afterReset = await signIn(rotated);
+  await admin("revoke", afterReset.user.id);
+  await request(afterReset, edition, undefined, denied);
+  const beforeDisable = await signIn(rotated);
+  await admin("disable", beforeDisable.user.id);
+  await request(beforeDisable, edition, undefined, denied);
+  await request(anonymous, "/auth/login", rotated, [401]);
+  await admin("enable", beforeDisable.user.id);
+  assert.equal((await signIn(rotated)).user.id, oldLogin.user.id);
+  await request(beforeDisable, edition, undefined, denied);
+  console.log(
+    "Local authentication, CSRF, revocation, profile and budget isolation passed",
+  );
 } finally {
   if (child.exitCode === null && !spawnError) child.kill();
   const force = setTimeout(() => child.kill("SIGKILL"), 3000);

@@ -1,0 +1,96 @@
+import { expect, it } from "vitest";
+import {
+  aegeanPair,
+  choices,
+  colors,
+  defaults,
+  parseAppearance,
+} from "./appearance";
+
+it("uses the system preference until a mode is explicitly selected", () => {
+  expect(colors(defaults, false).scheme).toBe("light");
+  expect(colors(defaults, true).scheme).toBe("dark");
+  expect(colors({ ...defaults, mode: "dark" }, false).scheme).toBe("dark");
+  expect(colors({ ...defaults, mode: "light" }, true).scheme).toBe("light");
+  expect(colors({ ...defaults, mode: "oled" }, false)).toMatchObject({
+    scheme: "dark",
+    paper: "#000000",
+  });
+});
+
+it("retains only known, device-specific settings and tolerates corrupt storage", () => {
+  for (const raw of [null, "", "null", "false", "{", "[]"])
+    expect(parseAppearance(raw)).toEqual(defaults);
+  const preference = {
+    ...defaults,
+    mode: "dark",
+    density: "compact",
+    scale: "large",
+  };
+  expect(
+    parseAppearance(
+      JSON.stringify({ ...preference, day: "__proto__", token: "ignored" }),
+    ),
+  ).toEqual(preference);
+  expect(
+    parseAppearance(
+      JSON.stringify({ night: "fondale", mode: "unknown", measure: "narrow" }),
+    ),
+  ).toEqual({ ...defaults, night: "fondale", measure: "narrow" });
+});
+
+it("switches both Aegean variants without resetting text size or spacing", () => {
+  const selected = aegeanPair({
+    ...defaults,
+    scale: "large",
+    density: "compact",
+    mode: "dark",
+  });
+  expect(selected).toMatchObject({
+    mode: "system",
+    scale: "large",
+    density: "compact",
+  });
+  expect(colors(selected, false)).toMatchObject({
+    paper: "#FAF7EF",
+    "secondary-accent": "#A43F33",
+  });
+  expect(colors(selected, true)).toMatchObject({
+    paper: "#132D42",
+    "secondary-accent": "#F2A38E",
+  });
+});
+
+function luminance(hex: string) {
+  const values = [1, 3, 5]
+    .map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return values[0] * 0.2126 + values[1] * 0.7152 + values[2] * 0.0722;
+}
+function contrast(a: string, b: string) {
+  const x = luminance(a),
+    y = luminance(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+it("keeps day and night choices independent on a system switch", () => {
+  const preferred = parseAppearance('{"day":"riviera","night":"fondale"}');
+  expect(colors(preferred, false).palette).toBe("riviera");
+  expect(colors(preferred, true).palette).toBe("fondale");
+  expect(colors({ ...preferred, mode: "oled" }, false).palette).toBe("fondale");
+});
+for (const day of choices.day)
+  for (const night of choices.night) {
+    it(`keeps ${day} and ${night} readable in each appearance mode`, () => {
+      for (const mode of choices.mode) {
+        const p = colors({ ...defaults, day, night, mode }, false);
+        for (const paper of [p.paper, p.raised, p.sunken, p["accent-soft"]]) {
+          for (const ink of [p.ink, p["ink-2"], p.accent, p.danger])
+            expect(
+              contrast(paper, ink),
+              `${mode} ${ink} on ${paper}`,
+            ).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(contrast(p.accent, p["on-accent"])).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  }

@@ -1,3 +1,4 @@
+import { watched } from "./watch";
 import { useEffect, useRef, useState } from "react";
 import type { Language } from "./data";
 import type { Profile } from "./profile";
@@ -42,6 +43,7 @@ export function preferences(value: unknown, language: Language): Preferences {
     initialized: !!p.initialized,
     saved: validStrings(p.saved) ? p.saved : [],
     following: validStrings(p.following) ? p.following : [],
+    watch: watched(p.watch),
     pins: validStrings(p.pins)
       ? p.pins.filter((c) => c === "IT" || c === "ES")
       : [],
@@ -60,6 +62,7 @@ export function importedProfile() {
       !(
         p.saved?.length ||
         p.following?.length ||
+        p.watch?.length ||
         p.pins?.length ||
         Object.keys(p.read ?? {}).length
       )
@@ -110,6 +113,7 @@ export function merge(
     ...remote,
     saved: edits(before.saved, mine.saved, remote.saved),
     following: edits(before.following, mine.following, remote.following),
+    watch: watched(edits(before.watch, mine.watch, remote.watch)),
     pins: edits(before.pins, mine.pins, remote.pins),
     read,
     initialized:

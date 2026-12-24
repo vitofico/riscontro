@@ -1,0 +1,53 @@
+# Riscontro for Android
+
+Native Kotlin and Jetpack Compose reader for Android 8 or later. This is development source. Device and release verification are pending.
+
+## Development
+
+Use JDK 17 and Android SDK 35. Point ANDROID_HOME or a private local.properties at the SDK. From this directory, the verification commands are
+
+```sh
+./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+./gradlew --no-daemon :app:connectedDebugAndroidTest
+```
+
+The second command requires an emulator or device. Use a disposable device profile. The instrumentation test exercises Android Keystore and Room with a dedicated test key and database. Do not distribute debug builds. Signing credentials belong outside the checkout.
+
+## Sign in
+
+Enter the HTTPS origin of a trusted server running the mobile authentication routes. Authenticate with an existing local account or open Authentik in your system browser. If you already have a local profile, link your provider in the web account settings first unless the operator has migrated your identity. Public development guests are unsupported.
+
+The browser receives only the challenge. A random verifier remains encrypted in the app. A successful authorization returns a one-use code through `riscontro://auth/callback`. The app redeems it with the original verifier at the original HTTPS server. API calls refuse redirects. An expired session or a server revocation detected on refresh clears the local account.
+
+## Reading and storage
+
+- Choose English, Italian or Spanish in Account. Pin Italy or Spain, change the AI allowance, filter sources and optionally enable follow-up notifications. The app shows cited comparisons and lets you ask about the timeline. Reader-supplied AI tokens are held in memory for one submission.
+- The latest edition and up to 100 saved stories that leave it are available locally. Archived stories retain their original edition language. Opening an original goes to the publisher. AI calls, account changes and fresh news need a connection.
+- Saves, follows, reading progress, pins and language changes queue offline. Refresh retries them against the latest profile revision. Reader interest weights use active story time on this device. A story passed over receives a small negative weight only after at least 65% of its card was visible for 2.5 seconds, you scrolled past it and you opened something else. Saved, read and followed stories are exempt. Pause learning in Account. The ranking reserves opportunities for discovery.
+- Enabling notifications schedules network-connected checks through WorkManager approximately every three hours, subject to Android scheduling. Notifications omit headlines. Background checks never request AI generation.
+- The device holds one active account. Android Keystore protects the encrypted Room snapshot, including the session, offline editions and queued changes. Signing out clears these, including unsent changes. If server sign-out fails, revoke the session in the web app. Signing out leaves the Authentik browser session active.
+
+## Device walkthrough
+
+1. Test local login, direct Authentik login, cancellation and expired callbacks against a trusted staging origin. Verify both logins lead to the same linked reader and budget.
+2. Exercise portrait, landscape, large screens, dark mode and all languages. Open a comparison, inspect sources, ask about earlier coverage and follow a story.
+3. Disable networking, mark a story saved and restart. Make an independent change on the web, reconnect and refresh. Check both edits survived and the daily budget did not change.
+4. Check notification permission denial, updates on a followed thread and sign-out while disconnected. Sign in with a second account and verify the first reader’s content and pending actions are absent.
+
+## Appearance and daily reading
+
+Open Appearance from sign-in or Account. The defaults are Edicola by day and Vespro by night. Choose Riviera, Fondale or either Aegean variant independently. Use Aegean day and night selects both variants and follows the device without changing type or spacing. System follows device appearance. OLED keeps the night accent and switches the canvas to black. Typeface, size, column width and list density are device settings that survive sign-out. Android font scaling remains active.
+
+Briefing picks unread and revised stories from your pinned regions, international coverage, followed topics and discovery. Choose a 5, 10 or 20 minute reading window. Estimates cover in-app text only. Catch up uses the date of the last recorded read, or seven calendar days on a first visit, and includes revisions to older stories. Both views work from the available edition without an AI request.
+
+During device verification, exercise independent day and night choices, Aegean in both modes, OLED, large text, narrow columns and TalkBack. Open stories in a five-minute briefing and confirm that marking them read leaves the current selection stable.
+
+## Topics, updates and audio
+
+- Follow a person, institution, topic or phrase from Topics. Up to 30 terms sync through your profile. Matching ignores capitalization, accents and punctuation, but respects whole words and their order. Add translations separately. These alerts coexist with following individual story threads.
+- Updates can be grouped into a single optional notification. It opens the inbox and shows only a count. Local quiet hours default to 22:00–08:00 and can be changed or switched off in Account. The next eligible WorkManager run collects pending updates. Delivery is approximate.
+- Seven days shows the last seven calendar dates present in the rolling edition, including already read stories. Briefing, Catch up and Seven days offer foreground audio. Riscontro asks the system TTS engine for installed voices that declare offline support. An AI overview uses your edition language. Other headlines and excerpts use their source language. If any language lacks a local voice, install one in Android settings. There is no cloud speech fallback. Choose a trusted system engine. Leaving the view, switching accounts or putting the app in the background stops playback.
+- Ask across stories uses the same server-side allowance and route as individual questions. Answers stay in memory and include expandable source references. Institutional releases carry their own label.
+- Conditional edition refreshes reuse the encrypted snapshot for a matching server validator, language and session. Changes to sources, budgets or local comparisons invalidate the validator.
+
+During device verification, exercise offline narration, missing voices, multiple languages and interruption. Verify overnight silence, grouped alerts after waking, local and remote topic edits, source removal, conditional refreshes and answer isolation on logout.

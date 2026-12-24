@@ -5,12 +5,15 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_postgres::{Client, NoTls};
+mod refresh;
 
 #[derive(Clone)]
 pub struct Database {
     url: String,
     adapter: String,
     pub live: bool,
+    pub spending: Option<crate::spending::Ceilings>,
+    last_edition: std::sync::Arc<tokio::sync::Mutex<refresh::LastEdition>>,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +55,8 @@ impl Database {
             url,
             adapter,
             live: false,
+            spending: None,
+            last_edition: Default::default(),
         }
     }
     pub(crate) async fn connect(&self) -> Result<Client> {
@@ -109,11 +114,11 @@ impl Database {
         &self,
         vectors: &mut std::collections::HashMap<String, Vec<f32>>,
     ) -> Result<()> {
-        let fetched = crate::live::fetch().await.map_err(|_| Error("feeds"))?;
-        if !fetched.iter().any(|s| !s.social) {
-            return Err(Error("feeds"));
-        }
+        let mut last = self.last_edition.lock().await;
         let mut db = self.connect().await?;
+        let fetched = crate::live::fetch(Some(&db))
+            .await
+            .map_err(|_| Error("feeds"))?;
         let tx = db.transaction().await?;
         tx.execute("DELETE FROM articles WHERE seen_at < now()-interval '7 days' OR data->>'social'='true'",&[]).await?;
         tx.execute(
@@ -126,10 +131,30 @@ impl Database {
         let sources=tx.query("SELECT data FROM articles WHERE data->>'social'='false' ORDER BY data->>'date' DESC,id LIMIT 1800",&[]).await?.into_iter()
             .map(|r|serde_json::from_value(r.get(0)).map_err(|_|Error("database"))).collect::<Result<Vec<Source>>>()?;
         tx.commit().await?;
-        crate::embeddings::update(&sources, vectors).await;
+        crate::embeddings::update(&db, &sources, vectors).await;
+        let basis = crate::live::fingerprint(&sources, vectors);
+        if last.unchanged(&db, basis).await? {
+            println!(
+                "Feed refresh: {} items, news edition unchanged",
+                fetched.len()
+            );
+            return Ok(());
+        }
+        // All language editions share one event namespace. Match prior
+        // evidence once to keep links stable across a change of lead report.
+        let previous = db
+            .query(
+                "SELECT evidence FROM reports WHERE lang='it' ORDER BY id",
+                &[],
+            )
+            .await?
+            .into_iter()
+            .map(|r| serde_json::from_value(r.get(0)).map_err(|_| Error("database")))
+            .collect::<Result<Vec<Event>>>()?;
+        let catalogue = last.days.build(&sources, vectors, &previous);
         let mut editions = Vec::new();
         for lang in ["it", "es", "en"] {
-            let events = crate::live::events_with_vectors(lang, &sources, vectors);
+            let events = catalogue.edition(lang);
             if events.is_empty() {
                 return Err(Error("feeds"));
             }
@@ -138,19 +163,9 @@ impl Database {
                     .push(json!({"lang":lang,"position":position,"id":event.id,"evidence":event}));
             }
         }
-        let tx = db.transaction().await?;
-        tx.execute("DELETE FROM reports", &[]).await?;
-        tx.execute(
-            "INSERT INTO reports SELECT * FROM jsonb_populate_recordset(NULL::reports,$1)",
-            &[&json!(editions)],
-        )
-        .await?;
-        tx.commit().await?;
-        println!(
-            "Feed refresh: {} items, {} events",
-            fetched.len(),
-            editions.len() / 3
-        );
+        let count = editions.len() / 3;
+        last.publish(&db, basis, editions).await?;
+        println!("Feed refresh: {} items, {} events", fetched.len(), count);
         Ok(())
     }
     pub async fn social(&self) -> Result<Vec<Value>> {
@@ -236,7 +251,15 @@ impl Database {
     // Include all source revisions, reviewed output and route in cache identity.
     fn key(&self, event: &Event, lang: &str) -> String {
         use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(serde_json::to_vec(&(&self.adapter, lang, event)).unwrap());
+        // An unrelated addition to the timeline does not alter a comparison.
+        // Questions include their related evidence in the request key.
+        let digest = if self.live {
+            let mut reports: Vec<_> = event.sources.iter().collect();
+            reports.sort_by_key(|s| &s.id);
+            Sha256::digest(serde_json::to_vec(&(&self.adapter, lang, &event.id, reports)).unwrap())
+        } else {
+            Sha256::digest(serde_json::to_vec(&(&self.adapter, lang, event)).unwrap())
+        };
         digest.iter().map(|b| format!("{b:02x}")).collect()
     }
     pub async fn hydrate(&self, owner: &str, events: &mut [Event], lang: &str) -> Result<Budget> {
@@ -274,7 +297,14 @@ impl Database {
         if let Some(row)=tx.query_opt("SELECT result FROM attempts WHERE reader=$1 AND fingerprint=$2 AND
             ($3 OR state='done' OR (state='pending' AND started>now()-interval '2 minutes')) ORDER BY result IS NULL LIMIT 1",&[&owner,&key,&auto]).await? {
             return match row.get::<_,Option<Value>>(0) {
-                Some(v)=>Ok(Reservation::Cached(decode(v)?)),
+                Some(v)=>{
+                    let claims=decode(v)?;
+                    tx.execute("INSERT INTO cache_usage AS c(reader) VALUES ($1) ON CONFLICT(reader)
+                        DO UPDATE SET hits=CASE WHEN c.day=current_date THEN c.hits+1 ELSE 1 END,day=current_date",
+                        &[&owner]).await?;
+                    tx.commit().await?;
+                    Ok(Reservation::Cached(claims))
+                },
                 None=>Err(Error("busy")),
             }
         }
@@ -284,6 +314,9 @@ impl Database {
         let b = usage(tx.query_one(USAGE, &[&owner]).await?);
         if b.spent >= b.limit || (auto && b.prepared >= b.limit * b.automatic / 100) {
             return Err(Error("exhausted"));
+        }
+        if let Some(caps) = self.spending {
+            caps.reserve(&tx).await?;
         }
         let id=tx.query_one("INSERT INTO attempts(reader,fingerprint,automatic,started) VALUES ($1,$2,$3,now()) RETURNING id",&[&owner,&key,&auto]).await?.get(0);
         tx.commit().await?;
@@ -307,9 +340,44 @@ fn decode(value: Value) -> Result<Vec<Claim>> {
 }
 
 #[cfg(test)]
+pub(crate) async fn cache_test_db() -> Client {
+    let url = std::env::var("RISCONTRO_CATALOGUE_TEST_URL").unwrap();
+    let mut db = Database::new(url, "test".into());
+    db.live = true;
+    let client = db.connect().await.unwrap();
+    // The isolated source fixture has already created the schema. Each test
+    // uses private shadow tables and drops them by closing its own connection.
+    client
+        .batch_execute(
+            "
+        CREATE TEMP TABLE rss_cache (LIKE riscontro_live.rss_cache INCLUDING ALL);
+        CREATE TEMP TABLE headline_vectors (LIKE riscontro_live.headline_vectors INCLUDING ALL);
+        CREATE TEMP TABLE reports (LIKE riscontro_live.reports INCLUDING ALL);
+        SET search_path TO pg_temp",
+        )
+        .await
+        .unwrap();
+    client
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use uuid::Uuid;
+
+    #[test]
+    fn comparison_cache_tracks_material_evidence() {
+        let mut db = Database::new(String::new(), "route".into());
+        db.live = true;
+        let mut event = ingest::events("it").remove(0);
+        let key = db.key(&event, "it");
+        event.timeline.clear();
+        event.sources.reverse();
+        assert_eq!(key, db.key(&event, "it"));
+        assert_ne!(key, db.key(&event, "es"));
+        event.sources[0].title.push_str(" correction");
+        assert_ne!(key, db.key(&event, "it"));
+    }
 
     #[tokio::test]
     #[ignore = "requires local Riscontro database with initialized schema"]

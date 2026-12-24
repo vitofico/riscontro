@@ -8,6 +8,8 @@ pub struct Source {
     #[serde(default)]
     pub social: bool,
     #[serde(default)]
+    pub primary: bool,
+    #[serde(default)]
     pub country_hint: String,
     pub origin: String,
     pub lang: String,

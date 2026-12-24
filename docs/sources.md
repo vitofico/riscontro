@@ -1,6 +1,6 @@
 # Live catalogue
 
-The local reader uses the fixed [feed list](../sources.json). Changing the list requires a rebuild. No publisher account, paid API, crawling of linked pages, paywall workaround, third-party proxy or reader credentials are involved. A feed's availability cannot guarantee access to every linked page. Remove any feed that begins gating content.
+The default [feed list](../sources.json) is built into the server. Operators can add reviewed feeds at startup. No publisher account, paid API, crawling of linked pages, paywall workaround, third-party proxy or reader credentials are involved. A feed's availability cannot guarantee access to every linked page. Remove any feed that begins gating content.
 
 ## Review and usage
 
@@ -17,3 +17,19 @@ Four concurrent requests, ten seconds per endpoint, 2.5 MB per response, no redi
 Matching uses normalized terms, trilingual aliases, a same-day gate, optional normalized vectors, and separate procedural stages. A rolling inverted index bounds candidate comparisons. Related events are suggestions based on shared terms, never assertions of cause. Outlet family, explicit wire names and copied wording provide approximate provenance. Different outlets can still draw on the same underlying evidence. A translated edition is not independent confirmation. Country hints come from dedicated domestic feeds or URL sections. Other country and topic labels are heuristic.
 
 An event ID follows its first member in date and source-ID order. Changes to cluster membership can change that anchor. A content digest versions the evidence. Keep the fixture suite for deterministic regressions and use `cargo test live::tests::live_probe -- --ignored --nocapture` for an explicit network check.
+
+## Adding a publication
+
+Operators can mount a read-only JSON file and set RISCONTRO_FEEDS_FILE to its path. Restart the server after changing it. The file adds up to 32 reviewed public feeds, with a combined file limit of 64 KiB. For example, replace the placeholder URL and label in this entry with a verified free feed.
+
+```json
+[{"outlet":"Example News","lang":"es","country":"ES","url":"https://news.example.org/rss"}]
+```
+
+Use a distinct outlet label, a direct public HTTPS URL and one of it, es or en. The country hint is optional and accepts IT, ES, EU or WORLD. Additional feeds use headlines only. No credentials, paid content, redirectors or private network destinations. Distribution rights and ongoing review remain the operator's responsibility.
+
+A reader can mute a publication across its languages. The shared collector and headline matching still process that outlet for other readers. Muting removes its evidence from future editions and model requests for this account. Previously exported copies remain unchanged.
+
+## Institutional publications
+
+Follow the [feed review procedure](feed-review.md) to evaluate candidates before adding them to a catalogue. Mark direct institutional releases with `"kind": "primary"`. Newsroom feeds default to `"kind": "news"`. Use an institution's release to document what it announced. Seek independent reporting to assess its claims. Social leads stay outside the passages supplied to the model.

@@ -28,6 +28,7 @@ jobs:
           node-version: 24
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - run: npm ci --prefix web && npm test --prefix web && npm run build --prefix web
+      - run: python3 scripts/review-feeds.test.py
       - run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked && cargo build --locked
       - name: Test reader, API and ledger
@@ -41,6 +42,13 @@ jobs:
           cargo test --locked ledger -- --ignored
           node web/smoke.mjs
           node web/smoke-live.mjs
+      - name: Check reader-specific sources with synthetic reports
+        env:
+          RISCONTRO_CATALOGUE_TEST_URL: postgres://riscontro:local-demo@127.0.0.1:53917/cataloguedb
+        run: |
+          docker exec "${{ job.services.db.id }}" createdb -U riscontro cataloguedb
+          cargo test --locked source_isolation -- --ignored
+          cargo test --locked refresh_cache -- --ignored
       - name: Test local accounts, OIDC and sign-in screens
         env:
           DATABASE_URL: postgres://riscontro:local-demo@127.0.0.1:53917/authdb
@@ -59,8 +67,10 @@ jobs:
           SQL
           RISCONTRO_TEST_LEGACY=true node scripts/local-auth-smoke.mjs
           node scripts/oidc-smoke.mjs
+          node scripts/ask-smoke.mjs
           unset RISCONTRO_TEST_PASSWORD
           node web/smoke-auth.mjs
+          node web/smoke-appearance.mjs
   image:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

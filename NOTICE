@@ -9,3 +9,7 @@ at /licenses/. Each dependency retains its own licence.
 The source code licence does not cover third-party reporting or social posts.
 Live headlines, excerpts and linked works belong to their respective authors
 and publishers. The sample reporting in fixtures is fictional.
+
+The Android development project includes the Gradle wrapper, distributed
+under the Apache License, Version 2.0. AndroidX, Kotlin, Gradle and OkHttp
+retain their respective licences and notices.

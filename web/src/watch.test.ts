@@ -1,0 +1,85 @@
+import { it, expect } from "vitest";
+import type { Story } from "./data";
+import { watched, matchWatch } from "./watch";
+import { empty, record, search, followsThread } from "./profile";
+import { merge, preferences } from "./sync";
+import { narration } from "./speech";
+
+const story: Story = {
+  id: "1",
+  version: 1,
+  country: "ES",
+  title: "Pedro Sánchez",
+  topic: "Política",
+  summary: "Madrid",
+  claims: [],
+  sources: [
+    {
+      id: "s1",
+      lang: "es",
+      social: false,
+      origin: "X",
+      outlet: "X",
+      url: "",
+      title: "El Gobierno",
+      text: "Los nuevos acuerdos",
+      date: "2026-03-01",
+    },
+  ],
+  timeline: [],
+  date: "2026-03-01",
+};
+it("matches whole phrases within individual fields, including excerpts", () => {
+  expect(matchWatch(["PEDRO-sanchez"], story)).toBe("PEDRO-sanchez");
+  expect(
+    matchWatch(["Sánch", "Sánchez Madrid", "Madrid El"], story),
+  ).toBeUndefined();
+  expect(matchWatch(["nuevos acuerdos"], story)).toBe("nuevos acuerdos");
+});
+it("sanitizes watches by Unicode character count and normalized spelling", () => {
+  const phrase = "𐐀".repeat(64);
+  expect(
+    watched([null, 1, "𐐀", "  Sánchez ", "sanchez", phrase, phrase + "a"]),
+  ).toEqual(["Sánchez", phrase]);
+  expect(
+    watched(Array.from({ length: 35 }, (_, i) => "topic " + i)),
+  ).toHaveLength(30);
+});
+it("marks matched updates without changing thread follows", () => {
+  const p = { ...empty, watch: ["politica"] };
+  expect(followsThread(p, story)).toBe(false);
+  expect(search([story], "updates", "", p, new Set())).toEqual([story]);
+  const read = record(p, story);
+  expect(search([story], "updates", "", read, new Set())).toEqual([]);
+  expect(
+    search([{ ...story, version: 2 }], "updates", "", read, new Set()),
+  ).toHaveLength(1);
+});
+it("keeps remote additions when one device replaces a watch", () => {
+  const before = preferences({ watch: ["Madrid"] }, "es");
+  const result = merge(
+    before,
+    { ...before, watch: ["Roma"] },
+    { ...before, watch: ["Madrid", "Lisboa"] },
+  );
+  expect(result.watch).toEqual(["Lisboa", "Roma"]);
+  expect(preferences({}, "it").watch).toEqual([]);
+});
+it("uses local voices only, falling back from an overview to the original language", () => {
+  const remote = { lang: "it-IT", localService: false };
+  const es = { lang: "es-ES", localService: true };
+  const it = { lang: "it-IT", localService: true };
+  const translated: Story = {
+    ...story,
+    claims: [{ kind: "overview", text: "Sintesi", sources: ["s1"] }],
+  };
+  expect(narration([translated], "it", [remote])).toEqual([]);
+  expect(narration([translated], "it", [remote, es])[0]).toMatchObject({
+    voice: es,
+    text: expect.stringContaining("El Gobierno"),
+  });
+  expect(narration([translated], "it", [remote, es, it])[0]).toMatchObject({
+    voice: it,
+    text: expect.stringContaining("Sintesi"),
+  });
+});

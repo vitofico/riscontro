@@ -22,6 +22,7 @@ The native server defaults to the demo at http://127.0.0.1:3917 and serves web/d
 | OWNER_PASSWORD | Bootstrap owner once with at least 24 random characters. See [account setup](authentication.md). |
 | PUBLIC_ORIGIN | Exact browser origin, including port when nonstandard. Use HTTPS outside loopback. |
 | DATABASE_URL | Dedicated local Postgres database. The default matches compose.yaml. Use a private network, the driver uses no transport encryption. |
+| RISCONTRO_FEEDS_FILE | Optional file of [additional public feeds](sources.md). |
 | DEFAULT_COUNTRIES | Up to two comma-separated initial pins such as IT,ES. Applies to new profiles only. |
 | SVINCOLO_BASE | Trusted OpenAI-compatible base URL ending in /v1. |
 | SVINCOLO_ROUTE | Allowed managed Chat Completions alias, supplied together with the base URL. |
@@ -39,9 +40,19 @@ For Compose, add optional configuration under services.app.environment in a priv
 
 ## Costs and availability
 
-Each account shares one daily request ledger across its devices. Unauthenticated loopback development uses per-browser cookies. The initial allowance is 18 dispatches per UTC day. Preparation can use 60% rounded down. Manual requests can use any remaining capacity. A cache hit costs zero. A timeout or interrupted attempt still consumes a slot. Automatic work skips previously attempted evidence. Use the individual comparison action to retry. Scheduled preparation is opt-in, runs in the selected UTC hour and covers three top stories in the chosen language. Browser preparation can select five ranked stories. No work is queued for past hours.
+Each account shares one daily request ledger across its devices. Unauthenticated loopback development uses per-browser cookies. The initial allowance is 18 dispatches per UTC day. Preparation can use 60% rounded down. Manual requests can use any remaining capacity. A cache hit costs zero. A timeout or interrupted attempt still consumes a slot. Automatic work skips previously attempted evidence. Use the individual comparison action to retry. Scheduled preparation is opt-in, runs in the selected UTC hour and covers up to three stories in the chosen language. It reserves space for pinned countries and international coverage where available, prioritizing unseen developments in followed threads within each region. Browser preparation can select five ranked stories. No work is queued for past hours.
 
-This limits dispatches, not money or model tokens. Configure provider limits separately. Shared embedding work is independent of the reading allowance. Use a local model for this route. Headline vectors are held in memory and refreshed on changes. Restart after changing the underlying model of an alias. When embeddings fail, matching uses terms and dates. Use a single application replica per database.
+Request allowances count dispatches. For managed chat you can also set all three optional ceilings below in millionths of a single billing currency. Use a conservative maximum per dispatch derived from your route pricing and token bounds. Leave them unset if the route has no known upper bound.
+
+| Variable | Meaning |
+| --- | --- |
+| AI_CALL_MAX_MICROS | Positive maximum charge reserved for each new request. |
+| AI_DAY_MAX_MICROS | Aggregate allowance across readers per UTC day. Zero blocks new requests. |
+| AI_MONTH_MAX_MICROS | Aggregate allowance across readers per UTC calendar month. |
+
+Each dispatch reserves the entire configured amount in the same transaction as the reader debit. Timeouts and failures retain the reservation. Cached results require no additional reservation. These totals track configured allowances from activation, not provider invoices. Configure provider limits separately. Embedding work is independent of the reading allowance. Use a local model for this route.
+
+The collector revalidates eligible RSS feeds for up to 24 hours and skips publishing unchanged editions. Social feeds are fetched separately. Headline vectors are persisted in PostgreSQL for up to 1,800 eligible articles and 4,096 dimensions per vector. Set SVINCOLO_EMBEDDINGS_REVISION to a new value when changing the model behind a stable alias and restart. When embeddings fail, matching uses terms and dates. Use a single application replica per database.
 
 ## Upgrade and recovery
 
@@ -74,3 +85,8 @@ node scripts/oidc-smoke.mjs
 unset RISCONTRO_TEST_PASSWORD
 node web/smoke-auth.mjs
 ```
+
+For the live source isolation fixture set RISCONTRO_CATALOGUE_TEST_URL to an additional empty disposable database. Run `cargo test --locked source_isolation -- --ignored`. It initializes the live schema with synthetic evidence and leaves that fixture in place for inspection. Use a fresh database on subsequent runs.
+
+
+After source_isolation, run `cargo test --locked refresh_cache -- --ignored` against the same disposable database. Run `node web/smoke-appearance.mjs` with the built web assets to exercise theme switching and persistence.

@@ -17,6 +17,7 @@ use tokio_postgres::{Client, Transaction};
 use uuid::Uuid;
 
 mod federated;
+mod mobile;
 mod profile;
 
 // The previous single-owner middleware used this reader for all owner data.
@@ -200,6 +201,7 @@ impl Access {
             .route("/auth/session", get(session))
             .route("/auth/login", post(login))
             .route("/auth/register", post(register))
+            .route("/auth/mobile/exchange", post(mobile::exchange))
             .route("/auth/login/oidc", get(federated::start))
             .route("/auth/callback", get(federated::callback))
             .layer(DefaultBodyLimit::max(8192))
@@ -224,8 +226,10 @@ async fn refresh_policy(client: &mut Client, local: bool, public: &str) -> Resul
     let changed=tx.execute("INSERT INTO login_policy AS p(fingerprint) VALUES($1)
         ON CONFLICT(singleton) DO UPDATE SET fingerprint=excluded.fingerprint WHERE p.fingerprint<>excluded.fingerprint",&[&fingerprint]).await?;
     if changed == 1 {
-        tx.batch_execute("DELETE FROM login_flows; DELETE FROM sessions")
-            .await?;
+        tx.batch_execute(
+            "DELETE FROM mobile_grants; DELETE FROM login_flows; DELETE FROM sessions",
+        )
+        .await?;
         // A disabled login method must not leave unattended SSO spending active.
         tx.execute(
             "DELETE FROM schedules WHERE reader IN (
@@ -507,6 +511,8 @@ async fn change_password(
     if updated != 1 {
         return Err(Error("session"));
     }
+    tx.execute("DELETE FROM mobile_grants WHERE reader=$1", &[&user.id])
+        .await?;
     tx.execute(
         "DELETE FROM sessions WHERE reader=$1 AND id<>$2",
         &[&user.id, &user.session],
@@ -567,6 +573,7 @@ pub async fn maintain(db: Database) {
                 .batch_execute(
                     "DELETE FROM sessions WHERE expires<=now();
                 DELETE FROM login_flows WHERE expires<=now();
+                DELETE FROM mobile_grants WHERE expires<=now();
                 DELETE FROM login_limits WHERE expires<=now()",
                 )
                 .await;

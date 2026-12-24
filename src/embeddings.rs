@@ -7,6 +7,8 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, env, sync::LazyLock, time::Duration};
 use tokio::sync::Mutex;
 
+mod cache;
+
 type Revisions = HashMap<String, [u8; 32]>;
 type Vectors = HashMap<String, Vec<f32>>;
 
@@ -18,6 +20,7 @@ struct Endpoint {
     url: Url,
     route: String,
     token: String,
+    revision: String,
 }
 
 impl Endpoint {
@@ -43,18 +46,28 @@ impl Endpoint {
         {
             return None;
         }
-        Some(Self { url, route, token })
+        Some(Self {
+            url,
+            route,
+            token,
+            revision: env::var("SVINCOLO_EMBEDDINGS_REVISION").unwrap_or_default(),
+        })
     }
 }
 
-pub async fn update(sources: &[Source], vectors: &mut HashMap<String, Vec<f32>>) {
+pub async fn update(
+    db: &tokio_postgres::Client,
+    sources: &[Source],
+    vectors: &mut HashMap<String, Vec<f32>>,
+) {
     let mut revisions = REVISIONS.lock().await;
     let Some(endpoint) = Endpoint::configured() else {
         revisions.clear();
         vectors.clear();
+        cache::clear(db).await;
         return;
     };
-    let work = refresh(sources, vectors, &mut revisions, &endpoint);
+    let work = refresh(sources, vectors, &mut revisions, &endpoint, Some(db));
     if !matches!(
         tokio::time::timeout(Duration::from_secs(90), work).await,
         Ok(Ok(()))
@@ -68,9 +81,10 @@ async fn refresh(
     vectors: &mut Vectors,
     revisions: &mut Revisions,
     endpoint: &Endpoint,
+    db: Option<&tokio_postgres::Client>,
 ) -> Result<(), ()> {
     let mut current = HashMap::new();
-    let mut pending = Vec::new();
+
     for s in sources {
         if s.social
             || s.title.trim().is_empty()
@@ -80,18 +94,45 @@ async fn refresh(
             continue;
         }
         let revision: [u8; 32] = Sha256::digest(
-            serde_json::to_vec(&(endpoint.url.as_str(), &endpoint.route, &s.title))
-                .map_err(|_| ())?,
+            serde_json::to_vec(&(
+                "headline-v1",
+                endpoint.url.as_str(),
+                &endpoint.route,
+                &endpoint.revision,
+                &s.title,
+            ))
+            .map_err(|_| ())?,
         )
         .into();
-        current.insert(&s.id, revision);
-        if revisions.get(&s.id) != Some(&revision) || !vectors.contains_key(&s.id) {
-            pending.push(s);
-        }
+        current.insert(s.id.clone(), revision);
     }
     // Invalidate stale data even if the request times out.
     revisions.retain(|id, digest| current.get(id) == Some(digest));
     vectors.retain(|id, _| revisions.contains_key(id));
+    if let Some(db) = db
+        && cache::restore(db, revisions, vectors, &current)
+            .await
+            .is_err()
+    {
+        eprintln!("Could not restore cached headline vectors.");
+    }
+    // Deduplicate identical headlines across publishers, preserving the
+    // original report IDs for downstream provenance and matching.
+    let mut by_key = HashMap::<[u8; 32], Vec<&String>>::new();
+    let mut pending = Vec::new();
+    for s in sources {
+        if s.social || vectors.contains_key(&s.id) {
+            continue;
+        }
+        let Some(key) = current.get(&s.id) else {
+            continue;
+        };
+        let ids = by_key.entry(*key).or_default();
+        if ids.is_empty() {
+            pending.push(s);
+        }
+        ids.push(&s.id);
+    }
     if pending.is_empty() {
         return Ok(());
     }
@@ -127,11 +168,27 @@ async fn refresh(
             // A reconfigured alias may point at a different embedding model.
             vectors.clear();
             revisions.clear();
+            if let Some(db) = db {
+                cache::clear(db).await;
+            }
             return Err(());
         }
-        for (source, embedding) in batch.iter().zip(embeddings) {
-            revisions.insert(source.id.clone(), current[&source.id]);
-            vectors.insert(source.id.clone(), embedding);
+        for (source, embedding) in batch.iter().zip(&embeddings) {
+            let key = current[&source.id];
+            for id in &by_key[&key] {
+                revisions.insert((*id).clone(), key);
+                vectors.insert((*id).clone(), embedding.clone());
+            }
+        }
+        if let Some(db) = db {
+            let rows = batch
+                .iter()
+                .zip(&embeddings)
+                .map(|(s, v)| (current[&s.id], v.as_slice()))
+                .collect();
+            if cache::persist(db, rows).await.is_err() {
+                eprintln!("Could not save headline vectors.");
+            }
         }
     }
     Ok(())
@@ -251,7 +308,7 @@ mod tests {
             }),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = Endpoint::new(
+        let mut endpoint = Endpoint::new(
             &format!("http://{}/v1", listener.local_addr().unwrap()),
             "local-vector".into(),
             "operator".into(),
@@ -268,19 +325,38 @@ mod tests {
         let mut vectors = Vectors::new();
         let mut revisions = Revisions::new();
         for _ in 0..2 {
-            refresh(&sources, &mut vectors, &mut revisions, &endpoint)
+            refresh(&sources, &mut vectors, &mut revisions, &endpoint, None)
                 .await
                 .unwrap();
         }
-        assert_eq!(total.load(Ordering::SeqCst), 13);
+        let unique = |items: &[Source]| {
+            items
+                .iter()
+                .filter(|s| !s.social)
+                .map(|s| &s.title)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+        };
+        let initial = unique(&sources);
+        assert_eq!(total.load(Ordering::SeqCst), initial);
+        assert_eq!(vectors.len(), 13);
         assert_eq!(vectors[&sources[0].id], vec![0.6, 0.8]);
         sources[0].title.push_str(" edited");
         let removed = sources.remove(2);
-        refresh(&sources, &mut vectors, &mut revisions, &endpoint)
+        refresh(&sources, &mut vectors, &mut revisions, &endpoint, None)
             .await
             .unwrap();
-        assert_eq!(total.load(Ordering::SeqCst), 14);
+        assert_eq!(total.load(Ordering::SeqCst), initial + 1);
         assert!(!vectors.contains_key(&removed.id));
+        let mut duplicate = sources[0].clone();
+        duplicate.id = "syndicated".into();
+        sources.push(duplicate);
+        endpoint.revision.push('2');
+        refresh(&sources, &mut vectors, &mut revisions, &endpoint, None)
+            .await
+            .unwrap();
+        assert_eq!(total.load(Ordering::SeqCst), initial + 1 + unique(&sources));
+        assert_eq!(vectors["syndicated"], vectors[&sources[0].id]);
         task.abort();
     }
 }

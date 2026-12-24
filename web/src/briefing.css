@@ -1,0 +1,146 @@
+.brief-note {
+  padding: 14px 12px;
+  background: var(--sunken);
+  display: grid;
+  gap: 6px;
+  border-bottom: 1px solid var(--rule);
+}
+.brief-note time,
+.download-saved,
+.thread-links button {
+  font-size: 13px;
+  color: var(--green);
+  font-weight: 650;
+}
+.brief-note time {
+  text-transform: capitalize;
+}
+.brief-summary {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  font:
+    400 14px/1.5 "DM Sans Variable",
+    sans-serif;
+  margin-bottom: 6px;
+  color: var(--fade);
+}
+.thread-links,
+.why div,
+.headlines span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.thread-links {
+  justify-content: space-between;
+  margin: 12px 0;
+}
+.thread-links button {
+  text-align: left;
+  padding: 6px 0;
+}
+.why div {
+  font-size: 13px;
+  color: var(--green);
+  margin: 7px 0;
+}
+.why button {
+  font-weight: 600;
+  padding: 5px 0;
+}
+.event time b {
+  display: block;
+  width: fit-content;
+  margin-bottom: 8px;
+}
+.headlines {
+  margin: 16px 0;
+  border-bottom: 1px solid var(--rule);
+  padding: 0 0 14px;
+}
+.headlines > small,
+.outlets > small {
+  display: block;
+  margin: 12px 0;
+}
+.headlines > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 1px;
+  background: var(--rule);
+  margin-top: 12px;
+}
+.headlines button {
+  padding: 16px;
+  background: var(--paper);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+}
+.headlines button:hover {
+  background: var(--mint);
+}
+.headlines strong {
+  margin: 0;
+  font-size: 19px;
+}
+.usage {
+  font-size: 13px;
+  margin: 14px 0;
+}
+.usage > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.usage dd {
+  margin: 0;
+  color: var(--green);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.outlet-list {
+  margin: 12px 0;
+  max-height: 40dvh;
+  overflow: auto;
+}
+.outlet-list label {
+  border-top: 1px solid var(--rule);
+  font-size: 14px;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.outlet-list input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--green);
+  flex-shrink: 0;
+}
+@media (max-width: 490px) {
+  .find button {
+    padding: 8px;
+  }
+  .thread-links {
+    gap: 3px 12px;
+  }
+  .thread-links button {
+    font-size: 12px;
+  }
+}
+.question-shortcuts {
+  flex-wrap: wrap;
+}
+.question-shortcuts:empty {
+  display: none;
+}

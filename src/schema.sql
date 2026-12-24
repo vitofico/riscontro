@@ -83,3 +83,37 @@ CREATE TABLE IF NOT EXISTS login_policy (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     fingerprint bytea NOT NULL
 );
+
+ALTER TABLE login_flows ADD COLUMN IF NOT EXISTS mobile_challenge text;
+CREATE TABLE IF NOT EXISTS mobile_grants (
+    code_hash bytea PRIMARY KEY,
+    challenge text NOT NULL,
+    reader text NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    expires timestamptz NOT NULL DEFAULT now()+interval '60 seconds'
+);
+
+ALTER TABLE readers ADD COLUMN IF NOT EXISTS muted text[] NOT NULL DEFAULT '{}';
+CREATE TABLE IF NOT EXISTS cache_usage (
+    reader text PRIMARY KEY REFERENCES readers ON DELETE CASCADE,
+    day date NOT NULL DEFAULT current_date,
+    hits bigint NOT NULL DEFAULT 1
+);
+
+-- Shared public reporting only. Both caches can be dropped between releases.
+CREATE TABLE IF NOT EXISTS rss_cache (
+    feed_key text PRIMARY KEY,
+    fetched timestamptz NOT NULL DEFAULT now(),
+    payload jsonb NOT NULL CHECK(octet_length(payload::text) <= 196608)
+);
+CREATE TABLE IF NOT EXISTS headline_vectors (
+    revision bytea PRIMARY KEY CHECK(octet_length(revision)=32),
+    embedding bytea NOT NULL CHECK(octet_length(embedding) BETWEEN 4 AND 16384 AND octet_length(embedding)%4=0)
+);
+
+-- Aggregate reservations only. No account IDs, article IDs or credentials.
+CREATE TABLE IF NOT EXISTS managed_spending (
+    month_start date PRIMARY KEY,
+    day date NOT NULL DEFAULT current_date,
+    daily bigint NOT NULL DEFAULT 0 CHECK(daily>=0),
+    monthly bigint NOT NULL DEFAULT 0 CHECK(monthly>=0)
+);

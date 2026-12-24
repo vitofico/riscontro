@@ -1,0 +1,123 @@
+.watch-settings,
+.edition-question {
+  margin: 0 auto;
+  border-bottom: 1px solid var(--rule);
+  padding: 1rem 0;
+  overflow-wrap: anywhere;
+}
+.watch-settings h3,
+.watch-tags,
+.watch-settings form,
+.edition-entry,
+.listen,
+.edition-question label {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.watch-settings p,
+.edition-question small,
+.listen-note,
+.listen small {
+  color: var(--fade);
+  font-size: 0.88rem;
+}
+.watch-settings form,
+.watch-tags,
+.edition-entry,
+.listen,
+.listen-note {
+  margin-block: 0.75rem;
+}
+.watch-settings form,
+.edition-entry {
+  max-width: 48rem;
+}
+.watch-settings form input,
+.edition-entry input {
+  flex: 1 1 14rem;
+  margin: 0;
+  min-width: 0;
+}
+.watch-settings form .primary,
+.edition-entry .primary {
+  margin: 0;
+  width: auto;
+}
+.watch-tags button,
+.listen button {
+  border-radius: 1.5rem;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid var(--rule-strong);
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--green);
+  max-width: 100%;
+}
+.watch-tags button span {
+  min-width: 0;
+  text-align: left;
+}
+.watch-tags button:hover,
+.listen button:hover {
+  background: var(--mint);
+}
+.edition-question summary {
+  color: var(--green);
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 0.95rem;
+}
+.edition-question summary svg {
+  vertical-align: middle;
+}
+.edition-question > div {
+  max-width: 48rem;
+}
+.edition-question ol {
+  line-height: 1.5;
+  font-size: 0.92rem;
+  padding-left: 1.5rem;
+}
+.edition-entry .primary,
+.watch-settings form .primary {
+  min-height: 44px;
+}
+.edition-question form label {
+  align-items: baseline;
+  flex-wrap: nowrap;
+}
+.edition-answer {
+  margin-block: 1.5rem;
+  max-width: var(--reading-column);
+}
+.edition-answer h2 {
+  font-family: var(--reading-face);
+  line-height: 1.25;
+}
+.edition-answer p {
+  font-size: calc(1rem * var(--reading-scale));
+}
+.edition-evidence {
+  padding-inline: 1rem;
+  background: var(--raised);
+  outline-offset: 3px;
+  scroll-margin: 2rem;
+}
+.edition-evidence:focus {
+  outline: 2px solid var(--green);
+}
+.watch-match {
+  display: block;
+  margin-block: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--secondary-accent);
+  overflow-wrap: anywhere;
+}
+.listen-note {
+  display: block;
+}
+.listen button:disabled {
+  opacity: 0.5;
+}

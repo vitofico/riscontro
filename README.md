@@ -22,6 +22,9 @@ Open a story to see which reports agree, where coverage differs and what is stil
 
 - **Two places can feel like home.** Pin countries independently of language. Keep Italy and Spain in the same edition alongside world news and discoveries.
 - **Learn by reading.** Opens, active reading time and visible cards passed over influence local recommendations. Inspect a recommendation, pause learning, reset it or read chronologically.
+- **Ask across stories.** Try “What changed on rent in Spain and Italy?” Check which articles were matched and open the citations. Searches stay within your enabled coverage.
+- **Follow a person or topic.** Add a name or phrase in each language you read. Your briefing gives matches priority while keeping room for discovery.
+- **Listen to a briefing.** Use an installed local voice. On Android, opt in to grouped updates with quiet hours.
 - **Pick up a thread.** Save a story, follow related events and see changes since you last read. Shared links open the event on the same installation.
 - **Keep the evidence close.** Syndicated copies and translations can share a reporting origin. Bluesky leads stay separate. Free public feeds supply links, headlines and, for selected feeds, short excerpts.
 - **Choose when to use AI.** Use a scoped router token in the current tab or configure a private server credential for scheduled preparation. Set a daily request allowance. Reading original sources, matching and following work without chat inference.
@@ -41,9 +44,19 @@ Open [the reader](http://127.0.0.1:3917) and sign in as **owner** with the value
 
 For a reproducible offline tour, set RISCONTRO_MODE=demo before starting the stack. The built-in edition has 22 reports and seven events. Try the housing vote, check the corrected tally, switch languages and open its timeline. The demo simulates usage and needs no model.
 
+## Reading across borders
+
+Pin Italy and Spain to keep both in your briefing alongside international coverage. Open a story to compare reports and follow the thread to receive updates. The web reader can export available saved stories and their evidence as a standalone HTML file. Check the usage panel for remaining AI requests. [Choose publications](docs/sources.md) independently of the language you read in.
+
+## Reading preferences
+
+Open **Appearance** on the sign-in screen or in the reader to choose day and night colors independently. Edicola and Riviera are daytime options. Vespro and Fondale are designed for night reading. **Aegean** pairs blue with terracotta across both modes. Choose it for day and night in one step, or mix it with another palette. Adjust text size, column width and list density on each device.
+
+Use the briefing for a 5, 10 or 20-minute selection. Web readers can also review the past week and see coverage outside frequently encountered outlets. The latter requires three opened stories involving an outlet and at least two reporting origins on a suggested story. It describes the reports collected here. Publication choices outside this catalogue are unknown.
+
 ## What to expect
 
-Install the web reader from a supporting browser. [Local accounts and Authentik](docs/authentication.md) support synced saves, follows, reading progress and preferences. Interest learning stays on each device. If upgrading, sign in as **owner** first and choose **Account → Link Authentik** to keep your existing reader. The server retains a rolling catalogue, so a saved link can expire. A native Android client is planned.
+Install the web reader from a supporting browser. [Local accounts and Authentik](docs/authentication.md) support synced saves, follows, reading progress and preferences. Interest learning stays on each device. If upgrading, sign in as **owner** first and choose **Account → Link Authentik** to keep your existing reader. The server retains a rolling catalogue, so a saved link can expire. The [native Android client](android/README.md) is in development. It requires an HTTPS server with mobile sign-in support.
 
 The original headlines stay in their published languages. AI comparisons and answers use your selected language. Some feeds supply only a title. Single-source reports are common. Matching, provenance and translations can be wrong. Check the original reporting before relying on a claim. Citation validation checks references and evidence anchors, and cannot determine whether a conclusion is true.
 

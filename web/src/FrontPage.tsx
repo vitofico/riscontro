@@ -1,0 +1,158 @@
+import { Listen } from "./Listen";
+import { date, originCount, type Language, type Story } from "./data";
+import { translate } from "./i18n";
+import { distinctiveFigures, seconds, type Minutes, type Window } from "./desk";
+import "./desk.css";
+
+export function FrontPage({
+  stories,
+  lang,
+  choose,
+  mode,
+  setMode,
+  minutes,
+  setMinutes,
+  paused,
+}: {
+  stories: Story[];
+  lang: Language;
+  choose: (id: string) => void;
+  mode: Window;
+  setMode: (w: Window) => void;
+  minutes: Minutes;
+  setMinutes: (n: Minutes) => void;
+  paused: boolean;
+}) {
+  const t = translate(lang);
+  const total = stories.reduce((sum, e) => sum + seconds(e), 0);
+  const note = {
+    today: "dailyNote",
+    week: "weekNote",
+    catchUp: "catchNote",
+    blind: "blindNote",
+  } as const;
+  const now = new Date();
+  return (
+    <section className="front" aria-label={t("briefing")}>
+      <div className="front-date">
+        <time>
+          {now.toLocaleDateString(lang, {
+            weekday: "long",
+            day: "numeric",
+            month: "long",
+          })}
+        </time>
+        <span>
+          {stories.length} {t("pieces")} · ≈ {Math.ceil(total / 60)} min
+        </span>
+      </div>
+      <div className="front-controls">
+        <div role="group" aria-label={t("briefing")}>
+          {(["today", "catchUp", "week", "blind"] as const).map((w) => (
+            <button
+              key={w}
+              data-window={w}
+              aria-pressed={mode === w}
+              disabled={paused && (w === "blind" || w === "catchUp")}
+              onClick={() => setMode(w)}
+            >
+              {t(w)}
+            </button>
+          ))}
+        </div>
+        <div role="group" aria-label={t("readingTime")}>
+          {([5, 10, 20] as const).map((n) => (
+            <button
+              key={n}
+              aria-pressed={minutes === n}
+              onClick={() => setMinutes(n)}
+            >
+              {n} min
+            </button>
+          ))}
+        </div>
+      </div>
+      <p>{t(note[mode])}</p>
+      <Listen lang={lang} stories={stories} />
+      {stories.length > 0 && (
+        <div className="front-grid">
+          {stories.map((e, i) => {
+            const overview = e.claims.find((c) => c.kind === "overview");
+            return (
+              <button data-story={e.id} key={e.id} onClick={() => choose(e.id)}>
+                <small>
+                  {t(e.country)} · {e.topic} · {date(e.date, lang)}
+                </small>
+                <strong lang={e.sources[0]?.lang}>{e.title}</strong>
+                {overview ? (
+                  <span>
+                    <b>{t("ai")}</b> {overview.text}
+                  </span>
+                ) : (
+                  i === 0 &&
+                  e.summary && (
+                    <span lang={e.sources[0]?.lang}>{e.summary}</span>
+                  )
+                )}
+                <small>
+                  {originCount(e) === 0
+                    ? t("institutionsOnly")
+                    : originCount(e) === 1
+                      ? t("oneOrigin")
+                      : originCount(e) + " " + t("origins")}{" "}
+                  ·{" "}
+                  {[
+                    ...new Set(e.sources.map((r) => r.lang.toUpperCase())),
+                  ].join(" / ")}
+                </small>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function EvidenceLens({
+  story,
+  lang,
+  jump,
+}: {
+  story: Story;
+  lang: Language;
+  jump: (id: string) => void;
+}) {
+  const t = translate(lang);
+  const reports = distinctiveFigures(story);
+  if (!reports.length) return null;
+  return (
+    <details className="lens">
+      <summary>{t("figures")}</summary>
+      <p>{t("figuresNote")}</p>
+      {reports.map(({ source, values }) => (
+        <button key={source.id} onClick={() => jump(source.id)}>
+          <b>{source.outlet}</b>
+          <span>{values.join(" · ")}</span>
+        </button>
+      ))}
+    </details>
+  );
+}
+
+export function Evolution({ story, lang }: { story: Story; lang: Language }) {
+  const t = translate(lang);
+  const claim =
+    story.claims.find((c) => c.kind === "correction") ??
+    story.claims.find((c) => c.kind === "disputed") ??
+    story.claims.find((c) => c.kind === "overview");
+  const cited =
+    claim && story.sources.filter((s) => claim.sources.includes(s.id));
+  if (!claim || !cited?.length) return null;
+  return (
+    <span className="evolution">
+      <b>{t(claim.kind)}</b> {claim.text}
+      <small>{[...new Set(cited.map((s) => s.outlet))].join(" · ")}</small>
+    </span>
+  );
+}

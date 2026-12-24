@@ -59,6 +59,10 @@ it("includes unread follow-ups and changes only, and finds saved articles withou
   expect(updated(p, { ...fixtures[12], timeline: ["10"] })).toBe(true);
   expect(updated(p, { ...fixtures[8], timeline: ["10"] })).toBe(false);
   expect(updated(p, fixtures[10])).toBe(false);
+  // A date alone cannot establish that the reader already saw a same-day development.
+  expect(updated(p, { ...fixtures[10], id: "evening", timeline: ["10"] })).toBe(
+    true,
+  );
   expect(updated(p, { ...fixtures[10], version: 2 })).toBe(true);
   expect(search(fixtures, "saved", "ano", p, new Set())).toEqual([
     fixtures[10],

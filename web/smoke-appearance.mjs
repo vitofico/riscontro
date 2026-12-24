@@ -1,0 +1,107 @@
+// Device-only rendering checks against a disposable sign-in fixture.
+import { chromium } from "playwright";
+import { preview } from "vite";
+import assert from "node:assert/strict";
+const server = await preview({
+  root: import.meta.dirname,
+  preview: { host: "127.0.0.1", port: 0 },
+});
+let browser;
+try {
+  browser = await chromium.launch({
+    channel: process.env.CHROME_CHANNEL || "chrome",
+  });
+  for (const [width, lang] of [
+    [320, "it"],
+    [390, "es"],
+    [1366, "en"],
+  ]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 720 },
+      serviceWorkers: "block",
+      colorScheme: "light",
+    });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.setDefaultTimeout(5000);
+    await page.route("**/auth/session", (route) =>
+      route.fulfill({
+        json: {
+          enabled: true,
+          local: true,
+          oidc: true,
+          signup: false,
+          user: null,
+        },
+      }),
+    );
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.locator(".signin select").selectOption(lang);
+    const dialog = page.locator(".appearance-dialog");
+    const show = async () => {
+      await page.locator(".appearance-open").click();
+      await dialog.waitFor();
+      assert.ok(
+        await dialog.evaluate((el) => el.clientWidth >= el.scrollWidth),
+        "Appearance overflows its dialog",
+      );
+    };
+    const choose = async (key, value) =>
+      dialog
+        .locator(`label:has(input[name="${key}"][value="${value}"])`)
+        .click();
+    const palette = async (id) =>
+      page.locator(`html[data-palette="${id}"]`).waitFor();
+    await palette("edicola");
+    await show();
+    await choose("day", "riviera");
+    await choose("night", "fondale");
+    await palette("riviera");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await palette("fondale");
+    await choose("night", "vespro");
+    await palette("vespro");
+    await choose("night", "fondale");
+    await choose("scale", "large");
+    await choose("density", "compact");
+    await choose("typeface", "sans");
+    await choose("measure", "narrow");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await page.reload();
+    await palette("fondale");
+    await page
+      .locator(
+        'html[data-scale="large"][data-density="compact"][data-typeface="sans"][data-measure="narrow"]',
+      )
+      .waitFor();
+    await show();
+    await dialog.locator(".appearance-pair").click();
+    await palette("aegean-dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await palette("aegean-light");
+    await choose("mode", "oled");
+    await palette("aegean-dark");
+    assert.equal(
+      await page
+        .locator("html")
+        .evaluate((el) => getComputedStyle(el).backgroundColor),
+      "rgb(0, 0, 0)",
+    );
+    await dialog.locator(".line:last-child button:first-child").click();
+    await palette("edicola");
+    await dialog.locator(".primary").click();
+    await dialog.waitFor({ state: "detached" });
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+      "Sign-in layout overflow",
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+} finally {
+  await browser?.close();
+  server.httpServer.close();
+}

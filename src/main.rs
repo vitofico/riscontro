@@ -4,12 +4,17 @@ mod oidc;
 mod password;
 use access::Reader;
 mod answers;
+mod briefing;
+mod catalogue;
 mod embeddings;
 mod ingest;
 mod live;
 mod model;
+mod spending;
 mod store;
+mod survey;
 mod types;
+mod watch;
 
 use axum::{
     Extension, Json, Router,
@@ -72,19 +77,14 @@ struct Language {
 
 impl App {
     async fn edition(&self, owner: &str, lang: &str) -> Result<Value> {
-        let mut events = self.db.events(lang).await?;
+        let (mut events, sources) = self.db.selected(owner, lang).await?;
         let budget = self.db.hydrate(owner, &mut events, lang).await?;
-        let social = self.db.social().await?;
-        let pins: Vec<String> = env::var("DEFAULT_COUNTRIES")
-            .unwrap_or_default()
-            .split(',')
-            .filter(|v| matches!(*v, "IT" | "ES" | "EU" | "WORLD"))
-            .take(2)
-            .map(str::to_string)
-            .collect();
+        let social = self.db.leads(sources.as_ref()).await?;
+        let usage = self.db.usage_stats(owner).await?;
+        let pins = briefing::defaults();
         let schedule = self.db.scheduled(owner).await?;
         Ok(
-            json!({"defaultCountries":pins,"events":events,"budget":budget,"route":self.connection.as_ref().map(|c|&c.1),"live":self.db.live,"managed":self.managed.is_some(),"social":social,"schedule":schedule}),
+            json!({"sources":sources,"usage":usage,"defaultCountries":pins,"events":events,"budget":budget,"route":self.connection.as_ref().map(|c|&c.1),"live":self.db.live,"managed":self.managed.is_some(),"social":social,"schedule":schedule}),
         )
     }
     async fn generate(
@@ -132,8 +132,35 @@ async fn edition(
     State(app): State<App>,
     Extension(Reader(owner)): Extension<Reader>,
     Query(query): Query<Language>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Response> {
-    Ok(Json(app.edition(&owner, &query.lang).await?).into_response())
+    use axum::http::header;
+    use sha2::{Digest, Sha256};
+    let value = app.edition(&owner, &query.lang).await?;
+    let bytes = serde_json::to_vec(&value).map_err(|_| Error("database"))?;
+    let mut hash = Sha256::new();
+    hash.update(owner.as_bytes());
+    hash.update(query.lang.as_bytes());
+    hash.update(&bytes);
+    let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let tag = format!("\"{digest}\"");
+    let unchanged = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(',')
+                .any(|item| item.trim().trim_start_matches("W/") == tag)
+        });
+    let mut res = if unchanged {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        ([(header::CONTENT_TYPE, "application/json")], bytes).into_response()
+    };
+    res.headers_mut()
+        .insert(header::ETAG, tag.parse().expect("hex etag"));
+    res.headers_mut()
+        .insert(header::VARY, "Cookie, X-Riscontro-Session".parse().unwrap());
+    Ok(res)
 }
 async fn synthesize(
     State(app): State<App>,
@@ -143,7 +170,7 @@ async fn synthesize(
 ) -> Result<Json<Value>> {
     let event = app
         .db
-        .events(&req.lang)
+        .for_reader(&owner, &req.lang)
         .await?
         .into_iter()
         .find(|e| e.id == id)
@@ -161,7 +188,7 @@ async fn prepare(
     Extension(Reader(owner)): Extension<Reader>,
     Json(req): Json<Request>,
 ) -> Result<Json<Value>> {
-    let events = app.db.events(&req.lang).await?;
+    let events = app.db.for_reader(&owner, &req.lang).await?;
     let selected: Vec<_> = match &req.ids {
         Some(ids) => ids
             .iter()
@@ -210,7 +237,7 @@ async fn ask(
         .map(str::trim)
         .filter(|q| !q.is_empty() && q.chars().count() <= 1000)
         .ok_or(Error("invalid"))?;
-    let events = app.db.events(&req.lang).await?;
+    let events = app.db.for_reader(&owner, &req.lang).await?;
     let event = events.iter().find(|e| e.id == id).ok_or(Error("missing"))?;
     if req.version != Some(event.version) {
         return Err(Error("stale"));
@@ -262,6 +289,13 @@ async fn budget(
 
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    if env::args().nth(1).as_deref() == Some("feed-review") {
+        let path = env::args()
+            .nth(2)
+            .ok_or("Usage: riscontro feed-review PATH")?;
+        live::review::run(&path).await?;
+        return Ok(());
+    }
     let connection = match (env::var("SVINCOLO_BASE"), env::var("SVINCOLO_ROUTE")) {
         (Ok(base), Ok(route)) if !base.is_empty() && !route.is_empty() => {
             Some(Arc::new((base, route)))
@@ -284,7 +318,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut db = Database::new(
         env::var("DATABASE_URL")
             .unwrap_or_else(|_| "postgres://riscontro:local-demo@127.0.0.1:53917/riscontro".into()),
-        format!("v1:{connection:?}"),
+        format!("v2:{connection:?}"),
     );
     db.live = match env::var("RISCONTRO_MODE").as_deref().unwrap_or("demo") {
         "live" => true,
@@ -294,6 +328,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     if let Some(command) = env::args().nth(1) {
         return accounts::run(&db, &command, env::args().nth(2)).await;
     }
+    if db.live {
+        catalogue::feeds().map_err(|_| "Invalid RISCONTRO_FEEDS_FILE")?;
+    }
+    db.spending = spending::Ceilings::configured(managed.is_some())?;
     db.load()
         .await
         .map_err(|_| "Unable to initialize catalogue. Is PostgreSQL running?")?;
@@ -334,7 +372,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                             question: None,
                             ids: None,
                         };
-                        if let Ok(events) = worker.db.events(&req.lang).await {
+                        if let Ok(events) = worker.db.scheduled_stories(&id, &req.lang).await {
                             let mut completed = !events.is_empty();
                             for event in events.iter().take(3) {
                                 if let Err(Error("model" | "token" | "database")) =
@@ -366,8 +404,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         }
     });
     let api = Router::new()
+        .route("/me/sources", put(catalogue::update))
         .route("/me/schedule", put(schedule))
         .route("/events/{id}/ask", post(ask))
+        .route("/ask", post(survey::ask))
         .route("/edition", get(edition))
         .route("/prepare", post(prepare))
         .route("/me/budget", put(budget))

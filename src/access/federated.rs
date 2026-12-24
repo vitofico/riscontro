@@ -6,14 +6,30 @@ pub(super) struct Link {
     password: String,
 }
 
-pub(super) async fn start(State(a): State<Access>, headers: HeaderMap) -> Response {
+#[derive(Deserialize)]
+pub(super) struct Start {
+    mobile_challenge: Option<String>,
+}
+
+pub(super) async fn start(
+    State(a): State<Access>,
+    headers: HeaderMap,
+    Query(query): Query<Start>,
+) -> Response {
     if headers
         .get("sec-fetch-site")
         .is_some_and(|s| s == "cross-site")
     {
         return Error("forbidden").into_response();
     }
-    initiate(&a, None)
+    if query
+        .mobile_challenge
+        .as_deref()
+        .is_some_and(|s| !mobile::valid(s))
+    {
+        return Error("invalid").into_response();
+    }
+    initiate(&a, None, query.mobile_challenge.as_deref())
         .await
         .unwrap_or_else(|_| Redirect::to("/?auth_error=denied").into_response())
 }
@@ -28,10 +44,14 @@ pub(super) async fn link(
     }
     let db = a.0.db.connect().await?;
     let expected = current_hash(&a, &db, &user, req.password).await?;
-    initiate(&a, Some((&user.session, &expected))).await
+    initiate(&a, Some((&user.session, &expected)), None).await
 }
 
-async fn initiate(a: &Access, link: Option<(&str, &str)>) -> Result<Response> {
+async fn initiate(
+    a: &Access,
+    link: Option<(&str, &str)>,
+    challenge: Option<&str>,
+) -> Result<Response> {
     let provider = a.0.oidc.as_ref().ok_or(Error("unavailable"))?;
     let db = a.0.db.connect().await?;
     throttle(&db, "oidc", 80).await?;
@@ -41,13 +61,13 @@ async fn initiate(a: &Access, link: Option<(&str, &str)>) -> Result<Response> {
         .map_err(|_| Error("unavailable"))?;
     let browser = secret();
     let (id, hash) = link.unzip();
-    let rows=db.execute("INSERT INTO login_flows(state_hash,browser_hash,nonce,verifier,link_session,password_version)
-        SELECT $1,$2,$3,$4,$5::text,proof.password_version
+    let rows=db.execute("INSERT INTO login_flows(state_hash,browser_hash,nonce,verifier,link_session,password_version,mobile_challenge)
+        SELECT $1,$2,$3,$4,$5::text,proof.password_version,$7
         FROM (SELECT 1) AS one LEFT JOIN (
           SELECT password_version FROM accounts JOIN sessions USING(reader)
           WHERE sessions.id=$5 AND expires>now() AND password_hash=$6 AND NOT disabled
         ) AS proof ON true WHERE $5 IS NULL OR proof.password_version IS NOT NULL",
-        &[&digest(&flow.state),&digest(&browser),&flow.nonce,&flow.verifier,&id,&hash]).await?;
+        &[&digest(&flow.state),&digest(&browser),&flow.nonce,&flow.verifier,&id,&hash,&challenge]).await?;
     if rows != 1 {
         return Err(Error("session"));
     }
@@ -85,18 +105,35 @@ pub(super) async fn callback(
 async fn complete(a: &Access, h: HeaderMap, query: Callback) -> Result<Response> {
     let provider = a.0.oidc.as_ref().ok_or(Error("denied"))?;
     let browser = cookie(&h, &a.key(BINDING)).ok_or(Error("expired"))?;
-    let state = query.state.ok_or(Error("expired"))?;
+    let state = query.state.as_deref().ok_or(Error("expired"))?;
     let mut db = a.0.db.connect().await?;
     // Consume on both success and provider error. Never hold a transaction
     // across the network exchange or accept a callback from another browser.
     let row = db
         .query_opt(
             "DELETE FROM login_flows WHERE state_hash=$1 AND browser_hash=$2 AND expires>now()
-        RETURNING nonce,verifier,link_session,password_version",
-            &[&digest(&state), &digest(browser)],
+        RETURNING nonce,verifier,link_session,password_version,mobile_challenge",
+            &[&digest(state), &digest(browser)],
         )
         .await?
         .ok_or(Error("expired"))?;
+    let challenge: Option<String> = row.get(4);
+    let result = finish_flow(a, &h, query, &mut db, provider, row, challenge.as_deref()).await;
+    if challenge.is_some() && result.is_err() {
+        return Ok(Redirect::to("riscontro://auth/callback?error=denied").into_response());
+    }
+    result
+}
+
+async fn finish_flow(
+    a: &Access,
+    h: &HeaderMap,
+    query: Callback,
+    db: &mut Client,
+    provider: &Provider,
+    row: tokio_postgres::Row,
+    challenge: Option<&str>,
+) -> Result<Response> {
     if query.error.is_some() {
         return Err(Error("denied"));
     }
@@ -113,7 +150,7 @@ async fn complete(a: &Access, h: HeaderMap, query: Callback) -> Result<Response>
     let mut response = Redirect::to("/").into_response();
     if let Some(session) = link {
         let version: i64 = row.get::<_, Option<i64>>(3).ok_or(Error("expired"))?;
-        let presented = cookie(&h, &a.key(SESSION)).ok_or(Error("expired"))?;
+        let presented = cookie(h, &a.key(SESSION)).ok_or(Error("expired"))?;
         let row=tx.query_opt("SELECT a.reader FROM accounts a JOIN sessions s USING(reader) WHERE s.id=$1 AND s.digest=$2
             AND s.expires>now() AND NOT a.disabled AND a.password_hash IS NOT NULL AND a.password_version=$3 FOR UPDATE OF a,s",&[&session,&digest(presented),&version]).await?.ok_or(Error("expired"))?;
         let id: String = row.get(0);
@@ -141,8 +178,12 @@ async fn complete(a: &Access, h: HeaderMap, query: Callback) -> Result<Response>
             attach(&tx, &account, &new).await?;
             new
         };
-        let (_, token) = issue(&tx, a, &id, "oidc", &h).await?;
-        a.set(&mut response, SESSION, &token, 2592000);
+        if let Some(challenge) = challenge {
+            response = mobile::grant(&tx, &id, challenge).await?;
+        } else {
+            let (_, token) = issue(&tx, a, &id, "oidc", h).await?;
+            a.set(&mut response, SESSION, &token, 2592000);
+        }
     }
     tx.commit().await?;
     Ok(response)

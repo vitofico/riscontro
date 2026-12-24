@@ -1,5 +1,6 @@
 import { chromium } from "playwright";
 import { preview } from "vite";
+import { readFile } from "node:fs/promises";
 import { strict as assert } from "node:assert";
 
 const server = await preview({
@@ -45,6 +46,21 @@ try {
         ],
       }),
     );
+    events[1].timeline = ["0"];
+    const institution = {
+      it: "Fonte istituzionale",
+      es: "Fuente institucional",
+      en: "Institutional source",
+    }[lang];
+    events[0].sources.push({
+      ...events[0].sources[0],
+      id: "ref0-b",
+      outlet: "Congreso",
+      origin: "Congreso",
+      primary: true,
+      lang: "es",
+      title: "Límite al alquiler",
+    });
     const budget = {
       limit: 15,
       spent: 0,
@@ -56,6 +72,12 @@ try {
       live: true,
       route: "middle",
       managed: true,
+      sources: {
+        outlets: ["Il Quotidiano", "Il Giornale", "@example.org"],
+        muted: [],
+      },
+      defaultCountries: ["IT", "ES"],
+      usage: { cacheHits: 3 },
       budget,
       events,
       social: [],
@@ -78,12 +100,41 @@ try {
       const body = route.request().postDataJSON();
       if (body) writes.push({ path, body });
       if (path === "schedule") edition.schedule = body;
-      const reply = {
-        budget,
-        claims: [{ kind: "answer", text: "Approvato", sources: ["ref1"] }],
-      };
+      if (path === "sources") {
+        assert.equal(route.request().method(), "PUT");
+        edition.sources.muted = body.muted;
+        return route.fulfill({ json: edition.sources });
+      }
+      const reply =
+        body?.question === "zzyyxx"
+          ? { events: [], budget, claims: [] }
+          : {
+              events,
+              budget,
+              claims: [
+                { kind: "answer", text: "Approvato", sources: ["ref1"] },
+              ],
+            };
       await route.fulfill({
         json: path === "budget" ? budget : path === "ask" ? reply : edition,
+      });
+    });
+    await page.addInitScript(() => {
+      const voices = [
+        { lang: "it-IT", localService: false, voiceURI: "remote" },
+        { lang: "it-IT", localService: true, voiceURI: "local" },
+      ];
+      Object.defineProperty(window, "speechSynthesis", {
+        value: Object.assign(new EventTarget(), {
+          getVoices: () => voices,
+          cancel: () => {},
+          speak: (item) => {
+            window.voiceUsed = item.voice.voiceURI;
+          },
+        }),
+      });
+      Object.defineProperty(window, "SpeechSynthesisUtterance", {
+        value: class {},
       });
     });
     await page.goto(server.resolvedUrls.local[0]);
@@ -98,12 +149,61 @@ try {
       );
     await fits();
     assert.equal(writes.length, 0);
+    await page.locator("[data-scope=briefing]").click();
+    assert.ok((await page.locator(".front-grid button").count()) <= 5);
+    await page.locator(".front-grid button").first().waitFor();
+    await page.locator(".listen button").first().click();
+    assert.equal(await page.evaluate(() => window.voiceUsed), "local");
+    await page.locator(".listen button").last().click();
+    await page.evaluate(() => {
+      const synth = window.speechSynthesis;
+      const remote = synth.getVoices().filter((v) => !v.localService);
+      synth.getVoices = () => remote;
+      synth.dispatchEvent(new Event("voiceschanged"));
+    });
+    await page.locator(".listen-note").waitFor();
+    assert.equal(await page.locator(".listen button").count(), 0);
+    await page.locator(".front [data-window=blind]").click();
+    assert.equal(await page.locator(".front-grid button").count(), 0);
+    await page.locator(".front [data-window=today]").click();
+    await page.getByRole("button", { name: "10 min", exact: true }).click();
+    await fits();
+    await page.locator("[data-scope=all]").click();
+    await page.locator(".source-settings").click();
+    const outlets = page.locator(".outlets input");
+    await outlets.nth(1).uncheck();
+    await outlets.first().uncheck();
+    assert.equal(await page.locator(".outlets .primary").isDisabled(), true);
+    await outlets.first().check();
+    await page.locator(".outlets .primary").click();
+    await page.locator(".outlets").waitFor({ state: "detached" });
+    await page.locator(".card").first().waitFor();
+    assert.deepEqual(edition.sources.muted, ["Il Giornale"]);
     await page.locator(".find input").fill("Parlamento 0");
     await page.locator(".card").click();
     await fits();
     await page.locator(".actions button").nth(0).click();
     await page.locator(".actions button").nth(1).click();
     assert.match(page.url(), /story=0/);
+    await page.locator(".headlines summary").click();
+    assert.equal(await page.locator(".headlines button").count(), 2);
+    await fits();
+    await page.locator(".headlines button").last().click();
+    assert.ok(
+      (await page.locator("#evidence").innerText()).includes(institution),
+    );
+    assert.ok(
+      (await page.locator("#evidence").innerText()).includes(
+        "Límite al alquiler",
+      ),
+    );
+    await page.locator(".tabs button").first().click();
+    await page.locator(".why summary").click();
+    await page.locator(".why button").first().click();
+    await page.locator(".why [role=status]").waitFor();
+    await page.locator(".question-shortcuts button").first().click();
+    assert.ok((await page.locator(".ask input").inputValue()).length > 20);
+    assert.ok(!writes.some((w) => w.path === "ask"));
     await page.locator(".ask input").fill("What happened?");
     await page.locator(".ask .primary").click();
     await page.locator(".ref").first().click();
@@ -112,7 +212,8 @@ try {
       await page.locator("#evidence a").getAttribute("href"),
       "https://example.org/report",
     );
-    await page.locator(".tools button").click();
+    await page.locator(".tools .budget-open").click();
+    assert.equal(await page.locator(".usage dd").last().innerText(), "3");
     await page.locator("[name=hour]").selectOption("7");
     await page.locator("dialog .primary").click();
     await page.locator("dialog").waitFor({ state: "hidden" });
@@ -122,6 +223,51 @@ try {
     assert.equal(await page.locator(".actions [aria-pressed=true]").count(), 2);
     await page.locator(".filter .scopes button").nth(2).click();
     await page.locator(".card").waitFor();
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.locator(".download-saved").click(),
+    ]);
+    const html = await readFile(await download.path(), "utf8");
+    assert.ok(html.includes("Tetto agli affitti in Parlamento 0"));
+    assert.ok(html.includes(institution));
+    assert.ok(!html.includes("What happened?"));
+    await download.delete();
+    await page.locator("[data-scope=updates]").click();
+    await page.locator(".card[data-story='1']").click();
+    await page.locator(".thread-links button").first().click();
+    assert.match(page.url(), /story=0/);
+    await page.locator("[data-scope=updates]").click();
+    assert.equal(await page.locator(".card").count(), 0);
+    await fits();
+    await page.locator("[data-scope=following]").click();
+    await page.locator(".watch-settings input").fill("Politica");
+    await page.locator(".watch-settings .primary").click();
+    await page.locator(".watch-tags button").click();
+    assert.equal(await page.locator(".watch-tags button").count(), 0);
+    await page.locator("[data-scope=all]").click();
+    await page.locator(".edition-question summary").click();
+    await page.locator(".edition-question input[type=checkbox]").check();
+    await page
+      .locator(".edition-entry input")
+      .fill("Which reports mention Parliament?");
+    await page.locator(".edition-entry .primary").click();
+    await page.locator(".edition-answer .ref").click();
+    assert.equal(
+      await page.locator(".edition-evidence a").getAttribute("href"),
+      "https://example.org/report",
+    );
+    assert.equal(writes.at(-1).body.ids.length, 7);
+    await page.locator(".edition-question input[type=checkbox]").uncheck();
+    await page.locator(".edition-entry input").fill("zzyyxx");
+    await page.locator(".edition-entry .primary").click();
+    await page
+      .locator(".edition-answer h2")
+      .filter({ hasText: "zzyyxx" })
+      .waitFor();
+    assert.equal(writes.at(-1).body.ids, undefined);
+    assert.equal(await page.locator(".edition-answer .ref").count(), 0);
+    assert.equal(await page.locator(".edition-evidence").count(), 0);
+    await fits();
     assert.deepEqual(errors, []);
     console.log("passed live reader", width, lang);
     await page.close();

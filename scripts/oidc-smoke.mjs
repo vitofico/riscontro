@@ -178,6 +178,25 @@ try {
   const beforeReplay = exchanges
   await finish(path, false)
   check(exchanges === beforeReplay && !await current(), 'Replayed callback authorized')
+  browser.clear()
+  const verifier = randomBytes(32).toString('hex')
+  const challenge = createHash('sha256').update(verifier).digest('hex')
+  const mobile = '/auth/login/oidc?mobile_challenge='
+  check((await request(mobile + 'bad')).status === 400, 'Invalid mobile challenge accepted')
+  const auth = await request(mobile + challenge)
+  const redirectResponse = await request(callback(auth.headers.get('location')))
+  const app = new URL(redirectResponse.headers.get('location'))
+  check(app.protocol === 'riscontro:' && app.host === 'auth' && app.pathname === '/callback', 'Unexpected mobile redirect')
+  const code = app.searchParams.get('code')
+  check(/^[0-9a-f]{64}$/.test(code) && !await current(), 'Browser received a mobile session')
+  const exchange = '/auth/mobile/exchange'
+  check((await request(exchange, { code, verifier: '0'.repeat(64) })).status === 401, 'Verifier mismatch accepted')
+  const device = await request(exchange, { code, verifier })
+  check(device.ok && (await device.json()).user.id === owner.id, 'Device identity changed')
+  const active = await current()
+  check(active?.id === owner.id && active.session !== owner.session, 'Missing independent mobile session')
+  check((await request(exchange, { code, verifier })).status === 401, 'Mobile grant replayed')
+  check((await request('/auth/logout', {}, active.session)).ok, 'Device logout failed')
   console.log('OIDC link, signed login, group, nonce, audience, logout and replay checks passed')
 } finally {
   if (!stopped) child.kill()

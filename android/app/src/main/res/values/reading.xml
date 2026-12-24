@@ -1,0 +1,30 @@
+<resources>
+    <string name="edicola" translatable="false">Edicola</string>
+    <string name="riviera" translatable="false">Riviera</string>
+    <string name="vespro" translatable="false">Vespro</string>
+    <string name="fondale" translatable="false">Fondale</string>
+    <string name="oled_mode" translatable="false">OLED</string>
+    <string name="appearance">Appearance</string>
+    <string name="day_color">Day colours</string>
+    <string name="night_color">Night colours</string>
+    <string name="aegean">Aegean</string>
+    <string name="display_mode">Display</string>
+    <string name="system_mode">System</string>
+    <string name="light_mode">Light</string>
+    <string name="dark_mode">Dark</string>
+    <string name="reading_size">Text size · %1$d</string>
+    <string name="serif">Serif</string>
+    <string name="sans">Sans serif</string>
+    <string name="compact">Compact feed</string>
+    <string name="narrow">Narrow columns</string>
+    <string name="defaults">Restore defaults</string>
+    <string name="briefing">Briefing</string>
+    <string name="catchup">Catch up</string>
+    <string name="digest_help">Unread picks from your regions and around the world. Choose a reading time.</string>
+    <string name="catchup_help">Unread reports since %1$s and updates to stories you read.</string>
+    <string name="minutes">%1$d min</string>
+    <string name="read_estimate">About %1$d min</string>
+    <string name="expanded">Evidence shown</string>
+    <string name="collapsed">Show evidence</string>
+    <string name="aegean_pair">Use Aegean day and night</string>
+</resources>
