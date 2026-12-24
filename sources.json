@@ -20,5 +20,13 @@
   {"outlet":"Global Voices","lang":"fr","url":"https://fr.globalvoices.org/feed/","excerpt":true},
   {"outlet":"Pressenza","lang":"fr","url":"https://www.pressenza.com/fr/feed/","excerpt":true},
   {"outlet":"Pressenza","lang":"de","url":"https://www.pressenza.com/de/feed/","excerpt":true},
+  {"outlet":"elDiario.es","lang":"es","url":"https://www.eldiario.es/rss/ballenablanca/"},
+  {"outlet":"elDiario.es","lang":"es","url":"https://www.eldiario.es/rss/ciencia/"},
+  {"outlet":"elDiario.es","lang":"es","url":"https://www.eldiario.es/rss/tecnologia/"},
+  {"outlet":"elDiario.es","lang":"es","url":"https://www.eldiario.es/rss/cultura/"},
+  {"outlet":"RaiNews","lang":"it","url":"https://www.rainews.it/rss/scienzaetecnologia"},
+  {"outlet":"RaiNews","lang":"it","url":"https://www.rainews.it/rss/ambiente"},
+  {"outlet":"Global Voices","lang":"en","url":"https://globalvoices.org/-/topics/environment/feed/"},
+  {"outlet":"Global Voices","lang":"en","url":"https://globalvoices.org/-/topics/technology/feed/"},
   {"outlet":"@globalvoices.org","lang":"en","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=globalvoices.org&limit=5","social":true}
 ]

@@ -19,7 +19,7 @@ async fn translations(events: &[Event], lang: &str) -> Option<Texts> {
     let entries: BTreeSet<_> = events
         .iter()
         .flat_map(|e| &e.sources)
-        .filter(|s| !s.social && supported(&s.lang) && s.lang != lang)
+        .filter(|s| !s.social && !s.original_only() && supported(&s.lang) && s.lang != lang)
         .flat_map(|s| {
             [&s.title, &s.text]
                 .into_iter()
@@ -28,6 +28,53 @@ async fn translations(events: &[Event], lang: &str) -> Option<Texts> {
         .filter(|(_, _, text)| !text.trim().is_empty() && text.chars().count() <= 1024)
         .take(5000)
         .collect();
+    lookup(entries).await
+}
+
+// Match on the public headline only. Keep successful translations through a
+// transient worker outage, but never carry one across an edit or expiry.
+#[derive(Default)]
+pub(crate) struct HeadlineCache(Texts);
+impl HeadlineCache {
+    pub async fn update(&mut self, sources: &[crate::types::Source]) -> crate::live::Pivot {
+        if std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() != Ok("true") {
+            return Default::default();
+        }
+        let current: BTreeSet<_> = sources
+            .iter()
+            .filter(|s| {
+                !s.social
+                    && !s.original_only()
+                    && supported(&s.lang)
+                    && s.lang != "en"
+                    && !s.title.is_empty()
+                    && s.title.chars().count() <= 1024
+            })
+            .map(|s| (s.lang.as_str(), "en", s.title.as_str()))
+            .collect();
+        self.0
+            .retain(|(from, text), _| current.contains(&(from.as_str(), "en", text.as_str())));
+        let missing = current
+            .into_iter()
+            .filter(|(from, _, text)| !self.0.contains_key(&(from.to_string(), text.to_string())))
+            .collect();
+        if let Some(resolved) = lookup(missing).await {
+            self.0.extend(resolved);
+        }
+        sources
+            .iter()
+            .filter_map(|s| {
+                if s.original_only() {
+                    return None;
+                }
+                let value = self.0.get(&(s.lang.clone(), s.title.clone()))?;
+                Some((s.id.clone(), value.clone()))
+            })
+            .collect()
+    }
+}
+
+async fn lookup(entries: BTreeSet<(&str, &str, &str)>) -> Option<Texts> {
     if entries.is_empty() {
         return None;
     }
@@ -113,6 +160,9 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
         .iter()
         .filter_map(|e| {
             let first = e.sources.first()?;
+            if first.original_only() && first.lang != lang {
+                return None;
+            }
             Some((
                 e.id.clone(),
                 (
@@ -151,7 +201,7 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
             e.sources
                 .iter()
                 .skip(1)
-                .filter(|s| !s.social)
+                .filter(|s| !s.social && !s.original_only())
                 .find_map(|s| {
                     let headline = translated(&s.lang, &s.title)?;
                     (headline != e.title).then(|| {
@@ -275,6 +325,26 @@ async fn local_worker() {
 mod tests {
     use super::*;
     use crate::types::Source;
+    #[test]
+    fn original_only_ignores_even_an_identical_cached_headline() {
+        let mut events = [Event {
+            title: "Noticias".into(),
+            sources: vec![Source {
+                outlet: "EL PAÍS".into(),
+                lang: "es".into(),
+                title: "Noticias".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }];
+        apply(
+            &mut events,
+            "en",
+            &Texts::from([(("es".into(), "Noticias".into()), "News".into())]),
+        );
+        assert_eq!(events[0].title, "Noticias");
+        assert!(events[0].display_lang.is_empty());
+    }
     #[test]
     fn presentation_preserves_sources_versions_and_labels_related_headlines() {
         let mut events = vec![

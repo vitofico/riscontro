@@ -118,13 +118,17 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         story.match(profile)?.let { term -> item {
             Text(tr(R.string.matches_watch, term), style = MaterialTheme.typography.labelLarge)
         } }
+        if (story.sources.any { it.local_only }) item {
+            Text(tr(R.string.personal_headlines), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (story.claims.isNotEmpty()) item {
             Heading(if (edition.live) R.string.generated_comparison else R.string.demo_comparison)
         }
         itemsIndexed(story.claims, key = { index, claim -> "comparison:$index:${claim.hashCode()}" }, contentType = { _, _ -> "claim" }) { _, claim ->
             ClaimCard(claim, evidence)
         }
-        if (!archived && (!edition.live || edition.route != null)) {
+        if (!archived && (!edition.live || (edition.route != null && story.hasAiSource))) {
             item {
                 if (!snapshot.canDispatch(snapshot)) Text(tr(R.string.refresh_language))
                 val enabled = snapshot.canDispatch(snapshot) && !screen.busy && (!needsToken || token.isNotBlank())
@@ -134,7 +138,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     reader.compare(story, token)
                     token = ""
                 }, enabled = enabled && question.isBlank()) {
-                    Text(tr(if (edition.live && story.originCount < 2) R.string.read_source else R.string.compare))
+                    Text(tr(if (edition.live && story.aiOriginCount < 2) R.string.read_source else R.string.compare))
                 }
                 if (edition.route != null) {
                     OutlinedTextField(question, { question = it }, Modifier.fillMaxWidth(), maxLines = 5,
@@ -192,6 +196,7 @@ private fun SourceLabel(source: Source) {
     Text(listOf(source.outlet, source.origin).filter(String::isNotBlank).distinct().joinToString(" · "),
         fontWeight = FontWeight.Bold)
     Text(tr(R.string.original_lang, source.lang.uppercase()) + " · " + displayDay(source.date), style = MaterialTheme.typography.labelMedium)
+    if (source.local_only) Text(tr(R.string.excluded_from_ai), style = MaterialTheme.typography.labelMedium)
     if (source.primary) Text(tr(R.string.institution), color = MaterialTheme.colorScheme.secondary)
 }
 

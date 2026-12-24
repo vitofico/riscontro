@@ -246,3 +246,23 @@ it("uses the displayed French or German story for narration and keeps Spanish ev
     expect(item.voice.lang).toBe(lang);
   }
 });
+
+it("keeps personal RSS publisher links without exporting their headline", () => {
+  const restricted = {
+    ...story,
+    title: "Translated private title",
+    summary: "Hidden context",
+    claims: [],
+    sources: [{ ...source, local_only: true }],
+  };
+  const html = offlineEdition([restricted], [restricted], "en", true, now);
+  expect(html).toContain("Actualidad");
+  expect(html).toContain("https://example.org");
+  for (const hidden of [
+    source.title,
+    "Translated private title",
+    "Hidden context",
+    "Uno",
+  ])
+    expect(html).not.toContain(hidden);
+});

@@ -60,7 +60,17 @@ fn visible(text: &str, max: usize) -> String {
 }
 
 fn article(href: &str, feed: &Feed) -> Option<String> {
-    canonical_article(href, Url::parse(&feed.url).ok()?.host_str()?)
+    let url = Url::parse(&feed.url).ok()?;
+    let host = url.host_str()?;
+    // A publisher may serve RSS on a dedicated distribution host.
+    // These are exact article destinations, never extra fetch targets.
+    let destination = match host {
+        "rss.sueddeutsche.de" => "www.sueddeutsche.de",
+        "feeds.elpais.com" => "elpais.com",
+        "e00-elmundo.uecdn.es" => "www.elmundo.es",
+        _ => host,
+    };
+    canonical_article(href, destination)
 }
 
 fn canonical_article(href: &str, host: &str) -> Option<String> {
@@ -95,10 +105,13 @@ fn agency(title: &str, text: &str) -> Option<&'static str> {
         .split(|c: char| !c.is_alphabetic())
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>();
+    if words.windows(2).any(|p| p == ["europa", "press"]) {
+        return Some("Europa Press");
+    }
     if words.windows(2).any(|p| p == ["associated", "press"]) {
         return Some("Associated Press");
     }
-    ["Reuters", "AFP", "EFE", "ANSA"]
+    ["Reuters", "AFP", "EFE", "ANSA", "dpa", "Adnkronos"]
         .into_iter()
         .find(|name| words.contains(&name.to_lowercase().as_str()))
 }
@@ -228,7 +241,11 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
     }
     let published = e.published.or(e.updated)?;
     let timestamp = |dt: DateTime<Utc>| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let origin = agency(&title, &text)
+    // Even headline-only feeds may identify a wire in the author field.
+    // Inspect the attribution without storing a byline or article body.
+    let wire = e.authors.iter().find_map(|author| agency(&author.name, ""));
+    let origin = wire
+        .or_else(|| agency(&title, &text))
         .or_else(|| agency(&byline, ""))
         .map_or_else(|| feed.outlet.clone(), str::to_owned);
     Some(Source {
@@ -275,6 +292,7 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
         outlet: feed.outlet.clone(),
         lang: feed.lang.clone(),
         social: false,
+        local_only: crate::catalogue::personal_outlet(&feed.outlet),
         primary: feed.kind == "primary",
     })
 }
@@ -804,7 +822,18 @@ mod replay;
 mod threads;
 pub use continuity::retain_ids;
 pub use pairing::order_sources;
+pub(crate) type Pivot = std::collections::HashMap<String, String>;
 type Vectors = std::collections::HashMap<String, Vec<f32>>;
+pub fn publication_fingerprint(sources: &[Source], vectors: &Vectors, pivot: &Pivot) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    digest.update(fingerprint(sources, vectors));
+    // The local worker can finish after the feed itself stops changing.
+    for source in sources {
+        digest.update(serde_json::to_vec(&pivot.get(&source.id)).expect("serializable title"));
+    }
+    digest.finalize().into()
+}
+
 pub fn fingerprint<'a>(
     sources: impl IntoIterator<Item = &'a Source>,
     vectors: &Vectors,
@@ -910,6 +939,16 @@ impl DayCache {
         vectors: &Vectors,
         previous: &[Event],
     ) -> Catalogue {
+        self.build_with_pivot(sources, vectors, previous, &Pivot::new())
+    }
+
+    pub fn build_with_pivot(
+        &mut self,
+        sources: &[Source],
+        vectors: &Vectors,
+        previous: &[Event],
+        pivot: &Pivot,
+    ) -> Catalogue {
         let mut days = std::collections::BTreeMap::<&str, Vec<&Source>>::new();
         let mut seen = HashSet::new();
         for row in sources {
@@ -929,7 +968,7 @@ impl DayCache {
         }
         self.0 = current;
         let groups = self.0.values().flat_map(|(_, day)| day.iter().cloned());
-        connect(groups, vectors, previous)
+        connect(groups, vectors, previous, pivot)
     }
 }
 
@@ -987,32 +1026,7 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
             #[cfg(test)]
             replay::record("cluster", group, std::slice::from_ref(s), "selected");
             headlines.push(tokens);
-            let mut item = s.clone();
-            // An uncredited copy may arrive before the item carrying the
-            // wire credit. Resolve the whole duplicate set together so a
-            // later rewrite from that agency cannot count as a new origin.
-            let duplicate = |old: &Source| {
-                old.title.eq_ignore_ascii_case(&s.title)
-                    || (!old.text.is_empty() && old.text == s.text)
-            };
-            if let Some(first) = group.iter().find(|old| duplicate(old)) {
-                let wire = ["Reuters", "ANSA", "AFP", "EFE", "Associated Press"];
-                let mut credits = std::iter::once(s)
-                    .chain(group.iter().filter(|old| duplicate(old)))
-                    .map(|report| report.origin.as_str())
-                    .filter(|origin| wire.contains(origin));
-                let canonical = match credits.next() {
-                    Some(name) if credits.all(|other| other == name) => name,
-                    Some(_) => "unknown",
-                    None => &first.origin,
-                }
-                .to_owned();
-                for old in group.iter_mut().filter(|old| duplicate(old)) {
-                    old.origin.clone_from(&canonical);
-                }
-                item.origin = canonical;
-            }
-            group.push(item);
+            pairing::add_source(group, s.clone());
         } else {
             index.insert(&tokens, groups.len());
             groups.push((vec![tokens], vec![s.clone()]));
@@ -1028,10 +1042,11 @@ fn connect(
     groups: impl Iterator<Item = (Terms, Vec<Source>)>,
     vectors: &Vectors,
     previous: &[Event],
+    pivot: &Pivot,
 ) -> Catalogue {
     let mut cards = Vec::<Event>::new();
     let mut known = Vec::new();
-    for (tokens, group) in pairing::translations(groups, vectors) {
+    for (tokens, group) in pairing::translations(groups, vectors, pivot) {
         let id = format!("live-{}", group[0].id);
         let version = crate::types::evidence_version(&group);
         known.push(tokens);
@@ -1353,6 +1368,44 @@ mod tests {
     }
 
     #[test]
+    fn dedicated_rss_domains_only_link_to_the_reviewed_publisher() {
+        let feeds: Vec<Feed> = serde_json::from_str(include_str!("newspapers.json")).unwrap();
+        for (rss, host) in [
+            ("feeds.elpais.com", "elpais.com"),
+            ("rss.sueddeutsche.de", "www.sueddeutsche.de"),
+            ("e00-elmundo.uecdn.es", "www.elmundo.es"),
+        ] {
+            let Some(feed) = feeds
+                .iter()
+                .find(|f| f.url.starts_with(&format!("https://{rss}/")))
+            else {
+                continue;
+            };
+            assert!(article(&format!("https://{host}/news"), feed).is_some());
+            for target in [
+                format!("{host}.invalid"),
+                format!("{host}@example.org"),
+                format!("{host}:4040"),
+                "example.org".to_string(),
+            ] {
+                assert!(article(&format!("https://{target}/news"), feed).is_none());
+            }
+        }
+        let feed = feeds.iter().find(|f| f.outlet == "Le Monde").unwrap();
+        let test=br#"<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>Test</title><link>https://www.lemonde.fr</link><description>Test</description><item><title>New report</title><dc:creator>AFP</dc:creator><description>Private body</description><link>https://www.lemonde.fr/article/x</link><pubDate>Mon, 21 Dec 2026 12:00:00 GMT</pubDate></item></channel></rss>"#;
+        let mut item = reports(feed, test).unwrap().remove(0);
+        assert!(item.text.is_empty() && item.byline.is_empty());
+        assert_eq!(item.origin, "AFP");
+        item.outlet = "Renamed".into();
+        assert!(item.local_only());
+        let titles = Pivot::from([(item.id.clone(), "Localized title".into())]);
+        let rows = [item];
+        assert_ne!(
+            publication_fingerprint(&rows, &Vectors::new(), &Pivot::new()),
+            publication_fingerprint(&rows, &Vectors::new(), &titles)
+        );
+    }
+    #[test]
     fn wire_credits_are_word_bounded() {
         assert_eq!(agency("(EFE) Madrid", ""), Some("EFE"));
         assert_eq!(
@@ -1464,6 +1517,10 @@ mod tests {
     #[ignore = "contacts the public feed catalogue"]
     async fn live_probe() {
         let rows = fetch(None).await.unwrap();
+        if let Some(path) = std::env::var_os("RISCONTRO_PROBE_OUTPUT") {
+            let articles: Vec<_> = rows.iter().filter(|s| !s.social).collect();
+            serde_json::to_writer(std::fs::File::create_new(path).unwrap(), &articles).unwrap();
+        }
         for lang in crate::LANGUAGES {
             let count = rows.iter().filter(|s| s.lang == lang && !s.social).count();
             eprintln!("{lang}: {count}");

@@ -138,8 +138,11 @@ impl Database {
         let profile = row.get::<_, Option<Value>>(0).unwrap_or_default();
         if self.live {
             let now = chrono::Utc::now();
-            events
-                .retain(|e| e.recent_comparison(now) && crate::answers::preflight(e, &[]).is_ok());
+            events.retain(|e| {
+                e.recent_comparison(now)
+                    && crate::answers::can_use(e)
+                    && crate::answers::preflight(e, &[]).is_ok()
+            });
         }
         prioritize(&mut events, &profile, &defaults());
         Ok(events)

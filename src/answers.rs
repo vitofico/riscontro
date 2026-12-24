@@ -55,6 +55,10 @@ struct Passage<'a> {
 }
 
 impl<'a> Passage<'a> {
+    fn usable(&self) -> bool {
+        quotable(self.title.trim()) || quotable(self.text.trim())
+    }
+
     fn new(event: &'a Event, s: &'a Source) -> Self {
         // A clipped number at the character limit must never appear as an
         // independently quotable fact. Only expose complete leading sentences.
@@ -99,7 +103,11 @@ fn passages<'a>(event: &'a Event, related: &'a [Event]) -> Result<Vec<Passage<'a
         .map(|item| {
             item.sources
                 .iter()
-                .filter(|s| !s.social && !(s.text.trim().is_empty() && s.title.trim().is_empty()))
+                .filter(|s| {
+                    !s.social
+                        && !s.local_only()
+                        && !(s.text.trim().is_empty() && s.title.trim().is_empty())
+                })
                 .map(move |s| Passage::new(item, s))
         })
         .collect();
@@ -137,14 +145,24 @@ fn checked_passages<'a>(
     related: &'a [Event],
 ) -> Result<Vec<Passage<'a>>, &'static str> {
     let evidence = passages(event, related)?;
-    if !evidence.iter().any(|r| {
-        [r.title, r.text.as_str()]
-            .iter()
-            .any(|field| quotable(field.trim()))
-    }) {
+    // A related article cannot qualify an ineligible lead for a paid request.
+    if !evidence.iter().any(|r| r.event == event.id && r.usable()) {
         return Err("invalid_evidence");
     }
     Ok(evidence)
+}
+
+// Automatic comparison must still have two reporting origins after the
+// publication restrictions, truncation and the model passage cap apply.
+pub(crate) fn can_use(event: &Event) -> bool {
+    let Ok(items) = checked_passages(event, &[]) else {
+        return false;
+    };
+    let mut origins = crate::types::Reporting::default();
+    for report in items.iter().filter(|r| !r.primary && r.usable()) {
+        origins.add(report.outlet, report.origin);
+    }
+    origins.count() >= 2
 }
 
 pub(crate) fn preflight(event: &Event, related: &[Event]) -> crate::Result<()> {
@@ -177,7 +195,12 @@ pub(crate) fn question_key(
     let reports: Vec<_> = context
         .iter()
         .map(|event| {
-            let sources: Vec<_> = event.sources.iter().map(Source::evidence).collect();
+            let sources: Vec<_> = event
+                .sources
+                .iter()
+                .filter(|s| !s.local_only() && !s.social)
+                .map(Source::evidence)
+                .collect();
             (&event.id, event.version, sources)
         })
         .collect();
@@ -449,6 +472,42 @@ mod tests {
             .into_iter()
             .find(|e| e.id == "rent-vote")
             .unwrap()
+    }
+
+    #[test]
+    fn private_headlines_never_enter_hosted_evidence() {
+        let mut mixed = event();
+        mixed.sources.retain(|s| !s.social && !s.primary);
+        mixed.sources.truncate(2);
+        mixed.sources[1].outlet = "Second desk".into();
+        mixed.sources[1].origin = "Other agency".into();
+        assert!(can_use(&mixed));
+        mixed.sources[1].outlet = "Le Monde".into();
+        mixed.sources[1].title = "local-headline-only".into();
+        assert!(mixed.comparable());
+        assert!(!can_use(&mixed));
+        let p = checked_passages(&mixed, &[]).unwrap();
+        assert_eq!(p.len(), 1);
+        assert!(
+            !serde_json::to_string(&reports_for_model(&mixed.id, &p))
+                .unwrap()
+                .contains("local-headline-only")
+        );
+        let mut restricted = mixed.clone();
+        restricted.sources.remove(0);
+        restricted.id = "restricted".into();
+        assert!(preflight(&restricted, std::slice::from_ref(&mixed)).is_err());
+        assert_eq!(
+            checked_passages(&mixed, std::slice::from_ref(&restricted))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            !question_key("ask", "it", "question", &[restricted])
+                .unwrap()
+                .contains("local-headline-only")
+        );
     }
 
     fn translated() -> Value {

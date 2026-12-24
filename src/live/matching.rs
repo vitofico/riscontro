@@ -191,6 +191,10 @@ fn topical_overlap(a: &Terms, b: &Terms) -> bool {
 // a shared subject. For a topic outside our dictionary, require at least two
 // shared content words and an exact normalized headline. In particular,
 // two names beside different verbs do not suffice, even with high cosine similarity.
+pub(super) fn specific(word: &str) -> bool {
+    content(word) && !TOPICS.contains(&word)
+}
+
 fn content(word: &str) -> bool {
     !word.contains(':')
         && !MONTHS.contains(&word)

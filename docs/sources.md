@@ -25,11 +25,25 @@ The collector accepted recent same-host articles from all seven endpoints below.
 
 Keep attribution, original links and applicable licence notices with shared material. Adding a regional desk or a translated edition of an existing publication expands discovery without increasing its independent origin count. The German Global Voices endpoint had no recent entries and was omitted.
 
+## Personal newspaper feeds
+
+For a private, noncommercial reader, set `RISCONTRO_PERSONAL_NEWSPAPERS=true` to collect the [26 newspaper feeds](../src/newspapers.json) in addition to the public catalogue. This option defaults to off and cannot be used with public signup. Restrict access to the intended reader, including through any identity provider. Review current publisher terms before enabling. Some links lead to subscriber articles. The collector reads RSS metadata only and never requests the article.
+
+| Edition | Newspaper sources |
+| --- | --- |
+| Italian | [Il Fatto Quotidiano](https://www.ilfattoquotidiano.it/termini-e-condizioni-dutilizzo-generali/), [Open](https://www.open.online/feed/) |
+| Spanish | [EL PAÍS](https://elpais.com/info/rss/), [El Mundo](https://e00-elmundo.uecdn.es/elmundo/rss/portada.xml) |
+| English | [The Indian Express](https://indianexpress.com/rss/), [The Straits Times](https://www.straitstimes.com/RSS-Feeds), [Le Monde](https://www.lemonde.fr/en/international/rss_full.xml) |
+| French | [Le Monde](https://www.lemonde.fr/le-monde-et-vous/article/2025/07/14/les-flux-rss-du-monde-fr_5498778_3237.html) |
+| German | [Der Spiegel](https://gruppe.spiegel.de/syndication/haeufige-fragen), [Die Welt](https://www.welt.de/services/rss/), [Süddeutsche Zeitung](https://www.sueddeutsche.de/service/updates-mit-rss-uebersicht-aller-rss-feeds-fuer-sz-de-sz-magazin-und-jetzt-de-1.393950), [Der Standard](https://about.derstandard.at/services/rss-feeds/), [taz](https://blogs.taz.de/rss_feed/) |
+
+Personal feeds are headline-only. The reader preserves publisher links, uses available agency credits, excludes these headlines from external model requests and embeddings, and removes their text from HTML exports. Read the original in Sources. The Italian and Spanish newspapers in this list stay in their original language, including during local matching. See the [EL PAÍS usage notice](https://elpais.com/info/aviso-legal/). Comparison cards can still show original headlines together. Automatic AI preparation requires two eligible reporting origins after exclusions.
+
 ## Operational limits
 
-Four concurrent requests, ten seconds per endpoint, 2.5 MB per response, no redirects and only HTTPS. Pin DNS to filtered addresses. Article links must match the feed host. Keep up to 28 recent entries per feed. Each successful fetch requires at least one usable non-social article. Partial failure is possible. Check service logs for feeds returning no usable entries.
+Four concurrent requests, ten seconds per endpoint, 2.5 MB per response, no redirects and only HTTPS. Pin DNS to filtered addresses. Article links must match the feed host except for three explicit RSS-to-publisher host pairs for EL PAÍS, El Mundo and Süddeutsche Zeitung. These exceptions never authorize a network fetch. Keep up to 28 recent entries per feed. Each successful fetch requires at least one usable non-social article. Partial failure is possible. Check service logs for feeds returning no usable entries.
 
-Matching uses normalized terms, multilingual aliases, a same-day gate, optional normalized vectors, and separate procedural stages. A rolling inverted index bounds candidate comparisons. Related events are suggestions based on shared terms, never assertions of cause. Outlet family, explicit wire names and copied wording provide approximate provenance. Different outlets can still draw on the same underlying evidence. A translated edition is not independent confirmation. Country hints come from dedicated domestic feeds or URL sections. Other country and topic labels are heuristic.
+Matching uses normalized terms, multilingual aliases, a same-day gate, optional normalized vectors, and separate procedural stages. A second pass compares named events and rare phrases within the same day or across midnight when both timestamps fall within ten hours. It can use locally translated English headlines alongside the original evidence. Every report in a proposed group must pass the pair checks. A rolling inverted index bounds candidate comparisons. Related events are suggestions based on shared terms, never assertions of cause. Outlet family, explicit wire names and copied wording provide approximate provenance. Different outlets can still draw on the same underlying evidence. A translated edition is not independent confirmation. Country hints come from dedicated domestic feeds or URL sections. Other country and topic labels are heuristic.
 
 An event ID follows its first member in date and source-ID order. Changes to cluster membership can change that anchor. A content digest versions the evidence. Keep the fixture suite for deterministic regressions and use `cargo test live::tests::live_probe -- --ignored --nocapture` for an explicit network check.
 
@@ -48,3 +62,15 @@ A reader can mute a publication across its languages. The shared collector and h
 ## Institutional publications
 
 Follow the [feed review procedure](feed-review.md) to evaluate candidates before adding them to a catalogue. Mark direct institutional releases with `"kind": "primary"`. Newsroom feeds default to `"kind": "news"`. Use an institution's release to document what it announced. Seek independent reporting to assess its claims. Social leads stay outside the passages supplied to the model.
+
+## Topic variety
+
+The ranked web and Android editions make room in the first ten cards for fresh technology, environment and science reporting. Culture, health, education and cybersecurity can fill openings too. Each pick looks for a subject missing from the preceding cards. If no eligible article is available, normal ordering continues. This works without reading history or a setup questionnaire. Chronological order bypasses the mix.
+
+On 24 December 2026 the collector accepted the following sections under existing outlet identities. Counts cover up to 15 UTC dates before deduplication. These additions use headlines and links only, including the two Global Voices sections.
+
+| Outlet | Sections and recent entries |
+| --- | --- |
+| RaiNews | [Science and technology](https://www.rainews.it/rss/scienzaetecnologia) (14), [Environment](https://www.rainews.it/rss/ambiente) (19) |
+| elDiario.es | [Environment and biodiversity](https://www.eldiario.es/rss/ballenablanca/) (2), [Science](https://www.eldiario.es/rss/ciencia/) (12), [Technology](https://www.eldiario.es/rss/tecnologia/) (20), [Culture](https://www.eldiario.es/rss/cultura/) (28) |
+| Global Voices | [Environment](https://globalvoices.org/-/topics/environment/feed/) (5), [Technology](https://globalvoices.org/-/topics/technology/feed/) (6) |

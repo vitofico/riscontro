@@ -257,7 +257,8 @@ impl Database {
         }
         tx.commit().await?;
         crate::embeddings::update(&db, &sources, vectors).await;
-        let basis = crate::live::fingerprint(&sources, vectors);
+        let pivot = last.headlines.update(&sources).await;
+        let basis = crate::live::publication_fingerprint(&sources, vectors, &pivot);
         if last.unchanged(&db, basis).await? {
             println!(
                 "Feed refresh: {} items, news edition unchanged",
@@ -276,7 +277,9 @@ impl Database {
             .into_iter()
             .map(|r| serde_json::from_value(r.get(0)).map_err(|_| Error("database")))
             .collect::<Result<Vec<Event>>>()?;
-        let catalogue = last.days.build(&sources, vectors, &previous);
+        let catalogue = last
+            .days
+            .build_with_pivot(&sources, vectors, &previous, &pivot);
         let count = last
             .publish(&mut db, basis, |lang| catalogue.edition(lang))
             .await?;

@@ -27,6 +27,11 @@ pub async fn compare(
     let Some((base, route, token)) = connection else {
         return Ok(event.claims.clone());
     };
+    // Prepared candidates can repeat restricted evidence in their prose.
+    // Fail closed rather than forwarding even an uncited local headline.
+    if event.sources.iter().any(|s| s.local_only()) {
+        return Err("invalid_evidence".into());
+    }
     let body = request(event, lang, route);
     let response = dispatch(base, token, body).await?;
     select(event, response).map_err(String::from)
@@ -386,6 +391,22 @@ mod tests {
         ] {
             assert!(select(&sample(), completion(selection)).is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn prepared_claims_with_personal_reports_are_never_dispatched() {
+        let mut event = sample();
+        event.sources[0].outlet = "Le Monde".into();
+        assert_eq!(
+            compare(
+                &event,
+                "en",
+                Some(("https://unused.invalid", "route", "token"))
+            )
+            .await
+            .unwrap_err(),
+            "invalid_evidence"
+        );
     }
 
     #[tokio::test]

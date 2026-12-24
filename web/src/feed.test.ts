@@ -306,3 +306,19 @@ it("resolves merged aliases without losing bookmarks or previously followed IDs"
   expect(toggleSaved(p, story)).toEqual(["other"]);
   expect(search([story], "saved", "", p, new Set())).toEqual([story]);
 });
+
+it("mixes fresh subjects without promoting stale or duplicate stories", () => {
+  const events = Array.from({ length: 30 }, (_, i) => ({
+    ...sample(i), topic: "Politica", topic_key: "Politics",
+  }));
+  for (const [i, key] of ["Technology", "Technology", "Science", "Environment"].entries())
+    events[20 + i].topic_key = key;
+  events.push({ ...sample(50), topic_key: "Culture" });
+  const result = rank(events, { ...empty, pins: ["IT", "ES"], corrections: { "20": "duplicate" } }, now);
+  const first = result.ordered.slice(0, 10);
+  expect(first.map((e) => e.id)).toEqual(expect.arrayContaining(["1", "22", "21", "23"]));
+  expect(first.map((e) => e.id)).not.toContain("20");
+  expect(result.ordered.at(-1)?.id).toBe("50");
+  expect(new Set(result.ordered).size).toBe(events.length);
+  expect(rank(events, { ...empty, chronological: true }, now).ordered).toEqual(events);
+});

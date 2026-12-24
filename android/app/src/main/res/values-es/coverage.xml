@@ -8,4 +8,6 @@
     <string name="other_newspapers_hint">Los enlaces abren portadas externas. No se ha comprobado si cubren la noticia. No cuentan como fuentes ni se envía el titular. Cópialo para buscarlo manualmente.</string>
     <string name="copy_headline">Copiar titular</string>
     <string name="headline_copied">Titular copiado</string>
+    <string name="personal_headlines">Los titulares de canales RSS personales se excluyen del análisis con IA. Puedes compararlos manualmente más abajo.</string>
+    <string name="excluded_from_ai">Excluido de la IA</string>
 </resources>

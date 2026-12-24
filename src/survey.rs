@@ -120,9 +120,14 @@ impl<'a> Scope<'a> {
 
 // Use the same evidence for retrieval, inference, cache identity and display.
 fn evidence(mut event: Event) -> Option<Event> {
-    event.sources.retain(|source| !source.social);
-    if event.sources.is_empty() {
-        return None;
+    let restricted = event.sources.iter().any(|s| s.local_only());
+    event.sources.retain(|s| !s.social && !s.local_only());
+    let first = event.sources.first()?;
+    if restricted {
+        // A mixed story's display title or summary can belong to a removed
+        // publisher. Search and cite only the remaining reports.
+        event.title.clone_from(&first.title);
+        event.summary.clone_from(&first.text);
     }
     event.claims.clear();
     event.timeline.clear();
@@ -485,6 +490,30 @@ mod tests {
         assert_eq!(ids(&matches), ["allowed"]);
         assert_eq!(matches[0].sources.len(), 1);
         assert!(matches[0].timeline.is_empty());
+    }
+
+    #[test]
+    fn personal_evidence_is_excluded_before_ranking() {
+        let mut local = story("local", "elephants", "IT");
+        local.sources[0].outlet = "Le Monde".into();
+        assert!(
+            retrieve(vec![local.clone()], "elephants", None)
+                .unwrap()
+                .is_empty()
+        );
+        local.sources.push(
+            story("allowed", "housing programme", "IT")
+                .sources
+                .remove(0),
+        );
+        assert!(
+            retrieve(vec![local.clone()], "elephants", None)
+                .unwrap()
+                .is_empty()
+        );
+        let selected = retrieve(vec![local], "housing", None).unwrap();
+        assert_eq!(selected[0].title, "housing programme");
+        assert_eq!(selected[0].sources.len(), 1);
     }
 
     #[test]

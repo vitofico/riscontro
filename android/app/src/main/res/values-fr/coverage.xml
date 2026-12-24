@@ -8,4 +8,6 @@
     <string name="other_newspapers_hint">Ces liens ouvrent les pages d’accueil de sites externes. La couverture de ce sujet n’est pas vérifiée. Ces liens ne comptent pas comme sources et le titre n’est pas transmis. Copiez-le pour lancer une recherche manuelle.</string>
     <string name="copy_headline">Copier le titre</string>
     <string name="headline_copied">Titre copié</string>
+    <string name="personal_headlines">Les titres des flux RSS personnels sont exclus de l’analyse par IA. Vous pouvez les comparer manuellement ci-dessous.</string>
+    <string name="excluded_from_ai">Exclu de l’IA</string>
 </resources>

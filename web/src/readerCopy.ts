@@ -1,6 +1,13 @@
 import type { Language } from "./data";
 
 const copy = {
+  privatePapers: [
+    "Puoi confrontare qui i titoli dei giornali per uso personale. Sono esclusi dalle richieste IA esterne.",
+    "You can compare personal RSS headlines here. They are excluded from external AI requests.",
+    "Puedes comparar aquí los titulares de los canales personales. Se excluyen de las consultas a servicios externos de IA.",
+    "Comparez ici les titres de vos flux personnels. Ils sont exclus des requêtes aux services d’IA externes.",
+    "Hier kannst du Schlagzeilen persönlicher RSS-Feeds vergleichen. Sie werden nicht an externe KI-Dienste gesendet.",
+  ],
   papers: [
     "Consulta altri giornali",
     "Check other newspapers",

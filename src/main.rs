@@ -266,7 +266,7 @@ impl App {
         personal: Option<&str>,
         mode: Mode<'_>,
     ) -> Result<Vec<Claim>> {
-        if mode.automatic() && self.db.live && !event.comparable() {
+        if mode.automatic() && self.db.live && !answers::can_use(event) {
             return Ok(vec![]);
         }
         let token = self.payer(personal)?.token();
@@ -384,7 +384,7 @@ fn preparation_targets<'a>(
         let now = chrono::Utc::now();
         return Ok(events
             .iter()
-            .filter(|e| !live || e.recent_comparison(now))
+            .filter(|e| !live || (e.recent_comparison(now) && answers::can_use(e)))
             .take(3)
             .collect());
     };

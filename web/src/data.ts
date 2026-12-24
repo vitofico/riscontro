@@ -25,6 +25,7 @@ export type Article = {
   url: string;
   social: boolean;
   primary?: boolean;
+  local_only?: boolean;
   published_at?: string;
   updated_at?: string;
   format?: "article" | "video" | "live" | "interview" | "post" | "unknown" | "";
