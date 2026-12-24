@@ -1,11 +1,14 @@
 name: Android
 on:
   pull_request:
-    paths: ["android/**", "src/**", ".github/workflows/android.yml"]
+    paths: ["android/**", "!android/**/*.md", ".github/workflows/android.yml"]
   push:
     branches: [main]
-    paths: ["android/**", "src/**", ".github/workflows/android.yml"]
+    paths: ["android/**", "!android/**/*.md", ".github/workflows/android.yml"]
   workflow_dispatch:
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -15,6 +18,7 @@ jobs:
     outputs:
       code: ${{ steps.version.outputs.code }}
       version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
     defaults:
       run:
         working-directory: android
@@ -25,25 +29,40 @@ jobs:
           fetch-depth: 0
       - name: Derive version from the source commit
         id: version
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
           code=$(git rev-list --first-parent --count HEAD)
           day=$(date -u -d "@$(git show -s --format=%ct HEAD)" +%Y.%m.%d)
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "version=$day.$code" >> "$GITHUB_OUTPUT"
+          # Workflow edits still test both variants, but should not prompt an update.
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && git diff --quiet "$BEFORE" HEAD -- android ':(exclude)android/**/*.md' ':(exclude)android/*.md'; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699
-        with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0 build-tools;34.0.0"
+      - name: Install only missing SDK components
+        run: |
+          missing=()
+          for part in platform-tools 'platforms;android-35' 'build-tools;35.0.0' 'build-tools;34.0.0'; do
+            if [[ ! -f "$ANDROID_HOME/${part/;/\/}/package.xml" ]]; then missing+=("$part"); fi
+          done
+          if (( ${#missing[@]} )); then "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "${missing[@]}"; fi
       - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-cleanup: never
       - name: Test, lint and build
         run: |
           ./gradlew --no-daemon -PreleaseCode=${{ steps.version.outputs.code }} -PreleaseName=${{ steps.version.outputs.version }} \
             :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: steps.version.outputs.release == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           name: unsigned-apk
           path: android/app/build/outputs/apk/release/app-release-unsigned.apk
@@ -53,7 +72,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.repository == 'vitofico/riscontro' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: needs.build.outputs.release == 'true' && github.repository == 'vitofico/riscontro' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -73,9 +92,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699
-        with:
-          packages: "build-tools;34.0.0"
+      - name: Ensure signing tools are installed
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/34.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;34.0.0'
+          fi
       - name: Sign and verify universal APK
         env:
           STORE: ${{ secrets.RISCONTRO_KEYSTORE_B64 }}

@@ -2,79 +2,41 @@ name: Check and publish
 on:
   push:
     branches: [main]
+    paths-ignore: ["android/**", "**/*.md", "docs/**", ".github/workflows/android.yml"]
   pull_request:
+    paths-ignore: ["android/**", "**/*.md", "docs/**", ".github/workflows/android.yml"]
   workflow_dispatch:
+concurrency:
+  group: server-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
-    services:
-      db:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: riscontro
-          POSTGRES_PASSWORD: local-demo
-        ports:
-          - 53917:5432
-        options: --health-cmd "pg_isready -U riscontro" --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
-      - run: npm ci --prefix web && npm test --prefix web && npm run build --prefix web
-      - run: python3 scripts/review-feeds.test.py
-      - run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked && cargo build --locked
-      - name: Test reader, API and ledger
-        env:
-          DATABASE_URL: postgres://riscontro:local-demo@127.0.0.1:53917/riscontro
-        run: |
-          ./target/debug/riscontro &
-          server=$!
-          trap 'kill "$server"' EXIT
-          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3917/healthz
-          cargo test --locked ledger -- --ignored
-          node web/smoke.mjs
-          node web/smoke-live.mjs
-      - name: Check reader-specific sources with synthetic reports
-        env:
-          RISCONTRO_CATALOGUE_TEST_URL: postgres://riscontro:local-demo@127.0.0.1:53917/cataloguedb
-        run: |
-          docker exec "${{ job.services.db.id }}" createdb -U riscontro cataloguedb
-          cargo test --locked source_isolation -- --ignored
-          cargo test --locked refresh_cache -- --ignored
-      - name: Test local accounts, OIDC and sign-in screens
-        env:
-          DATABASE_URL: postgres://riscontro:local-demo@127.0.0.1:53917/authdb
-        run: |
-          docker exec "${{ job.services.db.id }}" createdb -U riscontro authdb
-          RISCONTRO_TEST_PASSWORD="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
-          export RISCONTRO_TEST_PASSWORD
-          docker exec -i "${{ job.services.db.id }}" psql -v ON_ERROR_STOP=1 -U riscontro authdb <<'SQL'
-          CREATE SCHEMA riscontro_demo;
-          CREATE TABLE riscontro_demo.readers (
-            id text PRIMARY KEY,
-            maximum int NOT NULL DEFAULT 18 CHECK (maximum BETWEEN 0 AND 1000),
-            automatic int NOT NULL DEFAULT 60 CHECK (automatic BETWEEN 0 AND 100)
-          );
-          INSERT INTO riscontro_demo.readers VALUES ('00000000-0000-4000-8000-000000000001',37,42);
-          SQL
-          RISCONTRO_TEST_LEGACY=true node scripts/local-auth-smoke.mjs
-          node scripts/oidc-smoke.mjs
-          node scripts/ask-smoke.mjs
-          unset RISCONTRO_TEST_PASSWORD
-          node web/smoke-auth.mjs
-          node web/smoke-appearance.mjs
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test Rust, web, feeds, database, reader and authentication
+        run: bash .github/ci/test.sh
   image:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -83,11 +45,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Publish revision to GitHub Container Registry
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Authenticate to GHCR
+        id: registry
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image:$GITHUB_SHA" .
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$image:$GITHUB_SHA"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        id: package
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.registry.outputs.image }}:${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=riscontro-image
+          cache-to: type=gha,scope=riscontro-image,mode=max,ignore-error=true
+      - run: echo "Published digest ${{ steps.package.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"

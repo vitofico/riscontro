@@ -13,7 +13,7 @@ Debug builds have a different signature. Preserve any local data before uninstal
 
 ## Publishing
 
-Android and server source changes on main trigger the Android workflow. The UTC date of the commit and its first-parent commit count form the version name. The count is also the Android version code. Keep main history append-only to keep updates increasing.
+Android source changes on main trigger testing and publication. Workflow-only changes test both variants without releasing a duplicate APK. Manual runs on main can still publish. The UTC date of the commit and its first-parent commit count form the version name. The count is also the Android version code. Keep main history append-only to keep updates increasing.
 
 After tests, lint and assembly, a separate runner signs the universal APK using the repository secrets `RISCONTRO_KEYSTORE_B64` and `RISCONTRO_STORE_PASSWORD` with the PKCS12 alias `riscontro`. It checks the pinned certificate, package, version, release flags and alignment before publishing. Pull requests only build and test. Keep an encrypted backup of the original keystore for future updates.
 
@@ -32,7 +32,7 @@ The second command requires an emulator or device. Use a disposable device profi
 
 Enter the HTTPS origin of a trusted server running the mobile authentication routes. Authenticate with an existing local account or open Authentik in your system browser. If you already have a local profile, link your provider in the web account settings first unless the operator has migrated your identity. Public development guests are unsupported.
 
-The browser receives only the challenge. A random verifier remains encrypted in the app. A successful authorization returns a one-use code through `riscontro://auth/callback`. The app redeems it with the original verifier at the original HTTPS server. API calls refuse redirects. An expired session or a server revocation detected on refresh clears the local account.
+Some browsers show an extra confirmation when Android opens a link from another app. Continue with Authentik only if you just started sign-in on this device. The browser receives only the challenge. A random verifier remains encrypted in the app. A successful authorization returns a one-use code through `riscontro://auth/callback`. The app redeems it with the original verifier at the original HTTPS server. API calls refuse redirects. An expired session or a server revocation detected on refresh clears the local account.
 
 ## Reading and storage
 

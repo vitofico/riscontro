@@ -47,6 +47,10 @@ const mock = createServer(async (req, res) => {
         token_endpoint_auth_methods_supported: ['client_secret_basic'],
       })
     }
+    if (req.url.startsWith(prefix + 'authorize?')) {
+      res.writeHead(200, { 'Content-Type': 'text/plain' })
+      return res.end('Mock provider')
+    }
     if (req.url === prefix + 'keys') return json({ keys: [jwk] })
     check(req.url === prefix + 'token' && req.method === 'POST', 'Unexpected route')
     check(req.headers.authorization === 'Basic ' + Buffer.from(client + ':' + secret).toString('base64'), 'Client authentication')
@@ -183,6 +187,24 @@ try {
   const challenge = createHash('sha256').update(verifier).digest('hex')
   const mobile = '/auth/login/oidc?mobile_challenge='
   check((await request(mobile + 'bad')).status === 400, 'Invalid mobile challenge accepted')
+  const { get } = await import('node:http')
+  const external = (path, extra = {}) => new Promise((resolve, reject) => {
+    get(origin + path, { headers: {
+      'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate',
+      'Accept-Language': 'it-IT,it;q=0.9', ...extra
+    } }, response => {
+      resolve(new Response(response, { status: response.statusCode, headers: response.headers }))
+    }).on('error', reject)
+  })
+  check((await external('/auth/login/oidc')).status === 403, 'Unsolicited web login allowed')
+  check((await external(mobile + 'bad')).status === 403, 'Invalid external challenge')
+  check((await external(mobile + challenge, { 'Sec-Fetch-Dest': 'iframe' })).status === 403, 'Embedded login allowed')
+  const page = await external(mobile + challenge)
+  check(page.status === 200 && !page.headers.has('set-cookie'), 'External intent started a login')
+  const html = await page.text()
+  check(html.includes('Continua con Authentik') && html.includes('href="' + mobile + challenge + '"'), 'Missing mobile confirmation')
+  const { checkMobileLogin } = await import('../web/smoke-mobile-login.mjs')
+  await checkMobileLogin(origin, mobile + challenge, issuer)
   const auth = await request(mobile + challenge)
   const redirectResponse = await request(callback(auth.headers.get('location')))
   const app = new URL(redirectResponse.headers.get('location'))

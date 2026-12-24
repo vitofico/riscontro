@@ -17,3 +17,11 @@ I have read the Riscontro Contributor License Agreement and I hereby sign the CL
 ```
 
 The public code is licensed under AGPL-3.0-only. The agreement also permits the maintainer to offer other licensing terms. Please read it before contributing.
+
+## CI timing
+
+Run `bash .github/ci/test.sh` from the repository root with Docker available and port 3917 free. The script starts a disposable PostgreSQL 17 container on a random loopback port and uses separate databases for the different test suites. Set `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0` to match the hosted test profile.
+
+Android and server workflows select independent paths. Markdown-only changes skip both. Manual dispatch is available for either workflow. Obsolete pull request runs are cancelled. Main builds populate dependency and image layer caches. The signing job receives only the unsigned APK.
+
+Compare similar changes with the same cache state. Measure elapsed time from the first workflow creation to the final completion, and sum each job's execution duration separately for total runner time. Include publication and cache saves in both measurements.

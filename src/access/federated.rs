@@ -20,6 +20,19 @@ pub(super) async fn start(
         .get("sec-fetch-site")
         .is_some_and(|s| s == "cross-site")
     {
+        // An external Android intent may be a cross-site navigation. Show a
+        // first-party confirmation without starting a flow or setting cookies.
+        if let Some(challenge) = query.mobile_challenge.as_deref()
+            && mobile::valid(challenge)
+            && headers
+                .get("sec-fetch-mode")
+                .is_some_and(|v| v == "navigate")
+            && headers
+                .get("sec-fetch-dest")
+                .is_some_and(|v| v == "document")
+        {
+            return mobile::confirm(&headers, challenge);
+        }
         return Error("forbidden").into_response();
     }
     if query
