@@ -28,6 +28,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Derive version from the source commit
+        working-directory: .
         id: version
         env:
           BEFORE: ${{ github.event.before }}
