@@ -14,7 +14,6 @@
     <string name="narrow">Columnas estrechas</string>
     <string name="defaults">Restablecer</string>
     <string name="briefing">Resumen</string>
-    <string name="catchup">Al día</string>
     <string name="digest_help">Noticias por leer de tus países y del mundo. Elige el tiempo de lectura.</string>
     <string name="catchup_help">Noticias pendientes desde el %1$s y novedades de lo que ya leíste.</string>
     <string name="minutes">%1$d min</string>

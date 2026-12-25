@@ -1,5 +1,5 @@
 <resources>
-    <string name="sections">Rubriques</string>
+    <string name="more_sections">Plus</string>
     <string name="clear_field">Effacer</string>
     <string name="last_sync">Dernière actualisation · %1$s</string>
     <string name="settings_failed">Impossible d’ouvrir les paramètres Android. Vérifiez les notifications dans les paramètres de votre appareil.</string>
