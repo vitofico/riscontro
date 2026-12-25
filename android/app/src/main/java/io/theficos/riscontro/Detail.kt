@@ -36,6 +36,37 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
+@Composable
+internal fun StoryMenu(reader: Reader, snapshot: Snapshot, story: Story, removing: Boolean, confirm: (Boolean) -> Unit, settings: () -> Unit) {
+    val profile = snapshot.profile
+    val archived = snapshot.archived.any { it.id == story.id }
+    val saved = story.saved(profile)
+    val followKey = story.followKey(profile)
+    val followed = followKey != null
+    fun unsave() = reader.edit(*(story.aliases + story.id).map { Edit("saved", it, false) }.toTypedArray())
+    if (removing) ConfirmAction(R.string.discard_archive, R.string.unsave, { confirm(false) }) {
+        confirm(false)
+        unsave()
+    }
+    var show by remember(story.id) { mutableStateOf(false) }
+    TextButton({ when {
+        saved && archived -> confirm(true)
+        saved -> unsave()
+        else -> reader.edit(Edit("saved", story.id, true))
+    } }) { Text(tr(if (saved) R.string.unsave else R.string.save)) }
+    Box {
+        TextButton({ show = true }, Modifier.expandedState(show)) { Text(tr(R.string.more_sections) + " ⋯") }
+        DropdownMenu(expanded = show, onDismissRequest = { show = false }) {
+            DropdownMenuItem(text = { Text(tr(if (followed) R.string.unfollow else R.string.follow)) }, onClick = {
+                show = false
+                if (followed) reader.edit(*(story.thread + story.id).map { Edit("following", it, false) }.toTypedArray())
+                else reader.edit(Edit("following", story.id, true))
+            })
+            DropdownMenuItem(text = { Text(tr(R.string.settings)) }, onClick = { show = false; settings() })
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boolean, next: Story?,
@@ -45,19 +76,13 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     val edition = snapshot.edition ?: return
     val display = story.readingLanguage(snapshot.editionLanguage, edition.live)
     val archived = snapshot.archived.any { it.id == story.id }
-    val saved = story.saved(profile)
     val followKey = story.followKey(profile)
-    val followed = followKey != null
+    var originals by rememberSaveable(story.id) { mutableStateOf(false) }
+    val research = remember(snapshot.session?.id, story.id, story.version, snapshot.editionLanguage) { StoryResearch() }
     val related = remember(edition, snapshot.archived, story) {
         (edition.events + snapshot.archived).filter { it.id in story.timeline }.distinctBy { it.id }.sortedBy { it.date }
     }
     val evidence = remember(story, related) { (listOf(story) + related).flatMap { it.sources }.distinctBy { it.id }.associateBy { it.id } }
-    var removing by remember { mutableStateOf(false) }
-    fun unsave() = reader.edit(*(story.aliases + story.id).map { Edit("saved", it, false) }.toTypedArray())
-    if (removing) ConfirmAction(R.string.discard_archive, R.string.unsave, { removing = false }) {
-        removing = false
-        unsave()
-    }
     var question by remember { mutableStateOf("") }
     var suggested by remember { mutableStateOf<String?>(null) }
     var token by remember { mutableStateOf("") }
@@ -92,9 +117,9 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             exposure.touch(SystemClock.elapsedRealtime())
         }
     }
-    LifecycleResumeEffect(exposure, profile.paused, covered || removing) {
+    LifecycleResumeEffect(exposure, profile.paused, covered) {
         val start = SystemClock.elapsedRealtime()
-        val learning = !profile.paused && !covered && !removing
+        val learning = !profile.paused && !covered
         exposure.reset(start)
         onPauseOrDispose {
             token = ""
@@ -114,8 +139,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     val actions = if (available && edition.route != null && story.canQuote && !screen.busy) {
         PassageActions(snapshot.editionLanguage) { selection ->
             suggested = selection
-            // The question field is lazily composed after the opening and actions.
-            if (list.layoutInfo.visibleItemsInfo.none { it.index == 2 }) scope.launch { list.scrollToItem(2) }
+            // The question field is lazily composed after the opening.
+            if (list.layoutInfo.visibleItemsInfo.none { it.index == 1 }) scope.launch { list.scrollToItem(1) }
         }
     } else null
     var awaitingComparison by remember(story.id, story.version) { mutableStateOf(false) }
@@ -123,7 +148,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     LaunchedEffect(awaitingComparison, story.claims, screen.problem) {
         if (awaitingComparison && (sections.isNotEmpty() || screen.problem != null)) {
             if (screen.problem == null) {
-                // The opening, story actions and reading tools each occupy one item.
+                originals = false
                 list.animateScrollToItem(3)
             }
             awaitingComparison = false
@@ -136,45 +161,15 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     }, state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             if (archived) Text(tr(R.string.archive), fontWeight = FontWeight.Bold)
-            Text(listOf(localCountry(story.country), story.topic, displayDay(story.localDay()))
-                .filter(String::isNotBlank).joinToString(" · "), style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary)
+            FlowRow(verticalArrangement = Arrangement.Center, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (edition.live) reports.firstOrNull()?.let { OriginalLink(it, byline = true) }
+                Text(displayDay(story.localDay()), Modifier.align(androidx.compose.ui.Alignment.CenterVertically),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             ReadingText(passage(story.title, display), actions,
-                Modifier.padding(vertical = 8.dp).semantics { heading() }, MaterialTheme.typography.headlineLarge,
+                Modifier.padding(bottom = 10.dp).semantics { heading() }, MaterialTheme.typography.headlineMedium,
                 original = reports.any { it.title == story.title })
             StoryExtract(story, display, Int.MAX_VALUE, actions)
-        }
-        item {
-            if (edition.live) reports.firstOrNull()?.let { OriginalLink(it) }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(saved, { when {
-                    saved && archived -> removing = true
-                    saved -> unsave()
-                    else -> reader.edit(Edit("saved", story.id, true))
-                } },
-                    { Text(tr(if (saved) R.string.unsave else R.string.save)) })
-                FilterChip(followed, {
-                    if (followed) reader.edit(*(story.thread + story.id).map { Edit("following", it, false) }.toTypedArray())
-                    else reader.edit(Edit("following", story.id, true))
-                }, { Text(tr(if (followed) R.string.unfollow else R.string.follow)) })
-                if (reports.isNotEmpty()) TextButton({
-                    // Opening, actions and reading tools are always present. Each
-                    // optional group has one heading followed by its entries.
-                    val heading = 3 + sections.size + related.size +
-                        (if (sections.isEmpty()) 0 else 1) + (if (related.isEmpty()) 0 else 1)
-                    if (heading < list.layoutInfo.totalItemsCount) scope.launch { list.scrollToItem(heading) }
-                }) { Text(tr(R.string.sources) + " · " + reports.size) }
-            }
-            if (followKey != null) {
-                val confirmation = profile.rules[followKey]?.confirm == true
-                FilterChip(confirmation, { reader.edit(Edit("confirmation", followKey, !confirmation)) },
-                    { Text(tr(R.string.wait_for_second)) })
-                profile.rules[followKey]?.until?.let { Text(tr(R.string.follow_until, displayDay(it))) }
-            }
-            if (watchMatch != null) Text(tr(R.string.matches_watch, watchMatch), style = MaterialTheme.typography.labelLarge)
-            if (edition.live) EvidenceSignal(story)
-            if (hasPrivate) Text(tr(R.string.personal_headlines), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         item(key = "reading:" + story.id) {
             if (edition.route != null && (available || answers != null)) {
@@ -189,20 +184,54 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     token = ""
                 }
             }
-            if (sections.isEmpty()) {
-                if (available && (!edition.live || story.aiOriginCount >= 2)) {
-                    OutlinedButton({
-                        awaitingComparison = true
-                        reader.compare(story, token)
-                        token = ""
-                    }, enabled = enabled) {
-                        Text(tr(R.string.compare) + if (edition.live) " · " + tr(R.string.one_cost) else "")
-                    }
-                } else LocalComparison(story.sources)
-            }
             if (edition.live && (!available || needsToken || screen.problem != null || answers?.claims?.isEmpty() == true)) {
-                Discovery(reader, screen, storyId = story.id, restricted = !story.hasAiSource, secondary = available)
+                Discovery(reader, screen, story = story, state = research, secondary = available, scope = scope)
             }
+        }
+        item(key = "sources:" + story.id) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton({
+                    originals = !originals
+                    if (originals) scope.launch { list.animateScrollToItem(2) }
+                }, Modifier.expandedState(originals)) {
+                    Text(tr(R.string.sources) + " · " + reports.size)
+                    DisclosureMark(originals)
+                }
+                if (sections.isEmpty()) {
+                    if (available && (!edition.live || story.aiOriginCount >= 2)) {
+                        TextButton({
+                            awaitingComparison = true
+                            reader.compare(story, token)
+                            token = ""
+                        }, enabled = enabled) {
+                            Text(tr(R.string.compare) + if (edition.live) " · " + tr(R.string.one_cost) else "")
+                        }
+                    } else LocalComparison(story.sources)
+                }
+            }
+            if (originals) {
+                Text(listOf(localCountry(story.country), story.topic).filter(String::isNotBlank).joinToString(" · "),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (followKey != null) {
+                    val confirmation = profile.rules[followKey]?.confirm == true
+                    FilterChip(confirmation, { reader.edit(Edit("confirmation", followKey, !confirmation)) },
+                        { Text(tr(R.string.wait_for_second)) })
+                    profile.rules[followKey]?.until?.let { Text(tr(R.string.follow_until, displayDay(it))) }
+                }
+                if (watchMatch != null) Text(tr(R.string.matches_watch, watchMatch), style = MaterialTheme.typography.labelLarge)
+                if (hasPrivate) Text(tr(R.string.personal_headlines), style = MaterialTheme.typography.bodySmall)
+            }
+            if (edition.live && (originals || story.signal() in listOf(R.string.signal_correction,
+                    R.string.signal_conflict, R.string.signal_uncertain))) EvidenceSignal(story)
+        }
+        if (originals) {
+            if (filterable) item(key = "report-tools:${story.id}") {
+                ReportTools(reports, matches.size, reportFilter) { reportFilter = it }
+            }
+            items(matches + sources.filter { it.social }, key = { "source:${it.id}" }, contentType = { "source" }) {
+                Report(it, compact = true, number = numbers[it.id], actions = actions)
+            }
+            if (edition.live) item(key = "other-newspapers") { OtherNewspapers(story.title) }
         }
         if (sections.isNotEmpty()) item(key = "comparison-heading") {
             HorizontalDivider()
@@ -225,23 +254,15 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 Text(tr(relation) + " · " + displayDay(other.localDay()) + " · " + other.title)
             }
         }
-        item { Heading(R.string.sources) }
-        if (filterable) item(key = "report-tools:${story.id}") {
-            ReportTools(reports, matches.size, reportFilter) { reportFilter = it }
-        }
-        items(matches + sources.filter { it.social }, key = { "source:${it.id}" }, contentType = { "source" }) {
-            Report(it, compact = true, number = numbers[it.id], actions = actions)
-        }
-        if (edition.live) item(key = "other-newspapers") { OtherNewspapers(story.title) }
         item(key = "reading-end") {
             HorizontalDivider()
-            if (next != null) OutlinedButton({ advance(next.id) }, Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            if (next != null) TextButton({ advance(next.id) }, Modifier.fillMaxWidth().padding(top = 12.dp)) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                     Text(tr(R.string.next_story), style = MaterialTheme.typography.labelLarge)
-                    Text(next.title, style = MaterialTheme.typography.titleLarge)
+                    Text(next.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
-            TextButton({ scope.launch { list.scrollToItem(0); navigation(true) } }, Modifier.fillMaxWidth()) {
+            if (list.canScrollBackward) TextButton({ scope.launch { list.scrollToItem(0); navigation(true) } }, Modifier.fillMaxWidth()) {
                 Text(tr(R.string.story_top))
             }
         }
@@ -254,7 +275,7 @@ internal fun LocalComparison(sources: List<Source>) {
     val reports = remember(sources) { sources.distinctBy { it.id } }
     if (reports.size < 2) return
     var open by rememberSaveable { mutableStateOf(false) }
-    Button({ open = true }, Modifier.fillMaxWidth()) { Text(tr(R.string.local_comparison)) }
+    TextButton({ open = true }) { Text(tr(R.string.local_comparison)) }
     if (!open) return
     ModalBottomSheet(
         onDismissRequest = { open = false },
@@ -305,7 +326,7 @@ private fun SourceLabel(source: Source) {
 }
 
 @Composable
-private fun OriginalLink(source: Source, compact: Boolean = false, report: Boolean = false) {
+internal fun OriginalLink(source: Source, compact: Boolean = false, report: Boolean = false, byline: Boolean = false) {
     val context = LocalContext.current
     val url = remember(source.url) { source.url.toHttpUrlOrNull()?.takeIf {
         it.username.isEmpty() && it.password.isEmpty()
@@ -316,7 +337,14 @@ private fun OriginalLink(source: Source, compact: Boolean = false, report: Boole
         TextButton({
             failed = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toString()))
                 .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isFailure
-        }, Modifier.semantics { contentDescription = name }) { Text(if (compact) url.host + " ↗" else tr(R.string.original) + " · " + url.host + " ↗") }
+        }, Modifier.semantics { contentDescription = name },
+            contentPadding = if (byline) PaddingValues(0.dp) else ButtonDefaults.TextButtonContentPadding) {
+            Text(when {
+                byline -> source.outlet + " ↗"
+                compact -> url.host + " ↗"
+                else -> tr(R.string.original) + " · " + url.host + " ↗"
+            })
+        }
         if (!compact && report) TextButton({
             val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url.toString())
                 .putExtra(Intent.EXTRA_TITLE, source.title)
@@ -326,6 +354,8 @@ private fun OriginalLink(source: Source, compact: Boolean = false, report: Boole
             Text(tr(R.string.browser_error), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             SelectionContainer { Text(url.toString()) }
         }
+    } else if (byline) {
+        Text(source.outlet, style = MaterialTheme.typography.labelMedium)
     } else if (report) {
         Text(tr(if (source.url.isBlank()) R.string.reports_missing else R.string.reports_unsafe),
             style = MaterialTheme.typography.bodySmall)

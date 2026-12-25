@@ -810,7 +810,7 @@ function App({ access }: { access: Access }) {
   );
   const discover = (post?: import("./data").Article, fallback?:string) =>
     <Discovery key={JSON.stringify([sessionKey,post?.id ?? story?.id,story?.version])}
-      post={post} fallback={fallback} privateOnly={!!localOnly && !!fallback} lang={lang} api={api} t={t} available={!!edition?.route} exhausted={!!budget && budget.spent>=budget.limit}
+      post={post} originals={fallback ? story?.sources : undefined} fallback={fallback} privateOnly={!!localOnly && !!fallback} lang={lang} api={api} t={t} available={!!edition?.route} exhausted={!!budget && budget.spent>=budget.limit}
       allowed={allowed} busy={busy} run={run} token={needsToken ? token : ""}
       onBudget={budget=>setEdition(old=>old && {...old,budget})}/>;
   return (
@@ -1607,11 +1607,7 @@ function App({ access }: { access: Access }) {
                   {tab === "compare" && !singleReport && (
                     <>
                       {live && <Signal story={story} lang={lang} detail/>}
-                      {story.sources.some((s) => s.local_only) && (
-                        <p className="notice">
-                          {readerCopy(lang)("privatePapers")}
-                        </p>
-                      )}
+
 
                       {live &&
                         textSource &&
@@ -1707,6 +1703,8 @@ function App({ access }: { access: Access }) {
                       ← {t("returnClaim")}
                     </button>
                   )}
+                  {tab === "sources" && story.sources.some(s=>s.local_only) &&
+                    <small>{readerCopy(lang)("privatePapers")}</small>}
                   {tab === "sources" && live && (
                     <ReferenceDirectory story={story} lang={lang} />
                   )}
@@ -1735,6 +1733,8 @@ function App({ access }: { access: Access }) {
                       )}
                     </ReportList>
                   )}
+                  {tab === "sources" && story.sources.some(s=>s.local_only) &&
+                    <small>{readerCopy(lang)("privatePapers")}</small>}
                   {tab === "sources" && live && (
                     <Newspapers
                       key={story.id + lang + story.title}

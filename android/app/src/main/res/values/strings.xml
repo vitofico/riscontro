@@ -33,11 +33,11 @@
     <string name="token">Router token for this request</string>
     <string name="ask">Ask about this story</string>
     <string name="local_comparison">Source comparison · No AI</string>
-    <string name="compare">Compare sources</string>
+    <string name="compare">Compare</string>
     <string name="send">Ask</string>
     <string name="insufficient">Insufficient evidence</string>
     <string name="timeline">Timeline</string>
-    <string name="sources">Original reports</string>
+    <string name="sources">Sources</string>
     <string name="original">Open original</string>
     <string name="agreement">Agreement</string>
     <string name="disputed">Disputed</string>

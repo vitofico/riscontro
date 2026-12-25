@@ -358,8 +358,17 @@ article .ask, .discovery .ask {
 .ask .result-list > div:focus { outline:2px solid var(--green); }
 .ask .submitted-question { scroll-margin-block:6rem; }
 
-.discovery.one-fallback > summary { display:block; }
-.discovery.one-fallback > summary small { display:block; color:inherit; font-weight:400; margin-top:.4rem; }
+.story-lookup { position:relative; margin-block:1rem; }
+.story-lookup .search-info { margin:0; border:0; padding:0; }
+.search-info > summary {
+  position:absolute; inset-inline-end:0; top:0; width:44px; height:48px;
+  list-style:none; display:grid; place-items:center; font-size:1.25rem; color:var(--green);
+}
+.search-info > small { display:block; padding:.5rem 3rem .6rem 0; line-height:1.5; }
+.discovery.one-fallback > summary { display:block; width:calc(100% - 50px); }
+.discovery [role=status] { font-size:.9rem; line-height:1.5; }
+.coverage-preview { margin-block:1rem; }
+.coverage-preview h3 { margin:.3rem 0; line-height:1.25; }
 .ask .one-line { min-height:44px; }
 .one-reading .read-article { margin:0 0 .4rem; }
 .ask .ask-question { margin:0; }

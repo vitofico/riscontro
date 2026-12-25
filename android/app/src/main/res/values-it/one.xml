@@ -11,4 +11,7 @@
     <string name="one_ask">Fai una domanda</string>
     <string name="one_details">Leggi con le fonti trovate</string>
     <string name="one_found">Risultati di ricerca, da verificare</string>
+    <string name="coverage_info">Come funziona la ricerca</string>
+    <string name="coverage_empty">Non ho trovato altre fonti pubbliche su questa notizia. Restano disponibili gli articoli originali.</string>
+    <string name="coverage_manual">Cerca per parole chiave</string>
 </resources>

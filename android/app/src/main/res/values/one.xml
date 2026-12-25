@@ -11,4 +11,7 @@
     <string name="one_ask">Ask a question</string>
     <string name="one_details">Read with these sources</string>
     <string name="one_found">Search matches to check</string>
+    <string name="coverage_info">How search works</string>
+    <string name="coverage_empty">No matching public coverage yet. You can still read the original reports.</string>
+    <string name="coverage_manual">Search by keyword</string>
 </resources>

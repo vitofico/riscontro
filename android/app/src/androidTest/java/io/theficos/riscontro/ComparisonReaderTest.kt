@@ -172,10 +172,10 @@ class ComparisonReaderTest {
             capture("dark")
             swipe(true)
             awaitGone("← Today")
-            awaitGone("Settings")
+            awaitGone("More ⋯")
             swipe(false)
             awaitText("← Today")
-            awaitText("Settings")
+            awaitText("More ⋯")
         }
     }
 
@@ -208,7 +208,7 @@ class ComparisonReaderTest {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Riverside")
             }))
             tap(park.title)
-            awaitText("Original reports · 1")
+            awaitText("Sources · 1")
             swipe(true)
             tap(linked.title)
             awaitText(linked.summary)
@@ -273,43 +273,93 @@ class ComparisonReaderTest {
             awaitText("Ultimo aggiornamento")
             scenario.onActivity { screen.value = screen.value.copy(problem = null) }
             tap(lead.title)
-            awaitText("Apri originale")
+            awaitText("La Piazza ↗")
             awaitText("Salva")
-            awaitText("Segui")
+            assertNull(find("Filtra articoli"))
+            assertNull(find("Segui"))
             capture("story")
-            tap("Articoli originali · 2")
+            tap("Altro ⋯")
+            awaitText("Segui")
+            awaitText("Impostazioni")
+            automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            awaitGone("Impostazioni")
+            tap("Fonti · 2")
             awaitText("Filtra articoli")
             awaitText(other.title)
+            tap("Fonti · 2")
             tap("Prossima notizia")
             awaitText(next.title)
-            tap("Articoli originali · 1")
+            tap("Fonti · 1")
             awaitText("Estratto dal feed")
             assertNull(find("Filtra articoli"))
         }
     }
 
-    @Test fun storySearchDisclosesProvidersBeforeOpeningEitherSearch() {
-        val secondary = mutableStateOf(false)
-        val snapshot = Snapshot(session = Session("https://example.test", "mock", "id", "user", Long.MAX_VALUE),
-            editionLanguage = "en", edition = Edition(emptyList(), Budget(0, 0, 0), live = true))
+    @Test fun inlineResearchKeepsManualSearchOptionalAndOffersReadableContext() {
+        val lookup = StoryResearch()
+        val second = source.copy(id = "s", outlet = "Bulletin", text = "The gate opens at eight.", local_only = true)
+        val restricted = park.copy(sources = listOf(source.copy(local_only = true), second))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val reader = (activity.application as Riscontro).reader
                 activity.setContent {
                     ReaderLanguage("en") {
-                        Column(Modifier.safeDrawingPadding()) {
-                            Discovery(reader, Screen(snapshot), storyId = "s", restricted = true, secondary = secondary.value)
+                        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState())) {
+                            Discovery(reader, sample(restricted), story = restricted, state = lookup)
                         }
                     }
                 }
             }
             awaitText("Explore further")
+            assertNull(find("Google News"))
+            tap("ⓘ")
             awaitText("Personal feed text stays private")
             awaitText("Google News · Wikipedia · GOV.UK · Europe PMC")
-            scenario.onActivity { secondary.value = true }
-            awaitText("Find other sources")
-            awaitText("Search uses words from a public headline")
-            awaitText("Google News · Wikipedia · GOV.UK · Europe PMC")
+            tap("ⓘ")
+            kotlinx.coroutines.runBlocking { lookup.load(true) { null } }
+            awaitText("No matching public coverage")
+            awaitText(second.text)
+            assertNull(find("Keywords"))
+            tap("Search by keyword")
+            awaitText("Keywords")
+            kotlinx.coroutines.runBlocking { lookup.load(true) { park.copy(id = "research-public") } }
+            awaitText(park.summary)
+            awaitGone("Keywords")
+            assertNull(find(second.text))
+            awaitText("Read with these sources")
+            kotlinx.coroutines.runBlocking { lookup.load(false) { null } }
+            awaitGone("Read with these sources")
+            awaitGone(park.summary)
+        }
+    }
+
+    @Test fun privateStoryStartsWithReadingAndOnePrimaryAction() {
+        val second = source.copy(id = "s", outlet = "Bulletin", text = "The gate opens at eight.", local_only = true)
+        val restricted = park.copy(sources = listOf(source.copy(local_only = true), second))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        val look = Appearance(mode = Mode.DARK)
+                        MaterialTheme(colorScheme = look.colors(true), typography = look.typography()) {
+                            Surface(Modifier.fillMaxSize()) {
+                                Column(Modifier.safeDrawingPadding()) { Newspaper(reader, sample(restricted), 0) {} }
+                            }
+                        }
+                    }
+                }
+            }
+            tap(park.title)
+            awaitText(park.summary)
+            awaitText("Explore further")
+            awaitText("Sources · 2")
+            assertNull(find("Personal feed text"))
+            assertNull(find("Filter reports"))
+            assertNull(find("Google News"))
+            capture("private")
+            tap("Sources · 2")
+            awaitText("Bulletin")
         }
     }
 
@@ -493,7 +543,10 @@ class ComparisonReaderTest {
                     }
                 }
             }
+            awaitGone("Cerca sul web")
+            tap("Durata e fonti")
             awaitText("Cerca sul web")
+            tap("Durata e fonti")
             awaitText("1 richiesta IA")
             awaitGone("Leggi con IA")
             awaitGone("Tecnico")
@@ -516,8 +569,8 @@ class ComparisonReaderTest {
             tap("Nuova conversazione")
             awaitText("Cancellare la conversazione")
             tap("Nuova conversazione")
-            awaitText("Cerca sul web")
             tap("Durata e fonti")
+            awaitText("Cerca sul web")
             awaitText("Cosa è successo, perché conta")
             awaitGone("Articolo news short")
         }
