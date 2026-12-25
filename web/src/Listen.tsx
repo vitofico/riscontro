@@ -42,6 +42,7 @@ export function Listen({
   const [extended, extend] = useState(false);
   const [quiet, silence] = useState(false);
   const [stopAfter, setStopAfter] = useState(false);
+  const stopAtEnd = useRef(false);
   const [rate, setRate] = useState(1);
   const [index, show] = useState(-1);
   const [part, select] = useState(0);
@@ -135,7 +136,7 @@ export function Listen({
         window.clearTimeout(timer.current);
         active.current = null;
         if (passage + 1 < item.chunks.length) play(position, passage + 1);
-        else if (stopAfter) stop();
+        else if (stopAtEnd.current) stop();
         else play(position + 1);
       };
       utterance.onerror = failed;
@@ -235,7 +236,7 @@ export function Listen({
       )}
       <select
         aria-label={t("listenRate")}
-        disabled={!!current}
+        disabled={!!current && !paused}
         value={rate}
         onChange={(e) => setRate(Number(e.target.value))}
       >
@@ -249,8 +250,9 @@ export function Listen({
         {current ? remaining : t("audioLength")} · ≈{" "}
         {duration(current
           ? remainingSeconds(items, index, part, rate, stopAfter)
-          : narrationSeconds(items, rate))}
+          : narrationSeconds(stopAfter ? items.slice(0, 1) : items, rate))}
       </small>
+      {!items.length && <small role="status">{waiting ? t("loading") : t("voiceUnavailable")}</small>}
       {error ? (
         <small role="alert">{t("voiceError")}</small>
       ) : (
@@ -273,9 +275,11 @@ export function Listen({
         <label>
           <input
             type="checkbox"
-            disabled={!!current}
             checked={stopAfter}
-            onChange={(e) => setStopAfter(e.target.checked)}
+            onChange={(e) => {
+              stopAtEnd.current = e.target.checked;
+              setStopAfter(e.target.checked);
+            }}
           />
           {r("stopAfter")}
         </label>
@@ -327,6 +331,7 @@ export function Listen({
                 </summary>
                 <button type="button" onClick={() => play(i)}>
                   <Headphones size={16} /> {t("listen")}
+                  <span className="visually-hidden" lang={item.titleLang}> · {item.title}</span>
                 </button>
                 <small>{hint}</small>
                 {item.chunks.map((chunk, j) => (

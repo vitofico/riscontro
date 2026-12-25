@@ -47,6 +47,26 @@ class ComparisonReaderTest {
         assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
+    @Test fun currentSectionRemainsVisibleOnNarrowPane() {
+        val section = mutableStateOf(Section.TODAY)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        Column(Modifier.safeDrawingPadding().width(220.dp)) {
+                            SectionBar(section.value, { section.value = it }, false) {}
+                        }
+                    }
+                }
+            }
+            awaitText("Today")
+            scenario.onActivity { section.value = Section.SEARCH }
+            awaitText("Search offline")
+            scenario.onActivity { section.value = Section.UPDATES }
+            awaitText("Updates")
+        }
+    }
+
     @Test fun savedSelectionCanBeClearedAndRestrictedToChanges() {
         val report = Source("r", "Daily", "en", "Park reopens", "2026-12-24")
         val story = Story("s", 1, report.title, report.date, "Nature", "IT", listOf(report))
@@ -207,6 +227,12 @@ class ComparisonReaderTest {
             tap("RaiNews")
             awaitText("Il nuovo parco")
             tap("Nuova conversazione")
+            awaitText("Cancellare la conversazione")
+            tap("Chiudi")
+            awaitText("Articolo technical medium")
+            tap("Nuova conversazione")
+            awaitText("Cancellare la conversazione")
+            tap("Nuova conversazione")
             awaitText("Che cosa riferisce RaiNews?")
             awaitGone("Articolo technical medium")
         }
@@ -225,12 +251,13 @@ class ComparisonReaderTest {
                     }
                 }
             }
-            tap("Confronta le fonti")
+            tap("Confronto senza IA")
             awaitText("Confronto senza IA")
             awaitText("Primer título")
             awaitText("Otra perspectiva")
             tap("Chiudi")
-            awaitText("Confronta le fonti")
+            awaitGone("Primer título")
+            awaitText("Confronto senza IA")
         }
     }
 

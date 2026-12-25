@@ -1,0 +1,14 @@
+<resources>
+    <string name="sections">Sezioni</string>
+    <string name="clear_field">Cancella</string>
+    <string name="last_sync">Ultimo aggiornamento · %1$s</string>
+    <string name="settings_failed">Impossibile aprire le impostazioni di Android. Controlla le notifiche nelle impostazioni del dispositivo.</string>
+    <string name="saved_empty">Apri una notizia e tocca Salva per leggerla qui anche offline.</string>
+    <string name="updates_empty">Sei in pari. Segui una notizia o aggiungi una frase per vedere qui gli aggiornamenti.</string>
+    <string name="digest_empty">Nessuna notizia da leggere con questa selezione. Prova con più tempo o sfoglia l’edizione di oggi.</string>
+    <string name="search_none">Nessuna notizia trovata. Prova con meno parole o con il nome di una testata.</string>
+    <string name="reset_chat">Cancellare la conversazione e la bozza attuali?</string>
+    <string name="export_hidden">Risultati · %1$d  ·  Selezionate fuori dai risultati · %2$d</string>
+    <string name="select_matches">Seleziona le testate trovate</string>
+    <string name="voice_empty">Nessuna notizia nella lingua di lettura.</string>
+</resources>

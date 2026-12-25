@@ -12,6 +12,10 @@ import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.ZoneId
+
+internal fun Source.reportDay(zone: ZoneId = ZoneId.systemDefault()): String =
+    runCatching { Instant.parse(published_at).atZone(zone).toLocalDate().toString() }.getOrDefault(date)
 
 internal fun Source.reportTime(): Instant? =
     runCatching { Instant.parse(published_at) }.getOrNull()
@@ -24,11 +28,11 @@ internal data class ReportFilter(
     val newest: Boolean = false
 ) {
     fun matching(reports: List<Source>): List<Source> {
-        val term = query.trim()
+        val terms = words(query).split(" ").filter(String::isNotEmpty)
         val matches = reports.filter {
             !it.social && (language.isEmpty() || it.lang == language) &&
                 (!only || it.text.isNotBlank()) &&
-                (it.outlet.contains(term, true) || it.title.contains(term, true))
+                (terms.isEmpty() || words(it.outlet + " " + it.title).let { text -> terms.all { term -> term in text } })
         }
         return if (newest) matches.sortedByDescending { it.reportTime() } else matches
     }
@@ -47,8 +51,7 @@ internal fun ReportTools(
             DisclosureMark(expanded)
         }
         if (expanded) {
-            OutlinedTextField(filter.query, { update(filter.copy(query = it)) },
-                Modifier.fillMaxWidth(), label = { Text(tr(R.string.reports_query)) }, singleLine = true)
+            SearchField(filter.query, R.string.reports_query) { update(filter.copy(query = it)) }
             val languages = reports.map { it.lang }.filter(String::isNotBlank).distinct().sorted()
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (languages.size > 1) {
@@ -75,7 +78,7 @@ internal fun ReportCredit(source: Source, number: Int) {
     val labels = listOfNotNull(
         number.toString(), source.outlet,
         source.lang.uppercase(),
-        source.reportTime()?.let { displayDay(it.atZone(ZoneOffset.UTC).toLocalDate().toString()) },
+        displayDay(source.reportDay()),
         if (source.social) tr(R.string.reports_social) else null,
         if (source.primary) tr(R.string.institution) else null,
         if (source.local_only) tr(R.string.excluded_from_ai) else null

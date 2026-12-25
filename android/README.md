@@ -36,6 +36,9 @@ Some browsers show an extra confirmation when Android opens a link from another 
 
 ## Reading and storage
 
+- Use the section menu to reach sections beyond the visible chips. Reselect a section to return to its first story. The refresh button and pull gesture update the edition. Local search includes available archived saves.
+- In a story, jump to the reports to inspect original coverage. Search across titles and publications, including words with accents. The reader keeps the thread trail on rotation.
+
 - In **Saved**, choose stories, search by title or publication and include or exclude the matches. **Only new or updated stories** uses the last 500 saved versions recorded on this device. Choose **Export HTML** and a destination in the system file picker. Exports remain readable after sign-out. The app clears its encrypted export history on sign-out.
 - Open the HTML file in a browser to jump to a day, publication, source language, correction, dispute or open question. The file counts distinct reports, including cited history. The selection preview counts current reports only.
 - Open the listening queue to choose an installed local voice for each language with multiple voices. Estimated time left updates between passages. Select a transcript passage to play from there.

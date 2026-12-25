@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Story } from "./data";
-import { estimatedSeconds, initialRefinements, refineEdition, refinementCount } from "./editionFilter";
+import { choiceCounts, estimatedSeconds, initialRefinements, refineEdition, refinementCount } from "./editionFilter";
 import { empty } from "./profile";
 
 const story: Story = {
@@ -50,4 +50,27 @@ describe("local edition refinements", () => {
     expect(refineEdition([long, other], empty, { ...initialRefinements, sort: "shortest" }))
       .toEqual([other, long]);
   });
+});
+
+it("distinguishes updated stories, cited corrections and short reads", () => {
+  const change = { ...story, claims: [{kind: "correction" as const, text:"New", sources:["a"]}] };
+  const filter = { ...initialRefinements, updated:true, short:true, corrections:true };
+  expect(refinementCount(filter)).toBe(3);
+  expect(refineEdition([story, change], profile, filter)).toEqual([change]);
+  expect(refineEdition([change], empty, filter)).toEqual([]);
+  expect(refineEdition([{...change, summary:"long ".repeat(600)}], profile, filter)).toEqual([]);
+  expect(refineEdition([{...change, sources:[]}], profile, filter)).toEqual([]);
+});
+
+it("counts each matching story once per language and excludes social leads", () => {
+  const repeated = {...story, sources: [story.sources[0], story.sources[0], {...story.sources[0], lang:"fr", social:true}]};
+  expect([...choiceCounts([repeated], "language")]).toEqual([["it", 1]]);
+  expect([...choiceCounts([repeated, other], "topic")]).toEqual([["Energy", 1], ["Research", 1]]);
+});
+
+it("keeps a canonical topic through a change in interface language", () => {
+  const local = {...story, topic_key: "energy", topic:"Energia"};
+  const translated = {...story, topic_key: "energy", topic:"Énergie"};
+  expect([...choiceCounts([local, translated], "topic")]).toEqual([["energy",2]]);
+  expect(refineEdition([translated], empty, {...initialRefinements,topic:"energy"})).toEqual([translated]);
 });

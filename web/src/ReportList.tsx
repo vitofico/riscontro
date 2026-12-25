@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { Article, Language } from "./data";
 import { reportCopy } from "./reportCopy";
 import { indexReports } from "./readerEvidence";
+import { normalize } from "./signals";
 import "./reports.css";
 
 export const initialReports = { query: "", language: "", only: false, newest: false };
@@ -18,11 +19,11 @@ export function reportRows(refs: Article[], count: number, citation: string, fil
   const index = indexReports(refs);
   const reports = refs.slice(0, count).filter((s, i) => index.get(s.id) === i);
   const originals = reports.filter(s => !s.social);
-  const query = filter.query.trim().toLowerCase();
+  const terms = normalize(filter.query).split(" ");
   const matches = originals.filter(s =>
     (!filter.language || s.lang === filter.language) &&
     (!filter.only || s.text.trim()) &&
-    (!query || [s.outlet, s.title].some(field => field.toLowerCase().includes(query)))
+    terms.every(term => normalize(s.outlet + " " + s.title).includes(term))
   );
   if (filter.newest) matches.sort((a, b) => reportTime(b) - reportTime(a));
   const rows = [...matches, ...reports.filter(s => s.social)];
@@ -41,6 +42,7 @@ export function ReportList({ refs, count, citation, lang, children }: {
   const [filter, set] = useState(initialReports);
   const { index, originals, matches, rows, pinned } = reportRows(refs, count, citation, filter);
   const languages = [...new Set(originals.map(s => s.lang).filter(Boolean))].sort();
+  if (filter.language && !languages.includes(filter.language)) languages.push(filter.language);
   const active = filter.query || filter.only || filter.language || filter.newest;
   const t = reportCopy(lang);
   return <>
@@ -51,7 +53,7 @@ export function ReportList({ refs, count, citation, lang, children }: {
           <label>{t("query")}
             <input type="search" value={filter.query} onChange={e => set({ ...filter, query: e.target.value })}/>
           </label>
-          {languages.length > 1 && <select aria-label={t("all")} value={filter.language}
+          {(languages.length > 1 || filter.language) && <select aria-label={t("all")} value={filter.language}
             onChange={e => set({ ...filter, language: e.target.value })}>
             <option value="">{t("all")}</option>
             {languages.map(lang => <option key={lang} value={lang}>{lang.toUpperCase()}</option>)}

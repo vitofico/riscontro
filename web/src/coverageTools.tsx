@@ -10,7 +10,7 @@ import {
   type Language,
 } from "./data";
 import { translate } from "./i18n";
-import { Claims, Evidence } from "./Reader";
+import { Claims, Evidence, PreviewTitle } from "./Reader";
 import { type Requester } from "./session";
 import { readerCopy } from "./readerCopy";
 import { indexReports, evidenceFor } from "./readerEvidence";
@@ -20,6 +20,7 @@ import "./coverageTools.css";
 export function WatchSettings({
   lang,
   watch,
+  soften,
   change,
   events,
   choose,
@@ -28,6 +29,7 @@ export function WatchSettings({
   hide,
 }: {
   hidden: boolean;
+  soften?: boolean;
   hide: (hidden: boolean) => void;
   lang: Language;
   watch: string[];
@@ -74,9 +76,8 @@ export function WatchSettings({
               type="button"
               className="citation-index"
               onClick={() => choose(s.id)}
-              lang={s.display_lang || leadSource(s)?.lang}
             >
-              {s.title}
+              <PreviewTitle story={s} lang={lang} soften={soften} />
             </button>
           </li>
         ))}
@@ -259,6 +260,7 @@ type Props = {
   query: string;
   choose: (id: string) => void;
   hidden: boolean;
+  soften?: boolean;
   events: Story[];
   token: string;
   busy: boolean;
@@ -275,6 +277,7 @@ export function AskEdition({
   query,
   choose,
   hidden,
+  soften,
   events,
   token,
   busy,
@@ -308,7 +311,8 @@ export function AskEdition({
     : undefined;
   const [source, show] = useState("");
   const panel = useRef<HTMLDivElement>(null);
-  const stories = selection ?? feed.slice(0, 8);
+  const stories = selection ?? [];
+  const heading = useRef<HTMLHeadingElement>(null);
   const stale =
     explicit &&
     stories.some(
@@ -342,7 +346,7 @@ export function AskEdition({
       feed.length +
       (query ? " · " + query : "")
     : r("automatic");
-  const dates = feed.map((s) => s.date).sort();
+  const dates = stories.map((s) => s.date).sort();
   function jump(id: string, anchor?: string) {
     if (anchor) setTrigger(anchor);
     show(id);
@@ -353,9 +357,7 @@ export function AskEdition({
     return (
       <div>
         <button className="citation-index" onClick={() => choose(event.id)}>
-          <span lang={event.display_lang || leadSource(event)?.lang}>
-            {event.title}
-          </span>{" "}
+          <PreviewTitle story={event} lang={lang} soften={soften} />{" "}
           · {date(event.date, lang)}
         </button>
         <Evidence lang={lang} s={source} index={index} />
@@ -386,6 +388,7 @@ export function AskEdition({
               !allowed()
             )
               return;
+            const focus = document.activeElement;
             run(async () => {
               setPending(true);
               try {
@@ -406,6 +409,10 @@ export function AskEdition({
                 show("");
                 pin("");
                 if (response.status !== "insufficient_query") setQuestion("");
+                requestAnimationFrame(() => {
+                  if (document.activeElement === document.body || document.activeElement === focus)
+                    heading.current?.focus();
+                });
               } finally {
                 setPending(false);
               }
@@ -421,14 +428,15 @@ export function AskEdition({
                 select(e.target.checked ? feed.slice(0, 8) : undefined)
               }
             />
-            {t("limitScope")} · {scope} · {stories.length}/{feed.length}
+            {t("limitScope")} · {scope}
+            {explicit && " · " + stories.length + "/" + feed.length}
           </label>
-          <small>
+          {explicit && <small>
             {r("selection")} {r("exclude")} ·{" "}
             {Math.max(0, feed.length - stories.length)}{" "}
             {dates.length > 0 &&
               " · " + date(dates[0], lang) + " – " + date(dates.at(-1)!, lang)}
-          </small>
+          </small>}
           {explicit && (
             <>
               {stale && <small role="alert">{t("stale")}</small>}
@@ -439,6 +447,10 @@ export function AskEdition({
                 onClick={() => select(feed.slice(0, 8))}
               >
                 {r("reset")}
+              </button>
+              <button type="button" className="prep" disabled={busy || !stories.length}
+                onClick={() => select([])}>
+                {r("clearSelection")}
               </button>
               <ol className="edition-selection">
                 {feed.map((s) => {
@@ -463,9 +475,7 @@ export function AskEdition({
                           )
                         }
                       >
-                        <span lang={s.display_lang || leadSource(s)?.lang}>
-                          {s.title}
-                        </span>
+                        <PreviewTitle story={s} lang={lang} soften={soften} />
                         <small>
                           {date(s.date, lang)} · {t(s.country)} ·{" "}
                           {leadSource(s)?.outlet}
@@ -517,10 +527,13 @@ export function AskEdition({
             )}
           </small>
         </form>
+        <div className="visually-hidden" role="status">
+          {pending ? t("loading") : answer && (answer.claims.length ? t("answer") : t("unsupported"))}
+        </div>
         {previous && !answer && <p role="status">{t("stale")}</p>}
         {answer && (
           <div className="edition-answer">
-            <h2>{answer.question}</h2>
+            <h2 ref={heading} tabIndex={-1}>{answer.question}</h2>
             {pending && <small>{r("hold")}</small>}
             <small>
               {answer.receipt} · {answer.at.toLocaleString(lang)}
@@ -532,8 +545,8 @@ export function AskEdition({
                 </summary>
                 <ol>
                   {answer.selected.map((s) => (
-                    <li key={s.id} lang={s.display_lang || leadSource(s)?.lang}>
-                      {s.title}
+                    <li key={s.id}>
+                      <PreviewTitle story={s} lang={lang} soften={soften} />
                     </li>
                   ))}
                 </ol>
@@ -567,10 +580,9 @@ export function AskEdition({
                       {cited.has(event.id) && <b>{r("citedStory")}</b>}
                       <button
                         type="button"
-                        lang={event.display_lang || leadSource(event)?.lang}
                         onClick={() => choose(event.id)}
                       >
-                        {event.title}
+                        <PreviewTitle story={event} lang={lang} soften={soften} />
                       </button>
                     </li>
                   ))}
@@ -604,14 +616,14 @@ export function AskEdition({
                     disabled={active === 0}
                     onClick={() => jump(sources[active - 1].id)}
                   >
-                    ← {t("previousStory")}
+                    ← {r("previousReport")}
                   </button>
                   <button
                     type="button"
                     disabled={active + 1 === sources.length}
                     onClick={() => jump(sources[active + 1].id)}
                   >
-                    {t("nextStory")} →
+                    {r("nextReport")} →
                   </button>
                   <button
                     type="button"

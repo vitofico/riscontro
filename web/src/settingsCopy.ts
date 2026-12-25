@@ -1,5 +1,10 @@
 import type { Language } from "./data";
 const labels = {
+  sourceSearch: ["Cerca testata o account", "Find a publisher or account", "Buscar medio o cuenta", "Rechercher un média ou un compte", "Medium oder Konto suchen"],
+  muted: ["Solo fonti disattivate", "Muted only", "Solo fuentes silenciadas", "Sources masquées uniquement", "Nur ausgeblendete Quellen"],
+  clearSearch: ["Cancella ricerca", "Clear search", "Borrar búsqueda", "Effacer la recherche", "Suche löschen"],
+  orderNote: ["Disattiva l’ordine cronologico per usare questa preferenza.", "Turn off chronological order to use this preference.", "Desactiva el orden cronológico para usar esta preferencia.", "Désactivez l’ordre chronologique pour utiliser cette préférence.", "Deaktiviere die chronologische Reihenfolge, um diese Einstellung zu nutzen."],
+  sessionOnly: ["Impossibile salvare su questo dispositivo. La modifica vale per questa sessione.", "Unable to save on this device. This change applies to this session only.", "No se pudo guardar en este dispositivo. El cambio solo se aplica a esta sesión.", "Enregistrement impossible sur cet appareil. Ce choix ne vaut que pour cette session.", "Speichern auf diesem Gerät nicht möglich. Die Änderung gilt nur für diese Sitzung."],
   scheduledLanguage: [
     "Lingua della rassegna programmata",
     "Scheduled edition language",

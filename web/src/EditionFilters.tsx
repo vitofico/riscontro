@@ -1,16 +1,22 @@
 import { useRef, useState } from "react";
-import { ChevronDown, Clock3 } from "lucide-react";
+import { ChevronDown, Clock3, X } from "lucide-react";
 import { type Language, type Story } from "./data";
 import { type Profile, lastRead, followsThread, bookmarked } from "./profile";
+import { translate } from "./i18n";
 import { editionCopy } from "./editionCopy";
 import {
-  estimatedSeconds, initialRefinements, refinementCount, type Refinements,
+  choiceCounts, estimatedSeconds, initialRefinements, refinementCount, type Refinements,
 } from "./editionFilter";
 import "./editionFilters.css";
 
-export function EditionFilters({ lang, stories, count, value, change }: {
+export function EditionFilters({ lang, stories, topics, count, value, change, multiple, clearMultiple, children, failures }: {
+  children?: React.ReactNode;
+  multiple: string;
+  clearMultiple: () => void;
+  failures: number;
   lang: Language;
   stories: Story[];
+  topics: Map<string, string>;
   count: number;
   value: Refinements;
   change: (next: Refinements) => void;
@@ -18,17 +24,29 @@ export function EditionFilters({ lang, stories, count, value, change }: {
   const t = editionCopy(lang);
   const [open, expand] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
-  const active = refinementCount(value);
+  const active = refinementCount(value) + Number(!!multiple);
+  const flags = ["unread", "saved", "followed", "updated", "short", "corrections"] as const;
+  function display(field: "topic" | "language", key: string) {
+    return field === "topic" ? topics.get(key) || key : key.toUpperCase();
+  }
+  const applied = [
+    ...flags.filter(field => value[field]).map(field => ({label: t(field), remove: () => change({...value, [field]: false})})),
+    ...(["topic", "language"] as const).filter(field => value[field]).map(field => ({
+      label: display(field, value[field]),
+      remove: () => change({...value, [field]: ""}),
+    })),
+    ...(multiple ? [{label: multiple, remove: clearMultiple}] : []),
+    ...(value.sort === "default" ? [] : [{label: t(value.sort), remove: () => change({...value, sort: "default"})}]),
+  ];
   function options(field: "topic" | "language") {
-    const values = field === "topic" ? stories.map(s => s.topic) :
-      stories.flatMap(s => s.sources.filter(r => !r.social).map(r => r.lang));
-    // Keep an active selection removable when another filter narrows the options.
-    const all = [...new Set([...values, value[field]])].filter(Boolean).sort((a,b) => a.localeCompare(b, lang));
+    const counts = choiceCounts(stories, field);
+    if (value[field] && !counts.has(value[field])) counts.set(value[field], 0);
+    const all = [...counts.keys()].sort((a,b) => display(field, a).localeCompare(display(field, b), lang));
     return (
       <label>{t(field)}
         <select value={value[field]} onChange={e => change({ ...value, [field]: e.target.value })}>
           <option value="">{t("all")}</option>
-          {all.map(v => <option key={v} value={v}>{field === "language" ? v.toUpperCase() : v}</option>)}
+          {all.map(v => <option key={v} value={v}>{display(field, v)} · {counts.get(v)}</option>)}
         </select>
       </label>
     );
@@ -39,12 +57,13 @@ export function EditionFilters({ lang, stories, count, value, change }: {
         <button ref={toggle} type="button" aria-expanded={open} onClick={() => expand(!open)}>
           {t("refine")} <ChevronDown size={16} aria-hidden />
         </button>
-        <small>{t("results")} · {count}</small>
+        <small aria-live="polite">{t("results")} · {count}</small>
+        {!!failures && <small>{translate(lang)("partialFeeds")} · {failures}</small>}
         {!!active && <small>{t("active")} · {active}</small>}
       </div>
       {open && <>
         <div>
-          {(["unread", "saved", "followed"] as const).map(field =>
+          {flags.map(field =>
             <button type="button" key={field} aria-pressed={value[field]}
               onClick={() => change({ ...value, [field]: !value[field] })}>
               {value[field] && <span aria-hidden>✓ </span>}{t(field)}
@@ -61,10 +80,20 @@ export function EditionFilters({ lang, stories, count, value, change }: {
             </select>
           </label>
         </div>
+        {children}
+        <button className="apply-filters" onClick={() => { expand(false); toggle.current?.focus(); }}>
+          {t("show")} · {count}
+        </button>
       </>}
       {!!active && <div>
-        {!count && !!stories.length && <span>{t("empty")}</span>}
+        {!open && applied.map(({label, remove}, i) =>
+          <button className="filter-chip" key={i} onClick={() => { remove(); toggle.current?.focus(); }}>
+            {label} <X size={14} aria-hidden />
+            <span className="visually-hidden">{t("reset")}</span>
+          </button>)}
+        {!count && <span>{t("empty")}</span>}
         <button type="button" onClick={() => {
+          clearMultiple();
           change(initialRefinements);
           toggle.current?.focus();
         }}>{t("reset")}</button>

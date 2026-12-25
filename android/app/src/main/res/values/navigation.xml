@@ -1,0 +1,14 @@
+<resources>
+    <string name="sections">Sections</string>
+    <string name="clear_field">Clear</string>
+    <string name="last_sync">Last refresh · %1$s</string>
+    <string name="settings_failed">Could not open Android settings. Check notifications in your device settings.</string>
+    <string name="saved_empty">Open a story and tap Save to keep a copy here for offline reading.</string>
+    <string name="updates_empty">You’re caught up. Follow a story or add a phrase to see new coverage here.</string>
+    <string name="digest_empty">No unread stories fit this selection. Try a longer reading time or browse today’s edition.</string>
+    <string name="search_none">No matching stories. Try fewer words or a publication name.</string>
+    <string name="reset_chat">Clear the current conversation and draft?</string>
+    <string name="export_hidden">Matches · %1$d  ·  Selected outside results · %2$d</string>
+    <string name="select_matches">Select matching outlets</string>
+    <string name="voice_empty">No stories are in your reading language.</string>
+</resources>

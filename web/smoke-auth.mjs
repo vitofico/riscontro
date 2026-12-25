@@ -123,7 +123,15 @@ try {
     await fits();
     await page.locator(".signin .switch").click();
     await page.locator("[name=confirm]").waitFor();
+    const reveal = page.locator(".reveal-password input");
+    await reveal.check();
+    assert.equal(await page.locator("[name=confirm]").getAttribute("type"), "text");
+    assert.equal(await page.locator("[name=password]").getAttribute("spellcheck"), "false");
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await page.locator("[name=confirm][type=password]").waitFor();
+    await reveal.check();
     await page.locator(".signin .switch").click();
+    await page.locator("[name=password][type=password]").waitFor();
     await page.locator("[name=username]").fill("reader");
     await page.locator("[name=password]").fill("fixture only");
     await page.locator(".signin .primary").click();

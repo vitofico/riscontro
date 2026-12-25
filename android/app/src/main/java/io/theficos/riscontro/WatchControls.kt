@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import java.util.Calendar
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
@@ -28,14 +29,15 @@ internal fun WatchControls(reader: Reader, screen: Screen) {
         OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text(tr(R.string.phrase)) },
             supportingText = {
-                reason?.let { Text(tr(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+                if (reason != null) Text(tr(reason), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                else Text("${name.codePointCount(0, name.length)}/64")
             }, isError = reason != null)
         TextButton({
             reader.edit(Edit("watch", name, true))
             phrase = ""
         }, enabled = !screen.busy && name.isNotEmpty() && reason == null) { Text(tr(R.string.follow)) }
         if (profile.watch.isNotEmpty()) TextButton({ expanded = !expanded }, expandedState(expanded)) {
-            Text(tr(R.string.watch) + " · " + profile.watch.size)
+            Text(tr(R.string.watch) + " · " + profile.watch.size + "/30")
         }
         if (expanded) profile.watch.forEach { item ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -76,9 +78,11 @@ private fun PickHour(label: Int, hour: Int, unavailable: Int, change: (Int) -> U
         set(Calendar.HOUR_OF_DAY, value)
         set(Calendar.MINUTE, 0)
     }.time)
-    TextButton({ show = true }) { Text(tr(label, display(hour))) }
+    TextButton({ show = true }, expandedState(show)) { Text(tr(label, display(hour))) }
     DropdownMenu(show, { show = false }) {
-        for (h in 0..23) DropdownMenuItem({ Text(display(h), Modifier.semantics { selected = h == hour }) },
+        for (h in 0..23) DropdownMenuItem({ Text(display(h)) },
+            modifier = Modifier.semantics { selected = h == hour },
+            trailingIcon = { if (h == hour) Text("✓", Modifier.clearAndSetSemantics {}) },
             onClick = { show = false; change(h) }, enabled = h != unavailable)
     }
 }
@@ -87,6 +91,7 @@ private fun PickHour(label: Int, hour: Int, unavailable: Int, change: (Int) -> U
 internal fun AcrossSearch(reader: Reader, screen: Screen, question: String, edit: (String) -> Unit) {
     val edition = screen.snapshot.edition
     val needsToken = edition?.managed != true
+    val focus = LocalFocusManager.current
     var token by remember { mutableStateOf("") }
     LifecycleResumeEffect(Unit) { onPauseOrDispose { token = "" } }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -96,10 +101,11 @@ internal fun AcrossSearch(reader: Reader, screen: Screen, question: String, edit
             if (!current) Text(tr(R.string.refresh_language))
             AiNotice(screen.snapshot, needsToken)
             if (needsToken) Secret(token, { token = it }, R.string.token)
-            OutlinedTextField(question, edit, Modifier.fillMaxWidth(), maxLines = 5,
+            OutlinedTextField(question, edit, Modifier.fillMaxWidth(), maxLines = 5, enabled = !screen.busy,
                 isError = question.length > 1000, supportingText = { QuestionCounter(question) },
                 label = { Text(tr(R.string.ask_all)) })
             Button({
+                focus.clearFocus()
                 reader.askAcross(question, token)
                 token = ""
             }, enabled = current && !screen.busy && validQuestion(question) && (!needsToken || token.isNotBlank())) {

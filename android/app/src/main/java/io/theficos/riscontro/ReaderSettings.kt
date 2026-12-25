@@ -42,7 +42,7 @@ internal fun ReaderSettings(
     // Keep unsent changes through a notification detour, scoped to Newspaper's session key.
     var limitDraft by rememberSaveable { mutableStateOf<String?>(null) }
     var autoDraft by rememberSaveable { mutableStateOf<String?>(null) }
-    var mutedDraft by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
+    var mutedDraft by rememberSaveable { mutableStateOf<List<String>?>(null) }
     if (!visible) return
     val limit = limitDraft ?: budget?.limit?.toString().orEmpty()
     val automatic = autoDraft ?: budget?.automatic?.toString().orEmpty()
@@ -108,19 +108,21 @@ internal fun ReaderSettings(
                     LaunchedEffect(filter) { if (filter.isNotEmpty()) scroll.scrollTo(0) }
                     Column(Modifier.weight(1f).verticalScroll(scroll).padding(vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth(), singleLine = true,
-                            label = { Text(tr(R.string.settings_search)) }, trailingIcon = {
-                                if (filter.isNotBlank()) TextButton({ filter = "" }) { Text(tr(R.string.clear_search)) }
-                            })
+                        SearchField(filter, R.string.settings_search) { filter = it }
                         val sections = buildList<Pair<Int, String>> {
                             add(R.string.reading_language to (tr(R.string.system_language) + " " + languages.joinToString(" ") { languageName(it) }))
                             add(R.string.reading_order to listOf(tr(R.string.multi_priority), tr(R.string.multi_help), tr(R.string.pause_learning), tr(R.string.chronological),
-                                localCountry("IT"), localCountry("ES")).joinToString(" "))
-                            add(R.string.appearance to listOf(tr(R.string.reading_size, LocalAppearance.current.size),
-                                tr(R.string.day_color), tr(R.string.night_color), tr(R.string.compact), tr(R.string.narrow),
-                                tr(R.string.dark_mode), tr(R.string.serif)).joinToString(" "))
+                                localCountry("IT"), localCountry("ES"), localCountry("EU"), localCountry("WORLD"),
+                                tr(R.string.pin_help)).joinToString(" "))
+                            val labels = listOf(R.string.day_color, R.string.night_color, R.string.compact, R.string.narrow,
+                                R.string.serif, R.string.sans, R.string.look_presets, R.string.defaults, R.string.display_mode) +
+                                TextPreset.entries.map { it.label } + Mode.entries.map { it.label } +
+                                Day.entries.map { it.label } + Night.entries.map { it.label }
+                            val resources = ReaderResources.current
+                            add(R.string.appearance to (tr(R.string.reading_size, LocalAppearance.current.size) + " " +
+                                labels.joinToString(" ") { resources.getString(it) }))
                             add(R.string.notifications to tr(R.string.quiet))
-                            if (budget != null) add(R.string.ai_settings to tr(R.string.limit))
+                            if (budget != null) add(R.string.ai_settings to (tr(R.string.limit) + " " + tr(R.string.automatic)))
                             if (sources != null) add(R.string.publishers to sources.outlets.joinToString(" "))
                             add(R.string.account to listOf(session.name, session.origin, tr(R.string.logout), tr(R.string.sync_now)).joinToString(" "))
                         }
@@ -144,6 +146,8 @@ internal fun ReaderSettings(
                                     label == R.string.reading_language -> if (followsDevice) tr(R.string.system_language) else languageName(profile.language)
                                     label == R.string.account -> session.name
                                     label == R.string.ai_settings && budget != null -> tr(R.string.budget, budget.spent, budget.limit)
+                                    label == R.string.publishers && sources != null ->
+                                        tr(R.string.active_sources, sources.outlets.count { it !in muted }, sources.outlets.size)
                                     else -> tr(scope)
                                 }
                                 val open = expanded == label
@@ -200,17 +204,21 @@ internal fun ReaderSettings(
                                                     saving = label
                                                     reader.sources(muted)
                                                 }
-                                                OutlinedTextField(outletFilter, { outletFilter = it }, Modifier.fillMaxWidth(),
-                                                    label = { Text(tr(R.string.source_search)) }, singleLine = true)
-                                                TextButton({ mutedDraft = arrayListOf(); saved = false },
-                                                    enabled = !screen.busy && muted.isNotEmpty()) { Text(tr(R.string.all_sources)) }
-                                                val matches = sources.outlets.filter { words(outletFilter) in words(it) }
+                                                SearchField(outletFilter, R.string.source_search) { outletFilter = it }
+                                                val search = words(outletFilter)
+                                                val matches = sources.outlets.filter { search in words(it) }
+                                                TextButton({
+                                                    mutedDraft = muted - matches.toSet()
+                                                    saved = false
+                                                }, enabled = !screen.busy && matches.any { it in muted }) {
+                                                    Text(tr(if (search.isEmpty()) R.string.all_sources else R.string.select_matches))
+                                                }
                                                 if (matches.isEmpty()) Text(tr(R.string.settings_empty))
                                                 matches.forEach { outlet ->
                                                     val checked = outlet !in muted
                                                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                                         .toggleable(checked, enabled = !screen.busy, role = Role.Checkbox) {
-                                                            mutedDraft = ArrayList(if (it) muted - outlet else muted + outlet)
+                                                            mutedDraft = if (it) muted - outlet else muted + outlet
                                                             saved = false
                                                         }, verticalAlignment = Alignment.CenterVertically) {
                                                         Checkbox(checked, null, enabled = !screen.busy)

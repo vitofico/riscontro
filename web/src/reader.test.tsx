@@ -2,7 +2,11 @@ import { expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { calendarDay, type Article, type Story, type Claim } from "./data";
 import { translate } from "./i18n";
-import { Claims, Evidence } from "./Reader";
+import { Ask, Claims, Evidence } from "./Reader";
+import { ExportSaved } from "./ExportSaved";
+import { SocialDesk } from "./SocialDesk";
+import { AskEdition, WatchSettings } from "./coverageTools";
+import { readerCopy } from "./readerCopy";
 import { offlineEdition, downloadSaved } from "./offline";
 import { indexReports, evidenceFor, paragraphs } from "./readerEvidence";
 
@@ -31,6 +35,62 @@ const story: Story = {
   timeline: [],
 };
 const now = new Date("2026-12-01T01:02:03Z");
+
+const idle = {
+  busy: false, token: "", onBudget: () => {}, run: () => {}, allowed: () => false,
+  api: async () => { throw new Error("unexpected request"); },
+};
+
+it("keeps labels and citation IDs local when two research panels share a story", () => {
+  const html = renderToStaticMarkup(<>
+    {["one-", "two-"].map(prefix => (
+      <div key={prefix}>
+        <Ask prefix={prefix} lang="en" t={translate("en")} event={story} sources={[source]}
+          before={false} after={false} jump={() => {}} {...idle} />
+        <Claims group="answer-ref" prefix={prefix} lang="en" t={translate("en")}
+          claims={[claim]} sources={[source]} jump={() => {}} />
+      </div>
+    ))}
+  </>);
+  for (const prefix of ["one-", "two-"]) {
+    expect(html).toContain('for="' + prefix + 'story-question"');
+    expect(html).toContain('id="' + prefix + 'story-question"');
+    expect(html).toContain('aria-describedby="' + prefix + 'question-notice"');
+    expect(html).toContain('id="' + prefix + 'answer-ref-0-0"');
+  }
+  const ids = [...html.matchAll(/ id="([^"]+)"/g)].map(match => match[1]);
+  expect(new Set(ids).size).toBe(ids.length);
+});
+
+it("masks sensitive story previews even inside collapsed controls and warns before exporting", () => {
+  const title = "Child died in accident";
+  const events = [{ ...story, title, sources: [{ ...source, title }] }];
+  const posts = [{ ...source, id: "post", social: true, related: [story.id] }];
+  for (const lang of ["en", "es", "it", "fr", "de"] as const) {
+    const props = { lang, events, choose: () => {}, soften: true };
+    const html = renderToStaticMarkup(<>
+      <SocialDesk {...props} posts={posts} explore={() => null} />
+      <WatchSettings {...props} watch={["accident"]} change={() => {}}
+        hidden={false} hide={() => {}} unseen={() => true} />
+      <ExportSaved {...props} stories={events} live onDownload={() => {}} />
+    </>);
+    expect(html).not.toContain(title);
+    expect(html.split(translate(lang)("clipWatch"))).toHaveLength(4);
+    expect(html).toContain(readerCopy(lang)("fullExport"));
+    const plain = renderToStaticMarkup(<SocialDesk {...props} soften={false}
+      posts={posts} explore={() => null} />);
+    expect(plain).toContain(title);
+  }
+});
+
+it("does not describe automatic retrieval as a selection of eight stories", () => {
+  const feed = Array.from({ length: 10 }, (_, i) => ({ ...story, id: String(i) }));
+  const html = renderToStaticMarkup(<AskEdition {...idle} scope="Edition"
+    lang="en" feed={feed} events={feed} hidden={false} choose={() => {}} query="" />);
+  expect(html).toContain(translate("en")("retrievalNote"));
+  expect(html).not.toContain(readerCopy("en")("selection"));
+  expect(html).not.toContain("8/10");
+});
 
 it("indexes first occurrences and rejects missing and social support", () => {
   const sources = [

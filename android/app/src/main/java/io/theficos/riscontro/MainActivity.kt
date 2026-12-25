@@ -30,6 +30,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.*
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 // Keep the Activity as LocalContext so permission launchers and browser
 // intents remain available. Dialogs also inherit this reader-specific locale.
@@ -90,8 +92,8 @@ class MainActivity : ComponentActivity() {
                                         reset = false
                                         reader.eraseUnavailable()
                                     }
-                                    TextButton({ reset = true }, enabled = !screen.busy) { Text(tr(R.string.reset_device)) }
                                     Button({ reader.retryUnlock() }, enabled = !screen.busy) { Text(tr(R.string.unlock_retry)) }
+                                    TextButton({ reset = true }, enabled = !screen.busy) { Text(tr(R.string.reset_device)) }
                                 } else if (screen.snapshot.session == null) SignIn(reader, screen)
                                 else Newspaper(reader, screen, inbox) { inbox = 0 }
                             }
@@ -142,8 +144,17 @@ private fun SignIn(reader: Reader, screen: Screen) {
     val valid = destination != null
     LifecycleResumeEffect(Unit) { onPauseOrDispose { password = "" } }
     val canLogin = valid && !screen.busy && name.isNotBlank() && password.isNotEmpty()
+    val focus = LocalFocusManager.current
+    fun changeServer(value: String) {
+        if (server == value) return
+        name = ""
+        password = ""
+        savedOrigin = runCatching { origin(value) }.getOrDefault("")
+        server = value
+    }
     fun login() {
         if (canLogin) {
+            focus.clearFocus()
             reader.login(server, name, password)
             password = ""
         }
@@ -153,14 +164,11 @@ private fun SignIn(reader: Reader, screen: Screen) {
             Masthead()
             Text(tr(R.string.tagline), style = MaterialTheme.typography.headlineLarge)
             Text(tr(R.string.server_help))
-            OutlinedTextField(server, {
-                if (server != it) {
-                    name = ""
-                    password = ""
-                    savedOrigin = runCatching { origin(it) }.getOrDefault("")
-                    server = it
-                }
-            }, Modifier.fillMaxWidth(), singleLine = true, isError = server.isNotEmpty() && !valid,
+            OutlinedTextField(server, ::changeServer, Modifier.fillMaxWidth(), singleLine = true,
+                enabled = !screen.busy, isError = server.isNotEmpty() && !valid,
+                trailingIcon = {
+                    if (server.isNotEmpty()) ClearButton(R.string.clear_field, enabled = !screen.busy) { changeServer("") }
+                },
                 supportingText = {
                     if (server.isNotEmpty() && !valid) Text(tr(R.string.server_invalid))
                     destination?.let { Text(tr(R.string.signing_into, it)) }
@@ -172,10 +180,10 @@ private fun SignIn(reader: Reader, screen: Screen) {
             }
             Text(tr(R.string.link_hint), style = MaterialTheme.typography.bodySmall)
             HorizontalDivider()
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true,
+            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !screen.busy,
                 label = { Text(tr(R.string.username)) },
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next))
-            Secret(password, { password = it }, R.string.password, ::login)
+            Secret(password, { password = it }, R.string.password, ::login, enabled = !screen.busy)
             OutlinedButton(::login, Modifier.fillMaxWidth(), enabled = canLogin) {
                 Text(tr(R.string.login))
             }
@@ -184,14 +192,14 @@ private fun SignIn(reader: Reader, screen: Screen) {
     }
 }
 
-@Composable internal fun Secret(value: String, edit: (String) -> Unit, label: Int, submit: (() -> Unit)? = null) {
+@Composable internal fun Secret(value: String, edit: (String) -> Unit, label: Int, submit: (() -> Unit)? = null, enabled: Boolean = true) {
     var reveal by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) { onPauseOrDispose { reveal = false } }
     LaunchedEffect(value.isEmpty()) { if (value.isEmpty()) reveal = false }
-    OutlinedTextField(value, edit, Modifier.fillMaxWidth(), singleLine = true,
+    OutlinedTextField(value, edit, Modifier.fillMaxWidth(), singleLine = true, enabled = enabled,
         label = { Text(tr(label)) }, visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
         trailingIcon = {
-            if (label == R.string.password && value.isNotEmpty()) TextButton({ reveal = !reveal }) {
+            if (label == R.string.password && value.isNotEmpty()) TextButton({ reveal = !reveal }, enabled = enabled) {
                 Text(tr(if (reveal) R.string.hide_password else R.string.show_password))
             }
         },
@@ -199,30 +207,38 @@ private fun SignIn(reader: Reader, screen: Screen) {
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = if (submit != null) ImeAction.Done else ImeAction.Default))
 }
 
+// Keep the order stable. Saved tab positions and list scroll states use it.
+internal enum class Section(val label: Int) {
+    TODAY(R.string.edition), BRIEFING(R.string.briefing), CATCHUP(R.string.catchup),
+    UPDATES(R.string.updates), SAVED(R.string.saved), WEEK(R.string.week),
+    WATCH(R.string.watch), ASK(R.string.ask_all), SEARCH(R.string.local_search);
+
+    val digest get() = this == BRIEFING || this == CATCHUP
+}
+
 @Composable
 private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () -> Unit) {
-    val sections = listOf(R.string.edition, R.string.briefing, R.string.catchup, R.string.updates, R.string.saved,
-        R.string.week, R.string.watch, R.string.ask_all, R.string.local_search)
     var account by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tabIndex by rememberSaveable { mutableIntStateOf(Section.TODAY.ordinal) }
+    val tab = Section.entries[tabIndex]
     var acrossDraft by remember { mutableStateOf("") }
     var refinements by rememberSaveable(stateSaver = Refinements.saver) { mutableStateOf(Refinements()) }
     var multipleOnly by rememberSaveable { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var interruptedTab by rememberSaveable { mutableIntStateOf(-1) }
     var interruptedStory by rememberSaveable { mutableStateOf<String?>(null) }
-    var trail by remember { mutableStateOf(emptyList<String>()) }
+    var trail by rememberSaveable { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(inbox) {
         if (inbox > 0) {
-            if (tab != 3 || selected != null) {
-                interruptedTab = tab
+            if (tab != Section.UPDATES || (selected != null && interruptedTab < 0)) {
+                interruptedTab = tabIndex
                 interruptedStory = selected
             }
             account = false
             trail = emptyList()
             selected = null
-            tab = 3
+            tabIndex = Section.UPDATES.ordinal
             delivered()
         }
     }
@@ -243,27 +259,36 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
     val digestIds = remember(tab, minutes, since, today, revisions, snapshot.profile.pins,
         snapshot.profile.paused, snapshot.profile.chronological, snapshot.profile.watch,
         snapshot.profile.following, snapshot.profile.rules) {
-        if (tab in 1..2) snapshot.digest(minutes, System.currentTimeMillis(),
-            since.takeIf { tab == 2 }).map { it.id } else emptyList()
+        if (tab.digest) snapshot.digest(minutes, System.currentTimeMillis(),
+            since.takeIf { tab == Section.CATCHUP }).map { it.id } else emptyList()
     }
     val compact = LocalAppearance.current.compact
     val byId = remember(snapshot.edition) { snapshot.edition?.events.orEmpty().associateBy { it.id } }
     val current = selected?.let { id -> byId[id] ?: snapshot.archived.find { it.id == id } }
     val lists = mutableListOf<LazyListState>()
-    repeat(sections.size) { lists.add(rememberLazyListState()) }
-    val list = lists[tab]
+    repeat(Section.entries.size) { lists.add(rememberLazyListState()) }
+    val list = lists[tabIndex]
+    val scope = rememberCoroutineScope()
+    fun navigate(section: Section) {
+        if (tab == section) scope.launch { list.scrollToItem(0) }
+        if (section != Section.SEARCH) query = ""
+        tabIndex = section.ordinal
+        selected = null
+        interruptedTab = -1
+        interruptedStory = null
+        trail = emptyList()
+    }
     val exposures = remember(revisions, refinements) { Exposure() }
     var previousCoverage by remember { mutableStateOf(multipleOnly to snapshot.multipleFirst) }
     LaunchedEffect(multipleOnly, snapshot.multipleFirst) {
         val coverage = multipleOnly to snapshot.multipleFirst
         if (previousCoverage != coverage) {
             exposures.reset()
-            lists[0].scrollToItem(0)
+            lists[Section.TODAY.ordinal].scrollToItem(0)
             previousCoverage = coverage
         }
     }
-    LaunchedEffect(tab) { if (tab != 8) query = "" }
-    if (tab == 0 && current == null && !account && !snapshot.profile.paused &&
+    if (tab == Section.TODAY && current == null && !account && !snapshot.profile.paused &&
         !snapshot.profile.chronological && !screen.busy) {
         ObserveEdition(list, exposures)
     }
@@ -291,7 +316,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                 trail = trail.dropLast(1)
             }
             else -> {
-                tab = interruptedTab
+                tabIndex = interruptedTab
                 selected = interruptedStory
                 interruptedTab = -1
                 interruptedStory = null
@@ -300,7 +325,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
-            if (current == null) Masthead() else TextButton({ selected = null; trail = emptyList() }) { Text("← " + tr(sections[tab])) }
+            if (current == null) Masthead() else TextButton({ selected = null; trail = emptyList() }) { Text("← " + tr(tab.label)) }
         }
         TextButton({ account = true }) { Text(tr(R.string.settings)) }
     }
@@ -313,6 +338,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                 notice.launch(Manifest.permission.POST_NOTIFICATIONS)
             else reader.notify(enable)
         }
+        var failed by remember { mutableStateOf(false) }
         if (blocked) TextButton({
             val intent = Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName)
@@ -320,8 +346,10 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                 intent.action = AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
                 intent.putExtra(AndroidSettings.EXTRA_CHANNEL_ID, "news")
             }
-            runCatching { context.startActivity(intent) }
+            failed = runCatching { context.startActivity(intent) }.isFailure
         }) { Text(tr(R.string.channel_blocked)) }
+        if (blocked && failed) Text(tr(R.string.settings_failed),
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
         if (snapshot.notifications) QuietControls(reader, snapshot.quiet)
     }
     if (snapshot.edition == null) {
@@ -333,63 +361,55 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
         Row {
             if (wide || current == null) {
                 Column(Modifier.weight(1f)) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Spacer(Modifier.width(8.dp))
-                        sections.forEachIndexed { index, label ->
-                            FilterChip(tab == index, {
-                                tab = index
-                                selected = null
-                                interruptedTab = -1
-                                interruptedStory = null
-                                trail = emptyList()
-                            }, { Text(tr(label)) })
-                        }
-                    }
+                    SectionBar(tab, ::navigate, screen.busy) { reader.refresh() }
                     val acrossSources = remember(screen.across) {
                         screen.across?.events.orEmpty().flatMap { it.sources }.distinctBy { it.id }.associateBy { it.id }
                     }
                     val base = remember(snapshot.edition, snapshot.profile, snapshot.interest, snapshot.archived, tab, digestIds, today, query, snapshot.multipleFirst, multipleOnly) {
                         val now = System.currentTimeMillis()
                         when (tab) {
-                            1, 2 -> {
+                            Section.BRIEFING, Section.CATCHUP -> {
                                 digestIds.mapNotNull { byId[it] }
                             }
-                            3 -> snapshot.ranked(now).filter { it.update(snapshot.profile) }
-                            4 -> (snapshot.ranked(now) + snapshot.archived).filter { it.saved(snapshot.profile) }.distinctBy { it.id }
-                            5 -> snapshot.week(today)
-                            6 -> snapshot.ranked(now).filter { it.match(snapshot.profile) != null || it.threadFollowed(snapshot.profile) }
-                            7 -> emptyList()
-                            8 -> snapshot.searchLocal(query)
-                            else -> snapshot.todayStories(now, multipleOnly)
+                            Section.UPDATES -> snapshot.ranked(now).filter { it.update(snapshot.profile) }
+                            Section.SAVED -> (snapshot.ranked(now) + snapshot.archived).filter { it.saved(snapshot.profile) }.distinctBy { it.id }
+                            Section.WEEK -> snapshot.week(today)
+                            Section.WATCH -> snapshot.ranked(now).filter { it.match(snapshot.profile) != null || it.threadFollowed(snapshot.profile) }
+                            Section.ASK -> emptyList()
+                            Section.SEARCH -> snapshot.searchLocal(query)
+                            Section.TODAY -> snapshot.todayStories(now, multipleOnly)
                         }
                     }
                     val stories = remember(base, tab, snapshot.profile, refinements) {
-                        if (tab == 0) refineEdition(base, snapshot.profile, refinements) else base
+                        if (tab == Section.TODAY) refineEdition(base, snapshot.profile, refinements) else base
                     }
-                    if ((tab in 1..2 || tab == 5) && current == null && !account)
+                    if ((tab.digest || tab == Section.WEEK) && current == null && !account)
                         key(tab) { Listen(stories, snapshot.editionLanguage, snapshot.edition.live) }
-                    if (tab == 4 && stories.isNotEmpty())
+                    if (tab == Section.SAVED && stories.isNotEmpty())
                         SavedExport(stories, snapshot, reader, screen.busy)
-                    val sectionTitle = tr(sections[tab])
+                    val sectionTitle = tr(tab.label)
                     EditionList(list, sectionTitle, screen.busy, reader::refresh) {
-                        if (tab == 3 && stories.isNotEmpty()) item {
+                        if (tab == Section.UPDATES && stories.isNotEmpty()) item {
                             val time = stories.sumOf { it.cardSeconds() }
                             Text(tr(R.string.read_estimate, (time + 59) / 60), Modifier.padding(16.dp))
                         }
-                        if (tab == 8) item {
-                            val focus = remember { FocusRequester() }
-                            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(16.dp).focusRequester(focus),
-                                singleLine = true, label = { Text(tr(R.string.search_hint)) },
-                                trailingIcon = {
-                                    if (query.isNotEmpty()) TextButton({ query = ""; focus.requestFocus() }) {
-                                        Text(tr(R.string.clear_search))
-                                    }
-                                })
+                        if (tab == Section.SEARCH) item {
+                            Column(Modifier.padding(16.dp)) {
+                                SearchField(query, R.string.local_search) { query = it }
+                                Text(when {
+                                    query.isBlank() -> tr(R.string.search_hint)
+                                    stories.isEmpty() -> tr(R.string.search_none)
+                                    else -> tr(R.string.refine_results) + " · " + stories.size
+                                }, Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                                    style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
-                        if (tab == 6) item { WatchControls(reader, screen) }
-                        if (tab == 7) {
-                            item { AcrossSearch(reader, screen, acrossDraft) { acrossDraft = it } }
+                        if (tab == Section.WATCH) item { WatchControls(reader, screen) }
+                        if (tab == Section.ASK) {
+                            item { AcrossSearch(reader, screen, acrossDraft) {
+                                if (screen.across != null) reader.clearAcross()
+                                acrossDraft = it
+                            } }
                             val response = screen.across
                             if (response != null) {
                                 item {
@@ -408,21 +428,22 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                                 }
                                 items(response.events) { event ->
                                     if (byId[event.id]?.version == event.version)
-                                        TextButton({ selected = event.id }) { Text(event.title) }
+                                        TextButton({ trail = emptyList(); selected = event.id }) { Text(event.title) }
                                     else Text(event.title + " · " + tr(R.string.unavailable_match), Modifier.padding(16.dp))
                                 }
                             }
                         }
-                        if (tab <= 2) item {
-                            EditionHeading(if (tab == 1) today else day, since.takeIf { tab == 2 }, minutes.takeIf { tab > 0 }) { minutes = it }
+                        if (tab == Section.TODAY || tab.digest) item {
+                            EditionHeading(if (tab == Section.BRIEFING) today else day, since.takeIf { tab == Section.CATCHUP }, minutes.takeIf { tab.digest }) { minutes = it }
+                            if (tab == Section.TODAY) EditionStatus(snapshot.lastRefresh, snapshot.edition.live)
                         }
-                        if (tab == 0 && !multipleOnly && snapshot.edition.social.isNotEmpty()) item {
+                        if (tab == Section.TODAY && !multipleOnly && snapshot.edition.social.isNotEmpty()) item {
                             SocialDesk(snapshot.edition.social, byId, { Discovery(reader, screen, it) }) { story ->
                                 trail = emptyList()
                                 selected = story.id
                             }
                         }
-                        if (tab == 0) item {
+                        if (tab == Section.TODAY) item {
                             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                                 FilterChip(multipleOnly, {
                                     multipleOnly = !multipleOnly
@@ -435,10 +456,23 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                                 }
                             }
                         }
-                        if (tab != 7 && !(tab == 0 && multipleOnly) && (tab != 8 || query.isNotBlank()) &&
-                            base.isEmpty() && !screen.busy) item { Text(tr(R.string.empty), Modifier.padding(20.dp)) }
+                        if (tab != Section.ASK && tab != Section.SEARCH && !(tab == Section.TODAY && multipleOnly) && base.isEmpty() && !screen.busy) item {
+                            Column(Modifier.padding(20.dp)) {
+                                val message = when (tab) {
+                                    Section.BRIEFING, Section.CATCHUP -> R.string.digest_empty
+                                    Section.UPDATES -> R.string.updates_empty
+                                    Section.SAVED -> R.string.saved_empty
+                                    else -> R.string.empty
+                                }
+                                Text(tr(message), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                                if (tab != Section.TODAY) {
+                                    val target = if (tab == Section.UPDATES) Section.WATCH else Section.TODAY
+                                    TextButton({ navigate(target) }) { Text(tr(target.label)) }
+                                }
+                            }
+                        }
                         itemsIndexed(stories, key = { _, story -> story.id }) { index, story ->
-                            val lead = index == 0 && (tab <= 2 || tab == 5) && !compact
+                            val lead = index == 0 && (tab == Section.TODAY || tab.digest || tab == Section.WEEK) && !compact
                             Column(Modifier.fillMaxWidth().semantics { this.selected = current?.id == story.id }.clickable(role = Role.Button) {
                                 val skipped = exposures.opened(story.id)
                                 if (skipped.isNotEmpty()) reader.skipped(snapshot.session?.id, skipped)
@@ -446,10 +480,12 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                                 selected = story.id
                             }.padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("${localCountry(story.country)} · ${story.topic} · ${displayDay(story.localDay())}",
+                                if (story.id !in byId) Text(tr(R.string.archive), style = MaterialTheme.typography.labelLarge)
+                                Text(listOf(localCountry(story.country), story.topic, displayDay(story.localDay()))
+                                    .filter(String::isNotBlank).joinToString(" · "),
                                     color = MaterialTheme.colorScheme.primary,
                                     style = MaterialTheme.typography.labelLarge)
-                                if (tab == 6 || tab == 3) story.match(snapshot.profile)?.let {
+                                if (tab == Section.WATCH || tab == Section.UPDATES) story.match(snapshot.profile)?.let {
                                     Text(tr(R.string.matches_watch, it), style = MaterialTheme.typography.labelMedium)
                                 }
                                 val display = story.readingLanguage(snapshot.editionLanguage, snapshot.edition.live)
@@ -462,9 +498,9 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                                 StoryExtract(story, display, if (lead) 4 else if (compact) 2 else 3)
                                 CardStatus(story, snapshot.profile)
                                 EvidenceLabel(story)
-                                Text(story.sources.map { it.outlet }.distinct().joinToString(" · "),
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    style = MaterialTheme.typography.labelMedium)
+                                val outlets = story.sources.map { it.outlet }.filter(String::isNotBlank).distinct()
+                                if (outlets.isNotEmpty()) Text(outlets.joinToString(" · "),
+                                    color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelMedium)
                             }
                             HorizontalDivider()
                         }
@@ -476,6 +512,63 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                     trail = (trail + current.id).takeLast(10)
                     selected = it
                 } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClearButton(label: Int, enabled: Boolean = true, clear: () -> Unit) {
+    val name = tr(label)
+    IconButton(clear, Modifier.semantics { contentDescription = name }, enabled = enabled) {
+        Text("×", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
+    }
+}
+
+@Composable
+internal fun SearchField(value: String, label: Int, update: (String) -> Unit) {
+    val focus = remember { FocusRequester() }
+    val manager = LocalFocusManager.current
+    OutlinedTextField(value, update, Modifier.fillMaxWidth().focusRequester(focus),
+        singleLine = true, label = { Text(tr(label)) },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { manager.clearFocus() }),
+        trailingIcon = {
+            if (value.isNotEmpty()) ClearButton(R.string.clear_search) { update(""); focus.requestFocus() }
+        })
+}
+
+@Composable
+internal fun SectionBar(section: Section, navigate: (Section) -> Unit, busy: Boolean, refresh: () -> Unit) {
+    val sections = Section.entries
+    val tab = section.ordinal
+    var menu by remember { mutableStateOf(false) }
+    val tabs = rememberLazyListState(initialFirstVisibleItemIndex = tab)
+    LaunchedEffect(tab) {
+        val layout = tabs.layoutInfo
+        if (layout.visibleItemsInfo.none { it.index == tab && it.offset >= 0 && it.offset + it.size <= layout.viewportEndOffset })
+            tabs.scrollToItem(tab)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box {
+            val label = tr(R.string.sections)
+            IconButton({ menu = true }, expandedState(menu).semantics { contentDescription = label }) {
+                Text("☰", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
+            }
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem({ Text(tr(R.string.refresh)) }, { menu = false; refresh() }, enabled = !busy)
+                HorizontalDivider()
+                sections.forEachIndexed { index, destination ->
+                    DropdownMenuItem({ Text(tr(destination.label)) }, { menu = false; navigate(destination) },
+                        modifier = Modifier.semantics { selected = tab == index },
+                        trailingIcon = { if (tab == index) Text("✓", Modifier.clearAndSetSemantics {}) })
+                }
+            }
+        }
+        LazyRow(Modifier.weight(1f), state = tabs, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(end = 12.dp)) {
+            itemsIndexed(sections) { index, destination ->
+                FilterChip(tab == index, { navigate(destination) }, { Text(tr(destination.label)) })
             }
         }
     }

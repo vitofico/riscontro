@@ -2,6 +2,8 @@ import { defaultFilters, filterLabels, filterLeads } from "./socialFilters";
 import { translate } from "./i18n";
 import "./socialFilters.css";
 import { useState } from "react";
+import { readerCopy } from "./readerCopy";
+import { PreviewTitle } from "./Reader";
 import { date, originLink, type Article, type Story, type Language } from "./data";
 import { signal, signalCopy, normalize } from "./signals";
 
@@ -15,12 +17,17 @@ export function Signal({story,lang,detail=false}:{story:Story;lang:Language;deta
   </details> : badge;
 }
 
-export function SocialDesk({posts,events,choose,lang,explore}:{
+export function SocialDesk({posts,events,choose,lang,explore,soften}:{
+  soften?: boolean;
   explore: (post:Article)=>React.ReactNode;
   posts:Article[]; events:Story[]; choose:(id:string)=>void; lang:Language;
 }) {
   const copy=signalCopy[lang];
   const labels = filterLabels[lang];
+  const r = readerCopy(lang);
+  const t = translate(lang);
+  const [all, showAll] = useState(false);
+  const display = new Intl.DisplayNames(lang, { type: "language" });
   const [filters, setFilters] = useState(defaultFilters);
   const [expanded,expand]=useState("");
   const [lookup,find]=useState("");
@@ -46,9 +53,15 @@ export function SocialDesk({posts,events,choose,lang,explore}:{
       </select>
     );
   }
-  const matches=normalize(lookup).length >= 3 ? events.filter(e=>
-    [e.title,...e.sources.map(s=>s.title)].some(t=>normalize(t).includes(normalize(lookup)))
-  ).slice(0,5) : [];
+  const term = normalize(lookup);
+  const matches = term.length >= 3 ? events.filter(e =>
+    [e.title, ...e.sources.map(s => s.title)].some(t => normalize(t).includes(term))
+  ) : [];
+  function storyLink(s: Story) {
+    return <button key={s.id} onClick={() => choose(s.id)}>
+      <PreviewTitle story={s} lang={lang} soften={soften} /> →
+    </button>;
+  }
   return <details className="social-desk">
     <summary>{copy.leads} · {posts.length}</summary>
     <small>{copy.notice}</small>
@@ -56,12 +69,12 @@ export function SocialDesk({posts,events,choose,lang,explore}:{
       onChange={(e) => update({ query: e.target.value })}/>
     <div className="social-filters">
       {select("account", accounts.map((name) => [name, name]))}
-      {select("language", languages.map((code) => [code, code.toUpperCase()]))}
+      {select("language", languages.map(code => [code, /^[a-z]{2,3}$/i.test(code) ? display.of(code) ?? code : code]))}
       {select("related", [["linked", labels.linked], ["unlinked", labels.unlinked]])}
       {select("order", [["newest", labels.newest], ["oldest", labels.oldest]])}
     </div>
     <div className="social-count">
-      <small role="status">{translate(lang)("matchesCount")} · {results.length} / {posts.length}</small>
+      <small role="status">{t("matchesCount")} · {results.length} / {posts.length}</small>
       <button type="button" disabled={!Object.values(filters).some(Boolean)}
         onClick={() => update(defaultFilters)}>{labels.reset}</button>
     </div>
@@ -69,20 +82,28 @@ export function SocialDesk({posts,events,choose,lang,explore}:{
     <div className="social-list">
       {results.map(({post, links})=>{
         const url=originLink(post.url);
+        const credit = post.outlet + " · " + date(post.date,lang);
         return <section key={post.id}>
-          <small>{post.outlet} · {date(post.date,lang)}</small>
+          <small>{credit}</small>
           <p lang={post.lang}>{post.title}</p>
-          {url && <a href={url} target="_blank" rel="noopener noreferrer">{copy.post} ↗</a>}
+          {url && <a href={url} aria-label={[copy.post, credit, t("newWindow")].join(" · ")} target="_blank" rel="noopener noreferrer">{copy.post} ↗</a>}
           <small>{links.length ? copy.related : copy.none}</small>
-          {links.map(s=><button key={s.id} onClick={()=>choose(s.id)}>{s.title} →</button>)}
+          {links.map(storyLink)}
           {explore(post)}
-          <button aria-expanded={expanded===post.id} onClick={()=>{
-            expand(expanded===post.id?"":post.id);find("");
+          <button aria-label={copy.find+" · "+credit} aria-expanded={expanded===post.id} onClick={()=>{
+            expand(expanded===post.id?"":post.id);find("");showAll(false);
           }}>{copy.find}</button>
           {expanded===post.id && <>
-            <input type="search" placeholder={copy.find} aria-label={copy.find} value={lookup} onChange={e=>find(e.target.value)}/>
-            {normalize(lookup).length>=3 && !matches.length && <small>{copy.none}</small>}
-            {matches.map(s=><button key={s.id} onClick={()=>choose(s.id)}>{s.title} →</button>)}
+            <input type="search" autoFocus placeholder={copy.find} aria-label={copy.find}
+              aria-describedby="related-count" value={lookup}
+              onChange={e => { find(e.target.value); showAll(false); }} />
+            <small id="related-count" role="status">
+              {term.length < 3 ? r("findHint") : matches.length
+                ? t("matchesCount") + " · " + matches.length : copy.none}
+            </small>
+            {(all ? matches : matches.slice(0, 5)).map(storyLink)}
+            {!all && matches.length > 5 &&
+              <button onClick={() => showAll(true)}>{r("moreResults")}</button>}
           </>}
         </section>;
       })}

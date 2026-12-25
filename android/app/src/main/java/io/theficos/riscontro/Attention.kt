@@ -51,7 +51,7 @@ internal class Exposure {
 internal fun Snapshot.learnFromSkips(ids: Set<String>, now: Long): Snapshot {
     if (profile.paused || profile.chronological || ids.isEmpty()) return this
     val keys = edition?.events.orEmpty().filter {
-        it.id in ids && it.id !in profile.read && it.id !in profile.saved && !it.followed(profile)
+        it.id in ids && it.lastCursor(profile) == null && !it.saved(profile) && !it.followed(profile)
     }.map { it.interestKey() }.distinct()
     if (keys.isEmpty()) return this
     val changes = keys.associateWith { key ->

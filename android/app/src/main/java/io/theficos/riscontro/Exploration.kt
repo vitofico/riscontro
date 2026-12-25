@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -16,6 +17,12 @@ internal class Turn(val question: String, val claims: List<Claim>, val backgroun
 internal class ArticleRequest(val style: String, val depth: String)
 
 private fun String.excerpt(limit: Int) = substring(0, offsetByCodePoints(0, minOf(limit, codePointCount(0, length))))
+
+internal fun quotePrompt(prompt: String, text: String): String {
+    val room = 1000 - prompt.length - 3 // space and two quotation marks
+    val quote = if (text.length <= room) text else text.take(room - 1).dropLastWhile { it.isHighSurrogate() } + "…"
+    return "$prompt «$quote»"
+}
 
 internal fun readingOptions(article: ArticleRequest?, turns: List<Turn>, web: Boolean = false): JsonObject? {
     if (web) return buildJsonObject {
@@ -79,6 +86,8 @@ internal fun Exploration(
     var expanded by remember { mutableStateOf(false) }
     val start = remember { BringIntoViewRequester() }
     var waiting by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    var resetting by remember { mutableStateOf(false) }
     LaunchedEffect(answer) {
         if (waiting && answer != null) {
             waiting = false
@@ -138,7 +147,12 @@ internal fun Exploration(
                     reports.forEach { Report(it, compact = true) }
                 }
             }
-            TextButton({ edit(""); clear() }, enabled = !busy) { Text(tr(R.string.deep_reset)) }
+            TextButton({ resetting = true }, enabled = !busy) { Text(tr(R.string.deep_reset)) }
+            if (resetting) ConfirmAction(R.string.reset_chat, R.string.deep_reset, { resetting = false }) {
+                resetting = false
+                edit("")
+                clear()
+            }
             Text(tr(R.string.deep_memory), style = MaterialTheme.typography.bodySmall)
         }
         Text(tr(R.string.ask), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
@@ -150,7 +164,7 @@ internal fun Exploration(
         if (draft.isBlank()) turns.getOrNull(selected)?.claims?.lastOrNull()?.let { claim ->
             val explain = tr(R.string.deep_explain)
             val short = claim.text.excerpt(68)
-            OutlinedButton({ edit("$explain «${claim.text}»") }, enabled = !busy) {
+            OutlinedButton({ edit(quotePrompt(explain, claim.text)) }, enabled = !busy) {
                 Text("$explain «$short" + (if (short == claim.text) "»" else "…»"))
             }
         }
@@ -160,7 +174,7 @@ internal fun Exploration(
         OutlinedTextField(draft, { edit(it) }, Modifier.fillMaxWidth(), maxLines = 5, enabled = !busy,
             isError = draft.length > 1000, supportingText = { QuestionCounter(draft) },
             label = { Text(tr(R.string.ask)) })
-        Button({ waiting = true; send(draft.trim(), null, web) }, enabled = enabled && validQuestion(draft)) {
+        Button({ focus.clearFocus(); waiting = true; send(draft.trim(), null, web) }, enabled = enabled && validQuestion(draft)) {
             Text(tr(R.string.send))
         }
     }

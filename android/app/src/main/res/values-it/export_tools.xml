@@ -5,7 +5,7 @@
     <string name="export_exclude">Escludi risultati</string>
     <string name="export_fresh">Solo notizie nuove o aggiornate</string>
     <string name="export_notice">Chiunque abbia il file HTML può leggere le notizie e gli articoli citati.</string>
-    <string name="export_count">Notizie · %1$d/%2$d   Articoli attuali · %3$d</string>
+    <string name="export_count">Notizie · %1$d/%2$d  ·  Articoli attuali · %3$d</string>
     <string name="export_file">Esporta HTML</string>
     <string name="export_success">File HTML salvato</string>
     <string name="export_failure">Esportazione non riuscita. Controlla la selezione e riprova.</string>

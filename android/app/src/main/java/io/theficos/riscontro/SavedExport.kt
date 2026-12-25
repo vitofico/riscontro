@@ -74,19 +74,21 @@ internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reade
     var ids by remember { mutableStateOf(stories.map { it.id }.toSet()) }
     val matches = remember(stories, query) { exportMatches(stories, query) }
     val selected = stories.filter { it.id in ids }
+    val included = matches.count { it.id in ids }
     val reports = selected.flatMap { it.sources }.filterNot { it.social }.distinctBy { it.id }.size
     ModalBottomSheet(onDismissRequest = { visible = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).imePadding()) {
-            Text(tr(R.string.export_choose), style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text(tr(R.string.export_search)) })
             LazyColumn(Modifier.weight(1f, fill = false)) {
                 item {
+                    Text(tr(R.string.export_choose), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                    SearchField(query, R.string.export_search) { query = it }
+                    if (query.isNotBlank()) Text(tr(R.string.export_hidden, matches.size, selected.size - included),
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
                     Row {
-                        TextButton({ ids += matches.map { it.id } }, Modifier.weight(1f), enabled = matches.isNotEmpty()) {
+                        TextButton({ ids += matches.map { it.id } }, Modifier.weight(1f), enabled = included < matches.size) {
                             Text(tr(R.string.export_include))
                         }
-                        TextButton({ ids -= matches.map { it.id }.toSet() }, Modifier.weight(1f), enabled = matches.isNotEmpty()) {
+                        TextButton({ ids -= matches.map { it.id }.toSet() }, Modifier.weight(1f), enabled = included > 0) {
                             Text(tr(R.string.export_exclude))
                         }
                     }
@@ -94,7 +96,7 @@ internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reade
                         query = ""
                         ids = stories.filter { it.needsExport(snapshot.exportedVersions) }.map { it.id }.toSet()
                     }) { Text(tr(R.string.export_fresh)) }
-                    if (matches.isEmpty()) Text(tr(R.string.no_matches))
+                    if (matches.isEmpty()) Text(tr(R.string.search_none))
                 }
                 items(matches, key = { it.id }) { story ->
                     val checked = story.id in ids
@@ -102,11 +104,16 @@ internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reade
                         ids = if (it) ids + story.id else ids - story.id
                     }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked, null)
-                        Text(story.title, Modifier.padding(8.dp))
+                        Column(Modifier.padding(8.dp)) {
+                            Text(story.title)
+                            Text(listOfNotNull(displayDay(story.localDay()), story.sources.firstOrNull { !it.social }?.outlet)
+                                .filter(String::isNotBlank).joinToString(" · "), style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
-                item { Text(tr(R.string.export_notice), style = MaterialTheme.typography.bodySmall) }
             }
+            Text(tr(R.string.export_notice), style = MaterialTheme.typography.bodySmall)
             if (status != 0) Text(tr(status), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             Text(tr(R.string.export_count, selected.size, stories.size, reports),
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite })

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useImperativeHandle, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
   CircleUserRound,
@@ -248,6 +248,12 @@ function Login({
   const heading = useRef<HTMLHeadingElement>(null);
   const [username, setUsername] = useState("");
   const [create, register] = useState(false);
+  const [visible, reveal] = useState(false);
+  useEffect(() => {
+    const mask = () => reveal(false);
+    window.addEventListener("blur", mask);
+    return () => window.removeEventListener("blur", mask);
+  }, []);
   const [error, setError] = useState<AuthLabel | undefined>(issue);
   const [busy, setBusy] = useState(false);
   const { oidc, local, signup } = active.session;
@@ -292,6 +298,7 @@ function Login({
           onSubmit={async (event) => {
             event.preventDefault();
             if (busy) return;
+            reveal(false);
             const fields = new FormData(event.currentTarget);
             const username = String(fields.get("username")).trim();
             const password = String(fields.get("password"));
@@ -339,7 +346,7 @@ function Login({
               value={username}
               onChange={(e) => {
                 setUsername(e.target.value);
-                if (error === "usernameRequired" || error === "taken")
+                if (error === "usernameRequired" || error === "taken" || error === "credentials")
                   setError(undefined);
               }}
               aria-invalid={error === "usernameRequired" || error === "taken"}
@@ -362,14 +369,14 @@ function Login({
           <label>
             {a("password")}
             <input
-              type="password"
+              type={visible ? "text" : "password"} autoCapitalize="none" autoCorrect="off" spellCheck={false}
               name="password"
               required
               readOnly={busy}
               aria-describedby={create ? "signup-help" : undefined}
               aria-invalid={error === "passwordHelp"}
               onChange={() => {
-                if (error === "passwordHelp" || error === "mismatch")
+                if (error === "passwordHelp" || error === "mismatch" || error === "credentials")
                   setError(undefined);
               }}
               autoComplete={create ? "new-password" : "current-password"}
@@ -381,7 +388,7 @@ function Login({
               <label>
                 {a("confirm")}
                 <input
-                  type="password"
+                  type={visible ? "text" : "password"} autoCapitalize="none" autoCorrect="off" spellCheck={false}
                   name="confirm"
                   readOnly={busy}
                   aria-invalid={error === "mismatch"}
@@ -397,6 +404,10 @@ function Login({
               </label>
             </>
           )}
+          <label className="reveal-password">
+            <input type="checkbox" checked={visible} disabled={busy} onChange={(e) => reveal(e.target.checked)} />
+            {a("revealPassword")}
+          </label>
           <button type="submit" className="primary" disabled={busy}>
             {a(create ? "register" : "login")}
             <ArrowRight size={16} />
@@ -408,6 +419,7 @@ function Login({
               className="switch"
               disabled={busy}
               onClick={() => {
+                reveal(false);
                 register(!create);
                 requestAnimationFrame(() => heading.current?.focus());
                 setError(undefined);
@@ -424,6 +436,7 @@ function Login({
 }
 
 export function AccountButton({
+  openRef,
   lang,
   access,
   syncing,
@@ -434,6 +447,7 @@ export function AccountButton({
   access: Access;
   syncing: boolean;
   failed: boolean;
+  openRef: React.Ref<() => void>;
   importData?: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -450,6 +464,12 @@ export function AccountButton({
     t = translate(lang);
   const { api, session, end } = access;
   const user = session.user;
+  function showPanel() {
+    list([]);
+    dialog.current?.showModal();
+    void run(refresh);
+  }
+  useImperativeHandle(openRef, () => showPanel);
   if (!user) return null;
   async function run(action: () => Promise<void>) {
     if (busy) return;
@@ -478,13 +498,10 @@ export function AccountButton({
     <>
       <button
         className="account-open"
+        aria-haspopup="dialog"
         title={user.name}
         aria-label={a("account")}
-        onClick={() => {
-          list([]);
-          dialog.current?.showModal();
-          void run(refresh);
-        }}
+        onClick={showPanel}
       >
         <CircleUserRound size={18} />
       </button>
@@ -496,6 +513,7 @@ export function AccountButton({
           dialog.current
             ?.querySelectorAll("form")
             .forEach((form) => form.reset());
+          dialog.current?.querySelectorAll("details").forEach((details) => { details.open = false; });
         }}
       >
         <div className="line">
@@ -515,7 +533,7 @@ export function AccountButton({
           {user.linked && <small>{a("connected")}</small>}
         </div>
         <small>{a("syncNote")}</small>
-        {failed && <p className="alert">{a("syncError")}</p>}
+        {failed && <p className="alert" role="alert">{a("syncError")}</p>}
         {syncing && <small role="status">{a("syncing")}</small>}
         {error && (
           <p id="account-error" className="alert" role="alert">
@@ -543,9 +561,10 @@ export function AccountButton({
         <h3 ref={sessionsHeading} tabIndex={-1}>
           {a("sessions")}
         </h3>
-        {sessionState === "loading" && (
-          <small role="status">{a("sessionLoading")}</small>
-        )}
+        <small aria-live="polite">
+          {sessionState === "loading" && a("sessionLoading")}
+          {sessionState === "ready" && a("sessions") + " · " + devices.length}
+        </small>
         {sessionState === "failed" && <p role="alert">{a("sessionFailure")}</p>}
         <button disabled={busy} onClick={() => void run(refresh)}>
           {t("refresh")}

@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useImperativeHandle, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Palette, X } from "lucide-react";
 import palettes from "./palettes.json";
+import { settingsText } from "./settingsCopy";
 import type { Language } from "./data";
 import {
   type Appearance,
@@ -139,7 +140,7 @@ function load() {
   }
 }
 
-export function AppearanceControl({ lang }: { lang: Language }) {
+export function AppearanceControl({ lang, openRef }: { lang: Language; openRef?: React.Ref<() => void> }) {
   const t = (id: keyof typeof words) =>
     words[id][{ it: 0, es: 1, en: 2, fr: 3, de: 4 }[lang]];
   const [history, setHistory] = useState(() => session(load()));
@@ -148,6 +149,7 @@ export function AppearanceControl({ lang }: { lang: Language }) {
   const [opposite, setOpposite] = useState(false);
   const [dark, setDark] = useState(() => window.matchMedia(systemMode).matches);
   const [open, setOpen] = useState(false);
+  const [sessionOnly, temporary] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
 
   useLayoutEffect(() => applyAppearance(document, theme, dark), [theme, dark]);
@@ -160,6 +162,7 @@ export function AppearanceControl({ lang }: { lang: Language }) {
     const sync = (event: StorageEvent) => {
       if (event.key === storageKey || event.key === null) {
         setHistory(session(load()));
+        temporary(false);
         setBefore(false);
         setOpposite(false);
       }
@@ -178,11 +181,19 @@ export function AppearanceControl({ lang }: { lang: Language }) {
     setOpposite(false);
     try {
       localStorage.setItem(storageKey, JSON.stringify(next.current));
+      temporary(false);
     } catch {
-      /* Continue with the live choice. */
+      temporary(true);
     }
   }
 
+  function showPanel() {
+    setHistory(session(theme));
+    setOpposite(false);
+    setBefore(false);
+    setOpen(true);
+  }
+  useImperativeHandle(openRef, () => showPanel);
   const resolved = colors(theme, dark);
   const active = resolved.scheme === "dark" ? "night" : "day";
   const sample = before ? start : theme;
@@ -203,12 +214,7 @@ export function AppearanceControl({ lang }: { lang: Language }) {
         title={t("title")}
         aria-label={t("title")}
         aria-haspopup="dialog"
-        onClick={() => {
-          setHistory(session(theme));
-          setOpposite(false);
-          setBefore(false);
-          setOpen(true);
-        }}
+        onClick={showPanel}
       >
         <Palette size={18} />
       </button>
@@ -231,6 +237,7 @@ export function AppearanceControl({ lang }: { lang: Language }) {
               </button>
             </div>
             <small>{t("device")}</small>
+            {sessionOnly && <small role="status">{settingsText(lang)("sessionOnly")}</small>}
             <fieldset>
               <legend>{t("presets")} <small>{t(preset ?? "custom")}</small></legend>
               <div className="look-actions look-presets">

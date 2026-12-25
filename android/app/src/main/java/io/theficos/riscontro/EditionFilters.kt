@@ -38,9 +38,6 @@ internal data class Refinements(
     }
 }
 
-private fun Story.lastCursor(profile: Profile) =
-    (aliases + id).mapNotNull { profile.read[it] }.maxByOrNull { it.at }
-
 private fun Story.publicationMillis() =
     sources.asSequence().filter { it.date == date && it.published_at.isNotBlank() }
         .mapNotNull { runCatching { Instant.parse(it.published_at).toEpochMilli() }.getOrNull() }
@@ -54,7 +51,7 @@ internal fun refineEdition(base: List<Story>, profile: Profile, filters: Refinem
         (!filters.unread || story.lastCursor(profile)?.version != story.version) &&
             (!filters.saved || story.saved(profile)) &&
             (!filters.followed || story.threadFollowed(profile)) &&
-            (filters.topic.isEmpty() || story.topic == filters.topic) &&
+            (filters.topic.isEmpty() || story.readingTopic() == filters.topic) &&
             (filters.language.isEmpty() || story.sources.any { !it.social && it.lang == filters.language })
     }
     return when (filters.sort) {
@@ -65,17 +62,18 @@ internal fun refineEdition(base: List<Story>, profile: Profile, filters: Refinem
 }
 
 @Composable
-private fun EditionPicker(label: String, choices: List<String>, current: String, select: (String) -> Unit) {
+private fun EditionPicker(label: String, choices: List<String>, current: String,
+    display: (String) -> String = { it }, select: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val all = tr(R.string.refine_all)
     Box {
         OutlinedButton({ open = true }, expandedState(open)) {
-            Text(label + " · " + current.ifEmpty { all })
+            Text(label + " · " + display(current).ifEmpty { all })
             DisclosureMark(open)
         }
         DropdownMenu(open, { open = false }) {
             choices.forEach { option ->
-                DropdownMenuItem(text = { Text(option.ifEmpty { all }) },
+                DropdownMenuItem(text = { Text(display(option).ifEmpty { all }) },
                     modifier = Modifier.semantics { selected = current == option },
                     onClick = { select(option); open = false })
             }
@@ -88,6 +86,8 @@ private fun EditionPicker(label: String, choices: List<String>, current: String,
 internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements, change: (Refinements) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     val active = filters.count
+    val topics = remember(base) { base.associate { it.readingTopic() to it.topic } }
+    fun label(key: String) = topics[key] ?: key
     TextButton({ open = !open }, expandedState(open).fillMaxWidth()) {
         Text(tr(R.string.refine_edition), Modifier.weight(1f))
         Text(tr(R.string.refine_results) + " · " + count, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -95,7 +95,15 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
     }
     if (active > 0) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(tr(R.string.refine_active) + " · " + active, Modifier.padding(vertical = 12.dp))
+            val summary = if (open) active.toString() else listOfNotNull(
+                tr(R.string.refine_unread).takeIf { filters.unread },
+                tr(R.string.refine_saved).takeIf { filters.saved },
+                tr(R.string.refine_followed).takeIf { filters.followed },
+                label(filters.topic).takeIf { it.isNotBlank() },
+                filters.language.uppercase().takeIf { it.isNotEmpty() },
+                tr(filters.sort.label).takeIf { filters.sort != EditionSort.DEFAULT }
+            ).joinToString(" · ")
+            Text(tr(R.string.refine_active) + " · " + summary, Modifier.padding(vertical = 12.dp))
             TextButton({ change(Refinements()) }) { Text(tr(R.string.refine_reset)) }
         }
         if (count == 0 && base.isNotEmpty()) {
@@ -103,9 +111,6 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
         }
     }
     if (!open) return
-    val topics = remember(base, filters.topic) {
-        (base.map { it.topic } + filters.topic + "").distinct().sorted()
-    }
     val languages = remember(base, filters.language) {
         (base.flatMap { it.sources }.filterNot { it.social }.map { it.lang } + filters.language + "").distinct().sorted()
     }
@@ -119,9 +124,10 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
             { Text(tr(R.string.refine_followed)) })
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        EditionPicker(tr(R.string.refine_topic), topics, filters.topic) { change(filters.copy(topic = it)) }
-        EditionPicker(tr(R.string.refine_language), languages.map { it.uppercase() }, filters.language.uppercase()) { value ->
-            change(filters.copy(language = languages.first { it.uppercase() == value }))
+        EditionPicker(tr(R.string.refine_topic), (topics.keys + filters.topic + "").sortedBy(::label),
+            filters.topic, ::label) { change(filters.copy(topic = it)) }
+        EditionPicker(tr(R.string.refine_language), languages, filters.language, { it.uppercase() }) { value ->
+            change(filters.copy(language = value))
         }
         EditionPicker(tr(R.string.refine_sort), orders, orders[filters.sort.ordinal]) {
             change(filters.copy(sort = EditionSort.entries[orders.indexOf(it)]))

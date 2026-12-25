@@ -57,6 +57,12 @@ export function linkLabel(story: Story, id: string, lang: Language) {
   );
 }
 
+export function failedFeeds(edition: Edition) {
+  return (edition.usage?.feeds ?? []).filter(
+    f => !["ok", "empty", "unchanged", "stale"].includes(f.status),
+  );
+}
+
 export function CoverageNote({
   edition,
   lang,
@@ -70,9 +76,7 @@ export function CoverageNote({
   const today = edition.events.filter((e) => storyDay(e) === day);
   const count = (test: (s: Story) => boolean) => today.filter(test).length;
   const feeds = edition.usage?.feeds ?? [];
-  const failed = feeds.filter(
-    (f) => !["ok", "empty", "unchanged", "stale"].includes(f.status),
-  );
+  const failed = failedFeeds(edition);
   const times = feeds
     .map((f) => Date.parse(f.snapshotAt ?? f.lastSuccess ?? ""))
     .filter(Number.isFinite);

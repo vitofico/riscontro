@@ -1,6 +1,7 @@
+import { focusRegion, moveFocus } from "./navigation";
 import { EditionFilters, CardStatus } from "./EditionFilters";
 import { editionCopy } from "./editionCopy";
-import { initialRefinements, refineEdition } from "./editionFilter";
+import { initialRefinements, refineEdition, refinementCount } from "./editionFilter";
 import { SocialDesk, Signal } from "./SocialDesk";
 import {styleKey} from "./reading";
 import { Newspapers } from "./Newspapers";
@@ -32,6 +33,7 @@ import "@fontsource-variable/dm-sans";
 import {
   CardFacts,
   CoverageNote,
+  failedFeeds,
   EvidenceMap,
   EvidenceChange,
   countryName,
@@ -50,7 +52,7 @@ import {
 } from "./desk";
 import { briefing, development } from "./briefing";
 import { Headlines, ReasonPanel, SourcePanel } from "./BriefingTools";
-import { recordExport } from "./exportSelection";
+import { needsExport, recordExport } from "./exportSelection";
 import { ExportSaved } from "./ExportSaved";
 import { indexReports, evidenceFor } from "./readerEvidence";
 import { readerCopy } from "./readerCopy";
@@ -60,7 +62,6 @@ import {
   search,
   toggle,
   updated,
-  follows,
   followsThread,
   threadIds,
   bookmarked,
@@ -92,6 +93,7 @@ import {
 import { translate, type Label } from "./i18n";
 import "./style.css";
 import "./briefing.css";
+import "./navigation.css";
 import { AccountButton, AuthGate, type Access } from "./Auth";
 import { WatchSettings, AskEdition } from "./coverageTools";
 import { watched, matchWatches } from "./watch";
@@ -124,7 +126,7 @@ function App({ access }: { access: Access }) {
   const saved = account
     ? (account.initial.profile?.language ?? local("riscontro.login.language"))
     : local("language");
-  const [lang, setLang] = useState<Language>(isLanguage(saved) ? saved : "it");
+  const [lang, updateLang] = useState<Language>(isLanguage(saved) ? saved : "it");
   const a = authText(lang);
   const t = translate(lang);
   const [edition, setEdition] = useState<Edition>();
@@ -132,7 +134,7 @@ function App({ access }: { access: Access }) {
   const [country, setCountry] = useState<(typeof countries)[number]>("all");
   const [selected, select] = useState(linkId);
   const [manage, setManage] = useState(false);
-  const [detail, showDetail] = useState(!!linkId());
+  const detail = !!selected;
   const returnAnchor = useRef<string>("");
   const [tab, setTab] = useState<keyof typeof tabs>("compare");
   const [citation, cite] = useState("");
@@ -142,11 +144,13 @@ function App({ access }: { access: Access }) {
     claim: Claim;
     anchor: string;
   }>();
-  const [prepared, setPrepared] = useState(false);
+  const [prepared, setPrepared] = useState<string>();
   const [error, setError] = useState<Label>();
   const [busy, setBusy] = useState(false);
   const [token, setToken] = useState("");
   const [settings, showSettings] = useState(false);
+  const appearance = useRef<(() => void) | null>(null);
+  const accountPanel = useRef<(() => void) | null>(null);
   const pane = useRef<HTMLElement>(null);
   const budget = edition?.budget;
   const events = edition?.events ?? [];
@@ -173,7 +177,6 @@ function App({ access }: { access: Access }) {
           : profile.signals,
     });
     if (lang !== next.language) {
-      setEdition(undefined);
       setLang(next.language);
     }
   });
@@ -193,10 +196,35 @@ function App({ access }: { access: Access }) {
     });
     setGuest(null);
   }
+  const topics = useMemo(() => new Map(events.map(e => [e.topic_key || e.topic, e.topic])), [events]);
   const [scope, setScope] = useState<Scope>("all");
   const [query, setQuery] = useState("");
   const queryInput = useRef<HTMLInputElement>(null);
   const [refinements, refine] = useState(initialRefinements);
+  const ux = editionCopy(lang);
+  const [checked, refreshed] = useState<Date>();
+  const [refreshing, setRefreshing] = useState(false);
+  const [limit, setLimit] = useState(40);
+  const [tips, showTips] = useState(false);
+  function setLang(next: Language) {
+    if (next === lang) return;
+    markUnsupported("");
+    setEdition(undefined);
+    // A translated label is not portable across editions without its canonical key.
+    refine(f => f.topic && !events.some(e => e.topic_key === f.topic) ? {...f, topic: ""} : f);
+    updateLang(next);
+  }
+  useEffect(() => {
+    function keyboard(e: KeyboardEvent) {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.code !== "Slash" ||
+          e.defaultPrevented || document.querySelector("dialog[open], [aria-modal=true]") ||
+          (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable=true]"))) return;
+      e.preventDefault();
+      queryInput.current?.focus();
+    }
+    document.addEventListener("keydown", keyboard);
+    return () => document.removeEventListener("keydown", keyboard);
+  }, []);
   const [unsupported, markUnsupported] = useState("");
   const [copied, markCopied] = useState("");
   const [copySequence, countCopies] = useState(0);
@@ -351,14 +379,13 @@ function App({ access }: { access: Access }) {
   const modelSources = (e: Story) =>
     e.sources.filter((s) => !s.social && !s.local_only);
   const localOnly = story && !modelSources(story).length;
-  const prepIds = feed
+  const toPrepare = live ? feed
     .filter(
       (e) =>
         originCount({ sources: modelSources(e) }) >= 2 &&
         (scope !== "all" || storyDay(e) === day),
     )
-    .slice(0, 5)
-    .map((e) => e.id);
+    .slice(0, 5) : events.slice(0, 3);
   const followedId =
     story && threadIds(story).find((id) => profile.following.includes(id));
   const rule = followedId ? profile.rules?.[followedId] : undefined;
@@ -403,10 +430,10 @@ function App({ access }: { access: Access }) {
             published(e) === published(story),
         ),
     );
-  const toPrepare = live
-    ? events.filter((e) => prepIds.includes(e.id))
-    : events.slice(0, 3);
-  useImpressions(feed, pass, daily && !detail ? "front" : "list");
+  useEffect(() => setLimit(40), [lang, country, scope, query, multiOnly, refinements]);
+  const cards = feed.slice(0, limit);
+  const position = story ? feed.findIndex(item => item.id === story.id) : -1;
+  useImpressions(daily ? feed : cards, pass, daily && !detail ? "front" : "list");
   useReading(detail && !missing && !profile.paused ? story : undefined, engage);
   function allowed() {
     if (needsToken && !token) {
@@ -417,9 +444,9 @@ function App({ access }: { access: Access }) {
     return true;
   }
   function clear() {
+    setSelectedClaim(undefined);
     if (linkId()) history.replaceState(null, "", "/");
     rerank();
-    showDetail(false);
     select("");
     setTab("compare");
     cite("");
@@ -468,15 +495,16 @@ function App({ access }: { access: Access }) {
   }
   useEffect(() => {
     function back() {
+      setSelectedClaim(undefined);
       select(linkId());
-      showDetail(!!linkId());
       const state = history.state;
       const view = state?.view;
       setTab(view === "history" || view === "sources" ? view : "compare");
       cite(state?.citation ?? "");
       setAnchor(state?.anchor ?? "");
       markCopied("");
-      setPrevious(profile.read[linkId()]);
+      const restored = events.find(e => storyIds(e).includes(linkId()));
+      setPrevious(restored ? lastRead(profile, restored) : undefined);
       if (linkId()) {
         focusArticle();
         if (state?.citation)
@@ -490,11 +518,11 @@ function App({ access }: { access: Access }) {
     }
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
-  }, [profile.read]);
+  }, [profile.read, events]);
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setError(undefined);
-    setPrepared(false);
+    setPrepared(undefined);
     try {
       await action();
     } catch (e) {
@@ -527,8 +555,10 @@ function App({ access }: { access: Access }) {
     } catch {
       /* session only */
     }
+    setRefreshing(true);
     run(async () => {
       const result = await api<Edition>("edition?lang=" + lang);
+      refreshed(new Date());
       if (edition?.live) {
         const previous = new Map(edition.events.map((e) => [e.id, e]));
         const changes = new Map<string, Story>();
@@ -566,7 +596,7 @@ function App({ access }: { access: Access }) {
       ) {
         setEdition(await api<Edition>("prepare", { lang }));
       }
-    });
+    }).finally(() => setRefreshing(false));
   }
   useEffect(load, [lang]);
   useEffect(() => {
@@ -582,6 +612,7 @@ function App({ access }: { access: Access }) {
       focusArticle();
       return;
     }
+    setSelectedClaim(undefined);
     if (!detail) returnAnchor.current = id;
     setPrevious(lastRead(profile, item));
     open(item);
@@ -589,7 +620,7 @@ function App({ access }: { access: Access }) {
     if (linkId() !== id) {
       const depth = detail ? history.state?.listDepth : 0;
       history.replaceState(
-        { ...history.state, view: tab, citation, anchor },
+        { ...history.state, view: tab, citation, anchor: anchor.startsWith("claim-ref-") ? anchor : "" },
         "",
       );
       history.pushState(
@@ -599,18 +630,17 @@ function App({ access }: { access: Access }) {
       );
     }
     select(id);
-    showDetail(true);
     setTab("compare");
     cite("");
     if (!busy) setError(undefined);
-    setPrepared(false);
+    setPrepared(undefined);
     focusArticle();
   }
   async function saveSources(muted: string[]) {
     setPrior(new Map());
     await api("me/sources", { muted });
     clear();
-    setPrepared(false);
+    setPrepared(undefined);
     setError(undefined);
     markUnsupported("");
     // Never leave stale excluded headlines on screen after a successful write.
@@ -628,19 +658,19 @@ function App({ access }: { access: Access }) {
   function prepare() {
     if (!allowed()) return;
     run(async () => {
-      setEdition(
-        await api<Edition>("prepare", {
+      const result = await api<Edition>("prepare", {
           lang,
-          ids: live ? prepIds : undefined,
+          ids: live ? toPrepare.map(e => e.id) : undefined,
           versions: live
             ? Object.fromEntries(
                 toPrepare.map(({ id, version }) => [id, version]),
               )
             : undefined,
           token: needsToken ? token : undefined,
-        }),
-      );
-      setPrepared(true);
+        });
+      setEdition(result);
+      const ready = new Set(result.events.filter(e => e.claims.length).map(e => e.id));
+      setPrepared(toPrepare.filter(e => ready.has(e.id)).length + " / " + toPrepare.length);
     });
   }
   function generate(event: Story) {
@@ -663,11 +693,44 @@ function App({ access }: { access: Access }) {
       );
     });
   }
+  const areas = scopes.filter(s => live || (s !== "discover" && s !== "briefing"));
+  const updates = useMemo(() =>
+    search(filterStories(events, country), "updates", query, profile, discoveries).length,
+    [events, country, query, profile, discoveries]);
+  function switchScope(next: Scope) {
+    clear();
+    setScope(next);
+  }
+  const constrained = !!(country !== "all" || query || (scope === "all" && (multiOnly || refinementCount(refinements))));
+  function resetResults() {
+    clear();
+    setCountry("all");
+    setQuery("");
+    if (scope === "all") {
+      onlyMultiple(false);
+      refine(initialRefinements);
+    }
+    focusRegion("collection-title");
+  }
+  const emptyResults = !feed.length && !detail && (
+    <div className="empty recovery">
+      <p>{!events.length ? t("noFeeds") : constrained ? t("emptyFeed") :
+        scope === "saved" ? ux("noSaves") : scope === "recent" ? (profile.paused ? t("pausedNote") : ux("noHistory")) :
+        scope === "updates" ? t(profile.following.length || profile.watch.length ? "caughtUp" : "followPrompt") :
+        t("emptyFeed")}</p>
+      {constrained ? <button onClick={resetResults}>{ux("clearAll")}</button> :
+        daily && mode !== "today" ? <button onClick={() => setWindowMode("today")}>{t("today")}</button> :
+        scope !== "all" ? <button onClick={() => {
+          switchScope(scope === "updates" ? "following" : "all");
+          focusRegion("collection-title");
+        }}>{t(scope === "updates" ? "following" : "edition")}</button> :
+        <button disabled={busy} onClick={load}>{t("refresh")}</button>}
+    </div>
+  );
   const CollectionHeading = detail ? "h2" : "h1";
   const alert = prepared ? (
     <p className="notice" role="status">
-      {t("done")} {toPrepare.filter((e) => e.claims.length).length} /{" "}
-      {toPrepare.length}
+      {t("done")} {prepared}
     </p>
   ) : (
     error && (
@@ -744,8 +807,6 @@ function App({ access }: { access: Access }) {
                 onChange={(e) => {
                   if (e.target.value === lang) return;
                   showSettings(false);
-                  markUnsupported("");
-                  setEdition(undefined);
                   setLang(e.target.value as Language);
                 }}
               >
@@ -756,7 +817,7 @@ function App({ access }: { access: Access }) {
                 ))}
               </select>
             </label>
-            <AppearanceControl lang={lang} />
+            <AppearanceControl openRef={appearance} lang={lang} />
             <button
               className="budget-open"
               aria-haspopup="dialog"
@@ -779,6 +840,7 @@ function App({ access }: { access: Access }) {
             </button>
             {account && (
               <AccountButton
+                openRef={accountPanel}
                 lang={lang}
                 access={access}
                 syncing={sync.syncing}
@@ -788,7 +850,7 @@ function App({ access }: { access: Access }) {
             )}
           </div>
         </div>
-        <nav className="wrap" aria-label={t("areas")}>
+        <nav className="wrap" onKeyDown={moveFocus} aria-label={t("areas")}>
           {countries.map((c) => (
             <button
               key={c}
@@ -801,7 +863,13 @@ function App({ access }: { access: Access }) {
               {t(c)}
             </button>
           ))}
-          <small>{edition && t(live ? "live" : "demo")}</small>
+          <small className="edition-state" role="status" id="refresh-time">
+            {edition && t(live ? "live" : "demo")}
+            {live && (refreshing ? " · " + t("loading") : checked && <>
+              <span className="visually-hidden"> · {ux("checked")}</span>
+              {" · "}{checked.toLocaleTimeString(lang, {hour:"2-digit", minute:"2-digit"})}
+            </>)}
+          </small>
         </nav>
       </header>
       <main id="reading" className="wrap" tabIndex={-1}>
@@ -817,38 +885,79 @@ function App({ access }: { access: Access }) {
         )}
         {edition && (
           <div className="filter">
-            <div className="scopes" role="group" aria-label={t("collections")}>
-              {scopes
-                .filter((s) => live || (s !== "discover" && s !== "briefing"))
-                .map((s) => (
+            <div className="scopes" role="group" aria-label={t("collections")} onKeyDown={moveFocus}>
+              {areas.map(s => (
+                <button key={s} data-scope={s} aria-pressed={scope === s} onClick={() => switchScope(s)}>
+                  {t(s === "all" ? "edition" : s)}
+                  {s === "updates" && updates > 0 && <b>{updates}</b>}
+                </button>
+              ))}
+            </div>
+            <label className="scope-picker">
+              <span aria-hidden="true">{detail ? t("collections") : listLabel}{!detail && scope === "updates" && updates > 0 ? " · " + updates : ""}</span>
+              <select aria-label={t("collections")} value={detail ? "" : scope} onChange={e => switchScope(e.target.value as Scope)}>
+                {detail && <option value="" disabled>{t("collections")}</option>}
+                {areas.map(s => <option value={s} key={s}>
+                  {t(s === "all" ? "edition" : s)}{s === "updates" && updates > 0 ? " · " + updates : ""}
+                </option>)}
+              </select>
+            </label>
+              {live && (
+                <div className="feed-tools">
+                  {edition.sources && (
+                    <button
+                      className="source-settings"
+                      title={t("manageOutlets")}
+                      aria-label={t("manageOutlets")}
+                      disabled={busy}
+                      onClick={() => setManage(true)}
+                    >
+                      <ListFilter size={17} />
+                    </button>
+                  )}
                   <button
-                    key={s}
-                    data-scope={s}
-                    aria-pressed={scope === s}
+                    title={scope === "all" && refinements.sort !== "default" ? ux("default") : t("order")}
+                    aria-label={scope === "all" && refinements.sort !== "default" ? ux("default") : t("order")}
+                    aria-pressed={scope === "all" && refinements.sort !== "default" ? refinements.sort === "newest" : profile.chronological}
                     onClick={() => {
-                      clear();
-                      setScope(s);
+                      if (scope === "all" && refinements.sort !== "default")
+                        refine({...refinements, sort: "default"});
+                      else patch({ chronological: !profile.chronological });
                     }}
                   >
-                    {t(s === "all" ? "edition" : s)}
-                    {s === "updates" && (
-                      <b>
-                        {
-                          events.filter(
-                            (e) => follows(profile, e) && updated(profile, e),
-                          ).length
-                        }
-                      </b>
-                    )}
+                    <Clock3 size={17} />
                   </button>
-                ))}
-            </div>
-            <div className="find" role="search" aria-label={t("search")}>
+                  <button
+                    title={checked ? ux("checked") + " · " + checked.toLocaleString(lang) : t("refresh")}
+                    aria-label={t("refresh")}
+                    aria-describedby="refresh-time"
+                    disabled={busy}
+                    onClick={load}
+                  >
+                    <RotateCw className={refreshing ? "spin" : ""} size={17} />
+                  </button>
+                </div>
+              )}
+            <div className={"find" + (query ? " has-query" : "")} role="search" aria-label={t("search")}>
               <label>
-                <Search size={16} />
+                <Search size={16} aria-hidden />
                 <input
                   type="search"
                   ref={queryInput}
+                  aria-keyshortcuts="Alt+/"
+                  onKeyDown={e => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === "Escape" && query) {
+                      e.preventDefault();
+                      clear();
+                      setQuery("");
+                    }
+                    if (e.key === "Enter" && feed.length) {
+                      e.preventDefault();
+                      if (detail) clear();
+                      requestAnimationFrame(() => document.querySelector<HTMLElement>(".reader-list .card, .front-grid button")?.focus());
+                    }
+                  }}
                   value={query}
                   aria-label={t("search")}
                   placeholder={t("search")}
@@ -868,75 +977,25 @@ function App({ access }: { access: Access }) {
                   <X size={17} />
                 </button>
               )}
-              {live && (
-                <>
-                  {edition.sources && (
-                    <button
-                      className="source-settings"
-                      title={t("manageOutlets")}
-                      aria-label={t("manageOutlets")}
-                      disabled={busy}
-                      onClick={() => setManage(true)}
-                    >
-                      <ListFilter size={17} />
-                    </button>
-                  )}
-                  <button
-                    title={t("order")}
-                    aria-label={t("order")}
-                    aria-pressed={profile.chronological}
-                    onClick={() =>
-                      patch({ chronological: !profile.chronological })
-                    }
-                  >
-                    <Clock3 size={17} />
-                  </button>
-                  <button
-                    title={t("refresh")}
-                    aria-label={t("refresh")}
-                    disabled={busy}
-                    onClick={load}
-                  >
-                    <RotateCw size={17} />
-                  </button>
-                </>
-              )}
+              <button type="button" className="search-tips" aria-label={ux("help")} title={ux("help")}
+                aria-expanded={tips} aria-controls="query-tips" onClick={() => showTips(!tips)}>?</button>
             </div>
-            <details className="search-help">
-              <summary>{t("search")} · ?</summary>
-              {readerCopy(lang)("tipsSearch")}
-              <code>
-                "Roma centro" OR Milano -calcio host:example.org origin:ANSA
-              </code>
-            </details>
+            <div className="search-help" hidden={!tips} id="query-tips">
+              <p>{readerCopy(lang)("tipsSearch")}</p>
+              <div>{['"Roma centro"', 'Roma OR Milano', '-calcio', 'host:example.org', 'origin:ANSA'].map(value =>
+                <button key={value} onClick={() => {
+                  clear();
+                  setQuery([query.trim(), value].filter(Boolean).join(" "));
+                  showTips(false);
+                  queryInput.current?.focus();
+                }}><code>{value}</code></button>)}</div>
+              <small>{ux("keyboard")}</small>
+            </div>
           </div>
-        )}
-        {edition?.live && !detail && scope === "all" && (
-          <>
-            <div className="origin-filter">
-              <button
-                aria-pressed={!multiOnly}
-                onClick={() => onlyMultiple(false)}
-              >
-                {t("all")} · {matches.length}
-              </button>
-              <button
-                aria-pressed={multiOnly}
-                onClick={() => onlyMultiple(true)}
-                aria-describedby="origin-help"
-              >
-                <Scale size={16} />
-                {settingsText(lang)("multiple")} · {coverage.count}
-              </button>
-              <small id="origin-help">
-                {settingsText(lang)("coverageHelp")}
-              </small>
-            </div>
-            <CoverageNote edition={edition} lang={lang} day={day} />
-          </>
         )}
         {edition && !detail && scope === "following" && (
           <WatchSettings
+            soften={live && !!profile.soften}
             hidden={watchHidden}
             hide={setWatchHidden}
             watch={profile.watch}
@@ -949,6 +1008,7 @@ function App({ access }: { access: Access }) {
         )}
         {edition?.route && (
           <AskEdition
+            soften={live && !!profile.soften}
             hidden={detail}
             events={events}
             choose={choose}
@@ -1014,12 +1074,12 @@ function App({ access }: { access: Access }) {
               soften={profile.soften}
               paused={!!profile.paused}
             />
-            {!feed.length && <p className="empty">{t("emptyFeed")}</p>}
+            {emptyResults}
           </>
         ) : (
           <div className={"layout " + (detail ? "opened" : "")}>
             <aside aria-labelledby="collection-title">
-              <div className="line">
+              <div className="line list-heading">
                 <CollectionHeading
                   id="collection-title"
                   className="collection-heading"
@@ -1037,11 +1097,36 @@ function App({ access }: { access: Access }) {
                 {prepareAction}
               </div>
               {scope === "all" && (
-                <EditionFilters lang={lang} stories={filtered} count={feed.length}
-                  value={refinements} change={refine} />
+                <EditionFilters lang={lang} topics={topics} stories={filtered} count={feed.length}
+                  value={refinements} change={refine} multiple={multiOnly ? settingsText(lang)("multiple") : ""}
+                  clearMultiple={() => onlyMultiple(false)}
+                  failures={failedFeeds(edition).length}>
+                  {live && <>
+            <div className="origin-filter">
+              <button
+                aria-pressed={!multiOnly}
+                onClick={() => onlyMultiple(false)}
+              >
+                {t("all")} · {matches.length}
+              </button>
+              <button
+                aria-pressed={multiOnly}
+                onClick={() => onlyMultiple(true)}
+                aria-describedby="origin-help"
+              >
+                <Scale size={16} />
+                {settingsText(lang)("multiple")} · {coverage.count}
+              </button>
+              <small id="origin-help">
+                {settingsText(lang)("coverageHelp")}
+              </small>
+            </div>
+            <CoverageNote edition={edition} lang={lang} day={day} />
+                  </>}
+                </EditionFilters>
               )}
               {live && !multiOnly && scope === "all" && country === "all" && !query &&
-                !!edition.social?.length && <SocialDesk explore={discover} posts={edition.social} events={events} lang={lang} choose={choose}/>}
+                !!edition.social?.length && <SocialDesk soften={live && !!profile.soften} explore={discover} posts={edition.social} events={events} lang={lang} choose={choose}/>}
               {scope === "updates" && feed.length > 0 && (
                 <div className="brief-note">
                   <small>
@@ -1049,14 +1134,10 @@ function App({ access }: { access: Access }) {
                   </small>
                 </div>
               )}
-              {scope === "saved" && feed.length > 0 && (
-                <div className="brief-note">
+              {scope === "saved" && (
+                <div hidden={!feed.length} className="brief-note">
                   <ExportSaved
-                    key={JSON.stringify([
-                      lang,
-                      live,
-                      feed.map((s) => [s.id, s.version]),
-                    ])}
+                    key={lang + "-" + live}
                     stories={feed}
                     events={events}
                     lang={lang}
@@ -1073,25 +1154,14 @@ function App({ access }: { access: Access }) {
                 </div>
               )}
               {!detail && alert}
-              {!feed.length && !(scope === "all" && filtered.length) && (
-                <p className="empty">
-                  {t(
-                    !events.length
-                      ? "noFeeds"
-                      : scope === "updates" && country === "all" && !query
-                        ? profile.following.length || profile.watch.length
-                          ? "caughtUp"
-                          : "followPrompt"
-                        : "emptyFeed",
-                  )}
-                </p>
-              )}
+              {emptyResults}
               <ol className="reader-list" role="list">
-                {feed.map((e, index) => (
+                {cards.map((e, index) => (
                   <li key={e.id}>
                     <button
                       key={e.id}
                       className="card"
+                      id={"card-" + index}
                       data-story={e.id}
                       aria-labelledby={"card-title-" + index}
                       aria-describedby={"card-meta-" + index}
@@ -1110,7 +1180,7 @@ function App({ access }: { access: Access }) {
                             )}
                           {countryName(e, lang)} <i /> {e.topic}
                         </div>
-                        {scope === "saved" &&
+                        {scope === "saved" && needsExport(e, profile.exports) &&
                           storyIds(e).some(
                             (id) =>
                               profile.exports?.[id] !== undefined &&
@@ -1135,7 +1205,7 @@ function App({ access }: { access: Access }) {
                             : e.title}
                         </strong>
                         {live &&
-                          e.summary &&
+                          e.summary && e.summary.trim() !== e.title.trim() &&
                           !(profile.soften && sensitive(e)) && (
                             <span
                               className="card-excerpt"
@@ -1159,6 +1229,14 @@ function App({ access }: { access: Access }) {
                   </li>
                 ))}
               </ol>
+              {feed.length > 40 && <div className="batch">
+                <small>{cards.length} / {feed.length}</small>
+                {limit < feed.length && <button onClick={() => {
+                  setLimit(limit + 40);
+                  focusRegion("card-" + limit);
+                }}>{ux("more")}</button>}
+                <button onClick={() => focusRegion("collection-title")}>{ux("top")}</button>
+              </div>}
             </aside>
             {subduedPreview && story && (
               <article>
@@ -1168,7 +1246,7 @@ function App({ access }: { access: Access }) {
             {story && !subduedPreview && (
               <article ref={pane} aria-labelledby="story-title">
                 <button
-                  className={daily && detail ? "back back-brief" : "back"}
+                  className={detail ? "back back-brief" : "back"}
                   onClick={() => {
                     const depth = history.state?.listDepth;
                     if (depth && returnAnchor.current) {
@@ -1399,7 +1477,7 @@ function App({ access }: { access: Access }) {
                     )}
                   </div>
                 )}
-                <div className="tabs" role="group" aria-label={t("readerView")}>
+                <div className="tabs" onKeyDown={moveFocus} role="group" aria-label={t("readerView")}>
                   {Object.entries(tabs).map(([id, Icon]) => (
                     <button
                       key={id}
@@ -1517,7 +1595,7 @@ function App({ access }: { access: Access }) {
                             onClick={() => generate(story)}
                           >
                             <Sparkles size={16} />
-                            {busy ? t("loading") : t("generate")}
+                            {busy ? t("loading") : live && originCount({sources: modelSources(story)}) < 2 ? ux("readAI") : t("generate")}
                           </button>
                         )}
                       </section>
@@ -1638,6 +1716,14 @@ function App({ access }: { access: Access }) {
                       <section>{t("empty")}</section>
                     ))}
                 </div>
+                {detail && <div className="story-footer">
+                  <button onClick={() => focusRegion("story-title")}>{ux("top")}</button>
+                  {position >= 0 && feed.length > 1 && <>
+                    <button disabled={!position} onClick={() => choose(feed[position - 1].id)}>← {t("previousStory")}</button>
+                    <small>{position + 1} / {feed.length}</small>
+                    <button disabled={position + 1 >= feed.length} onClick={() => choose(feed[position + 1].id)}>{t("nextStory")} →</button>
+                  </>}
+                </div>}
               </article>
             )}
           </div>
@@ -1645,6 +1731,7 @@ function App({ access }: { access: Access }) {
       </main>
       {manage && edition?.sources && (
         <SourcePanel
+          lang={lang}
           settings={edition.sources}
           save={saveSources}
           close={() => setManage(false)}
@@ -1653,6 +1740,8 @@ function App({ access }: { access: Access }) {
       )}
       {edition && settings && (
         <Settings
+          appearance={() => appearance.current?.()}
+          openAccount={() => accountPanel.current?.()}
           edition={edition}
           lang={lang}
           api={api}
@@ -1688,8 +1777,6 @@ function App({ access }: { access: Access }) {
           }}
           update={(change) => setEdition((old) => old && { ...old, ...change })}
           changeLanguage={(value) => {
-            markUnsupported("");
-            setEdition(undefined);
             setLang(value);
           }}
           sources={() => setManage(true)}

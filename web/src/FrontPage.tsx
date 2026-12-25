@@ -1,3 +1,5 @@
+import { editionCopy } from "./editionCopy";
+import { estimatedSeconds, hasCited } from "./editionFilter";
 import { Listen } from "./Listen";
 import { CardFacts, countryName } from "./evidence";
 import {
@@ -83,6 +85,7 @@ export function FrontPage({
         </div>
       </div>
       <p>{t(note[mode])}</p>
+      {paused && <small>{editionCopy(lang)("paused")}</small>}
       {total > minutes * 60 && (
         <p role="status">
           {
@@ -94,6 +97,9 @@ export function FrontPage({
               it: "Nessuna notizia rientra in questo tempo. Vedi la più breve.",
             }[lang]
           }
+          {minutes < 20 && <button className="prep" onClick={() => setMinutes(minutes === 5 ? 10 : 20)}>
+            {minutes === 5 ? 10 : 20} min →
+          </button>}
         </p>
       )}
       <Listen
@@ -104,13 +110,13 @@ export function FrontPage({
         <div className="front-grid">
           {stories.map((e, i) => {
             const subdued = soften && sensitive(e);
-            const overview = e.claims.find((c) => c.kind === "overview");
+            const overview = hasCited(e, "overview");
             return (
               <button data-story={e.id} key={e.id} onClick={() => choose(e.id)}>
                 <small>
-                  {countryName(e, lang)} · {e.topic} · {date(storyDay(e), lang)}
+                  ≈ {Math.ceil(estimatedSeconds(e) / 60)} min · {countryName(e, lang)} · {e.topic} · {date(storyDay(e), lang)}
                 </small>
-                <strong lang={e.display_lang || e.sources[0]?.lang}>
+                <strong lang={subdued ? lang : e.display_lang || e.sources[0]?.lang}>
                   {subdued ? t("clipWatch") : e.title}
                 </strong>
                 {!subdued &&
@@ -119,7 +125,7 @@ export function FrontPage({
                       <b>{t("ai")}</b> {overview.text}
                     </span>
                   ) : (
-                    e.summary && (
+                    e.summary && e.summary.trim() !== e.title.trim() && (
                       <span lang={e.display_lang || e.sources[0]?.lang}>
                         {preview(e.summary)}
                       </span>
