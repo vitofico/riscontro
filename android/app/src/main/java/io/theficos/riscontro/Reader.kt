@@ -21,8 +21,9 @@ class Riscontro : Application() {
 }
 
 internal class Answer(val id: String, val version: Int, val language: String, val question: String, val claims: List<Claim>,
-    val previous: List<Turn> = emptyList(), val background: List<Source>? = null, val fallback: Boolean = false) {
-    fun turns() = previous + Turn(question, claims, background, fallback)
+    val previous: List<Turn> = emptyList(), val background: List<Source>? = null, val fallback: Boolean = false,
+    val reading: List<ReadingItem> = emptyList(), val article: Boolean = false) {
+    fun turns() = previous + Turn(question, claims, background, fallback, reading, article)
     fun matches(story: Story, currentLanguage: String) =
         id == story.id && version == story.version && language == currentLanguage
     override fun toString() = "Answer(redacted)"
@@ -61,7 +62,7 @@ internal class Reader(private val app: Application) {
                 clear()
                 return
             }
-            val restored = vault.read()
+            val restored = vault.read().withItalianCards()
             // A source update may have reached the server before our last
             // encrypted commit. Discard only the uncertain evidence on restart.
             val snapshot = if (cleanup.getBoolean("sources_pending", false)) {
@@ -442,7 +443,8 @@ internal class Reader(private val app: Application) {
             }
             val next = data.withLocalEdition(edition.copy(budget = result.budget, events = events))
             persist(if (!temporary && article != null && result.claims.isNotEmpty()) next.learnStyle(story, article) else next)
-            ui.update { if (question == null) it else it.copy(answer = Answer(story.id, story.version, language, question, result.claims, previous, result.background.takeIf { web }, result.reading_fallback)) }
+            ui.update { if (question == null) it else it.copy(answer = Answer(story.id, story.version, language, question, result.claims, previous, result.background.takeIf { web && !(temporary && article != null && it.isEmpty()) },
+                result.reading_fallback, result.source_reading, article = article != null)) }
         }
     }
 

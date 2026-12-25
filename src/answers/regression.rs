@@ -260,7 +260,7 @@ async fn skips_unquotable_prompts_and_limits_ids_to_eligible_evidence() {
     event.sources[1].social = true;
     let reports = passages(&event, &[]).unwrap();
     assert_eq!(
-        schema(&reports_for_model(&event.id, &reports), false)["properties"]["claims"]["items"]["properties"]
+        schema(&reports_for_model(&event.id, &reports))["properties"]["claims"]["items"]["properties"]
             ["evidence"]["items"]["properties"]["source"]["enum"],
         json!(["R1"])
     );
@@ -375,7 +375,7 @@ fn overview_repetition_is_removed_only_after_evidence_validation() {
 #[test]
 fn article_schema_uses_attribution_and_keeps_comparison_kinds_for_comparisons() {
     for article in [false, true] {
-        let format = schema(&[], article);
+        let format = claim_schema(json!({}), article);
         let kinds = format["properties"]["claims"]["items"]["properties"]["kind"]["enum"]
             .as_array()
             .unwrap();
@@ -384,4 +384,17 @@ fn article_schema_uses_attribution_and_keeps_comparison_kinds_for_comparisons() 
             assert_eq!(kinds.contains(&json!(kind)), !article);
         }
     }
+}
+
+#[test]
+fn headline_only_article_schema_limits_quotes_to_public_titles() {
+    let mut event = crate::ingest::events("it").remove(0);
+    event.sources.truncate(2);
+    event.sources[1].social = true;
+    event.sources[0].text.clear();
+    let evidence = checked_passages(&event, &[]).unwrap();
+    let reports = reports_for_model(&event.id, &evidence);
+    let catalog = article::Catalog::new(&reports);
+    assert_eq!(catalog.quotes.len(), 1);
+    assert_eq!(catalog.quotes[0].1, event.sources[0].title);
 }

@@ -5,6 +5,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ExplorationTest {
+    @Test fun wordCountAndCitationNumbersFollowOnlyReadableParagraphs() {
+        val first = Source("a", "One", "it", "First", "2026-12-24")
+        val sources = mapOf("a" to first, "b" to first.copy(id = "b", outlet = "Two"))
+        val claims = listOf(
+            Claim("overview", "Le strade riaprono.", listOf("b", "b")),
+            Claim("context", "Una fonte manca", listOf("a", "missing")),
+            Claim("context", "Parco  e\nsentieri.", listOf("a", "b")),
+            Claim("context", "Non verificabile", emptyList())
+        )
+        assertEquals(6, articleWordCount(claims, sources))
+        assertEquals(listOf("b", "a"), claims.citationOrder(sources))
+        val response = Answer("id", 1, "it", "Approfondisci · 2 min", claims, article = true)
+        val followUp = Answer("id", 1, "it", "Quando?", claims, previous = response.turns())
+        assertTrue(followUp.turns().first().article)
+        assertFalse(followUp.turns().last().article)
+    }
+
     @Test fun rejectedTextNeverBecomesConversationHistory() {
         val fallback = Turn("Read", emptyList(), fallback = true)
         assertNull(readingOptions(null, listOf(fallback)))

@@ -51,6 +51,30 @@ internal class StoryResearch {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SourceReading(items: List<ReadingItem>, sources: Map<String, Source>) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        items.forEach { item ->
+            val source = sources[item.id]?.takeIf { it.aiEligible } ?: return@forEach
+            Column {
+                Text(item.text, style = MaterialTheme.typography.bodyLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.Center) {
+                    if (source.url.isBlank()) Text(source.outlet, style = MaterialTheme.typography.labelLarge)
+                    else OriginalLink(source, byline = true)
+                    val credit = listOfNotNull(displayDay(source.date),
+                        if (item.headline) tr(R.string.headline_only) else null,
+                        if (item.translated) tr(R.string.translated_item) else source.lang.uppercase()
+                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                    Text(credit, Modifier.padding(vertical = 14.dp), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, story: Story? = null,
     state: StoryResearch = remember(post?.id) { StoryResearch() }, secondary: Boolean = false,
@@ -116,7 +140,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
             if (state.message != 0) Text(tr(state.message), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium)
             if (state.message == R.string.coverage_empty && story != null) {
-                story.sources.drop(1).firstOrNull { !it.social && it.text.isNotBlank() && it.text != story.summary }?.let {
+                story.sources.drop(1).firstOrNull { !it.social && (language != "it" || it.lang == "it") && it.text.isNotBlank() && it.text != story.summary }?.let {
                     Text(it.outlet + " · " + it.lang.uppercase(), style = MaterialTheme.typography.labelLarge)
                     Text(passage(it.text, it.lang), style = MaterialTheme.typography.bodyLarge)
                     OriginalLink(it, compact = true)
@@ -124,7 +148,11 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
             }
             if (state.requested) state.result?.let { story ->
                 key(story.id, story.version) {
-                    if (screen.answer?.matches(story,language) != true) {
+                    val answer = screen.answer?.takeIf { it.matches(story, language) }
+                    if (answer == null && story.source_reading.isNotEmpty()) {
+                        Text(tr(R.string.one_found), style = MaterialTheme.typography.labelMedium)
+                        SourceReading(story.source_reading, story.sources.associateBy { it.id })
+                    } else if (answer == null && (language != "it" || story.readingLanguage(language, true) == language)) {
                         Text(tr(R.string.one_found), style = MaterialTheme.typography.labelMedium)
                         Text(story.title, Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
                             style = MaterialTheme.typography.titleMedium)
@@ -143,7 +171,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                         if (!snapshot.canDispatch(snapshot)) Text(tr(R.string.refresh_language))
                         if (!edition.managed) AiNotice(snapshot, true)
                         if (!edition.managed) Secret(token, { token = it }, R.string.token)
-                        Exploration(story, screen.answer?.takeIf { it.matches(story, language) },
+                        Exploration(story, answer,
                             story.sources.associateBy { it.id }, edition.budget.spent < edition.budget.limit && snapshot.canDispatch(snapshot) &&
                                 !screen.busy && (edition.managed || token.isNotBlank()),
                             screen.busy, draft, { draft = it }, reader::clearConversation,
@@ -154,7 +182,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                     }
                     var reports by remember(story.id) { mutableStateOf(false) }
                     TextButton({ reports = !reports }, Modifier.expandedState(reports)) {
-                        Text(tr(R.string.evidence_count, story.sources.size))
+                        Text(tr(R.string.all_results))
                         DisclosureMark(reports)
                     }
                     if (reports) story.sources.forEachIndexed { index, source ->

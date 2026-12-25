@@ -418,7 +418,7 @@ function App({ access }: { access: Access }) {
     live && !detail && profile.soften && story && sensitive(story);
   const lead = story && leadSource(story);
   const summary = story && story.summary?.trim() !== story.title.trim() ? story.summary?.trim() : "";
-  const extract = live && lead && !lead.social && lead.text?.trim() !== lead.title.trim() ? lead.text?.trim() : "";
+  const extract = live && lead && (lang !== "it" || lead.lang === lang) && !lead.social && lead.text?.trim() !== lead.title.trim() ? lead.text?.trim() : "";
   const singleReport = live && story?.sources.length === 1 && !story.claims.length;
   function storyPassage(text: string) {
     if (!live || !story?.sources.length || story.sources.some(s => s.local_only || s.social))

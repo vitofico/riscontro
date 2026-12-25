@@ -170,7 +170,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             ReadingText(passage(story.title, display), actions,
                 Modifier.padding(bottom = 10.dp).semantics { heading() }, MaterialTheme.typography.headlineMedium,
                 original = reports.any { it.title == story.title })
-            StoryExtract(story, display, Int.MAX_VALUE, actions)
+            val article = answers?.article == true && !answers.fallback && answers.claims.isNotEmpty()
+            if (!article) StoryExtract(story, display, Int.MAX_VALUE, actions)
         }
         item(key = "reading:" + story.id) {
             if (edition.route != null && (available || answers != null)) {
@@ -550,7 +551,7 @@ internal fun StoryExtract(story: Story, language: String, lines: Int, actions: P
         if (lines == Int.MAX_VALUE) ReadingText(passage(story.summary, language), actions, Modifier.padding(top = 6.dp))
         else Text(passage(story.summary, language), Modifier.padding(top = 6.dp), maxLines = lines,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-    } else story.originalExcerpt()?.let { report ->
+    } else story.originalExcerpt()?.takeIf { language != "it" || it.lang == language }?.let { report ->
         Text(tr(R.string.original_excerpt, report.outlet, report.lang.uppercase()),
             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
         if (lines == Int.MAX_VALUE) ReadingText(passage(report.text, report.lang), actions?.takeIf { report.aiEligible }, original = true)

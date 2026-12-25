@@ -33,11 +33,11 @@ const model = createServer(async (req, res) => {
     for await (const chunk of req) text += chunk;
     assert.ok(!text.includes(token));
     const input = JSON.parse(JSON.parse(text).messages[1].content);
-    if (input.question === "Read the story") {
-      // Well-formed model output with a fabricated quote must never reach the reader.
+    if (input.article) {
+      // Well-formed model output with a fabricated passage ID must never reach the reader.
       const claims = [{
         kind: "overview", text: "Rejected model prose",
-        evidence: [{ source: input.reports[0].id, quote: "A fabricated quotation" }],
+        evidence: ["P999999"],
       }];
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ choices: [{
@@ -197,6 +197,12 @@ try {
   };
   const fallback = await (await send(path, c, article, 200)).json();
   assert.equal(fallback.reading_fallback, true);
+  assert.ok(fallback.source_reading.length > 0);
+  for (const item of fallback.source_reading) {
+    const source = story.sources.find(s => s.id === item.id);
+    assert.ok(source && !source.local_only && !source.social);
+    assert.equal(item.text, (item.headline ? source.title : source.text).trim());
+  }
   assert.deepEqual(fallback.claims, []);
   assert.equal(fallback.version, story.version);
   assert.equal(fallback.budget.spent, 1);

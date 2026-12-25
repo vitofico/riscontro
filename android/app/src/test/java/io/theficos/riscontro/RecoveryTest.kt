@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecoveryTest {
+    @Test fun previousItalianCacheHidesForeignCardsUntilTranslated() {
+        val spanish = Source("r", "El Mundo", "es", "Noticias", "2026-12-25", text = "El presidente", local_only = true)
+        val old = Story("es", 1, spanish.title, spanish.date, "Esteri", "WORLD", listOf(spanish))
+        val translated = old.copy(id = "it", title = "Notizie", display_lang = "it", summary = "El Mundo · ES — El presidente")
+        val data = Snapshot(editionLanguage = "it", edition = Edition(listOf(old,translated), Budget(0, 10, 0), live = true),
+            editionTag = "old", lastRefresh = 123L)
+        val filtered = data.withItalianCards()
+        val card = filtered.edition!!.events.single()
+        assertEquals("Notizie", card.title)
+        assertEquals("", card.summary)
+        assertEquals(spanish, card.sources.single())
+        assertNull(filtered.editionTag)
+        assertEquals(2, data.copy(editionLanguage = "es").withItalianCards().edition!!.events.size)
+    }
+
     @Test fun onlyCredentialsSuggestAnAccountProblem() {
         for ((failure, expected) in listOf(
             Failure(400, "unsupported_response") to R.string.reading_unverified,

@@ -160,6 +160,110 @@ fn usable(original: &str, output: &str) -> bool {
         && digits(original) == digits(output)
 }
 
+// A display-only digest. Keep originals and model evidence untouched.
+#[derive(serde::Serialize)]
+pub(crate) struct ReadingItem {
+    id: String,
+    text: String,
+    headline: bool,
+    translated: bool,
+}
+
+pub(crate) async fn source_reading<'a>(
+    sources: impl Iterator<Item = &'a crate::types::Source>,
+    lang: &str,
+) -> Vec<ReadingItem> {
+    let mut choices: Vec<_> = sources
+        .filter(|s| !s.social && !s.local_only() && !s.original_only())
+        .filter_map(|s| {
+            let headline = s.text.trim().is_empty()
+                || s.text.split_whitespace().eq(s.title.split_whitespace());
+            let text = if headline { &s.title } else { &s.text };
+            let text = text.trim();
+            (!text.is_empty()).then_some((s, text, headline))
+        })
+        .collect();
+    // Prefer actual excerpts, preserving search rank within each group.
+    choices.sort_by_key(|(_, _, headline)| *headline);
+    let mut outlets = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let choices: Vec<_> = choices
+        .into_iter()
+        .filter(|(s, text, _)| {
+            let outlet = s.outlet.trim().to_lowercase();
+            let key = text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
+            !outlets.contains(&outlet) && seen.insert(key) && outlets.insert(outlet)
+        })
+        .take(12)
+        .collect();
+    let translations = if supported(lang)
+        && std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() == Ok("true")
+    {
+        lookup(
+            choices
+                .iter()
+                .filter(|(s, t, _)| {
+                    s.lang != lang && supported(&s.lang) && t.chars().count() <= 1024
+                })
+                .map(|(s, t, _)| (s.lang.as_str(), lang, *t))
+                .collect(),
+        )
+        .await
+        .unwrap_or_default()
+    } else {
+        Texts::new()
+    };
+    choices
+        .into_iter()
+        .filter_map(|(s, text, headline)| {
+            let translated = translations.get(&(s.lang.clone(), text.to_owned()));
+            if lang == "it" && s.lang != lang && translated.is_none_or(|t| t.trim() == text) {
+                return None;
+            }
+            Some(ReadingItem {
+                id: s.id.clone(),
+                text: translated.cloned().unwrap_or_else(|| text.to_owned()),
+                headline,
+                translated: translated.is_some(),
+            })
+        })
+        .take(4)
+        .collect()
+}
+
+#[tokio::test]
+async fn source_reading_prefers_distinct_public_excerpts_and_keeps_originals() {
+    let sources: Vec<_> = (0..9)
+        .map(|i| crate::types::Source {
+            id: i.to_string(),
+            lang: "it".into(),
+            outlet: format!("Daily {}", i / 2),
+            title: format!("Titolo {i}"),
+            text: match i {
+                0 | 2 | 6 => "Testo ripreso".into(),
+                3 => "Particolare diverso".into(),
+                4 => "Segreto".into(),
+                _ => String::new(),
+            },
+            social: i == 0,
+            local_only: i == 4,
+            ..Default::default()
+        })
+        .collect();
+    let items = source_reading(sources.iter(), "it").await;
+    assert_eq!(
+        items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+        ["2", "1", "5", "7"]
+    );
+    assert!(!items[0].headline && items[1].headline);
+    assert_eq!(items[0].text, "Testo ripreso");
+    assert!(!items.iter().any(|i| i.translated || i.text == "Segreto"));
+}
+
 fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
     // Restore feed text only on the filtered presentation copy. Evidence,
     // indexing and hosted model requests never include private previews.
@@ -173,7 +277,10 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
         if from == lang {
             Some(text.to_owned())
         } else {
-            texts.get(&(from.to_owned(), text.to_owned())).cloned()
+            texts
+                .get(&(from.to_owned(), text.to_owned()))
+                .filter(|t| lang != "it" || t.trim() != text.trim())
+                .cloned()
         }
     };
     let labels = match lang {
@@ -323,7 +430,87 @@ fn show_previews(events: &mut [Event]) {
 pub async fn present(events: &mut [Event], lang: &str) {
     let texts = translations(events, lang).await.unwrap_or_default();
     apply(events, lang, &texts);
-    show_previews(events);
+    // The Italian edition must not fill a missing translated excerpt with
+    // a foreign preview. Source details still contain the original wording.
+    if lang != "it" {
+        show_previews(events);
+    }
+}
+
+pub(crate) fn retain_readable(events: &mut Vec<Event>, lang: &str) {
+    if lang != "it" {
+        return;
+    }
+    events.retain(|e| e.display_lang == lang && !e.title.trim().is_empty());
+    let visible: BTreeSet<_> = events.iter().map(|e| e.id.clone()).collect();
+    for e in events {
+        e.links.retain(|l| visible.contains(&l.id));
+        e.timeline.retain(|id| visible.contains(id));
+    }
+}
+
+#[cfg(test)]
+mod italian_edition {
+    use super::*;
+    use crate::types::Source;
+    fn story(id: &str, lang: &str, outlet: &str) -> Event {
+        Event {
+            id: id.into(),
+            title: id.into(),
+            sources: vec![Source {
+                id: id.into(),
+                outlet: outlet.into(),
+                title: id.into(),
+                lang: lang.into(),
+                text: "El presidente dice".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_italian_or_translated_cards_keep_links_and_original_evidence() {
+        let mut cards = vec![
+            story("Notizia", "it", "RaiNews"),
+            story("Finlandia convoca", "es", "El Mundo"),
+            story("Flights resume", "en", "Daily"),
+            story("Untranslated", "en", "Other"),
+            story("Sin cambios", "es", "News"),
+        ];
+        cards[0].sources[0].text.clear();
+        cards[0].timeline = vec!["Finlandia convoca".into(), "Flights resume".into()];
+        let texts = Texts::from([
+            (
+                ("en".into(), "Flights resume".into()),
+                "Riprendono i voli".into(),
+            ),
+            (
+                ("es".into(), "Finlandia convoca".into()),
+                "Finlandia".into(),
+            ),
+            (("es".into(), "Sin cambios".into()), "Sin cambios".into()),
+        ]);
+        apply(&mut cards, "it", &texts);
+        retain_readable(&mut cards, "it");
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].timeline, ["Flights resume"]);
+        assert_eq!(cards[1].title, "Riprendono i voli");
+        assert!(!cards[1].summary.contains("presidente"));
+        assert_eq!(cards[1].sources[0].title, "Flights resume");
+    }
+
+    #[tokio::test]
+    async fn italian_previews_never_restore_untranslated_secondary_text() {
+        let mut cards = vec![story("Notizia", "it", "RaiNews")];
+        cards[0].sources[0].text.clear();
+        cards[0]
+            .sources
+            .push(story("Noticias", "es", "EL PAÍS").sources.remove(0));
+        present(&mut cards, "it").await;
+        assert!(!cards[0].summary.contains("presidente"));
+        assert_eq!(cards[0].sources[1].text, "El presidente dice");
+    }
 }
 
 // Prepare all five presentations from the shared public feed. Per-reader

@@ -1,6 +1,6 @@
 <resources>
     <string name="one_why">Cosa è successo, perché conta e cosa resta da chiarire.</string>
-    <string name="one_options">Durata e fonti</string>
+    <string name="one_options">Formato e fonti</string>
     <string name="one_online">Cerca sul web</string>
     <string name="one_cost">1 richiesta IA</string>
     <string name="one_manual">Cerca altre fonti</string>
@@ -20,4 +20,12 @@
     <string name="ai_unavailable">Il servizio IA è temporaneamente indisponibile.</string>
     <string name="ai_evidence">Le fonti disponibili non bastano per verificare la risposta.</string>
     <string name="ai_key">Verifica il token del servizio IA.</string>
+    <string name="from_sources">Dalle fonti</string>
+    <string name="translated_item">Traduzione automatica</string>
+    <string name="all_results">Tutti i risultati</string>
+    <string name="generated_article">Lettura IA</string>
+    <string name="depth_brief">In breve</string>
+    <string name="depth_standard">Standard</string>
+    <string name="depth_extended">Esteso</string>
+    <string name="article_citations">Fonti citate</string>
 </resources>

@@ -1,5 +1,9 @@
 export const readingCopy = {
   "it": {
+    "sourceReading": "Dalle fonti",
+    "translatedItem": "Traduzione automatica",
+    "headline": "Solo titolo",
+    "allResults": "Tutti i risultati",
     "unverified": "Non ho potuto verificare il testo IA. La richiesta è stata conteggiata.",
     "explore": "Approfondisci",
     "style": "Stile",
@@ -28,6 +32,10 @@ export const readingCopy = {
     "providers": "Fonti consultate"
   },
   "en": {
+    "sourceReading": "From the sources",
+    "translatedItem": "Translated",
+    "headline": "Headline only",
+    "allResults": "All results",
     "unverified": "I couldn’t verify the AI text. This request counted toward your limit.",
     "explore": "Explore further",
     "style": "Style",
@@ -56,6 +64,10 @@ export const readingCopy = {
     "providers": "Sources consulted"
   },
   "es": {
+    "sourceReading": "De las fuentes",
+    "translatedItem": "Traducción automática",
+    "headline": "Solo titular",
+    "allResults": "Todos los resultados",
     "unverified": "No he podido verificar el texto de la IA. La solicitud se ha contabilizado.",
     "explore": "Profundiza",
     "style": "Estilo",
@@ -84,6 +96,10 @@ export const readingCopy = {
     "providers": "Fuentes consultadas"
   },
   "fr": {
+    "sourceReading": "Dans les sources",
+    "translatedItem": "Traduction automatique",
+    "headline": "Titre seul",
+    "allResults": "Tous les résultats",
     "unverified": "Je n’ai pas pu vérifier le texte de l’IA. La demande a été comptabilisée.",
     "explore": "Approfondir",
     "style": "Style",
@@ -112,6 +128,10 @@ export const readingCopy = {
     "providers": "Sources consultées"
   },
   "de": {
+    "sourceReading": "Aus den Quellen",
+    "translatedItem": "Automatisch übersetzt",
+    "headline": "Nur Überschrift",
+    "allResults": "Alle Ergebnisse",
     "unverified": "Ich konnte den KI-Text nicht überprüfen. Die Anfrage wurde mitgezählt.",
     "explore": "Vertiefen",
     "style": "Stil",
@@ -143,7 +163,7 @@ export const readingCopy = {
 
 export const styles = ["news","plain","technical","narrative","brief","analysis"] as const;
 export const durations = {flash:"30 s", short:"2 min", medium:"5 min", long:"10 min"};
-export type ReadingTurn = { reading_fallback?: boolean; background?: import("./data").Article[]; question: string; claims: import("./data").Claim[] };
+export type ReadingTurn = { article?: boolean; source_reading?: import("./data").ReadingItem[]; reading_fallback?: boolean; background?: import("./data").Article[]; question: string; claims: import("./data").Claim[] };
 export function historyFor(turns: ReadingTurn[]) {
   return turns.filter(turn => !turn.reading_fallback).slice(-3).map(({question, claims}) => ({
     question: [...question.trim()].slice(0,200).join(""),
