@@ -1,0 +1,8 @@
+<resources>
+    <string name="discover_open">Explore on the web</string>
+    <string name="discover_terms">Keywords</string>
+    <string name="discover_find">Find sources</string>
+    <string name="discover_notice">These words go to Google News and Wikipedia. Results may cover different events and do not confirm the story.</string>
+    <string name="discover_empty">No results. Try a name or fewer words.</string>
+    <string name="discover_failed">Search unavailable. Try again.</string>
+</resources>

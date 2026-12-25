@@ -154,6 +154,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         items(sections, key = { "comparison:${story.id}:${it.kind}" }) { section ->
             ComparisonCard(section, evidence)
         }
+        if (edition.live && !canGenerate) item { Discovery(reader, screen) }
         if (canGenerate) {
             item {
                 if (!snapshot.canDispatch(snapshot)) Text(tr(R.string.refresh_language))

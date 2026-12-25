@@ -34,7 +34,7 @@ import {
   linkLabel,
 } from "./evidence";
 import { ReferenceDirectory } from "./ReferenceDirectory";
-import { Claims, Ask, Evidence } from "./Reader";
+import { Claims, Ask, Discovery, Evidence } from "./Reader";
 import { AppearanceControl } from "./AppearanceControl";
 import { EvidenceLens, Evolution, FrontPage } from "./FrontPage";
 import {
@@ -689,6 +689,11 @@ function App({ access }: { access: Access }) {
       </details>
     </div>
   );
+  const discover = (post?: import("./data").Article) =>
+    <Discovery key={JSON.stringify([account?.id,lang,post?.id ?? story?.id])}
+      post={post} lang={lang} api={api} t={t} available={!!edition?.route}
+      allowed={allowed} busy={busy} run={run} token={needsToken ? token : ""}
+      onBudget={budget=>setEdition(old=>old && {...old,budget})}/>;
   return (
     <>
       <a
@@ -1013,7 +1018,7 @@ function App({ access }: { access: Access }) {
                 {prepareAction}
               </div>
               {live && !multiOnly && scope === "all" && country === "all" && !query &&
-                !!edition.social?.length && <SocialDesk posts={edition.social} events={events} lang={lang} choose={choose}/>}
+                !!edition.social?.length && <SocialDesk explore={discover} posts={edition.social} events={events} lang={lang} choose={choose}/>}
               {scope === "updates" && feed.length > 0 && (
                 <div className="brief-note">
                   <small>
@@ -1499,6 +1504,7 @@ function App({ access }: { access: Access }) {
                       </section>
                     ))}
 
+                  {live && (localOnly || !edition.route) && discover()}
                   {edition.route && !localOnly && (
                     <div hidden={tab !== "compare"}>
                       <Ask
