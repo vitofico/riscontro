@@ -48,12 +48,15 @@ class ComparisonReaderTest {
     }
 
     @Test fun appearancePresetAndUndoUpdateThePreview() {
+        val bottom = mutableStateOf(false)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
                     activity.ReaderTheme {
                         ReaderLanguage("en") {
-                            Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
+                            val scroll = rememberScrollState()
+                            LaunchedEffect(bottom.value) { scroll.scrollTo(if (bottom.value) Int.MAX_VALUE else 0) }
+                            Column(Modifier.safeDrawingPadding().verticalScroll(scroll).padding(12.dp)) {
                                 AppearanceControls()
                             }
                         }
@@ -64,8 +67,10 @@ class ComparisonReaderTest {
             val preset = if (initial.contains("Quick scan")) "Large print" else "Quick scan"
             tap(preset)
             awaitText("Reading styles · $preset")
+            scenario.onActivity { bottom.value = true }
             awaitText("Riverside library reopens")
             tap("Undo")
+            scenario.onActivity { bottom.value = false }
             awaitText(initial)
         }
     }

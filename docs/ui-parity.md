@@ -97,3 +97,31 @@ Exercise first and last boundaries, multi-passage text, missing voices, cancella
 ## Delivery and verification
 
 Implement A, B and C as independent paired changes, D alongside them after planning. Keep localized copy in English, Italian, Spanish, French and German. Test deterministic logic with Vitest and JUnit. Review integrated code, run production build, Android unit tests, lint and debug packaging. Exercise the demo in Chrome at desktop and mobile widths, keyboard and dark mode, plus available emulator tests. Record actual verification and any platform constraints below.
+
+## Implementation and review
+
+The four groups above are implemented together on top of 1019a49, which added scoped discovery during development. The numbered items count user-visible capabilities once across clients. Items 49–54 and 61–63 build on existing web controls. They primarily close gaps on Android.
+
+| Area | Web entry points | Android entry points |
+| --- | --- | --- |
+| Edition | EditionFilters.tsx, editionFilter.ts | EditionFilters.kt, MainActivity.kt |
+| Original reports | ReportList.tsx, Reader.tsx | Reports.kt, Detail.kt |
+| Appearance | AppearanceControl.tsx, appearance.ts | Appearance.kt |
+| Listening | Listen.tsx, speech.ts | Speech.kt |
+
+The list estimate uses 190 words per minute plus five seconds on both clients. Android keeps its existing conservative time allowance when choosing the contents of a timed briefing. Report numbers retain source order after filtering or sorting. On web an excluded citation remains visible separately. Android opens citations directly within the claim.
+
+The browser lists playable voices before starting. Android checks installed offline voices at playback and can offer to skip unsupported stories. This means queue counts and duration estimates can differ. The Android queue uses a dialog to keep the edition accessible, while the web transcript expands inline. Both clients keep edited appearance on the device and start a fresh undo history when opening the editor.
+
+### How to review
+
+1. Open Today, choose a topic and a language, then select Saved. Collapse the filters, reset and clear the search box. Check that the entire edition returns.
+2. Open a cited report. Search for a different publisher and switch sort order. Confirm that citation numbers and the route back to the claim still work.
+3. Choose Large print, swap day and night in the sample and compare with the starting look. Undo, redo and revert. Reopen to check persistence.
+4. Open a briefing with several stories. Inspect the transcript, change speed, start from a passage, pause, step forward, resume and stop. Check that changing collections ends playback.
+
+### Verification on the integrated branch
+
+- The project CI script passed, including 130 web unit tests, production build, server tests, database integration checks and Chrome smoke suites. Reader checks covered all five interface languages at 320, 390 and 1350 pixels.
+- Android passed 78 JVM tests and 11 instrumentation tests on an isolated API 35 emulator. Both debug APKs built. Lint reported 0 errors and 13 warnings.
+- Screenshots from synthetic reports were reviewed in light and dark modes. Browser playback used simulated speech and the Android checks exercised the transcript and queue without audible output. Physical-device voice quality was not evaluated.
