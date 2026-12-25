@@ -404,9 +404,10 @@ internal class Reader(private val app: Application) {
         return action {
             val session = data.session ?: return@action
             val edition = data.edition ?: return@action
-            require(data.canDispatch(requested) && edition.events.any {
+            val temporary = question != null && story.id.startsWith("research-") && story.hasAiSource
+            require(data.canDispatch(requested) && (temporary || edition.events.any {
                 it.id == story.id && it.version == story.version && (!edition.live || it.hasAiSource)
-            })
+            }))
             val previous = ui.value.answer?.takeIf {
                 article == null && question != null && it.matches(story, language)
             }?.turns().orEmpty().takeLast(9)
@@ -416,7 +417,7 @@ internal class Reader(private val app: Application) {
                 if (it.id == story.id && question == null) it.copy(claims = result.claims) else it
             }
             val next = data.withLocalEdition(edition.copy(budget = result.budget, events = events))
-            persist(if (article != null && result.claims.isNotEmpty()) next.learnStyle(story, article) else next)
+            persist(if (!temporary && article != null && result.claims.isNotEmpty()) next.learnStyle(story, article) else next)
             ui.update { if (question == null) it else it.copy(answer = Answer(story.id, story.version, language, question, result.claims, previous, result.background.takeIf { web })) }
         }
     }

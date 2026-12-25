@@ -104,7 +104,9 @@ try {
       budget,
       events,
       social: [{...events[0].sources[0],id:"p",social:true,outlet:"@nature.com",title:"Solar eclipse",
-        url:"https://bsky.app/profile/nature.com/post/test",related:["absent","1"]}],
+        url:"https://bsky.app/profile/nature.com/post/test",related:["absent","1"]},
+        {...events[0].sources[0],id:"orphan",social:true,outlet:"@esa.int",title:"Solar energy news",
+        keywords:"solar energy",lang:"en",url:"https://bsky.app/profile/esa.int/post/test",related:[]}],
       schedule: null,
     };
     const writes = [];
@@ -122,6 +124,10 @@ try {
     await page.route("**/api/v1/**", async (route) => {
       const path = new URL(route.request().url()).pathname.split("/").pop();
       const body = route.request().postDataJSON();
+      if (path === "research") {
+        assert.deepEqual(body,{lang,language:"en",terms:"solar energy"});
+        return route.fulfill({json:{...events[0],id:"research-test"}});
+      }
       if (body) writes.push({ path, body });
       if (path === "schedule") edition.schedule = body;
       if (path === "sources") {
@@ -178,18 +184,32 @@ try {
         ),
         "layout overflow " + width,
       );
-    await page.locator(".social-desk summary").click();
+    await page.locator(".social-desk > summary").click();
     const search=page.locator(".social-desk > input");
     await search.fill("missing");
     assert.equal(await page.locator(".social-list section").count(),0);
     await search.fill("nature solar");
     assert.equal(await page.locator(".social-list section").count(),1);
-    assert.match(await page.locator(".social-list button").first().innerText(),/Parlamento 1/);
-    await page.locator(".social-list button").last().click();
-    await page.locator(".social-list input").fill("Parlamento 0");
-    assert.equal(await page.locator(".social-list button").count(),3);
+    assert.match(await page.locator(".social-list section > button").first().innerText(),/Parlamento 1/);
+    await page.locator(".social-list section > button").last().click();
+    await page.locator(".social-list section > input").fill("Parlamento 0");
+    assert.equal(await page.locator(".social-list section > button").count(),3);
     await fits();
-    await page.locator(".social-desk summary").click();
+    await search.fill("esa energy");
+    const panel=page.locator(".social-desk .discovery");
+    await panel.locator("summary").click();
+    assert.equal(await panel.locator("input").inputValue(),"solar energy");
+    await panel.locator("form button").click();
+    await panel.locator(".explore summary").click();
+    await panel.locator(".read-article").click();
+    await panel.locator("#story-answer").waitFor();
+    assert.equal(writes.length,1);
+    assert.ok(writes.pop().body.reading.article);
+    await fits();
+    await panel.locator("a").first().waitFor();
+    await fits();
+    await search.fill("nature solar");
+    await page.locator(".social-desk > summary").click();
     await fits();
     await page.locator(".origin-filter button").last().click();
     assert.equal(

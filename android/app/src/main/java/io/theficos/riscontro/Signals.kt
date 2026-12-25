@@ -47,7 +47,7 @@ internal fun EvidenceSignal(story: Story, detail: Boolean) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SocialDesk(posts: List<Source>, stories: Map<String,Story>, open: (Story) -> Unit) {
+internal fun SocialDesk(posts: List<Source>, stories: Map<String,Story>, explore: @Composable (Source) -> Unit = {}, open: (Story) -> Unit) {
     var visible by remember { mutableStateOf(false) }
     OutlinedButton({ visible = true }, Modifier.padding(horizontal=16.dp)) {
         Text(tr(R.string.signal_leads) + " · " + posts.size)
@@ -80,6 +80,7 @@ internal fun SocialDesk(posts: List<Source>, stories: Map<String,Story>, open: (
                             Text(post.outlet+" · "+displayDay(post.date),style=MaterialTheme.typography.labelLarge,
                                 color=MaterialTheme.colorScheme.primary)
                             Report(post,compact=true)
+                            explore(post)
                             val links=post.related.mapNotNull(stories::get)
                             Text(tr(if (links.isEmpty()) R.string.signal_none else R.string.signal_related),
                                 style=MaterialTheme.typography.labelMedium)

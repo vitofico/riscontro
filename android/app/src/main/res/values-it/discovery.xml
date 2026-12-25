@@ -1,0 +1,8 @@
+<resources>
+    <string name="discover_open">Approfondisci sul web</string>
+    <string name="discover_terms">Parole chiave</string>
+    <string name="discover_find">Cerca fonti</string>
+    <string name="discover_notice">Invierai queste parole a Google News e Wikipedia. I risultati possono riguardare fatti diversi e non confermano la notizia.</string>
+    <string name="discover_empty">Nessun risultato. Prova con un nome o meno parole.</string>
+    <string name="discover_failed">Ricerca non disponibile. Riprova.</string>
+</resources>

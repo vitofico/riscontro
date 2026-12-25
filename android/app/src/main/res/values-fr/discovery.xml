@@ -1,0 +1,8 @@
+<resources>
+    <string name="discover_open">Approfondir sur le web</string>
+    <string name="discover_terms">Mots clés</string>
+    <string name="discover_find">Chercher des sources</string>
+    <string name="discover_notice">Ces mots seront envoyés à Google Actualités et Wikipédia. Les résultats peuvent concerner des faits différents et ne confirment pas cette information.</string>
+    <string name="discover_empty">Aucun résultat. Essayez un nom ou moins de mots.</string>
+    <string name="discover_failed">Recherche indisponible. Réessayez.</string>
+</resources>

@@ -142,6 +142,15 @@ internal class Api(
         }
         return json.decodeFromString(send("/api/v1/ask", payload.toString(), inference = true).first)
     }
+    fun research(language: String, terms: String, sourceLanguage: String): Story? {
+        val payload = buildJsonObject {
+            put("lang", language)
+            put("terms", terms)
+            put("language", sourceLanguage)
+        }
+        return json.decodeFromString(send("/api/v1/research", payload.toString()).first)
+    }
+
     fun generate(story: Story, language: String, question: String?, token: String, reading: JsonObject? = null): Synthesis {
         require(Regex("[a-zA-Z0-9_-]+").matches(story.id))
         require(language in languages)

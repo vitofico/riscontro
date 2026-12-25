@@ -403,7 +403,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                             EditionHeading(if (tab == 1) today else day, since.takeIf { tab == 2 }, minutes.takeIf { tab > 0 }) { minutes = it }
                         }
                         if (tab == 0 && !multipleOnly && snapshot.edition.social.isNotEmpty()) item {
-                            SocialDesk(snapshot.edition.social, byId) { story ->
+                            SocialDesk(snapshot.edition.social, byId, { Discovery(reader, screen, it) }) { story ->
                                 trail = emptyList()
                                 selected = story.id
                             }

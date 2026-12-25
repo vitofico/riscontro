@@ -299,6 +299,9 @@ pub(super) async fn generate(
     let reports = reports_for_model(&event.id, &evidence);
     let mut input = json!({"question":question,"reports":reports});
     reading.configure(&mut system, &mut input);
+    if event.id.starts_with("research-") {
+        system.push_str(" Search matches may concern different events. Separate them. Attribute headline-only information explicitly and explain limits. Never use agreement or disputed for search results. Never infer confirmation of a social post or independent corroboration from search rank or repeated titles.");
+    }
     if !across {
         input["current_event"] = json!("E1");
     }
@@ -432,6 +435,7 @@ fn parse(
                 local.insert(report.date.to_string());
             }
             if report.event != "web-background"
+                && !report.event.starts_with("research-")
                 && !report.primary
                 && !origin.is_empty()
                 && origin != "unknown"

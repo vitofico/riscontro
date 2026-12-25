@@ -1,0 +1,8 @@
+<resources>
+    <string name="discover_open">Im Web vertiefen</string>
+    <string name="discover_terms">Suchbegriffe</string>
+    <string name="discover_find">Quellen suchen</string>
+    <string name="discover_notice">Diese Wörter gehen an Google News und Wikipedia. Treffer können andere Ereignisse betreffen und bestätigen die Meldung nicht.</string>
+    <string name="discover_empty">Keine Treffer. Versuche einen Namen oder weniger Wörter.</string>
+    <string name="discover_failed">Suche nicht verfügbar. Erneut versuchen.</string>
+</resources>

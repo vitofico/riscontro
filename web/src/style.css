@@ -838,3 +838,10 @@ section[data-claim="disputed"] {
 .ref {
   border: 1px solid currentColor;
 }
+
+.discovery { margin-block: 1rem; overflow-wrap: anywhere; }
+.discovery > summary { cursor: pointer; font-weight: 650; }
+.discovery > p { line-height: 1.55; }
+.discovery > p > * { display: block; margin-block: .35rem; }
+.discovery > form { display: flex; gap: .5rem; flex-wrap: wrap; }
+.discovery > form input { min-width: 0; width: 100%; flex: 1 1 13rem; }
