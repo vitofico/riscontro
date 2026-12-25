@@ -123,14 +123,17 @@ try {
         },
       }),
     );
+    let publicLookups = 0;
     await page.route("**/api/v1/**", async (route) => {
       const path = new URL(route.request().url()).pathname.split("/").pop();
       const body = route.request().postDataJSON();
       if (path === "research" && body.event) {
         assert.deepEqual(body,{lang,event:"restricted"});
-        return route.fulfill({json:{...events[0],id:"research-public"}});
+        if (++publicLookups === 1) return route.fulfill({contentType:"application/json",body:"null"});
+        return route.fulfill({json:{...events[0],id:"research-public",summary_kind:"excerpt"}});
       }
       if (path === "research") {
+        if (body.terms === "no match") return route.fulfill({contentType:"application/json",body:"null"});
         assert.deepEqual(body,{lang,language:"en",terms:"solar energy"});
         return route.fulfill({json:{...events[0],id:"research-test"}});
       }
@@ -759,9 +762,27 @@ try {
     edition.events=[{...events[0],id:"restricted",title:"Restricted",sources:[{...events[0].sources[0],local_only:true}]}];
     await page.reload();
     await page.locator(".card").first().click();
-    assert.match(await page.locator(".one-fallback > summary").innerText(),/Google News.*Europe PMC/);
+    const info = page.locator(".story-lookup .search-info");
+    assert.equal(await info.locator("small").isVisible(), false);
+    await info.locator("summary").click();
+    assert.match(await info.innerText(),/Google News.*Europe PMC/);
+    await info.locator("summary").click();
+    assert.equal(publicLookups,0);
     await page.locator(".one-fallback > summary").click();
+    await page.locator(".one-fallback > button.prep").waitFor();
+    assert.equal(await page.locator(".one-fallback input").isVisible(),false);
+    await page.locator(".one-fallback .refine-reading > summary").click();
+    await page.locator(".one-fallback input").waitFor();
+    await page.locator(".one-fallback > button.prep").click();
     await page.locator(".one-fallback .compact-report").first().waitFor();
+    assert.equal(await page.locator(".coverage-preview p").innerText(),events[0].summary);
+    assert.equal(await page.locator(".one-fallback input").isVisible(),false);
+    assert.equal(publicLookups,2);
+    await page.locator(".one-fallback .refine-reading > summary").click();
+    await page.locator(".one-fallback input").fill("no match");
+    await page.locator(".one-fallback form button").click();
+    await page.locator(".one-fallback > button.prep").waitFor();
+    assert.equal(await page.locator(".coverage-preview, .one-fallback .compact-report").count(),0);
     assert.equal(await page.locator(".read-article").count(),0);
     await fits();
     await page.locator(".back").click();

@@ -330,13 +330,15 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
             }
         }
     }
+    var removing by remember(current?.id, current?.version) { mutableStateOf(false) }
     var navigation by remember(current?.id, current?.version) { mutableStateOf(true) }
     androidx.compose.animation.AnimatedVisibility(visible = navigation) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 if (current == null) Masthead() else TextButton({ selected = null; trail = emptyList() }) { Text("← " + tr(tab.label)) }
             }
-            TextButton({ account = true }) { Text(tr(R.string.settings)) }
+            if (current == null) TextButton({ account = true }) { Text(tr(R.string.settings)) }
+            else StoryMenu(reader, snapshot, current, removing, { removing = it }) { account = true }
         }
     }
     ReaderSettings(reader, screen, account, close = { account = false }) {
@@ -525,7 +527,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
             }
             if (current != null) Box(Modifier.weight(if (wide) 1.35f else 1f), contentAlignment = Alignment.TopCenter) {
                 key(current.id, current.version) {
-                    Detail(reader, screen, current, account || leads, next,
+                    Detail(reader, screen, current, account || leads || removing, next,
                         showNavigation = { navigation = wide || it },
                         advance = { id -> selected = id }) { id ->
                         trail = (trail + current.id).takeLast(10)

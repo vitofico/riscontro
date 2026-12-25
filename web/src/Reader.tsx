@@ -732,8 +732,9 @@ export function Ask({
 
 import { discovery } from "./discovery";
 
-export function Discovery({post, available, fallback, privateOnly, ...props}: Omit<AskProps, "event"|"sources"|"jump"> & {
+export function Discovery({post, available, fallback, privateOnly, originals, ...props}: Omit<AskProps, "event"|"sources"|"jump"> & {
   post?: Article;
+  originals?: Article[];
   available: boolean; fallback?:string; privateOnly?:boolean;
 }) {
   const {lang, api, busy} = props;
@@ -742,6 +743,7 @@ export function Discovery({post, available, fallback, privateOnly, ...props}: Om
   const [terms, edit] = useState(post?.keywords ?? "");
   const [result, setResult] = useState<Story>();
   const [message, show] = useState("");
+  const manual = useRef<HTMLDetailsElement>(null);
   const [loading, pending] = useState(false);
   const l=studio[lang];
   const languages={it:"Italiano",en:"English",es:"Español",de:"Deutsch",fr:"Français"};
@@ -749,7 +751,7 @@ export function Discovery({post, available, fallback, privateOnly, ...props}: Om
   const [locale,choose]=useState<string>(initial);
   const words=terms.match(/[\p{L}\p{N}]+/gu)??[];
   function change(value:string, language=locale){
-    edit(value);choose(language);setResult(undefined);show("");
+    edit(value);choose(language);show("");
   }
   async function search(event?:string) {
     pending(true);
@@ -759,8 +761,10 @@ export function Discovery({post, available, fallback, privateOnly, ...props}: Om
       const match = await api<Story|null>("research", event ? {event,lang} : {
         terms:terms.trim(), lang, language:locale,
       });
-      if (match) setResult(match);
-      else show(copy.empty);
+      if (match) {
+        setResult(match);
+        if (manual.current) manual.current.open = false;
+      } else show(event ? copy.coverageEmpty : copy.empty);
     } catch {
       show(copy.failed);
     } finally {
@@ -768,17 +772,31 @@ export function Discovery({post, available, fallback, privateOnly, ...props}: Om
     }
   }
   const ui=one[lang];
-  return <details className={"discovery"+(fallback?" one-fallback":"")} onToggle={e=>{
+  const alternate = originals?.slice(1).find(r=>!r.social && r.text?.trim() && r.text !== r.title);
+  return <div className={fallback ? "story-lookup" : undefined}>
+    {fallback && <details className="search-info">
+      <summary aria-label={copy.info} title={copy.info}>ⓘ</summary>
+      <small>{privateOnly ? ui.private : ui.free} {ui.terms} Google News · Wikipedia · GOV.UK · Europe PMC</small>
+    </details>}
+    <details className={"discovery"+(fallback?" one-fallback":"")} onToggle={e=>{
     if (fallback && e.currentTarget.open && !loading && !result && !message) void search(fallback);
   }}>
-    <summary>{fallback ? <>
-      {readingCopy[lang].explore} · {ui.online}
-      <small>{ui.terms} Google News · Wikipedia · GOV.UK · Europe PMC</small>
-    </> : copy.open}</summary>
-    {fallback && <p>{privateOnly?ui.private:ui.free}</p>}
+    <summary>{fallback ? readingCopy[lang].explore + " · " + ui.online : copy.open}</summary>
     <div role="status">{loading ? props.t("loading") :
-      result ? ui.found + " · " + result.sources.length : message}</div>
+      message || (result ? ui.found + " · " + result.sources.length : "")}</div>
+    {fallback && message && !loading && <>
+      {message===copy.coverageEmpty && alternate && <blockquote lang={alternate.lang}>
+        <small>{alternate.outlet} · {alternate.lang.toUpperCase()}</small>
+        <p>{alternate.text}</p>
+      </blockquote>}
+      <button className="prep" disabled={busy} onClick={()=>void search(fallback)}>{props.t("retry")}</button>
+    </>}
     {result && <>
+      {fallback && <div className="coverage-preview">
+        <small>{result.sources[0]?.outlet}</small>
+        <h3 lang={result.display_lang || result.sources[0]?.lang}>{result.title}</h3>
+        {result.summary && result.summary_kind !== "metadata" && <p>{result.summary}</p>}
+      </div>}
       {available && <Ask {...props} prefix={prefix} event={result} key={result.id}
         sources={result.sources} jump={id=>document.getElementById(prefix+"discovery-"+id)?.focus()}/>}
       <div className="context-links">
@@ -789,8 +807,8 @@ export function Discovery({post, available, fallback, privateOnly, ...props}: Om
         ))}
       </div>
     </>}
-    <details open={!result && !loading} hidden={loading} className="refine-reading">
-    <summary>{ui.manual}</summary>
+    <details ref={manual} open={!fallback && !result} hidden={loading} className="refine-reading">
+    <summary>{copy.manual}</summary>
     <p>{copy.notice}</p>
     <form onSubmit={e=>{ e.preventDefault(); void search(); }}>
       <input type="search" aria-label={copy.terms} placeholder={copy.terms} value={terms}
@@ -805,5 +823,5 @@ export function Discovery({post, available, fallback, privateOnly, ...props}: Om
     {words.length>1 && <button className="prep" disabled={loading||busy} onClick={()=>change(words.slice(0,-1).join(" "))}>{l.broaden}</button>}
     {post?.keywords && terms!==post.keywords && <button className="prep" disabled={loading||busy} onClick={()=>change(post.keywords!,initial)}>{l.resetterms}</button>}
     </details>
-  </details>;
+  </details></div>;
 }

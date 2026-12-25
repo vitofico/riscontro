@@ -19,91 +19,119 @@ internal fun SearchProviders() {
         style = MaterialTheme.typography.bodySmall)
 }
 
+// A lazy list can dispose the reading controls while the reader scrolls.
+// The detail owns this state, scoped to one session, story version and language.
+internal class StoryResearch {
+    var loading by mutableStateOf(false)
+    var result by mutableStateOf<Story?>(null)
+    var message by mutableIntStateOf(0)
+    var manual by mutableStateOf(false)
+    var requested by mutableStateOf(false)
+
+    suspend fun load(automatic: Boolean, fetch: suspend () -> Story?) {
+        if (loading) return
+        loading = true
+        result = null
+        if (automatic) manual = false
+        requested = true
+        message = 0
+        try {
+            val found = fetch()
+            if (found != null) {
+                result = found
+                manual = false
+            } else message = if (automatic) R.string.coverage_empty else R.string.discover_empty
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            message = R.string.discover_failed
+        } finally {
+            loading = false
+        }
+    }
+}
+
 @Composable
-internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, storyId: String? = null, restricted: Boolean = false, secondary: Boolean = false) {
+internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, story: Story? = null,
+    state: StoryResearch = remember(post?.id) { StoryResearch() }, secondary: Boolean = false,
+    scope: CoroutineScope = rememberCoroutineScope()) {
     val snapshot = screen.snapshot
     val session = snapshot.session ?: return
     val edition = snapshot.edition ?: return
     val language = snapshot.editionLanguage
     var show by remember(session.id, language, post?.id) { mutableStateOf(false) }
-    val title = tr(if (storyId != null) R.string.deep_explore else R.string.discover_open)
-    if (storyId == null) {
-        OutlinedButton({ show = true }) { Text(title) }
-    } else {
-        if (!secondary) Text(tr(if (restricted) R.string.one_private else R.string.one_free),
-            style = MaterialTheme.typography.bodySmall)
-        SearchProviders()
-        if (secondary) TextButton({ show = true }) { Text(tr(R.string.one_manual)) }
-        else Button({ show = true }, Modifier.fillMaxWidth()) { Text(title + " · " + tr(R.string.one_online)) }
-    }
-    if (!show) return
-    Dialog({ show = false }) {
-        Surface(shape = MaterialTheme.shapes.large) {
-            val scope = rememberCoroutineScope()
-            var terms by remember { mutableStateOf(post?.keywords.orEmpty()) }
-            val locales = linkedMapOf("it" to "Italiano", "en" to "English", "fr" to "Français", "es" to "Español", "de" to "Deutsch")
-            val initial = post?.lang?.takeIf { it in locales } ?: language
-            var locale by remember { mutableStateOf(initial) }
-            val words = Regex("[\\p{L}\\p{N}]+").findAll(terms).map { it.value }.toList()
-            var loading by remember { mutableStateOf(false) }
-            var message by remember { mutableIntStateOf(0) }
-            var result by remember { mutableStateOf<Story?>(null) }
-            val focus = LocalFocusManager.current
-            val count = terms.codePointCount(0, terms.length)
-            suspend fun search(id: String?) {
-                loading = true
-                result = null
-                message = 0
-                try {
-                    val request = Api(session.origin,session)
-                    val query = terms.trim()
-                    val lang = locale
-                    result = withContext(Dispatchers.IO) { request.research(language, query, lang, id) }
-                    if (result == null) message = R.string.discover_empty
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    message = R.string.discover_failed
-                } finally {
-                    loading = false
-                }
+    val title = tr(if (story != null) R.string.deep_explore else R.string.discover_open)
+    var terms by remember { mutableStateOf(post?.keywords.orEmpty()) }
+    val locales = linkedMapOf("it" to "Italiano", "en" to "English", "fr" to "Français", "es" to "Español", "de" to "Deutsch")
+    val initial = post?.lang?.takeIf { it in locales } ?: language
+    var locale by remember { mutableStateOf(initial) }
+    val loading = state.loading
+    fun search(id: String?) {
+        val query = if (id == null) terms.trim() else ""
+        val lang = locale
+        scope.launch {
+            state.load(id != null) {
+                withContext(Dispatchers.IO) { Api(session.origin,session).research(language, query, lang, id) }
             }
-            LaunchedEffect(storyId) { if (storyId != null) search(storyId) }
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        }
+    }
+
+    val content: @Composable () -> Unit = {
+        val focus = LocalFocusManager.current
+        val count = terms.codePointCount(0, terms.length)
+        val words = Regex("[\\p{L}\\p{N}]+").findAll(terms).map { it.value }.toList()
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (story == null) {
                 TextButton({ show = false }) { Text(tr(R.string.close)) }
                 Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                if (storyId != null) Text(tr(if (restricted) R.string.one_private else R.string.one_free))
-                var refine by remember { mutableStateOf(false) }
-                if (result != null) TextButton({ refine = !refine }) { Text(tr(R.string.one_manual)) }
-                if (!loading && (result == null || refine)) {
-                Text(tr(R.string.discover_notice), style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(terms, { terms = it; result = null; message = 0 },
-                    Modifier.fillMaxWidth(), singleLine = true, enabled = !loading && !screen.busy,
-                    isError = count > 100, supportingText = { Text("$count/100") },
-                    label = { Text(tr(R.string.discover_terms)) })
-                StudioMenu(tr(R.string.studio_lang), locales, locale, !loading && !screen.busy) {
-                    locale = it; result = null; message = 0
+            } else {
+                var info by remember { mutableStateOf(false) }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    val enabled = !loading && !screen.busy
+                    val match = state.result
+                    if (match == null && !secondary) {
+                        Button({ search(story.id) }, Modifier.weight(1f), enabled = enabled) {
+                            Text(title + " · " + tr(R.string.one_online))
+                        }
+                    } else {
+                        TextButton({ if (match == null) search(story.id) else state.requested = !state.requested },
+                            Modifier.weight(1f).expandedState(state.requested), enabled = enabled) {
+                            Text(if (match == null) tr(R.string.one_manual) else
+                                tr(R.string.one_results) + " · " + match.sources.size)
+                            if (match != null) DisclosureMark(state.requested)
+                        }
+                    }
+                    val help = tr(R.string.coverage_info)
+                    IconButton({ info = !info }, Modifier.expandedState(info).semantics { contentDescription = help }) {
+                        Text("ⓘ", style = MaterialTheme.typography.titleLarge)
+                    }
                 }
-                if (words.size > 6) Text(tr(R.string.studio_limit))
-                if (words.size > 1) TextButton({ terms = words.dropLast(1).joinToString(" "); result = null; message = 0 },
-                    enabled = !loading && !screen.busy) { Text(tr(R.string.studio_broaden)) }
-                if (post != null && terms != post.keywords) TextButton({
-                    terms = post.keywords; locale = initial; result = null; message = 0
-                }, enabled = !loading && !screen.busy) { Text(tr(R.string.studio_resetterms)) }
-                Button({
-                    focus.clearFocus()
-                    scope.launch { refine = false; search(null) }
-                }, enabled = !loading && !screen.busy && count <= 100 && words.size <= 6 && terms.any { it.isLetterOrDigit() }) {
-                    Text(tr(R.string.discover_find))
+                if (info) {
+                    Text(tr(if (!story.hasAiSource) R.string.one_private else R.string.one_free),
+                        style = MaterialTheme.typography.bodySmall)
+                    SearchProviders()
                 }
+            }
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (state.message != 0) Text(tr(state.message), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium)
+            if (state.message == R.string.coverage_empty && story != null) {
+                story.sources.drop(1).firstOrNull { !it.social && it.text.isNotBlank() && it.text != story.summary }?.let {
+                    Text(it.outlet + " · " + it.lang.uppercase(), style = MaterialTheme.typography.labelLarge)
+                    Text(passage(it.text, it.lang), style = MaterialTheme.typography.bodyLarge)
+                    OriginalLink(it, compact = true)
                 }
-                if (loading || screen.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (message != 0) Text(tr(message), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                result?.let { story ->
-                    Text(story.title, Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
-                        style = MaterialTheme.typography.titleMedium)
-                    Text(tr(R.string.evidence_count, story.sources.distinctBy { it.id }.size))
+            }
+            if (state.requested) state.result?.let { story ->
+                key(story.id, story.version) {
+                    if (screen.answer?.matches(story,language) != true) {
+                        Text(tr(R.string.one_found), style = MaterialTheme.typography.labelMedium)
+                        Text(story.title, Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.titleMedium)
+                        if (story.summary_kind != "metadata" && story.summary.isNotBlank())
+                            Text(story.summary, style = MaterialTheme.typography.bodyLarge)
+                        story.sources.firstOrNull()?.let { OriginalLink(it, byline = true) }
+                    }
                     if (edition.route != null && (edition.budget.spent < edition.budget.limit || screen.answer?.matches(story,language) == true)) {
                         var token by remember { mutableStateOf("") }
                         var draft by remember { mutableStateOf("") }
@@ -113,7 +141,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                                 color = MaterialTheme.colorScheme.error)
                         }
                         if (!snapshot.canDispatch(snapshot)) Text(tr(R.string.refresh_language))
-                        AiNotice(snapshot, !edition.managed)
+                        if (!edition.managed) AiNotice(snapshot, true)
                         if (!edition.managed) Secret(token, { token = it }, R.string.token)
                         Exploration(story, screen.answer?.takeIf { it.matches(story, language) },
                             story.sources.associateBy { it.id }, edition.budget.spent < edition.budget.limit && snapshot.canDispatch(snapshot) &&
@@ -124,10 +152,49 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                             token = ""
                         }
                     }
-                    story.sources.forEachIndexed { index, source ->
+                    var reports by remember(story.id) { mutableStateOf(false) }
+                    TextButton({ reports = !reports }, Modifier.expandedState(reports)) {
+                        Text(tr(R.string.evidence_count, story.sources.size))
+                        DisclosureMark(reports)
+                    }
+                    if (reports) story.sources.forEachIndexed { index, source ->
                         Report(source, compact = true, number = index+1)
                     }
                 }
+            }
+            if (story == null || state.requested && !loading) {
+                if (story != null || state.result != null) TextButton({ state.manual = !state.manual },
+                    Modifier.expandedState(state.manual)) { Text(tr(R.string.coverage_manual)) }
+                if (state.manual || story == null && state.result == null) {
+                    Text(tr(R.string.discover_notice), style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(terms, { terms = it; state.message = 0 },
+                        Modifier.fillMaxWidth(), singleLine = true, enabled = !loading && !screen.busy,
+                        isError = count > 100, supportingText = { Text("$count/100") },
+                        label = { Text(tr(R.string.discover_terms)) })
+                    StudioMenu(tr(R.string.studio_lang), locales, locale, !loading && !screen.busy) {
+                        locale = it; state.message = 0
+                    }
+                    if (words.size > 6) Text(tr(R.string.studio_limit))
+                    if (words.size > 1) TextButton({ terms = words.dropLast(1).joinToString(" "); state.message = 0 },
+                        enabled = !loading && !screen.busy) { Text(tr(R.string.studio_broaden)) }
+                    if (post != null && terms != post.keywords) TextButton({
+                        terms = post.keywords; locale = initial; state.message = 0
+                    }, enabled = !loading && !screen.busy) { Text(tr(R.string.studio_resetterms)) }
+                    Button({
+                        focus.clearFocus()
+                        search(null)
+                    }, enabled = !loading && !screen.busy && count <= 100 && words.size <= 6 && terms.any { it.isLetterOrDigit() }) {
+                        Text(tr(R.string.discover_find))
+                    }
+                }
+            }
+        }
+    }
+    if (story != null) content() else {
+        OutlinedButton({ show = true }) { Text(title) }
+        if (show) Dialog({ show = false }) {
+            Surface(shape = MaterialTheme.shapes.large) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) { content() }
             }
         }
     }

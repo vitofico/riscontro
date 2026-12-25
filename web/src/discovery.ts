@@ -1,5 +1,8 @@
 export const discovery = {
   "it": {
+    "info": "Come funziona la ricerca",
+    "coverageEmpty": "Non ho trovato altre fonti pubbliche su questa notizia. Restano disponibili gli articoli originali.",
+    "manual": "Cerca per parole chiave",
     "open": "Approfondisci sul web",
     "terms": "Parole chiave",
     "find": "Cerca fonti",
@@ -8,6 +11,9 @@ export const discovery = {
     "failed": "Ricerca non disponibile. Riprova."
   },
   "en": {
+    "info": "How search works",
+    "coverageEmpty": "No matching public coverage yet. You can still read the original reports.",
+    "manual": "Search by keyword",
     "open": "Explore on the web",
     "terms": "Keywords",
     "find": "Find sources",
@@ -16,6 +22,9 @@ export const discovery = {
     "failed": "Search unavailable. Try again."
   },
   "es": {
+    "info": "Cómo funciona la búsqueda",
+    "coverageEmpty": "Aún no hay otras fuentes públicas sobre esta noticia. Puedes leer los artículos originales.",
+    "manual": "Buscar por palabras clave",
     "open": "Profundiza en la web",
     "terms": "Palabras clave",
     "find": "Buscar fuentes",
@@ -24,6 +33,9 @@ export const discovery = {
     "failed": "Búsqueda no disponible. Inténtalo de nuevo."
   },
   "fr": {
+    "info": "Fonctionnement de la recherche",
+    "coverageEmpty": "Aucune autre source publique trouvée pour le moment. Les articles originaux restent accessibles.",
+    "manual": "Rechercher par mots-clés",
     "open": "Approfondir sur le web",
     "terms": "Mots clés",
     "find": "Chercher des sources",
@@ -32,6 +44,9 @@ export const discovery = {
     "failed": "Recherche indisponible. Réessayez."
   },
   "de": {
+    "info": "So funktioniert die Suche",
+    "coverageEmpty": "Noch keine passende öffentliche Quelle gefunden. Die Originalberichte bleiben verfügbar.",
+    "manual": "Nach Stichwort suchen",
     "open": "Im Web vertiefen",
     "terms": "Suchbegriffe",
     "find": "Quellen suchen",

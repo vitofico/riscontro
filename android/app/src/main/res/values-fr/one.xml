@@ -11,4 +11,7 @@
     <string name="one_ask">Poser une question</string>
     <string name="one_details">Lire avec ces sources</string>
     <string name="one_found">Résultats à vérifier</string>
+    <string name="coverage_info">Fonctionnement de la recherche</string>
+    <string name="coverage_empty">Aucune autre source publique trouvée pour le moment. Les articles originaux restent accessibles.</string>
+    <string name="coverage_manual">Rechercher par mots-clés</string>
 </resources>

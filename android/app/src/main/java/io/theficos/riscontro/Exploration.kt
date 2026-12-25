@@ -128,12 +128,11 @@ internal fun Exploration(
             start.bringIntoView()
         }
     }
-    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val options = story.sources.filter { it.aiEligible }
         val eligible = options.filterNot { it.id in skipped }
         val label = tr(if (story.id.startsWith("research-")) R.string.one_details else R.string.deep_explore)
         if (answer == null) {
-            SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
             Button({
                 focus.clearFocus()
                 waiting = true
@@ -148,13 +147,23 @@ internal fun Exploration(
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(tr(R.string.studio_loading))
         }
+        val questionButton: @Composable () -> Unit = {
+            TextButton({ composing = !composing }, Modifier.expandedState(composing)) {
+                Text(tr(R.string.one_ask) + if (draft.isNotBlank()) " · " + tr(R.string.draft) else "")
+                DisclosureMark(composing)
+            }
+        }
         if (answer == null) {
-            TextButton({ expanded = !expanded }, Modifier.fillMaxWidth().expandedState(expanded)) {
-                Text(tr(R.string.one_options) + " · " + eligible.size, Modifier.weight(1f))
-                DisclosureMark(expanded)
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton({ expanded = !expanded }, Modifier.expandedState(expanded)) {
+                    Text(tr(R.string.one_options))
+                    DisclosureMark(expanded)
+                }
+                questionButton()
             }
             if (eligible.isEmpty()) Text(tr(R.string.studio_one))
             if (expanded) {
+                SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
                 Text(tr(R.string.one_why), style = MaterialTheme.typography.bodyMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (id in listOf("flash","short","medium")) {
@@ -210,12 +219,9 @@ internal fun Exploration(
             }
             Text(tr(R.string.deep_memory), style = MaterialTheme.typography.bodySmall)
         }
-        TextButton({ composing = !composing }, Modifier.fillMaxWidth().expandedState(composing)) {
-            Text(tr(R.string.one_ask) + if (draft.isNotBlank()) " · " + tr(R.string.draft) else "", Modifier.weight(1f))
-            DisclosureMark(composing)
-        }
+        if (answer != null) questionButton()
         if (composing) {
-            if (answer != null) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
+            if (answer != null || !expanded) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
             val prompt = tr(if (answer == null) R.string.deep_impact else R.string.deep_gaps)
             if (draft.isBlank()) TextButton({ suggest(prompt) }, enabled = !busy) { Text(prompt) }
             if (parked.isNotBlank()) TextButton({

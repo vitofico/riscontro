@@ -200,42 +200,80 @@ static CACHE: Mutex<Vec<(String, Instant, Vec<Source>)>> = Mutex::new(Vec::new()
 static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 
 // Comparisons use the original edition graph. Search candidates are only background.
-fn public_matches(event: &Event, edition: &[Event]) -> Vec<Source> {
-    let Some(seed) = eligible(event).or_else(|| event.sources.iter().find(|r| !r.social)) else {
-        return vec![];
-    };
-    let keys = live::terms(&seed.title);
-    if keys.len() < 2 {
+// These aliases are for finding related coverage only. They must not
+// change clustering or turn two stories on the same topic into one event.
+fn coverage_terms(title: &str) -> std::collections::BTreeSet<String> {
+    live::terms(title)
+        .into_iter()
+        .filter_map(|word| match word.as_str() {
+            "cina" | "chine" | "chinas" => Some("china".into()),
+            "chips" | "microchips" | "microchip" => Some("chip".into()),
+            "russi" | "russes" | "russischen" | "russische" => Some("russia".into()),
+            "missili" | "misil" | "misiles" | "missiles" | "marschflugkörper" => {
+                Some("missile".into())
+            }
+            "finlandia" | "finnland" | "finlande" => Some("finland".into()),
+            "contra" | "dans" | "pour" | "avec" | "eine" | "einen" | "auch" | "nicht" | "noch"
+            | "aber" | "neue" | "dopo" | "oggi" | "news" | "live" => None,
+            _ if word.chars().any(char::is_alphabetic) => Some(word),
+            _ => None,
+        })
+        .collect()
+}
+
+type Headline = (String, std::collections::BTreeSet<String>);
+
+fn headlines_for_matching(event: &Event) -> Vec<Headline> {
+    let restricted = eligible(event).is_none();
+    event
+        .sources
+        .iter()
+        .filter(|s| !s.social && (restricted || !s.local_only()))
+        .map(|s| (s.lang.clone(), coverage_terms(&s.title)))
+        .filter(|(_, keys)| keys.len() >= 2)
+        .collect()
+}
+
+// Require one headline to match on its own. Never pool unrelated partial
+// matches. A pair of names alone is too weak to bridge languages or long titles.
+fn relevance(seeds: &[Headline], report: &Source) -> Option<usize> {
+    let terms = coverage_terms(&report.title);
+    seeds
+        .iter()
+        .filter_map(|(lang, keys)| {
+            let hits = keys.intersection(&terms).count();
+            let total = keys.len() + terms.len();
+            let short = *lang == report.lang && keys.len() <= 4 && terms.len() <= 5;
+            (hits >= 2 && (hits >= 3 || short) && hits * 6 >= total).then(|| hits * 100 / total)
+        })
+        .max()
+}
+
+fn public_matches(event: &Event, edition: &[Event], seeds: &[Headline]) -> Vec<Source> {
+    if seeds.is_empty() || edition.is_empty() {
         return vec![];
     }
+    let restricted = eligible(event).is_none();
     let mut ranked = Vec::new();
     for other in edition
         .iter()
-        .filter(|e| e.id != event.id && !event.timeline.contains(&e.id))
+        .filter(|e| e.id != event.id && (restricted || !event.timeline.contains(&e.id)))
     {
         for report in &other.sources {
             if report.social
                 || report.local_only()
-                || report.lang != seed.lang
-                || report.title == seed.title
                 || report.url.is_empty()
+                || !crate::LANGUAGES.contains(&report.lang.as_str())
+                || (!event.date.is_empty() && !near_event(&event.date, &report.date))
+                || event
+                    .sources
+                    .iter()
+                    .any(|original| original.url == report.url || original.title == report.title)
             {
                 continue;
             }
-            let terms = live::terms(&report.title);
-            let hits = keys
-                .intersection(&terms)
-                .filter(|s| s.chars().any(char::is_alphabetic))
-                .count();
-            if hits >= 2
-                && (hits >= 3 || keys.len().min(terms.len()) <= 4)
-                && hits * 5 >= keys.len() + terms.len()
-            {
-                ranked.push((
-                    hits * 100 / (keys.len() + terms.len()),
-                    !report.text.is_empty(),
-                    report,
-                ));
+            if let Some(score) = relevance(seeds, report) {
+                ranked.push((score, !report.text.is_empty(), report));
             }
         }
     }
@@ -306,8 +344,14 @@ fn distinct(event: &Event, candidates: Vec<Source>) -> Vec<Source> {
 }
 
 pub async fn search(event: &Event, edition: &[Event]) -> Vec<Source> {
-    let mut reports = public_matches(event, edition);
-    reports.extend(external(event).await);
+    let seeds = headlines_for_matching(event);
+    let mut reports = public_matches(event, edition, &seeds);
+    let mut extra = external(event).await;
+    if event.id.starts_with("research-") {
+        // Asking a follow-up must not reintroduce broad hits excluded below.
+        extra.retain(|report| relevance(&seeds, report).is_some());
+    }
+    reports.extend(extra);
     distinct(event, reports)
 }
 
@@ -574,14 +618,24 @@ pub(super) async fn lookup(
             search(event, &events).await
         } else {
             // A restricted title may only participate in local matching.
-            let mut candidates = public_matches(event, &events);
+            let mut seeds = headlines_for_matching(event);
+            let translated = crate::translation::matching_titles(event, &q.lang).await;
+            seeds.extend(
+                translated
+                    .iter()
+                    .map(|title| (q.lang.clone(), coverage_terms(title))),
+            );
+            let mut candidates = public_matches(event, &events, &seeds);
             if !candidates.is_empty() {
                 let public = Event {
                     date: event.date.clone(),
                     sources: candidates.clone(),
                     ..Default::default()
                 };
-                candidates.extend(distinct(&public, external(&public).await));
+                let mut results = external(&public).await;
+                results.retain(|report| relevance(&seeds, report).is_some());
+                candidates.extend(distinct(&public, results));
+                candidates.sort_by_cached_key(|r| std::cmp::Reverse(relevance(&seeds, r)));
             }
             candidates
         }
@@ -616,7 +670,7 @@ pub(super) async fn lookup(
         return Ok(axum::Json(None));
     };
     let reader = reader_key(&owner, &q.lang);
-    let event = Event {
+    let mut event = Event {
         id: format!(
             "research-{}",
             live::digest(serde_json::to_vec(&(&reader, &sources)).unwrap())
@@ -629,6 +683,11 @@ pub(super) async fn lookup(
         sources,
         ..Default::default()
     };
+    // Return a readable extract in the edition language. Keep the original
+    // reports in the evidence store for later, explicitly requested answers.
+    if q.event.is_some() {
+        crate::translation::present(std::slice::from_mut(&mut event), &q.lang).await;
+    }
     let mut results = RESULTS.lock().unwrap();
     results.retain(|r| r.event.id != event.id && r.created.elapsed() < Duration::from_secs(1800));
     if results.len() >= 128 {
@@ -770,11 +829,108 @@ mod discovery_tests {
             ],
             ..Default::default()
         };
-        let matches = public_matches(&event, &[other]);
+        let matches = public_matches(&event, &[other], &headlines_for_matching(&event));
         assert_eq!(matches.len(), 1);
         assert!(eligible(&event).is_none());
         assert!(!matches[0].local_only() && !matches[0].social);
         assert_eq!(distinct(&event, vec![public.clone(), public]).len(), 1);
+    }
+
+    #[test]
+    fn restricted_research_uses_each_headline_across_languages_without_leaking_previews() {
+        let report = |lang: &str, title: &str| Source {
+            title: title.into(),
+            lang: lang.into(),
+            date: "2026-12-24".into(),
+            url: format!("https://example.org/{lang}"),
+            outlet: lang.into(),
+            id: lang.into(),
+            ..Default::default()
+        };
+        let seed = Event {
+            id: "seed".into(),
+            date: "2026-12-24".into(),
+            sources: vec![
+                Source {
+                    local_only: true,
+                    private_preview: "Lunar satellite launch".into(),
+                    ..report("fr", "Une loi sur les exportations")
+                },
+                Source {
+                    local_only: true,
+                    ..report(
+                        "de",
+                        "Trump will Gesetz zu KI-Chips unterzeichnen – China droht mit Gegenmaßnahmen",
+                    )
+                },
+            ],
+            ..Default::default()
+        };
+        let related = report(
+            "it",
+            "Chip e prodotti alimentari, le mosse di Trump preoccupano Cina e Ue",
+        );
+        let edition = [Event {
+            id: "other".into(),
+            sources: vec![
+                report("en", "Trump and China hold a meeting"),
+                report("en", "Lunar satellite launch"),
+                Source {
+                    date: "2025-12-24".into(),
+                    ..report("en", "Trump China chips")
+                },
+                Source {
+                    social: true,
+                    ..report("en", "China chips Trump")
+                },
+                Source {
+                    local_only: true,
+                    ..report("es", "Trump China chips")
+                },
+                related.clone(),
+            ],
+            ..Default::default()
+        }];
+        let found = public_matches(&seed, &edition, &headlines_for_matching(&seed));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, related.title);
+        assert!(eligible(&seed).is_none());
+        assert_eq!(keywords(&found[0].title), vec!["trump", "cina"]);
+    }
+
+    #[test]
+    fn coverage_requires_the_topic_beyond_a_pair_of_names() {
+        let relevant = |title: &str, candidate: &str| {
+            let seeds = vec![("de".into(), coverage_terms(title))];
+            relevance(
+                &seeds,
+                &Source {
+                    lang: "it".into(),
+                    title: candidate.into(),
+                    ..Default::default()
+                },
+            )
+            .is_some()
+        };
+        let chips = "Trump will Gesetz zu KI-Chips unterzeichnen – China droht mit Gegenmaßnahmen";
+        assert!(relevant(
+            chips,
+            "Trump firmerà la legge che limita l’export di chip alla Cina"
+        ));
+        assert!(!relevant(chips, "Trump, China and the pandemic"));
+        assert!(!relevant(
+            chips,
+            "Alta tensione su Cuba, Cina e Russia ammoniscono Trump"
+        ));
+        let finland = "Finnland hat mit sehr hoher Wahrscheinlichkeit russischen Marschflugkörper abgeschossen";
+        assert!(relevant(
+            finland,
+            "Missile abbattuto in Finlandia, Helsinki convoca l'ambasciatore russo"
+        ));
+        assert!(!relevant(
+            finland,
+            "La Finlandia e la Russia discutono il confine"
+        ));
     }
 
     #[test]

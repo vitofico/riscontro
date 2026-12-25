@@ -79,6 +79,34 @@ impl HeadlineCache {
     }
 }
 
+// Restricted research stays on the loopback worker. Only request permitted
+// titles, never previews, links, or the user's search terms.
+pub(crate) async fn matching_titles(event: &Event, lang: &str) -> Vec<String> {
+    if std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() != Ok("true") || !supported(lang) {
+        return vec![];
+    }
+    let entries = event
+        .sources
+        .iter()
+        .filter(|s| {
+            s.local_only()
+                && !s.social
+                && !s.original_only()
+                && supported(&s.lang)
+                && s.lang != lang
+                && !s.title.is_empty()
+                && s.title.chars().count() <= 1024
+        })
+        .take(6)
+        .map(|s| (s.lang.as_str(), lang, s.title.as_str()))
+        .collect();
+    lookup(entries)
+        .await
+        .unwrap_or_default()
+        .into_values()
+        .collect()
+}
+
 async fn lookup(entries: BTreeSet<(&str, &str, &str)>) -> Option<Texts> {
     if entries.is_empty() {
         return None;

@@ -33,11 +33,11 @@
     <string name="token">Token per questa richiesta</string>
     <string name="ask">Chiedi su questa storia</string>
     <string name="local_comparison">Confronto senza IA</string>
-    <string name="compare">Confronta le fonti</string>
+    <string name="compare">Confronta</string>
     <string name="send">Chiedi</string>
     <string name="insufficient">Fonti insufficienti</string>
     <string name="timeline">Cronologia</string>
-    <string name="sources">Articoli originali</string>
+    <string name="sources">Fonti</string>
     <string name="original">Apri originale</string>
     <string name="agreement">Punti in comune</string>
     <string name="disputed">Punti controversi</string>
