@@ -18,16 +18,14 @@
 
 ## One story, several perspectives
 
-Open a story to see which reports agree, where coverage differs and what is still uncertain. Select a numbered reference to check the original headline or passage. Follow the timeline to earlier reporting or ask a question in your reading language.
+Pin Italy and Spain, read in English and follow a housing bill from the first proposal to the corrected vote count. Riscontro groups related reports into stories. Open a numbered reference to check the original wording, or follow the timeline to see what changed.
 
-- **Two places can feel like home.** Pin countries independently of language. Keep Italy and Spain in the same edition alongside world news and discoveries.
-- **Learn by reading.** Opens, active reading time and visible cards passed over influence local recommendations. Inspect a recommendation, pause learning, reset it or read chronologically.
-- **Ask across stories.** Try “What changed on rent in Spain and Italy?” Check which articles were matched and open the citations. Searches stay within your enabled coverage.
-- **Follow a person or topic.** Add a name or phrase in each language you read. Your briefing gives matches priority while keeping room for discovery.
-- **Listen to a briefing.** Use an installed local voice. On Android, opt in to grouped updates with quiet hours.
-- **Pick up a thread.** Save a story, follow related events and see changes since you last read. Shared links open the event on the same installation.
-- **Keep the evidence close.** Syndicated copies and translations can share a reporting origin. Bluesky leads stay separate. Free public feeds supply links, headlines and, for selected feeds, short excerpts.
-- **Choose when to use AI.** Use a scoped router token in the current tab or configure a private server credential for scheduled preparation. Set a daily request allowance. Reading original sources, matching and following work without chat inference.
+- **Build your edition.** Choose [publications](docs/sources.md) independently of your reading language. Add watch phrases in the languages your sources use.
+- **Compare reporting.** Use the two-source filter to find stories with at least two reporting origins. Several newspapers can carry the same wire report. It counts once. Institutional statements and Bluesky posts stay separate.
+- **Catch up.** Follow a thread for updates or listen to a 5, 10 or 20-minute briefing with an installed voice. Android can group notifications and respect quiet hours.
+- **Read offline.** Export saved stories and their evidence as a standalone HTML file on the web or Android. Anyone with the file can read it.
+
+You can read, search and follow stories without AI. [Explore further](#explore-further) adds optional readings and cited answers through Svincolo.
 
 ## Android
 
@@ -37,7 +35,9 @@ Open Riscontro and enter the HTTPS address of your server. See the [Android guid
 
 ## Get started
 
-Use a current Docker Compose with support for `!reset` and OpenSSL. For a fresh installation, generate two different passwords and save both in a password manager before leaving this shell. For an existing volume, [rotate the database password first](docs/operations.md#existing-compose-volumes).
+For a fresh installation, use OpenSSL and a Docker Compose version that supports `!reset`. Save both generated passwords in a password manager before closing the shell. If you already have a database volume, follow the [upgrade instructions](docs/operations.md#existing-compose-volumes) first.
+
+For a **demo**, run `export RISCONTRO_MODE=demo` before starting Compose. Otherwise the server fetches live feeds.
 
 ```sh
 git clone https://github.com/vitofico/riscontro.git
@@ -47,26 +47,44 @@ export OWNER_PASSWORD="$(openssl rand -hex 24)"
 docker compose -f compose.yaml -f compose.live.yaml up -d --build
 ```
 
-Open [the reader](http://127.0.0.1:3917) and sign in as **owner** with the value of OWNER_PASSWORD. Allow the first feed refresh to finish. The default Compose ports bind to loopback. After sign-in, run `unset OWNER_PASSWORD` and repeat the Compose command to remove the bootstrap secret from the app container. Keep RISCONTRO_DB_PASSWORD available for subsequent Compose commands. The database is reachable only inside the live Compose network. For remote access set PUBLIC_ORIGIN to your external HTTPS origin and use a TLS reverse proxy.
+Open [the reader](http://127.0.0.1:3917) and sign in as **owner** using `OWNER_PASSWORD`. In live mode, allow time for the first feed refresh. In the demo, open the fictional housing vote and compare the corrected tally across languages. The [sample edition](fixtures/README.md) contains 22 reports across seven events and needs no model.
 
-For a reproducible offline tour, set RISCONTRO_MODE=demo before starting the stack. The built-in edition has 22 reports and seven events. Try the housing vote, check the corrected tally, switch languages and open its timeline. The demo simulates usage and needs no model.
+After your first successful sign-in, remove the bootstrap password from the app container by running these commands in the same shell.
+
+```sh
+unset OWNER_PASSWORD
+docker compose -f compose.yaml -f compose.live.yaml up -d
+```
+
+Keep `RISCONTRO_DB_PASSWORD` available for subsequent Compose commands. Use both files together to keep PostgreSQL inside the Compose network. The reader listens on loopback. For [remote access](docs/authentication.md), set `PUBLIC_ORIGIN` to your external HTTPS origin and use a TLS reverse proxy.
+
+## Explore further
+
+Open a story and choose **Length and sources** to set the reading time and choose which reports to include. **Explore further** requests a reading in your language. **Ask a question** uses all eligible reports for that story, even if you narrowed the selection for the reading.
+
+For a story with only public reports, select a passage to **Explain** it or **Ask** a question. You can also **Translate** original text. Review the draft before sending. Selecting text alone sends nothing.
+
+**Search the web** starts enabled for interactive readings and story questions. Switch it off before sending to use only the available reporting. When enabled, Riscontro sends keywords from a public headline to search providers. Your question goes to the configured AI service and stays out of the search query. See [how search and follow-ups work](docs/api.md#reading-and-follow-up-questions).
+
+You can also [look for public coverage](docs/api.md#exploring-a-topic-outside-the-edition) without spending an AI request. Check the matches alongside the story. They leave the edition’s source count unchanged. If you enter search terms manually, Google News and Wikipedia receive those words.
 
 ## Reading across borders
 
-Pin Italy and Spain to keep both in your briefing alongside international coverage. Open a story to compare reports and follow the thread to receive updates. The web reader can export available saved stories and their evidence as a standalone HTML file. Check the usage panel for remaining AI requests. [Choose publications](docs/sources.md) independently of the language you read in.
+With [local translation](docs/operations.md#local-translation), you can read headlines and available context in your language while checking the original wording in the evidence. If translation fails or changes a number, the original stays visible.
+
+Private, noncommercial installations can enable [personal newspaper feeds](docs/sources.md#personal-newspaper-feeds). Riscontro reads RSS metadata and leaves the full article on the publisher’s site. Personal previews stay out of hosted AI requests and HTML exports.
 
 ### Search the web edition
 
 Search for `affitti Roma` in either order. Use straight or curly double quotes for a phrase within one field, such as `"Banco de España"`. Combine alternatives with uppercase `OR` or `O`. Try `Roma -calcio OR Milano -calcio` to exclude football from both groups. Use `origin:ANSA` for a reporting origin and `host:example.org` for a publisher domain and its subdomains. Country names work in all five interface languages. Social posts are excluded.
 
-The browser stores public interface files for reconnecting. Opening a story without a network connection shows a retry link that keeps your address. Export your saved stories before disconnecting to read them offline. Anyone with the exported file can read it.
+The browser stores public interface files for reconnecting. Opening a story without a network connection shows a retry link that keeps your address. Export your saved stories before disconnecting to read them offline.
 
 ## Web reader tools
 
 - **On a phone**, use the collection menu above search to switch between top stories, saves, the briefing and other collections. On a keyboard, press **Alt + /** outside a text field to focus search, **Enter** to move to the first match and **Escape** to clear the query. The question mark shows examples you can insert.
 - **Refine edition** brings together topic, language, reading state, corrections, short reads, reporting origins and feed health. Remove one active filter at a time or reset them together. Long lists show 40 stories initially. Search still covers all matching stories.
 - **Inside a story**, use the footer to move within your current results. Follow timeline links for related reporting instead.
-
 - **Saved** opens with every visible story selected for download. Expand **Choose stories** to search titles and publications, then include or exclude the matches. **Only new or updated stories** replaces the selection across the full list using export history on this device. The browser records versions when a download starts. Check the selection again after changing the edition or filters.
 - **Offline editions** group stories by date and reports by publication and language. Follow the links under **Corrections and open issues** to jump to cited passages. The preview counts distinct current reports. The downloaded edition also counts any earlier reports needed for citations unless you exclude history.
 - **Briefing** lets you choose between installed local voices for each language in the transcript. Select a passage to start there, or use the arrows to move one passage at a time. Estimated time remaining updates at passage boundaries. Voice choices last until you leave the briefing.
@@ -78,13 +96,14 @@ Open **Settings** to search for reading, privacy, source and budget controls. Re
 
 Open **Appearance** on the sign-in screen or in the reader to choose day and night colors independently. Edicola and Riviera are daytime options. Vespro and Fondale are designed for night reading. **Aegean** pairs blue with terracotta across both modes. Choose it for day and night in one step, or mix it with another palette. Adjust text size, column width and list density on each device.
 
-Use the briefing for a 5, 10 or 20-minute selection. Web readers can also review the past week and see coverage outside frequently encountered outlets. The latter requires three opened stories involving an outlet and at least two reporting origins on a suggested story. It describes the reports collected here. Publication choices outside this catalogue are unknown.
+Your device learns from stories you open, time spent reading and cards you scroll past. Inspect a recommendation, pause learning, reset it or switch to chronological order. On the web, review the past week and discover reporting from outlets you rarely read.
 
 ## What to expect
 
-Install the web reader from a supporting browser. [Local accounts and Authentik](docs/authentication.md) support synced saves, follows, reading progress and preferences. Interest learning stays on each device. If upgrading, sign in as **owner** first and choose **Account → Link Authentik** to keep your existing reader. The server retains a rolling catalogue, so a saved link can expire. The [native Android client](android/README.md) requires an HTTPS server with mobile sign-in support.
-
-When [local translation](docs/operations.md#local-translation) is enabled, headlines and available context appear in your reading language. Evidence retains the original wording. If translation is unavailable or changes a number, the original stays visible. AI comparisons and answers use your selected language. Some feeds supply only a title. Use the two-source filter to see stories with at least two reporting origins. Wire copies, translations from the same outlet, social posts and institutional statements do not add independent reporting. Private installations can enable [12 newspaper publishers](docs/sources.md#personal-newspaper-feeds) as RSS sources. Some headlines remain in their original language and personal feeds stay out of hosted AI requests. The Sources view also links to newspapers for manual searches. Opening these links does not send the headline or add to the source count. Single-source reports remain common. Matching, provenance and translations can be wrong. Check the original reporting before relying on a claim. Citation validation checks references and evidence anchors, and cannot determine whether a conclusion is true.
+- **Account sync.** [Local accounts and Authentik](docs/authentication.md) sync saves, follows, progress and reading preferences. If upgrading, sign in as **owner** first and choose **Account → Link Authentik** to keep your existing reader.
+- **Retention.** The server keeps a rolling catalogue. Export stories you want to keep before their links expire.
+- **AI usage.** Use a scoped router token in the current tab or configure a server credential for scheduled preparation. Set a daily request allowance and check the usage panel for remaining requests. Review [costs and availability](docs/operations.md#costs-and-availability).
+- **Evidence limits.** Some feeds supply only a headline. Matching, attribution and translation can be wrong. A valid citation points to a passage but cannot establish that a conclusion is true. Check the original report.
 
 ## Project
 
