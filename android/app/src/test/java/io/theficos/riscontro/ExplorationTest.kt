@@ -5,6 +5,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ExplorationTest {
+    @Test fun anglesFiltersAndCitationOrder() {
+        val a = Source("a", "One", "it", "First", "2026-12-24", url = "https://example.org/a")
+        val b = a.copy(id = "b", outlet = "Two", url = "javascript:alert(1)")
+        val claims = listOf(Claim("overview", "2026", listOf("b", "a")), Claim("emphasis", "Parco", listOf("a")))
+        assertEquals(listOf(0), matchingParagraphs(claims, "", "figures", emptySet(), "b"))
+        assertEquals(listOf(1), matchingParagraphs(claims, "PARCO", "marked", setOf(1), "a"))
+        assertTrue(matchingParagraphs(claims, "", "single", emptySet(), "b").isEmpty())
+        val export = citedText(claims, mapOf("a" to a, "b" to b))
+        assertTrue(export.startsWith("2026 [1] [2]"))
+        assertTrue(export.contains("Parco [2]"))
+        assertFalse(export.contains("javascript"))
+        val selected = readingOptions(ArticleRequest("news","flash",sources=listOf("b")), emptyList())!!
+        assertEquals("b",selected.getValue("article").jsonObject.getValue("sources").jsonArray.single().jsonPrimitive.content)
+        for (angle in angles.keys) {
+            val payload = readingOptions(ArticleRequest("news","short",angle), emptyList())!!
+            assertEquals(angle.takeUnless { it == "general" }, payload.getValue("article").jsonObject["angle"]?.jsonPrimitive?.content)
+        }
+    }
+
     @Test fun postsAndWireCopiesNeverRaiseTheEvidenceLevel() {
         val a=Source("a","A","it","Eclissi","2026-12-24",origin="Agence")
         val b=a.copy(id="b",outlet="B")

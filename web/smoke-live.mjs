@@ -243,11 +243,13 @@ try {
     await panel.locator("summary").click();
     assert.equal(await panel.locator("input").inputValue(),"solar energy");
     await panel.locator("form button").click();
-    await panel.locator(".explore summary").click();
+    await panel.locator(".explore > summary").click();
+    await panel.locator(".explore > .studio-row button").nth(2).click();
+    assert.equal(await panel.locator(".studio-angle select").inputValue(),"evidence");
     await panel.locator(".read-article").click();
     await panel.locator(".submitted-question").waitFor();
     assert.equal(writes.length,1);
-    assert.ok(writes.pop().body.reading.article);
+    assert.deepEqual(writes.pop().body.reading.article,{style:"analysis",depth:"medium",angle:"evidence"});
     await fits();
     await panel.locator("a").first().waitFor();
     await fits();
@@ -406,13 +408,31 @@ try {
     await page.locator(".why summary").click();
     await page.locator(".why button").first().click();
     await page.locator(".why [role=status]").waitFor();
-    await page.locator(".explore summary").click();
+    await page.locator(".explore > summary").click();
+    const articleSources=page.locator(".source-picker");
+    await articleSources.locator("summary").click();
+    for (const box of await articleSources.locator("input").all()) await box.uncheck();
+    assert.ok(await page.locator(".read-article").isDisabled());
+    await articleSources.locator("button").first().click();
+    await articleSources.locator("summary").click();
     await page.locator(".reading-options select").first().selectOption("technical");
     await page.locator(".reading-options select").last().selectOption("medium");
     assert.equal(await page.locator(".research-switch input").isChecked(), false);
     await page.locator(".research-switch input").check();
+    if (process.env.READING_CAPTURE) await page.locator(".explore").screenshot({path:process.env.READING_CAPTURE+"/reading"+width+".png"});
     await page.locator(".read-article").click();
     await page.locator("#story-answer").waitFor();
+    const tools=page.locator(".studio");
+    await tools.locator("> details > summary").click();
+    await tools.locator('input[type="search"]').fill("absent");
+    assert.equal(await tools.locator("[data-claim]").count(),0);
+    await tools.locator('input[type="search"]').fill("approvato");
+    await tools.locator("[data-claim] .studio-row button").first().click();
+    await tools.locator("details .studio-row").first().locator("button").last().click();
+    await tools.locator("details .studio-row").nth(1).locator("button").nth(2).click();
+    assert.equal(await tools.locator("progress").count(),1);
+    await fits();
+    await tools.locator("> details > summary").click();
     assert.deepEqual(writes.filter(w => w.path === "ask").at(-1).body.reading, {
       article: {style: "technical", depth: "medium"}, web:true,
     });

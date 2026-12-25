@@ -537,8 +537,14 @@ async fn ask(
         .collect();
     let token = app.payer(req.token.as_deref())?.token();
     let c = app.connection.as_ref().ok_or(Error("token"))?;
-    answers::preflight(event, &related)?;
-    let mut context = related.clone();
+    let selected = input.reading.selection(event)?;
+    let mut context = if selected.is_some() {
+        vec![]
+    } else {
+        related.clone()
+    };
+    let event = selected.as_ref().unwrap_or(event);
+    answers::preflight(event, &context)?;
     let background = if input.reading.web && app.db.live {
         research::search(event).await
     } else {
