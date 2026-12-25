@@ -83,22 +83,28 @@ internal fun Exploration(
     draft: String, edit: (String) -> Unit, clear: () -> Unit,
     learned: ArticleRequest? = null, forget: () -> Unit = {}, send: (String, ArticleRequest?, Boolean) -> Unit
 ) {
-    var style by rememberSaveable(learned?.style) { mutableStateOf(learned?.style ?: "news") }
-    var depth by rememberSaveable(learned?.depth) { mutableStateOf(learned?.depth ?: "short") }
-    var skipped by remember(story.id, story.version) { mutableStateOf(setOf<String>()) }
-    var choose by remember { mutableStateOf(false) }
-    var angle by rememberSaveable(story.id) { mutableStateOf("general") }
-    var parked by remember(story.id) { mutableStateOf("") }
-    var library by remember { mutableStateOf(false) }
-    val questionFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-    fun suggest(value: String) {
-        if (draft.isNotBlank() && parked.isBlank()) parked = draft
-        edit(value)
-        library = false
-        questionFocus.requestFocus()
+    var depth by rememberSaveable(story.id) {
+        mutableStateOf(learned?.depth?.takeIf { it == "flash" || it == "medium" } ?: "short")
     }
-    var web by remember { mutableStateOf(false) }
+    var skipped by remember(story.id, story.version) { mutableStateOf(setOf<String>()) }
+    var web by rememberSaveable(story.id) { mutableStateOf(true) }
     var expanded by remember { mutableStateOf(false) }
+    var composing by remember { mutableStateOf(false) }
+    var parked by remember { mutableStateOf("") }
+    val questionFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var focusDraft by remember { mutableStateOf(false) }
+    fun suggest(value: String) {
+        if (draft.isNotBlank()) parked = draft
+        edit(value)
+        composing = true
+        focusDraft = true
+    }
+    LaunchedEffect(focusDraft) {
+        if (focusDraft) {
+            questionFocus.requestFocus()
+            focusDraft = false
+        }
+    }
     val start = remember { BringIntoViewRequester() }
     var waiting by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -106,95 +112,55 @@ internal fun Exploration(
     LaunchedEffect(answer) {
         if (waiting && answer != null) {
             waiting = false
-            edit("")
+            if (answer.question == draft.trim()) edit("")
             expanded = false
             start.bringIntoView()
         }
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton({ expanded = !expanded }, Modifier.fillMaxWidth().then(expandedState(expanded))) {
-            Text(tr(R.string.deep_explore), Modifier.weight(1f))
-            DisclosureMark(expanded)
+        val options = story.sources.filter { it.aiEligible }
+        val eligible = options.filterNot { it.id in skipped }
+        val label = tr(if (story.id.startsWith("research-")) R.string.one_details else R.string.deep_explore)
+        if (answer == null) {
+            Text(tr(R.string.one_why), style = MaterialTheme.typography.bodyMedium)
+            Button({
+                focus.clearFocus()
+                waiting = true
+                val choice = ArticleRequest(if (depth == "flash") "brief" else "news", depth,
+                    sources = eligible.map { it.id }.takeIf { skipped.isNotEmpty() })
+                send(label + " · " + depths.getValue(depth), choice, web)
+            }, Modifier.fillMaxWidth().heightIn(min = 50.dp), enabled = enabled && eligible.isNotEmpty()) {
+                Text(label + "  ·  " + depths.getValue(depth))
+            }
         }
-        if (!expanded) Text(tr(styles.getValue(style)) + " · " + depths.getValue(depth) + " · " + tr(angles.getValue(angle)),
-            style = MaterialTheme.typography.labelMedium)
         if (busy && waiting) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(tr(R.string.studio_loading))
         }
-        SettingSwitch(tr(R.string.deep_search), web, !busy) { web = it }
-        if (web) Text(tr(R.string.deep_disclosure) + " Wikipedia · GOV.UK · Europe PMC", style = MaterialTheme.typography.bodySmall)
-        if (expanded) {
-            val options = story.sources.filter { it.aiEligible }
-            val eligible = options.filterNot { it.id in skipped }
-            val texts = eligible.count { it.text.isNotBlank() }
-            ElevatedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(tr(R.string.studio_ready) + " · " + eligible.size, style = MaterialTheme.typography.titleMedium)
-                    Text(tr(R.string.studio_texts) + " · $texts   " + tr(R.string.studio_excluded) + " · " + (story.sources.size - eligible.size))
-                    if (eligible.isEmpty()) Text(tr(R.string.studio_one))
-                    else if (texts == 0) Text(tr(R.string.studio_headlines))
-                    if (options.size > 1) {
-                        TextButton({ choose = !choose }, Modifier.fillMaxWidth().then(expandedState(choose))) {
-                            Text(tr(R.string.studio_select), Modifier.weight(1f))
-                            DisclosureMark(choose)
-                        }
-                        if (choose) {
-                            FlowRow {
-                                TextButton({ skipped = emptySet() }, enabled = !busy) { Text(tr(R.string.studio_all)) }
-                                if (options.any { it.text.isNotBlank() } && options.any { it.text.isBlank() })
-                                    TextButton({ skipped = options.filter { it.text.isBlank() }.map { it.id }.toSet() },
-                                        enabled = !busy) { Text(tr(R.string.studio_onlytext)) }
-                                if (options.any { it.primary } && options.any { !it.primary })
-                                    TextButton({ skipped = options.filter { it.primary }.map { it.id }.toSet() },
-                                        enabled = !busy) { Text(tr(R.string.studio_onlynews)) }
-                            }
-                            options.forEach { report ->
-                                SettingSwitch(report.outlet + " · " + report.title, report.id !in skipped, !busy) {
-                                    skipped = if (it) skipped - report.id else skipped + report.id
-                                }
-                            }
-                        }
+        SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
+        if (answer == null) {
+            TextButton({ expanded = !expanded }, Modifier.fillMaxWidth().then(expandedState(expanded))) {
+                Text(tr(R.string.one_options) + " · " + eligible.size, Modifier.weight(1f))
+                Text(tr(R.string.one_cost), style = MaterialTheme.typography.labelSmall)
+                DisclosureMark(expanded)
+            }
+            if (eligible.isEmpty()) Text(tr(R.string.studio_one))
+            if (expanded) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (id in listOf("flash","short","medium")) {
+                        FilterChip(depth == id, { depth = id }, { Text(depths.getValue(id)) }, enabled = !busy)
                     }
-                    if (skipped.isNotEmpty()) Text(tr(R.string.studio_scope), style = MaterialTheme.typography.bodySmall)
                 }
-            }
-            Text(tr(R.string.studio_quick), style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                AssistChip({ style = "brief"; depth = "flash"; angle = "general" }, { Text(tr(R.string.deep_brief) + " · 30 s") }, enabled = !busy)
-                AssistChip({ style = "plain"; depth = "short"; angle = "glossary" }, { Text(tr(R.string.studio_starter)) }, enabled = !busy)
-                AssistChip({ style = "analysis"; depth = "medium"; angle = "evidence" }, { Text(tr(R.string.studio_verify)) }, enabled = !busy)
-                AssistChip({ style = "narrative"; depth = "short"; angle = "timeline" }, { Text(tr(R.string.studio_timeline)) }, enabled = !busy)
-            }
-            val labels = linkedMapOf<String,String>()
-            for ((id,res) in angles) labels[id] = tr(res)
-            StudioMenu(tr(R.string.studio_angle), labels, angle, !busy) { angle = it }
-            if (learned != null) {
-                Text(tr(R.string.deep_learned), style = MaterialTheme.typography.bodySmall)
-                TextButton(forget, enabled = !busy) { Text(tr(R.string.deep_forgetstyle)) }
-            }
-            Text(tr(R.string.deep_style), style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                styles.forEach { (id, label) ->
-                    FilterChip(style == id, { style = id }, { Text(tr(label)) }, enabled = !busy)
+                if (learned != null) TextButton({ depth = "short"; forget() }, enabled = !busy) { Text(tr(R.string.deep_forgetstyle)) }
+                if (web) Text(tr(R.string.one_terms) + " Google News · Wikipedia · GOV.UK · Europe PMC",
+                    style = MaterialTheme.typography.bodySmall)
+                if (options.size > 1) options.forEach { report ->
+                    SettingSwitch(report.outlet + " · " + report.title, report.id !in skipped, !busy) {
+                        skipped = if (it) skipped - report.id else skipped + report.id
+                    }
                 }
+                if (skipped.isNotEmpty()) Text(tr(R.string.studio_scope), style = MaterialTheme.typography.bodySmall)
             }
-            Text(tr(explanations.getValue(style)), style = MaterialTheme.typography.bodySmall)
-            Text(tr(R.string.deep_duration), style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                depths.forEach { (id, label) ->
-                    FilterChip(depth == id, { depth = id }, { Text(label) }, enabled = !busy)
-                }
-            }
-            val label = tr(R.string.deep_read)
-            val title = label + " · " + tr(styles.getValue(style)) + " · " + depths.getValue(depth) + " · " + tr(angles.getValue(angle))
-            val maximum = mapOf("flash" to 90,"short" to 350,"medium" to 850,"long" to 1600).getValue(depth)
-            Text("≤ $maximum " + tr(R.string.studio_words))
-            TextButton({ style = "news"; angle = "general"; depth = "short"; web = false; skipped = emptySet() }, enabled = !busy) { Text(tr(R.string.studio_defaults)) }
-            if (draft.isNotBlank()) TextButton({ parked = draft; edit("") }, enabled = !busy) { Text(tr(R.string.studio_draft)) }
-            Text(tr(R.string.deep_length), style = MaterialTheme.typography.bodySmall)
-            Button({ waiting = true; send(title, ArticleRequest(style, depth, angle, eligible.map { it.id }.takeIf { skipped.isNotEmpty() }), web) },
-                Modifier.fillMaxWidth(), enabled = enabled && draft.isBlank() && eligible.isNotEmpty()) { Text(label) }
         }
         val turns = remember(answer) { answer?.turns().orEmpty() }
         var selected by remember(answer) { mutableIntStateOf(turns.lastIndex) }
@@ -213,8 +179,15 @@ internal fun Exploration(
             turn.background?.let { reports ->
                 if (reports.isEmpty()) Text(tr(R.string.deep_noweb), style = MaterialTheme.typography.bodySmall)
                 else {
-                    Text(tr(R.string.deep_background), style = MaterialTheme.typography.titleMedium)
-                    reports.forEach { Report(it, compact = true) }
+                    var reveal by remember(turn) { mutableStateOf(turn.claims.isEmpty()) }
+                    TextButton({ reveal = !reveal }, Modifier.fillMaxWidth().then(expandedState(reveal))) {
+                        Text(tr(R.string.one_results) + " · " + reports.size, Modifier.weight(1f))
+                        DisclosureMark(reveal)
+                    }
+                    if (reveal) {
+                        Text(tr(R.string.one_found))
+                        reports.forEachIndexed { index, report -> Report(report, compact = true, number = index + 1) }
+                    }
                 }
             }
             TextButton({ resetting = true }, enabled = !busy) { Text(tr(R.string.deep_reset)) }
@@ -225,30 +198,11 @@ internal fun Exploration(
             }
             Text(tr(R.string.deep_memory), style = MaterialTheme.typography.bodySmall)
         }
-        Text(tr(R.string.ask), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-        val outlet = story.sources.firstOrNull { it.aiEligible }?.outlet
-        val prompts = listOfNotNull(
-            if (answer != null) tr(R.string.deep_gaps) else outlet?.let { tr(R.string.deep_outlet, it) },
-            tr(if (story.timeline.isNotEmpty()) R.string.deep_changes else R.string.deep_impact)
-        )
-        if (draft.isBlank()) turns.getOrNull(selected)?.claims?.lastOrNull()?.let { claim ->
-            val explain = tr(R.string.deep_explain)
-            val short = claim.text.excerpt(68)
-            OutlinedButton({ edit(quotePrompt(explain, claim.text)) }, enabled = !busy) {
-                Text("$explain «$short" + (if (short == claim.text) "»" else "…»"))
-            }
-        }
-        if (draft.isBlank()) prompts.forEach { prompt ->
-            OutlinedButton({ edit(prompt) }, enabled = !busy) { Text(prompt) }
-        }
-        OutlinedButton({ library = !library }, Modifier.fillMaxWidth().then(expandedState(library))) {
-            Text(tr(R.string.studio_prompts), Modifier.weight(1f))
-            DisclosureMark(library)
-        }
-        if (library) for (id in promptsLibrary) {
-            val text = tr(id)
-            TextButton({ suggest(text) }, enabled = !busy) { Text(text) }
-        }
+        if (answer == null) TextButton({ composing = !composing },
+            Modifier.fillMaxWidth().then(expandedState(composing))) { Text(tr(R.string.one_ask)) }
+        if (composing || answer != null) {
+        val prompt = tr(if (answer == null) R.string.deep_impact else R.string.deep_gaps)
+        if (draft.isBlank()) TextButton({ suggest(prompt) }, enabled = !busy) { Text(prompt) }
         if (parked.isNotBlank()) TextButton({
             val old = parked
             parked = draft
@@ -261,5 +215,6 @@ internal fun Exploration(
         Button({ focus.clearFocus(); waiting = true; send(draft.trim(), null, web) }, enabled = enabled && validQuestion(draft)) {
             Text(tr(R.string.send))
         }
+    }
     }
 }

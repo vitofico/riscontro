@@ -180,6 +180,7 @@ try {
     assert.equal(await q("#evidence").count(), 1);
     await q(".citation-return").press("Enter");
     await focused("#claim-ref-0-1");
+    await q(".ask-question > summary").press("Enter");
     await q(".question-shortcuts button").first().press("Enter");
     await focused("#story-question");
     await q(".ask .primary").press("Enter");

@@ -199,7 +199,119 @@ impl Provider<'_> {
 static CACHE: Mutex<Vec<(String, Instant, Vec<Source>)>> = Mutex::new(Vec::new());
 static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 
-pub async fn search(event: &Event) -> Vec<Source> {
+// Comparisons use the original edition graph. Search candidates are only background.
+fn public_matches(event: &Event, edition: &[Event]) -> Vec<Source> {
+    let Some(seed) = eligible(event).or_else(|| event.sources.iter().find(|r| !r.social)) else {
+        return vec![];
+    };
+    let keys = live::terms(&seed.title);
+    if keys.len() < 2 {
+        return vec![];
+    }
+    let mut ranked = Vec::new();
+    for other in edition
+        .iter()
+        .filter(|e| e.id != event.id && !event.timeline.contains(&e.id))
+    {
+        for report in &other.sources {
+            if report.social
+                || report.local_only()
+                || report.lang != seed.lang
+                || report.title == seed.title
+                || report.url.is_empty()
+            {
+                continue;
+            }
+            let terms = live::terms(&report.title);
+            let hits = keys
+                .intersection(&terms)
+                .filter(|s| s.chars().any(char::is_alphabetic))
+                .count();
+            if hits >= 2
+                && (hits >= 3 || keys.len().min(terms.len()) <= 4)
+                && hits * 5 >= keys.len() + terms.len()
+            {
+                ranked.push((
+                    hits * 100 / (keys.len() + terms.len()),
+                    !report.text.is_empty(),
+                    report,
+                ));
+            }
+        }
+    }
+    ranked.sort_by_key(|(score, excerpt, _)| std::cmp::Reverse((*score, *excerpt)));
+    let mut seen = std::collections::HashSet::new();
+    ranked
+        .into_iter()
+        .filter(|(_, _, s)| seen.insert(s.outlet.to_lowercase()))
+        .take(3)
+        .map(|(_, _, s)| s.clone())
+        .collect()
+}
+
+async fn headlines(lang: &str, words: &[String]) -> Option<Vec<Source>> {
+    if words.is_empty() {
+        return Some(vec![]);
+    }
+    let url = news_url(lang, words)?;
+    let bytes = tokio::time::timeout(Duration::from_secs(5), download(url))
+        .await
+        .ok()??;
+    news(&bytes, lang, words)
+}
+
+fn near_event(event: &str, published: &str) -> bool {
+    let date = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d");
+    match (date(event), date(published)) {
+        (Ok(a), Ok(b)) => (a - b).num_days().abs() <= 7,
+        _ => false,
+    }
+}
+
+fn distinct(event: &Event, candidates: Vec<Source>) -> Vec<Source> {
+    let mut titles = std::collections::HashSet::new();
+    let mut ids = std::collections::HashSet::new();
+    let mut urls = std::collections::HashSet::new();
+    let mut outlets = std::collections::HashSet::new();
+    let mut found = vec![];
+    for (original, r) in event
+        .sources
+        .iter()
+        .map(|s| (true, s))
+        .chain(candidates.iter().map(|s| (false, s)))
+    {
+        // Recurring events often have identical names every year. Reference
+        // works may be older, but a news hit needs a nearby publication date.
+        if !original
+            && r.url.starts_with("https://news.google.com/")
+            && !near_event(&event.date, &r.date)
+        {
+            continue;
+        }
+        let new_id = ids.insert(r.id.clone());
+        let new_title = titles.insert(live::terms(&r.title));
+        let new_url = urls.insert(r.url.clone());
+        let fresh = new_id && new_title && new_url;
+        if !original
+            && fresh
+            && !r.social
+            && !r.local_only()
+            && outlets.insert(r.outlet.to_lowercase())
+        {
+            found.push(r.clone());
+        }
+    }
+    found.truncate(8);
+    found
+}
+
+pub async fn search(event: &Event, edition: &[Event]) -> Vec<Source> {
+    let mut reports = public_matches(event, edition);
+    reports.extend(external(event).await);
+    distinct(event, reports)
+}
+
+async fn external(event: &Event) -> Vec<Source> {
     let Some(source) = eligible(event) else {
         return vec![];
     };
@@ -216,6 +328,9 @@ pub async fn search(event: &Event) -> Vec<Source> {
         return vec![];
     };
     let words = keywords(&source.title);
+    if words.len() < 2 {
+        return vec![];
+    }
     let pivot = crate::translation::HeadlineCache::default()
         .update(std::slice::from_ref(source))
         .await;
@@ -227,12 +342,17 @@ pub async fn search(event: &Event) -> Vec<Source> {
             .map(|s| keywords(s))
             .unwrap_or_default()
     };
-    let (a, b, c) = tokio::join!(
+    let (a, b, c, news) = tokio::join!(
         Provider::Wiki(&source.lang).lookup(&words),
         Provider::Government.lookup(&english),
-        Provider::Science.lookup(&english)
+        Provider::Science.lookup(&english),
+        headlines(&source.lang, &words)
     );
-    let found: Vec<_> = [a, b, c].into_iter().flatten().collect();
+    let mut found: Vec<_> = [a, b, c].into_iter().flatten().collect();
+    found.extend(news.unwrap_or_default());
+    if found.is_empty() {
+        return found;
+    }
     let mut cache = CACHE.lock().unwrap();
     cache.retain(|(k, t, _)| k != &key && t.elapsed() < Duration::from_secs(1800));
     if cache.len() >= 128 {
@@ -319,7 +439,9 @@ mod tests {
 #[serde(deny_unknown_fields)]
 pub(super) struct Query {
     lang: String,
+    #[serde(default)]
     terms: String,
+    event: Option<String>,
     #[serde(default)]
     language: String,
 }
@@ -440,33 +562,56 @@ pub(super) async fn lookup(
     {
         return Err(Error("invalid"));
     }
-    let lang = if crate::LANGUAGES.contains(&q.language.as_str()) {
-        &q.language
+    let sources = if let Some(id) = q.event.as_deref() {
+        if !q.terms.is_empty() {
+            return Err(Error("invalid"));
+        }
+        let events = app.db.for_reader(&owner, &q.lang).await?;
+        let Some(event) = events.iter().find(|e| e.id == id) else {
+            return Ok(axum::Json(None));
+        };
+        if eligible(event).is_some() {
+            search(event, &events).await
+        } else {
+            // A restricted title may only participate in local matching.
+            let mut candidates = public_matches(event, &events);
+            if !candidates.is_empty() {
+                let public = Event {
+                    date: event.date.clone(),
+                    sources: candidates.clone(),
+                    ..Default::default()
+                };
+                candidates.extend(distinct(&public, external(&public).await));
+            }
+            candidates
+        }
     } else {
-        &q.lang
+        let lang = if crate::LANGUAGES.contains(&q.language.as_str()) {
+            &q.language
+        } else {
+            &q.lang
+        };
+        let words: Vec<_> = q
+            .terms
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .take(6)
+            .collect();
+        if words.is_empty() {
+            return Err(Error("invalid"));
+        }
+        let _permit = LIMIT.try_acquire().map_err(|_| Error("busy"))?;
+        let (articles, wiki) =
+            tokio::join!(headlines(lang, &words), Provider::Wiki(lang).lookup(&words));
+
+        if articles.is_none() && wiki.is_none() {
+            return Err(Error("unavailable"));
+        }
+        let mut sources = articles.unwrap_or_default();
+        sources.extend(wiki);
+        sources
     };
-    let words: Vec<_> = q
-        .terms
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(str::to_lowercase)
-        .take(6)
-        .collect();
-    if words.is_empty() {
-        return Err(Error("invalid"));
-    }
-    let _permit = LIMIT.try_acquire().map_err(|_| Error("busy"))?;
-    let url = news_url(lang, &words).ok_or(Error("invalid"))?;
-    let (rss, wiki) = tokio::join!(
-        tokio::time::timeout(Duration::from_secs(6), download(url)),
-        Provider::Wiki(lang).lookup(&words)
-    );
-    let articles = rss.ok().flatten().and_then(|b| news(&b, lang, &words));
-    if articles.is_none() && wiki.is_none() {
-        return Err(Error("unavailable"));
-    }
-    let mut sources = articles.unwrap_or_default();
-    sources.extend(wiki);
     let Some(first) = sources.first() else {
         return Ok(axum::Json(None));
     };
@@ -554,6 +699,82 @@ mod discovery_tests {
         assert!(resolve("other", "it", id).is_none());
         assert!(resolve("owner", "es", id).is_none());
         RESULTS.lock().unwrap().retain(|r| r.event.id != id);
+    }
+
+    #[test]
+    fn recurring_headlines_require_a_nearby_date() {
+        assert!(!near_event("2026-12-25", "2025-12-25"));
+        assert!(!near_event("2026-12-25", ""));
+        assert!(near_event("2026-12-25", "2026-12-24"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires live public search providers"]
+    async fn live_italian_story() {
+        let event = Event {
+            date: chrono::Utc::now().date_naive().to_string(),
+            sources: vec![Source {
+                lang: "it".into(),
+                title: "La benedizione Urbi et Orbi del Papa".into(),
+                outlet: "RaiNews".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let found = search(&event, &[]).await;
+        for r in &found {
+            println!("{} {} excerpt={}", r.outlet, r.date, r.text.len())
+        }
+        assert!(
+            found
+                .iter()
+                .any(|r| r.url.starts_with("https://news.google.com/"))
+        );
+        assert!(found.iter().any(|r| !r.text.is_empty()));
+    }
+
+    #[test]
+    fn restricted_seed_can_only_select_public_candidates() {
+        let seed = Source {
+            id: "s".into(),
+            title: "EarthCARE satellite observes aerosol clouds".into(),
+            lang: "en".into(),
+            local_only: true,
+            ..Default::default()
+        };
+        let event = Event {
+            id: "local".into(),
+            sources: vec![seed.clone()],
+            ..Default::default()
+        };
+        let public = Source {
+            id: "p".into(),
+            title: "EarthCARE satellite measures aerosol clouds".into(),
+            url: "https://example.org/report".into(),
+            outlet: "ESA".into(),
+            local_only: false,
+            ..seed
+        };
+        let other = Event {
+            id: "public".into(),
+            sources: vec![
+                Source {
+                    social: true,
+                    ..public.clone()
+                },
+                Source {
+                    local_only: true,
+                    ..public.clone()
+                },
+                public.clone(),
+            ],
+            ..Default::default()
+        };
+        let matches = public_matches(&event, &[other]);
+        assert_eq!(matches.len(), 1);
+        assert!(eligible(&event).is_none());
+        assert!(!matches[0].local_only() && !matches[0].social);
+        assert_eq!(distinct(&event, vec![public.clone(), public]).len(), 1);
     }
 
     #[test]

@@ -761,9 +761,9 @@ function App({ access }: { access: Access }) {
       </details>
     </div>
   );
-  const discover = (post?: import("./data").Article) =>
+  const discover = (post?: import("./data").Article, fallback?:string) =>
     <Discovery key={JSON.stringify([account?.id,lang,post?.id ?? story?.id])}
-      post={post} lang={lang} api={api} t={t} available={!!edition?.route}
+      post={post} fallback={fallback} privateOnly={!!localOnly && !!fallback} lang={lang} api={api} t={t} available={!!edition?.route} exhausted={!!budget && budget.spent>=budget.limit}
       allowed={allowed} busy={busy} run={run} token={needsToken ? token : ""}
       onBudget={budget=>setEdition(old=>old && {...old,budget})}/>;
   return (
@@ -1322,6 +1322,33 @@ function App({ access }: { access: Access }) {
                     {preview(story.summary)}
                   </p>
                 )}
+                  {live && (localOnly || !edition.route) && discover(undefined,story.id)}
+                  {edition.route && !localOnly && (
+                    <div>
+                      <Ask
+                        api={api}
+                        key={JSON.stringify([story.id,lang,story.version,profile.paused,account?.id])}
+                        learnKey={profile.paused ? undefined : styleKey(account?.id)}
+                        last={earlier?.at}
+                        event={story}
+                        exhausted={live && !!budget && budget.spent>=budget.limit}
+                        fallbackView={live ? discover(undefined,story.id) : undefined}
+                        before={!!before}
+                        after={!!after}
+                        lang={lang}
+                        token={needsToken ? token : ""}
+                        allowed={allowed}
+                        busy={busy}
+                        run={run}
+                        onBudget={(b) =>
+                          setEdition((old) => old && { ...old, budget: b })
+                        }
+                        sources={refs}
+                        t={t}
+                        jump={jump}
+                      />
+                    </div>
+                  )}
                 {!live && <Artwork id={story.id} />}
                 <div className="actions">
                   <button
@@ -1548,7 +1575,7 @@ function App({ access }: { access: Access }) {
                     </>
                   )}
                   {tab === "compare" &&
-                    !localOnly &&
+                    !localOnly && (!live || story.claims.length>0 || originCount({sources:modelSources(story)})>=2) &&
                     (story.claims.length ? (
                       <>
                         <div className="meta">
@@ -1595,37 +1622,12 @@ function App({ access }: { access: Access }) {
                             onClick={() => generate(story)}
                           >
                             <Sparkles size={16} />
-                            {busy ? t("loading") : live && originCount({sources: modelSources(story)}) < 2 ? ux("readAI") : t("generate")}
+                            {busy ? t("loading") : t("generate")}
                           </button>
                         )}
                       </section>
                     ))}
 
-                  {live && (localOnly || !edition.route) && discover()}
-                  {edition.route && !localOnly && (
-                    <div hidden={tab !== "compare"}>
-                      <Ask
-                        api={api}
-                        key={JSON.stringify([story.id,lang,story.version,profile.paused,account?.id])}
-                        learnKey={profile.paused ? undefined : styleKey(account?.id)}
-                        last={earlier?.at}
-                        event={story}
-                        before={!!before}
-                        after={!!after}
-                        lang={lang}
-                        token={needsToken ? token : ""}
-                        allowed={allowed}
-                        busy={busy}
-                        run={run}
-                        onBudget={(b) =>
-                          setEdition((old) => old && { ...old, budget: b })
-                        }
-                        sources={refs}
-                        t={t}
-                        jump={jump}
-                      />
-                    </div>
-                  )}
                   {tab === "sources" && citation && anchor && (
                     <button
                       className="prep citation-return"

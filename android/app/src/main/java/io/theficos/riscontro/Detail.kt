@@ -102,7 +102,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         if (awaitingComparison && (sections.isNotEmpty() || screen.problem != null)) {
             if (screen.problem == null) {
                 val extra = listOf(followed, watchMatch != null, hasPrivate).count { it }
-                list.animateScrollToItem(2 + extra)
+                list.animateScrollToItem(3 + extra)
             }
             awaitingComparison = false
         }
@@ -127,6 +127,31 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             }
             StoryExtract(story, display, Int.MAX_VALUE)
         }
+        val free = edition.live && (!canGenerate || (answers == null &&
+            (edition.budget.spent >= edition.budget.limit || !snapshot.canDispatch(snapshot))))
+        item(key = "reading:"+story.id) {
+            if (free) Discovery(reader, screen, storyId = story.id, restricted = !story.hasAiSource)
+            else if (edition.route != null) {
+                val enabled = snapshot.canDispatch(snapshot) && !screen.busy && (!needsToken || token.isNotBlank())
+                if (needsToken) { AiNotice(snapshot, true); Secret(token, { token = it }, R.string.token) }
+                Exploration(story, answers, evidence, enabled, screen.busy, question, { question = it }, reader::clearConversation,
+                    snapshot.learnedStyle(story), { reader.forgetStyle(story) }) { text, article, web ->
+                    reader.ask(story, text, token, article, web)
+                    token = ""
+                }
+                if (needsToken || screen.problem != null || answers?.claims?.isEmpty() == true)
+                    Discovery(reader, screen, storyId = story.id, secondary = true)
+            }
+            if (!free && sections.isEmpty() && (!edition.live || story.aiOriginCount >= 2)) {
+                OutlinedButton({
+                    awaitingComparison = true
+                    reader.compare(story, token)
+                    token = ""
+                }, enabled = !screen.busy && (!needsToken || token.isNotBlank()) && question.isBlank()) {
+                    Text(tr(R.string.compare))
+                }
+            }
+        }
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(saved, { when {
@@ -146,7 +171,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     scope.launch { list.scrollToItem(heading.coerceAtLeast(0)) }
                 }) { Text(tr(R.string.sources) + " ↓") }
             }
-            if (sections.isEmpty() && (!canGenerate || (edition.live && story.aiOriginCount < 2))) {
+            if (sections.isEmpty() && (free || (edition.live && story.aiOriginCount < 2))) {
                 LocalComparison(story.sources)
             }
         }
@@ -171,29 +196,6 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         }
         items(sections, key = { "comparison:${story.id}:${it.kind}" }) { section ->
             ComparisonCard(section, evidence)
-        }
-        if (edition.live && !canGenerate) item { Discovery(reader, screen) }
-        if (canGenerate) {
-            item {
-                if (!snapshot.canDispatch(snapshot)) Text(tr(R.string.refresh_language))
-                val enabled = snapshot.canDispatch(snapshot) && !screen.busy && (!needsToken || token.isNotBlank())
-                if (edition.route != null) AiNotice(snapshot, needsToken)
-                if (needsToken) Secret(token, { token = it }, R.string.token)
-                if (sections.isEmpty()) Button({
-                    awaitingComparison = true
-                    reader.compare(story, token)
-                    token = ""
-                }, enabled = enabled && question.isBlank()) {
-                    Text(tr(if (edition.live && story.aiOriginCount < 2) R.string.read_source else R.string.compare))
-                }
-                if (edition.route != null) {
-                    Exploration(story, answers, evidence, enabled, screen.busy, question, { question = it }, reader::clearConversation,
-                        snapshot.learnedStyle(story), { reader.forgetStyle(story) }) { text, article, web ->
-                        reader.ask(story, text, token, article, web)
-                        token = ""
-                    }
-                }
-            }
         }
         if (related.isNotEmpty()) item { Heading(R.string.timeline) }
         items(related, key = { "related:${it.id}" }, contentType = { "related" }) { other ->

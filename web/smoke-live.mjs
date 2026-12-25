@@ -124,6 +124,10 @@ try {
     await page.route("**/api/v1/**", async (route) => {
       const path = new URL(route.request().url()).pathname.split("/").pop();
       const body = route.request().postDataJSON();
+      if (path === "research" && body.event) {
+        assert.deepEqual(body,{lang,event:"restricted"});
+        return route.fulfill({json:{...events[0],id:"research-public"}});
+      }
       if (path === "research") {
         assert.deepEqual(body,{lang,language:"en",terms:"solar energy"});
         return route.fulfill({json:{...events[0],id:"research-test"}});
@@ -240,18 +244,17 @@ try {
     await fits();
     await search.fill("esa energy");
     const panel=page.locator(".social-desk .discovery");
-    await panel.locator("summary").click();
+    await panel.locator("> summary").click();
     assert.equal(await panel.locator("input").inputValue(),"solar energy");
     await panel.locator("form button").click();
-    await panel.locator(".explore > summary").click();
-    await panel.locator(".explore > .studio-row button").nth(2).click();
-    assert.equal(await panel.locator(".studio-angle select").inputValue(),"evidence");
+    assert.ok(await panel.locator(".research-switch input").isChecked());
+    assert.equal(await panel.locator(".studio-angle").count(),0);
     await panel.locator(".read-article").click();
     await panel.locator(".submitted-question").waitFor();
     assert.equal(writes.length,1);
-    assert.deepEqual(writes.pop().body.reading.article,{style:"analysis",depth:"medium",angle:"evidence"});
+    assert.deepEqual(writes.pop().body.reading.article,{style:"news",depth:"short"});
     await fits();
-    await panel.locator("a").first().waitFor();
+    await panel.locator("a:visible").first().waitFor();
     await fits();
     await search.fill("nature solar");
     await page.locator(".social-desk > summary").click();
@@ -408,18 +411,15 @@ try {
     await page.locator(".why summary").click();
     await page.locator(".why button").first().click();
     await page.locator(".why [role=status]").waitFor();
+    assert.equal(await page.locator(".read-article").count(),1);
+    assert.ok(await page.locator(".research-switch input").isChecked());
+    if (process.env.READING_CAPTURE) await page.locator(".ask").screenshot({path:process.env.READING_CAPTURE+"/reading"+width+".png"});
     await page.locator(".explore > summary").click();
     const articleSources=page.locator(".source-picker");
-    await articleSources.locator("summary").click();
     for (const box of await articleSources.locator("input").all()) await box.uncheck();
     assert.ok(await page.locator(".read-article").isDisabled());
-    await articleSources.locator("button").first().click();
-    await articleSources.locator("summary").click();
-    await page.locator(".reading-options select").first().selectOption("technical");
-    await page.locator(".reading-options select").last().selectOption("medium");
-    assert.equal(await page.locator(".research-switch input").isChecked(), false);
-    await page.locator(".research-switch input").check();
-    if (process.env.READING_CAPTURE) await page.locator(".explore").screenshot({path:process.env.READING_CAPTURE+"/reading"+width+".png"});
+    for (const box of await articleSources.locator("input").all()) await box.check();
+    await page.locator(".explore .studio-row button").last().click();
     await page.locator(".read-article").click();
     await page.locator("#story-answer").waitFor();
     const tools=page.locator(".studio");
@@ -434,12 +434,12 @@ try {
     await fits();
     await tools.locator("> details > summary").click();
     assert.deepEqual(writes.filter(w => w.path === "ask").at(-1).body.reading, {
-      article: {style: "technical", depth: "medium"}, web:true,
+      article: {style: "news", depth: "medium"}, web:true,
     });
     await fits();
+    await page.locator(".ask .ref").last().click();
     assert.equal((await page.locator(".ask .ref").last().innerText()).trim().split(/\s/)[0],
       await page.locator(".context-links .report-number").last().innerText());
-    await page.locator(".ask .ref").last().click();
     assert.equal(await page.locator(".context-links a").getAttribute("href"),"https://it.wikipedia.org/?curid=12");
     assert.equal(await page.locator("#context-web-1:focus").count(),1);
     await page.locator(".research-switch input").uncheck();
@@ -576,6 +576,7 @@ try {
     // A cited, ephemeral reply must not outlive its conversation.
     await field.fill("Parlamento 0");
     await page.locator(".card").click();
+    await page.locator(".ask-question > summary").click();
     await page.locator(".ask textarea").fill("Which report?");
     await page.locator(".ask .primary").click();
     await page.locator(".ask .ref").first().click();
@@ -585,6 +586,18 @@ try {
     await page.locator("#evidence").waitFor();
     assert.equal(await page.locator(".selected-claim, .citation-return").count(), 0);
     await page.goBack();
+    // Personal stories only send the story ID. Free sources stay readable without a model.
+    const route = edition.route;
+    edition.route = null;
+    edition.events=[{...events[0],id:"restricted",title:"Restricted",sources:[{...events[0].sources[0],local_only:true}]}];
+    await page.reload();
+    await page.locator(".card").first().click();
+    await page.locator(".one-fallback > summary").click();
+    await page.locator(".one-fallback .compact-report").first().waitFor();
+    assert.equal(await page.locator(".read-article").count(),0);
+    await fits();
+    await page.locator(".back").click();
+    edition.route = route;
     // Large editions keep the full query scope, even when only a batch is mounted.
     edition.events = Array.from({length: 95}, (_, i) => ({
       ...events[2], id: "batch" + i, title: "Batch edition " + i,

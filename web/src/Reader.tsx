@@ -1,4 +1,5 @@
-import {Studio,angles,library} from "./Studio";
+import {one} from "./oneCopy";
+import {Studio} from "./Studio";
 import {studio} from "./studioCopy";
 import { learnedChoice, rememberChoice, readingCopy, styles, durations, historyFor, type ReadingTurn } from "./reading";
 import { reportCopy } from "./reportCopy";
@@ -420,6 +421,7 @@ export function Claims({
 }
 
 type AskProps = References & {
+  exhausted?:boolean; fallbackView?:React.ReactNode;
   prefix?: string;
   api: Requester;
   event: Story;
@@ -435,7 +437,7 @@ type AskProps = References & {
   after: boolean;
 };
 export function Ask({
-  api,
+  exhausted, fallbackView, api,
   event,
   lang,
   token,
@@ -452,45 +454,43 @@ export function Ask({
 }: AskProps) {
   const { t } = refs;
   const input = useRef<HTMLTextAreaElement>(null);
+  const composer = useRef<HTMLDetailsElement>(null);
+  const ui=one[lang];
   const r = readerCopy(lang);
   const [draft, setDraft] = useState("");
   function suggest(text: string) {
     setDraft((old) => old || question);
     edit(text);
+    if(composer.current) composer.current.open=true;
     input.current?.focus();
   }
   const [question, edit] = useState("");
   const [answers, setAnswers] = useState<ReadingTurn[]>([]);
   const topic = event.topic_key || event.topic;
   const [learned, setLearned] = useState(() => learnKey ? learnedChoice(learnKey,topic) : undefined);
-  const [web, setWeb] = useState(false);
-  const [style, setStyle] = useState<typeof styles[number]>(learned?.style ?? "news");
-  const [depth, setDepth] = useState<keyof typeof durations>(learned?.depth ?? "short");
+  const [web, setWeb] = useState(true);
+  const [depth,setDepth] = useState<"flash"|"short"|"medium">(
+    learned?.depth==="flash" || learned?.depth==="medium"?learned.depth:"short");
+  const style = depth==="flash"?"brief":"news";
   const copy = readingCopy[lang];
   const l=studio[lang];
-  const [angle,aim]=useState<typeof angles[number]>("general");
   const [waiting,wait]=useState(false);
-  const [parked,park]=useState("");
   const [skipped,skip]=useState<string[]>([]);
   const options=event.sources.filter(s=>!s.social&&!s.local_only&&(s.title||s.text));
   const eligible=options.filter(s=>!skipped.includes(s.id));
-  const excerpts=eligible.filter(s=>s.text?.trim()).length;
-  function preset(s:typeof style,d:typeof depth,a:typeof angle) {
-    setStyle(s); setDepth(d); aim(a);
-  }
-  const outlet = event.sources.find(s => !s.local_only && !s.social)?.outlet;
+  const [failed,fail]=useState(false);
   const [selected, select] = useState(0);
   const answer = answers[selected];
   const passage = answer?.claims.at(-1)?.text;
   const size = [...question.trim()].length;
   function submit(article: boolean) {
-    if (busy || (article ? size > 0 || !eligible.length : !size || size > 1000)) return;
+    if (busy || (article ? !eligible.length : !size || size > 1000)) return;
     if (article && answers.length && !window.confirm(r("replaceThread"))) return;
     if (!allowed()) return;
-    const prompt = article ? [copy.read, copy[style], durations[depth], l[angle]].join(" · ") : question.trim();
+    const prompt = article ? [copy.explore,durations[depth]].join(" · ") : question.trim();
     const previous = article ? [] : answers.slice(-9);
     const focus = document.activeElement;
-    wait(true);
+    wait(true);fail(false);
     run(async () => {
       try {
         const reply = await api<{ claims: Claim[]; budget: Budget; background?: Article[] }>(
@@ -499,7 +499,7 @@ export function Ask({
             lang, version: event.version, token: token || undefined, question: prompt,
             reading: article || previous.length || web ? {
               ...(web && {web:true}),
-              ...(article ? {article:{style,depth,...(skipped.length>0 && {sources:eligible.map(s=>s.id)}),...(angle!=="general" && {angle})}} : {history:historyFor(previous)}),
+              ...(article ? {article:{style,depth,...(skipped.length>0 && {sources:eligible.map(s=>s.id)})}} : {history:historyFor(previous)}),
             } : undefined,
           },
         );
@@ -510,102 +510,64 @@ export function Ask({
         }
         setAnswers([...previous, { claims: reply.claims, question: prompt, background:web ? reply.background ?? [] : undefined }]);
         select(previous.length);
-        setDraft("");
-        edit("");
+        if (!article) { setDraft(""); edit(""); }
+        if (composer.current) composer.current.open=true;
         requestAnimationFrame(() => {
           if (document.activeElement === document.body || document.activeElement === focus)
             document.getElementById(prefix + "story-answer")?.focus();
         });
-      } finally { wait(false); }
+      } catch(error) {fail(true); throw error;} finally { wait(false); }
     });
   }
+  if (!answer && exhausted) return <>{fallbackView ?? <small>{ui.free}</small>}</>;
   return (
     <div className="ask">
-      <label className="research-switch">
-        <input type="checkbox" checked={web} disabled={busy} onChange={e => setWeb(e.target.checked)} />
-        {copy.search}
-      </label>
-      {web && <small>{copy.disclosure} Wikipedia · GOV.UK · Europe PMC</small>}
-      <details className="explore">
-        <summary><Sparkles size={16} /> {copy.explore}<small>{copy[style]} · {durations[depth]} · {l[angle]}</small></summary>
-        <div className="studio-info">
-          <strong>{l.ready} · {eligible.length}</strong>
-          <small>{l.texts} · {excerpts}　{l.excluded} · {event.sources.length-eligible.length}</small>
-          {!eligible.length ? <small role="alert">{l.one}</small> : !excerpts && <small>{l.headlines}</small>}
-          {options.length>1 && <details className="source-picker">
-            <summary>{l.select}</summary>
-            <div className="studio-row">
-              <button disabled={busy} onClick={()=>skip([])}>{l.all}</button>
-              {options.some(s=>s.text?.trim()) && options.some(s=>!s.text?.trim()) &&
-                <button disabled={busy} onClick={()=>skip(options.filter(s=>!s.text?.trim()).map(s=>s.id))}>{l.onlytext}</button>}
-              {options.some(s=>s.primary) && options.some(s=>!s.primary) &&
-                <button disabled={busy} onClick={()=>skip(options.filter(s=>s.primary).map(s=>s.id))}>{l.onlynews}</button>}
-            </div>
+      <div className="one-reading">
+        {!answer && <p>{ui.why}</p>}
+        {!answer && <button type="button" className="read-article" disabled={busy || !eligible.length}
+          onClick={()=>submit(true)}>
+          <BookOpen size={19}/>{waiting ? l.loading : event.id.startsWith("research-") ? ui.details : copy.explore}
+          <small>{durations[depth]}</small>
+        </button>}
+        <div className="one-line">
+          <label className="research-switch">
+            <input type="checkbox" checked={web} disabled={busy} onChange={e=>setWeb(e.target.checked)}/>
+            {ui.online}
+          </label>
+          {!answer && <small>{ui.cost}</small>}
+        </div>
+        {!answer && <details className="explore">
+          <summary>{ui.options} · {eligible.length}</summary>
+          <div className="studio-row">
+            {(["flash","short","medium"] as const).map(d=><button key={d} disabled={busy}
+              aria-pressed={depth===d} onClick={()=>setDepth(d)}>{durations[d]}</button>)}
+          </div>
+          {learned && learnKey && <button className="prep" disabled={busy} onClick={()=>{
+            rememberChoice(learnKey,topic);setLearned(undefined);setDepth("short")
+          }}>{copy.forgetStyle}</button>}
+          {web && <small>{ui.terms} Google News · Wikipedia · GOV.UK · Europe PMC</small>}
+          {options.length>1 && <div className="source-picker">
             {options.map(s=><label key={s.id}>
               <input type="checkbox" checked={!skipped.includes(s.id)} disabled={busy}
                 onChange={e=>skip(e.target.checked?skipped.filter(id=>id!==s.id):[...skipped,s.id])}/>
               <span>{s.outlet} · {s.title}</span>
             </label>)}
-          </details>}
+          </div>}
           {!!skipped.length && <small>{l.scope}</small>}
-        </div>
-        <strong>{l.quick}</strong>
-        <div className="studio-row">
-          <button disabled={busy} onClick={()=>preset("brief","flash","general")}>{copy.brief} · 30 s</button>
-          <button disabled={busy} onClick={()=>preset("plain","short","glossary")}>{l.starter}</button>
-          <button disabled={busy} onClick={()=>preset("analysis","medium","evidence")}>{l.verify}</button>
-          <button disabled={busy} onClick={()=>preset("narrative","short","timeline")}>{l.timeline}</button>
-        </div>
-        <label className="studio-angle">{l.angle}
-          <select value={angle} disabled={busy} onChange={e=>aim(e.target.value as typeof angle)}>
-            {angles.map(id=><option key={id} value={id}>{l[id]}</option>)}
-          </select>
-        </label>
-        {learned && learnKey && <small>{copy.learned} · <button type="button" className="prep" disabled={busy}
-          onClick={() => {
-            rememberChoice(learnKey,topic);
-            setLearned(undefined); setStyle("news"); setDepth("short");
-          }}>{copy.forgetStyle}</button></small>}
-        <div className="reading-options">
-          <label>{copy.style}
-            <select value={style} disabled={busy} onChange={e => setStyle(e.target.value as typeof style)}>
-              {styles.map(id => <option key={id} value={id}>{copy[id]}</option>)}
-            </select>
-          </label>
-          <label>{copy.duration}
-            <select value={depth} disabled={busy} onChange={e => setDepth(e.target.value as typeof depth)}>
-              {Object.entries(durations).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-            </select>
-          </label>
-        </div>
-        <div className="studio-note">
-          <small>{l[("hint"+style) as `hint${typeof style}`]} · ≤ {({flash:90,short:350,medium:850,long:1600})[depth]} {l.words}</small>
-          <small>{copy.length}</small>
-          <button className="prep" disabled={busy} onClick={()=>{preset("news","short","general");setWeb(false);skip([])}}>{l.defaults}</button>
-          {!!size && <button className="prep" disabled={busy} onClick={()=>{park(question);edit("")}}>{l.draft}</button>}
-        </div>
-        <button type="button" className="read-article" disabled={busy || size > 0 || !eligible.length} onClick={() => submit(true)}>
-          <BookOpen size={17} /> {copy.read}
-        </button>
-      </details>
+        </details>}
+        {!eligible.length && <small role="alert">{l.one}</small>}
+      </div>
       <div role="status" className="visually-hidden">
         {answer && (answer.claims.length ? t("answer") : t("unsupported"))}
       </div>
+      {failed && fallbackView && <details className="retry-reading"><summary>{ui.manual}</summary>{fallbackView}</details>}
       {waiting && <div role="status" className="studio-info"><progress/>{l.loading}</div>}
       {answer && (
         <>
           <h3 className="submitted-question" tabIndex={-1} id={prefix + "story-answer"}>
-            {t("answer")} · {selected + 1}/{answers.length}
+            {answers.length===1 ? answer.question : t("answer")+" · "+(selected+1)+"/"+answers.length}
           </h3>
-          <blockquote>{answer.question}</blockquote>
-          <button
-            type="button"
-            className="prep"
-            disabled={busy}
-            onClick={() => suggest(answer.question)}
-          >
-            {r("askAgain")}
-          </button>
+          {answers.length>1 && <blockquote>{answer.question}</blockquote>}
           {answers.length > 1 && (
             <div className="claim-outline">
               {answers.map((a, i) => (
@@ -636,7 +598,10 @@ export function Ask({
               sources={[...refs.sources,...(answer.background ?? [])]}
               jump={(id,anchor,claim) => {
                 if (answer.background?.some(s => s.id === id)) {
-                  document.getElementById(prefix+"context-"+id)?.focus();
+                  const section=document.getElementById(prefix+"context-"+id);
+                  const drawer=section?.closest("details");
+                  if (drawer) drawer.open=true;
+                  section?.focus();
                 } else refs.jump(id,anchor,claim);
               }}
             />}
@@ -646,100 +611,31 @@ export function Ask({
           )}
         </>
       )}
-      {answer?.background && <div className="context-links">
-        {answer.background.length ? <h3>{copy.background}</h3> : <small>{copy.noWeb}</small>}
+      {answer?.background && <details key={selected} className="context-links result-list">
+        <summary>{answer.background.length ? ui.results+" · "+answer.background.length : copy.noWeb}</summary>
+        {!!answer.background.length && <small>{ui.found}</small>}
         {answer.background.map((s,i) => (
           <div tabIndex={-1} key={s.id} id={prefix+"context-"+s.id}>
             <Evidence compact s={s} lang={lang} index={refs.sources.length + i} />
           </div>
         ))}
-      </div>}
+      </details>}
       {answer && <>
         <button className="prep clear-conversation" disabled={busy} onClick={() => {
-          setAnswers([]); select(0); setDraft(""); input.current?.focus();
+          setAnswers([]); select(0); setDraft(""); if(composer.current) composer.current.open=false;
         }}>{copy.reset}</button>
         <small>{copy.memory}</small>
       </>}
-      <h3><CircleHelp size={16} /> {t("ask")}</h3>
-      <form onSubmit={e => { e.preventDefault(); submit(false); }}>
-        <div className="question-shortcuts">
-          {passage && <button className="prep" type="button" disabled={busy}
-            onClick={() => suggest(copy.explain + " «" + passage + "»")}>
-            {copy.explain} «{[...passage].slice(0, 68).join("")}{[...passage].length > 68 ? "…" : ""}»
-          </button>}
-          {[answer ? copy.gaps : outlet && copy.outlet.replace("%s", () => outlet),
-            event.timeline.length ? copy.changes : copy.impact].map(prompt => prompt && (
-            <button type="button" key={prompt} className="prep" disabled={busy}
-              onClick={() => suggest(prompt)}>{prompt} →</button>
-          ))}
-          {event.sources[0] && event.sources[0].lang !== lang && (
-            <>
-              <button
-                type="button"
-                className="prep"
-                disabled={busy}
-                onClick={() => suggest(t("translatePrompt"))}
-              >
-                {t("translateTitle")} →
-              </button>
-              <small>{t("requestCost")}</small>
-            </>
-          )}
-          {before && (
-            <button
-              type="button"
-              className="prep"
-              disabled={busy}
-              onClick={() => suggest(t("contextQuestion"))}
-            >
-              {t("askBefore")} →
+      {!exhausted && <details className="ask-question" ref={composer}>
+        <summary>{ui.ask}</summary>
+        <form onSubmit={e=>{e.preventDefault();submit(false)}}>
+          <div className="question-shortcuts">
+            {passage && <button type="button" className="prep" disabled={busy}
+              onClick={()=>suggest(copy.explain+" «"+passage+"»")}>{copy.explain}</button>}
+            <button type="button" className="prep" disabled={busy} onClick={()=>suggest(answer?copy.gaps:copy.impact)}>
+              {answer?copy.gaps:copy.impact}
             </button>
-          )}
-          {after && (
-            <button
-              type="button"
-              className="prep"
-              disabled={busy}
-              onClick={() => suggest(t("laterQuestion"))}
-            >
-              {t("askLater")} →
-            </button>
-          )}
-          <button
-            type="button"
-            className="prep"
-            disabled={busy}
-            onClick={() => suggest(t("supportCheck"))}
-          >
-            {t("askGaps")} →
-          </button>
-          {last && (
-            <button
-              type="button"
-              className="prep"
-              disabled={busy}
-              onClick={() =>
-                suggest(
-                  r("since") +
-                    " " +
-                    new Date(last).toLocaleDateString(lang, {
-                      dateStyle: "long",
-                    }),
-                )
-              }
-            >
-              {t("since")} →
-            </button>
-          )}
-        </div>
-        <details className="studio-prompts">
-          <summary>{l.prompts}</summary>
-          {library.map(id=><button type="button" className="prep" key={id} disabled={busy}
-            onClick={()=>suggest(l[id])}>{l[id]}</button>)}
-        </details>
-        {parked && <button type="button" disabled={busy} className="prep" onClick={()=>{
-          park(question);edit(parked);input.current?.focus();
-        }}>{l.restore}</button>}
+          </div>
         {draft && (
           <button
             className="prep"
@@ -797,15 +693,16 @@ export function Ask({
           {t("external")}
         </small>
       </form>
+      </details>}
     </div>
   );
 }
 
 import { discovery } from "./discovery";
 
-export function Discovery({post, available, ...props}: Omit<AskProps, "event"|"sources"|"jump"|"before"|"after"> & {
+export function Discovery({post, available, fallback, privateOnly, ...props}: Omit<AskProps, "event"|"sources"|"jump"|"before"|"after"> & {
   post?: Article;
-  available: boolean;
+  available: boolean; fallback?:string; privateOnly?:boolean;
 }) {
   const {lang, api, busy} = props;
   const prefix = useId() + "-";
@@ -822,12 +719,12 @@ export function Discovery({post, available, ...props}: Omit<AskProps, "event"|"s
   function change(value:string, language=locale){
     edit(value);choose(language);setResult(undefined);show("");
   }
-  async function search() {
+  async function search(event?:string) {
     pending(true);
     show("");
     setResult(undefined);
     try {
-      const match = await api<Story|null>("research", {
+      const match = await api<Story|null>("research", event ? {event,lang} : {
         terms:terms.trim(), lang, language:locale,
       });
       if (match) setResult(match);
@@ -838,8 +735,27 @@ export function Discovery({post, available, ...props}: Omit<AskProps, "event"|"s
       pending(false);
     }
   }
-  return <details className="discovery">
-    <summary>{copy.open}</summary>
+  const ui=one[lang];
+  return <details className={"discovery"+(fallback?" one-fallback":"")} onToggle={e=>{
+    if (fallback && e.currentTarget.open && !loading && !result && !message) void search(fallback);
+  }}>
+    <summary>{fallback?readingCopy[lang].explore:copy.open}</summary>
+    {fallback && <p>{privateOnly?ui.private:ui.free}</p>}
+    <div role="status">{loading ? props.t("loading") :
+      result ? ui.found + " · " + result.sources.length : message}</div>
+    {result && <>
+      {available && <Ask {...props} prefix={prefix} event={result} before={false} after={false}
+        sources={result.sources} jump={id=>document.getElementById(prefix+"discovery-"+id)?.focus()}/>}
+      <div className="context-links">
+        {result.sources.map((s, index) => (
+          <div key={s.id} tabIndex={-1} id={prefix+"discovery-"+s.id}>
+            <Evidence compact s={s} index={index} lang={lang} />
+          </div>
+        ))}
+      </div>
+    </>}
+    <details open={!result && !loading} hidden={loading} className="refine-reading">
+    <summary>{ui.manual}</summary>
     <p>{copy.notice}</p>
     <form onSubmit={e=>{ e.preventDefault(); void search(); }}>
       <input type="search" aria-label={copy.terms} placeholder={copy.terms} value={terms}
@@ -853,18 +769,6 @@ export function Discovery({post, available, ...props}: Omit<AskProps, "event"|"s
     {words.length>6 && <small>{l.limit}</small>}
     {words.length>1 && <button className="prep" disabled={loading||busy} onClick={()=>change(words.slice(0,-1).join(" "))}>{l.broaden}</button>}
     {post?.keywords && terms!==post.keywords && <button className="prep" disabled={loading||busy} onClick={()=>change(post.keywords!,initial)}>{l.resetterms}</button>}
-    <div role="status">{loading ? props.t("loading") :
-      result ? props.t("sources") + " · " + result.sources.length : message}</div>
-    {result && <>
-      {available && <Ask {...props} prefix={prefix} event={result} before={false} after={false}
-        sources={result.sources} jump={id=>document.getElementById(prefix+"discovery-"+id)?.focus()}/>}
-      <div className="context-links">
-        {result.sources.map((s, index) => (
-          <div key={s.id} tabIndex={-1} id={prefix+"discovery-"+s.id}>
-            <Evidence compact s={s} index={index} lang={lang} />
-          </div>
-        ))}
-      </div>
-    </>}
+    </details>
   </details>;
 }

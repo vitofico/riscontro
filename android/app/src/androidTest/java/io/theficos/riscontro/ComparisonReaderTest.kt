@@ -214,7 +214,7 @@ class ComparisonReaderTest {
                         Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
                             Exploration(story, answer, mapOf("r" to report), true, false,
                                 draft, { draft = it }, { answer = null }) { text, article, web ->
-                                check(!web)
+                                check(web)
                                 answer = Answer("s", 1, "it", text,
                                     listOf(Claim("overview", "Articolo ${article?.style} ${article?.depth}", listOf("r"))))
                             }
@@ -222,13 +222,11 @@ class ComparisonReaderTest {
                     }
                 }
             }
+            awaitText("Cerca sul web")
+            awaitGone("Leggi con IA")
+            awaitGone("Tecnico")
             tap("Approfondisci")
-            tap("Verifica le prove")
-            awaitText("Taglio dell’articolo · Qualità delle prove")
-            tap("Tecnico")
-            tap("5 min")
-            tap("Leggi l’articolo")
-            awaitText("Articolo technical medium")
+            awaitText("Articolo news short")
             tap("Strumenti di lettura")
             tap("Un paragrafo alla volta")
             tap("Strumenti di lettura")
@@ -242,12 +240,12 @@ class ComparisonReaderTest {
             tap("Nuova conversazione")
             awaitText("Cancellare la conversazione")
             tap("Chiudi")
-            awaitText("Articolo technical medium")
+            awaitText("Articolo news short")
             tap("Nuova conversazione")
             awaitText("Cancellare la conversazione")
             tap("Nuova conversazione")
-            awaitText("Che cosa riferisce RaiNews?")
-            awaitGone("Articolo technical medium")
+            awaitText("Cosa è successo, perché conta")
+            awaitGone("Articolo news short")
         }
     }
 
