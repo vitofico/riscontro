@@ -398,7 +398,7 @@ internal fun ComparisonCard(section: ComparisonSection, sources: Map<String, Sou
 }
 
 @Composable
-internal fun ClaimPassage(claim: Claim, sources: Map<String, Source>) {
+internal fun ClaimPassage(claim: Claim, sources: Map<String, Source>, body: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyLarge) {
     var expanded by rememberSaveable(claim) { mutableStateOf(false) }
     val ids = claim.sources.distinct()
     val evidence = ids.mapNotNull { sources[it] }
@@ -406,7 +406,7 @@ internal fun ClaimPassage(claim: Claim, sources: Map<String, Source>) {
         Text(tr(R.string.insufficient), Modifier.padding(vertical = 12.dp))
         return
     }
-    SelectionContainer { Text(claim.text, style = MaterialTheme.typography.bodyLarge) }
+    SelectionContainer { Text(claim.text, style = body) }
     val institution = tr(R.string.institution)
     val description = tr(if (expanded) R.string.expanded else R.string.collapsed)
     val names = evidence.map { if (it.primary) "${it.outlet} ($institution)" else it.outlet }.distinct()

@@ -84,3 +84,13 @@ The search uses two keywords from an eligible public headline. It queries Wikipe
 Authenticated live readers can POST `{"lang":"it","language":"en","terms":"solar energy"}` to `/api/v1/research`. The clients suggest editable keywords for public Bluesky posts, including posts without matches. For personal feeds the reader supplies keywords. The search sends up to six words from the submitted field to Google News and Wikipedia. The optional source language falls back to the reader language.
 
 A successful lookup returns a temporary story or JSON null for no matches. The server keeps up to 128 result sets in memory for 30 minutes, scoped to the reader and language. A restart or eviction requires a fresh search. The normal versioned question endpoint accepts the temporary ID for questions and styled readings, with the usual budget checks. Search alone makes no model request. Search matches have no effect on the edition or confidence indicator. News titles and encyclopedia excerpts may cover separate events. The social post is never supplied as evidence.
+
+### Editorial focus and article sources
+
+The optional fields in `reading.article` work with every style and depth. Omit `angle` for the general overview. Other values are `timeline`, `people`, `numbers`, `impact`, `causes`, `evidence`, `voices`, `next`, `glossary`, `geography`, `costs`, `method`, `rules` and `updates`.
+
+An optional `sources` array restricts the article to a nonempty set of eligible source IDs on the current event. The server validates the set before inference. Custom selections exclude timeline reports. If explicitly enabled, web background uses a headline from the selection. Questions still use the full eligible evidence. Source order in the array does not change the cache identity.
+
+```json
+{"reading":{"article":{"style":"analysis","depth":"short","angle":"evidence","sources":["r1","r3"]}}}
+```

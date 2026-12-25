@@ -26,6 +26,10 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null) {
         Surface(shape = MaterialTheme.shapes.large) {
             val scope = rememberCoroutineScope()
             var terms by remember { mutableStateOf(post?.keywords.orEmpty()) }
+            val locales = linkedMapOf("it" to "Italiano", "en" to "English", "fr" to "Français", "es" to "Español", "de" to "Deutsch")
+            val initial = post?.lang?.takeIf { it in locales } ?: language
+            var locale by remember { mutableStateOf(initial) }
+            val words = Regex("[\\p{L}\\p{N}]+").findAll(terms).map { it.value }.toList()
             var loading by remember { mutableStateOf(false) }
             var message by remember { mutableIntStateOf(0) }
             var result by remember { mutableStateOf<Story?>(null) }
@@ -40,6 +44,15 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null) {
                     Modifier.fillMaxWidth(), singleLine = true, enabled = !loading && !screen.busy,
                     isError = count > 100, supportingText = { Text("$count/100") },
                     label = { Text(tr(R.string.discover_terms)) })
+                StudioMenu(tr(R.string.studio_lang), locales, locale, !loading && !screen.busy) {
+                    locale = it; result = null; message = 0
+                }
+                if (words.size > 6) Text(tr(R.string.studio_limit))
+                if (words.size > 1) TextButton({ terms = words.dropLast(1).joinToString(" "); result = null; message = 0 },
+                    enabled = !loading && !screen.busy) { Text(tr(R.string.studio_broaden)) }
+                if (post != null && terms != post.keywords) TextButton({
+                    terms = post.keywords; locale = initial; result = null; message = 0
+                }, enabled = !loading && !screen.busy) { Text(tr(R.string.studio_resetterms)) }
                 Button({
                     focus.clearFocus()
                     loading = true
@@ -50,7 +63,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null) {
                             val query = terms.trim()
                             result = withContext(Dispatchers.IO) {
                                 Api(session.origin, session).research(language, query,
-                                    if (query == post?.keywords) post.lang else language)
+                                    locale)
                             }
                             if (result == null) message = R.string.discover_empty
                         } catch (e: CancellationException) {
@@ -61,7 +74,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null) {
                             loading = false
                         }
                     }
-                }, enabled = !loading && !screen.busy && count <= 100 && terms.any { it.isLetterOrDigit() }) {
+                }, enabled = !loading && !screen.busy && count <= 100 && words.size <= 6 && terms.any { it.isLetterOrDigit() }) {
                     Text(tr(R.string.discover_find))
                 }
                 if (loading || screen.busy) LinearProgressIndicator(Modifier.fillMaxWidth())

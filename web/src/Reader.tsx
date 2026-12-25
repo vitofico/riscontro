@@ -1,3 +1,5 @@
+import {Studio,angles,library} from "./Studio";
+import {studio} from "./studioCopy";
 import { learnedChoice, rememberChoice, readingCopy, styles, durations, historyFor, type ReadingTurn } from "./reading";
 import { reportCopy } from "./reportCopy";
 import { reportTime } from "./ReportList";
@@ -223,9 +225,10 @@ export function Claims({
   jump,
   t,
   lang,
+  actions,
   group = "edition-ref",
   prefix = "",
-}: References & { claims: Claim[]; group?: string; prefix?: string }) {
+}: References & { claims: Claim[]; group?: string; actions?:(c:Claim)=>React.ReactNode; prefix?: string }) {
   const r = readerCopy(lang);
   const [names, setNames] = useState(false);
   const [guide, setGuide] = useState(false);
@@ -375,6 +378,7 @@ export function Claims({
                       </>
                     )}
                   </p>
+                  {item && actions?.(claim)}
                   {item && (
                     <details className="claim-preview">
                       <summary>
@@ -463,42 +467,56 @@ export function Ask({
   const [style, setStyle] = useState<typeof styles[number]>(learned?.style ?? "news");
   const [depth, setDepth] = useState<keyof typeof durations>(learned?.depth ?? "short");
   const copy = readingCopy[lang];
+  const l=studio[lang];
+  const [angle,aim]=useState<typeof angles[number]>("general");
+  const [waiting,wait]=useState(false);
+  const [parked,park]=useState("");
+  const [skipped,skip]=useState<string[]>([]);
+  const options=event.sources.filter(s=>!s.social&&!s.local_only&&(s.title||s.text));
+  const eligible=options.filter(s=>!skipped.includes(s.id));
+  const excerpts=eligible.filter(s=>s.text?.trim()).length;
+  function preset(s:typeof style,d:typeof depth,a:typeof angle) {
+    setStyle(s); setDepth(d); aim(a);
+  }
   const outlet = event.sources.find(s => !s.local_only && !s.social)?.outlet;
   const [selected, select] = useState(0);
   const answer = answers[selected];
   const passage = answer?.claims.at(-1)?.text;
   const size = [...question.trim()].length;
   function submit(article: boolean) {
-    if (busy || (article ? size > 0 : !size || size > 1000)) return;
+    if (busy || (article ? size > 0 || !eligible.length : !size || size > 1000)) return;
     if (article && answers.length && !window.confirm(r("replaceThread"))) return;
     if (!allowed()) return;
-    const prompt = article ? [copy.read, copy[style], durations[depth]].join(" · ") : question.trim();
+    const prompt = article ? [copy.read, copy[style], durations[depth], l[angle]].join(" · ") : question.trim();
     const previous = article ? [] : answers.slice(-9);
     const focus = document.activeElement;
+    wait(true);
     run(async () => {
-      const reply = await api<{ claims: Claim[]; budget: Budget; background?: Article[] }>(
-        "events/" + encodeURIComponent(event.id) + "/ask",
-        {
-          lang, version: event.version, token: token || undefined, question: prompt,
-          reading: article || previous.length || web ? {
-            ...(web && {web:true}),
-            ...(article ? {article:{style,depth}} : {history:historyFor(previous)}),
-          } : undefined,
-        },
-      );
-      onBudget(reply.budget);
-      if (article && learnKey && reply.claims.length) {
-        rememberChoice(learnKey,topic,{style,depth});
-        setLearned(learnedChoice(learnKey,topic));
-      }
-      setAnswers([...previous, { claims: reply.claims, question: prompt, background:web ? reply.background ?? [] : undefined }]);
-      select(previous.length);
-      setDraft("");
-      edit("");
-      requestAnimationFrame(() => {
-        if (document.activeElement === document.body || document.activeElement === focus)
-          document.getElementById(prefix + "story-answer")?.focus();
-      });
+      try {
+        const reply = await api<{ claims: Claim[]; budget: Budget; background?: Article[] }>(
+          "events/" + encodeURIComponent(event.id) + "/ask",
+          {
+            lang, version: event.version, token: token || undefined, question: prompt,
+            reading: article || previous.length || web ? {
+              ...(web && {web:true}),
+              ...(article ? {article:{style,depth,...(skipped.length>0 && {sources:eligible.map(s=>s.id)}),...(angle!=="general" && {angle})}} : {history:historyFor(previous)}),
+            } : undefined,
+          },
+        );
+        onBudget(reply.budget);
+        if (article && learnKey && reply.claims.length) {
+          rememberChoice(learnKey,topic,{style,depth});
+          setLearned(learnedChoice(learnKey,topic));
+        }
+        setAnswers([...previous, { claims: reply.claims, question: prompt, background:web ? reply.background ?? [] : undefined }]);
+        select(previous.length);
+        setDraft("");
+        edit("");
+        requestAnimationFrame(() => {
+          if (document.activeElement === document.body || document.activeElement === focus)
+            document.getElementById(prefix + "story-answer")?.focus();
+        });
+      } finally { wait(false); }
     });
   }
   return (
@@ -509,7 +527,40 @@ export function Ask({
       </label>
       {web && <small>{copy.disclosure} Wikipedia · GOV.UK · Europe PMC</small>}
       <details className="explore">
-        <summary><Sparkles size={16} /> {copy.explore}</summary>
+        <summary><Sparkles size={16} /> {copy.explore}<small>{copy[style]} · {durations[depth]} · {l[angle]}</small></summary>
+        <div className="studio-info">
+          <strong>{l.ready} · {eligible.length}</strong>
+          <small>{l.texts} · {excerpts}　{l.excluded} · {event.sources.length-eligible.length}</small>
+          {!eligible.length ? <small role="alert">{l.one}</small> : !excerpts && <small>{l.headlines}</small>}
+          {options.length>1 && <details className="source-picker">
+            <summary>{l.select}</summary>
+            <div className="studio-row">
+              <button disabled={busy} onClick={()=>skip([])}>{l.all}</button>
+              {options.some(s=>s.text?.trim()) && options.some(s=>!s.text?.trim()) &&
+                <button disabled={busy} onClick={()=>skip(options.filter(s=>!s.text?.trim()).map(s=>s.id))}>{l.onlytext}</button>}
+              {options.some(s=>s.primary) && options.some(s=>!s.primary) &&
+                <button disabled={busy} onClick={()=>skip(options.filter(s=>s.primary).map(s=>s.id))}>{l.onlynews}</button>}
+            </div>
+            {options.map(s=><label key={s.id}>
+              <input type="checkbox" checked={!skipped.includes(s.id)} disabled={busy}
+                onChange={e=>skip(e.target.checked?skipped.filter(id=>id!==s.id):[...skipped,s.id])}/>
+              <span>{s.outlet} · {s.title}</span>
+            </label>)}
+          </details>}
+          {!!skipped.length && <small>{l.scope}</small>}
+        </div>
+        <strong>{l.quick}</strong>
+        <div className="studio-row">
+          <button disabled={busy} onClick={()=>preset("brief","flash","general")}>{copy.brief} · 30 s</button>
+          <button disabled={busy} onClick={()=>preset("plain","short","glossary")}>{l.starter}</button>
+          <button disabled={busy} onClick={()=>preset("analysis","medium","evidence")}>{l.verify}</button>
+          <button disabled={busy} onClick={()=>preset("narrative","short","timeline")}>{l.timeline}</button>
+        </div>
+        <label className="studio-angle">{l.angle}
+          <select value={angle} disabled={busy} onChange={e=>aim(e.target.value as typeof angle)}>
+            {angles.map(id=><option key={id} value={id}>{l[id]}</option>)}
+          </select>
+        </label>
         {learned && learnKey && <small>{copy.learned} · <button type="button" className="prep" disabled={busy}
           onClick={() => {
             rememberChoice(learnKey,topic);
@@ -527,14 +578,20 @@ export function Ask({
             </select>
           </label>
         </div>
-        <small>{copy.length}</small>
-        <button type="button" className="read-article" disabled={busy || size > 0} onClick={() => submit(true)}>
+        <div className="studio-note">
+          <small>{l[("hint"+style) as `hint${typeof style}`]} · ≤ {({flash:90,short:350,medium:850,long:1600})[depth]} {l.words}</small>
+          <small>{copy.length}</small>
+          <button className="prep" disabled={busy} onClick={()=>{preset("news","short","general");setWeb(false);skip([])}}>{l.defaults}</button>
+          {!!size && <button className="prep" disabled={busy} onClick={()=>{park(question);edit("")}}>{l.draft}</button>}
+        </div>
+        <button type="button" className="read-article" disabled={busy || size > 0 || !eligible.length} onClick={() => submit(true)}>
           <BookOpen size={17} /> {copy.read}
         </button>
       </details>
       <div role="status" className="visually-hidden">
         {answer && (answer.claims.length ? t("answer") : t("unsupported"))}
       </div>
+      {waiting && <div role="status" className="studio-info"><progress/>{l.loading}</div>}
       {answer && (
         <>
           <h3 className="submitted-question" tabIndex={-1} id={prefix + "story-answer"}>
@@ -566,12 +623,15 @@ export function Ask({
           )}
           <small>{r("answer")}</small>
           {answer.claims.length ? (
-            <Claims
+            <Studio key={selected+"-"+answers.length+"-"+answer.question} claims={answer.claims}
+              sources={[...refs.sources,...(answer.background??[])]} lang={lang} busy={busy}
+              explain={text=>suggest(copy.explain+" «"+text+"»")}>
+              {(shown,actions)=><Claims actions={actions}
               key={selected}
               lang={lang}
               group="answer-ref"
               prefix={prefix}
-              claims={answer.claims}
+              claims={shown}
               {...refs}
               sources={[...refs.sources,...(answer.background ?? [])]}
               jump={(id,anchor,claim) => {
@@ -579,7 +639,8 @@ export function Ask({
                   document.getElementById(prefix+"context-"+id)?.focus();
                 } else refs.jump(id,anchor,claim);
               }}
-            />
+            />}
+            </Studio>
           ) : (
             <p>{r("insufficient")}</p>
           )}
@@ -671,6 +732,14 @@ export function Ask({
             </button>
           )}
         </div>
+        <details className="studio-prompts">
+          <summary>{l.prompts}</summary>
+          {library.map(id=><button type="button" className="prep" key={id} disabled={busy}
+            onClick={()=>suggest(l[id])}>{l[id]}</button>)}
+        </details>
+        {parked && <button type="button" disabled={busy} className="prep" onClick={()=>{
+          park(question);edit(parked);input.current?.focus();
+        }}>{l.restore}</button>}
         {draft && (
           <button
             className="prep"
@@ -745,13 +814,21 @@ export function Discovery({post, available, ...props}: Omit<AskProps, "event"|"s
   const [result, setResult] = useState<Story>();
   const [message, show] = useState("");
   const [loading, pending] = useState(false);
+  const l=studio[lang];
+  const languages={it:"Italiano",en:"English",es:"Español",de:"Deutsch",fr:"Français"};
+  const initial=post && Object.hasOwn(languages,post.lang)?post.lang:lang;
+  const [locale,choose]=useState<string>(initial);
+  const words=terms.match(/[\p{L}\p{N}]+/gu)??[];
+  function change(value:string, language=locale){
+    edit(value);choose(language);setResult(undefined);show("");
+  }
   async function search() {
     pending(true);
     show("");
     setResult(undefined);
     try {
       const match = await api<Story|null>("research", {
-        terms:terms.trim(), lang, language:terms.trim() === post?.keywords ? post.lang : lang,
+        terms:terms.trim(), lang, language:locale,
       });
       if (match) setResult(match);
       else show(copy.empty);
@@ -767,9 +844,15 @@ export function Discovery({post, available, ...props}: Omit<AskProps, "event"|"s
     <form onSubmit={e=>{ e.preventDefault(); void search(); }}>
       <input type="search" aria-label={copy.terms} placeholder={copy.terms} value={terms}
         maxLength={100} disabled={loading || busy}
-        onChange={e=>{edit(e.target.value); setResult(undefined); show("");}}/>
-      <button disabled={loading || busy || !/[\p{L}\p{N}]/u.test(terms)}>{copy.find}</button>
+        onChange={e=>change(e.target.value)}/>
+      <select aria-label={l.lang} disabled={loading||busy} value={locale} onChange={e=>change(terms,e.target.value)}>
+        {Object.entries(languages).map(([v,name])=><option key={v} value={v}>{name}</option>)}
+      </select>
+      <button disabled={loading || busy || !words.length || words.length>6}>{copy.find}</button>
     </form>
+    {words.length>6 && <small>{l.limit}</small>}
+    {words.length>1 && <button className="prep" disabled={loading||busy} onClick={()=>change(words.slice(0,-1).join(" "))}>{l.broaden}</button>}
+    {post?.keywords && terms!==post.keywords && <button className="prep" disabled={loading||busy} onClick={()=>change(post.keywords!,initial)}>{l.resetterms}</button>}
     <div role="status">{loading ? props.t("loading") :
       result ? props.t("sources") + " · " + result.sources.length : message}</div>
     {result && <>
