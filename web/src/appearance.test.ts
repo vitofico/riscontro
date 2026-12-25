@@ -4,6 +4,13 @@ import {
   choices,
   colors,
   defaults,
+  edit,
+  matchedStyle,
+  resetColors,
+  session,
+  styles,
+  styleNames,
+  typography,
   parseAppearance,
 } from "./appearance";
 
@@ -94,3 +101,33 @@ for (const day of choices.day)
       }
     });
   }
+
+it("recognizes styles by all four reading settings and resets only one group", () => {
+  const start = { ...aegeanPair(defaults), mode: "oled" } as const;
+  for (const name of styleNames) {
+    const changed = { ...start, ...styles[name] };
+    expect(matchedStyle(changed)).toBe(name);
+    expect(matchedStyle({ ...changed, measure: "wide" })).toBeUndefined();
+    expect(resetColors(changed)).toEqual({ ...defaults, ...styles[name] });
+    expect({ ...changed, ...typography(defaults) }).toEqual(start);
+  }
+});
+
+it("keeps reversible, bounded edits for only the current appearance session", () => {
+  const first = session(defaults);
+  const second = edit(first, aegeanPair(defaults));
+  const undone = edit(second, "undo");
+  expect(edit(first, "undo")).toBe(first);
+  expect(edit(second, "redo")).toBe(second);
+  expect(undone.current).toEqual(defaults);
+  expect(edit(undone, defaults)).toBe(undone);
+  expect(edit(undone, "redo")).toEqual(second);
+  const third = edit(undone, { ...defaults, ...styles.scan });
+  expect(third.future).toEqual([]);
+  expect(edit(edit(third, third.start), "undo").current).toEqual(third.current);
+  expect(session(third.current).past).toEqual([]);
+  let state = first;
+  for (let i = 0; i < 80; i++) state = edit(state, i % 2 ? defaults : second.current);
+  expect(state.past).toHaveLength(32);
+  expect(state.start).toEqual(defaults);
+});

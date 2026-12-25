@@ -21,6 +21,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
@@ -205,6 +207,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var acrossDraft by remember { mutableStateOf("") }
+    var refinements by rememberSaveable(stateSaver = Refinements.saver) { mutableStateOf(Refinements()) }
     var multipleOnly by rememberSaveable { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var interruptedTab by rememberSaveable { mutableIntStateOf(-1) }
@@ -249,7 +252,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
     val lists = mutableListOf<LazyListState>()
     repeat(sections.size) { lists.add(rememberLazyListState()) }
     val list = lists[tab]
-    val exposures = remember(revisions) { Exposure() }
+    val exposures = remember(revisions, refinements) { Exposure() }
     var previousCoverage by remember { mutableStateOf(multipleOnly to snapshot.multipleFirst) }
     LaunchedEffect(multipleOnly, snapshot.multipleFirst) {
         val coverage = multipleOnly to snapshot.multipleFirst
@@ -346,7 +349,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                     val acrossSources = remember(screen.across) {
                         screen.across?.events.orEmpty().flatMap { it.sources }.distinctBy { it.id }.associateBy { it.id }
                     }
-                    val stories = remember(snapshot.edition, snapshot.profile, snapshot.interest, snapshot.archived, tab, digestIds, today, query, snapshot.multipleFirst, multipleOnly) {
+                    val base = remember(snapshot.edition, snapshot.profile, snapshot.interest, snapshot.archived, tab, digestIds, today, query, snapshot.multipleFirst, multipleOnly) {
                         val now = System.currentTimeMillis()
                         when (tab) {
                             1, 2 -> {
@@ -361,6 +364,9 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                             else -> snapshot.todayStories(now, multipleOnly)
                         }
                     }
+                    val stories = remember(base, tab, snapshot.profile, refinements) {
+                        if (tab == 0) refineEdition(base, snapshot.profile, refinements) else base
+                    }
                     if ((tab in 1..2 || tab == 5) && current == null && !account)
                         key(tab) { Listen(stories, snapshot.editionLanguage, snapshot.edition.live) }
                     if (tab == 4 && stories.isNotEmpty())
@@ -368,12 +374,18 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                     val sectionTitle = tr(sections[tab])
                     EditionList(list, sectionTitle, screen.busy, reader::refresh) {
                         if (tab == 3 && stories.isNotEmpty()) item {
-                            val time = stories.sumOf { it.seconds() }
+                            val time = stories.sumOf { it.cardSeconds() }
                             Text(tr(R.string.read_estimate, (time + 59) / 60), Modifier.padding(16.dp))
                         }
                         if (tab == 8) item {
-                            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(16.dp),
-                                singleLine = true, label = { Text(tr(R.string.search_hint)) })
+                            val focus = remember { FocusRequester() }
+                            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(16.dp).focusRequester(focus),
+                                singleLine = true, label = { Text(tr(R.string.search_hint)) },
+                                trailingIcon = {
+                                    if (query.isNotEmpty()) TextButton({ query = ""; focus.requestFocus() }) {
+                                        Text(tr(R.string.clear_search))
+                                    }
+                                })
                         }
                         if (tab == 6) item { WatchControls(reader, screen) }
                         if (tab == 7) {
@@ -416,14 +428,15 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                                     multipleOnly = !multipleOnly
                                     selected = null
                                 }, { Text(tr(R.string.multi_only)) })
-                                if (multipleOnly && stories.isEmpty() && !screen.busy) {
+                                EditionFilters(base, stories.size, refinements) { refinements = it }
+                                if (multipleOnly && base.isEmpty() && !screen.busy) {
                                     Text(tr(R.string.multi_none), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                                     TextButton({ multipleOnly = false }) { Text(tr(R.string.all_stories)) }
                                 }
                             }
                         }
                         if (tab != 7 && !(tab == 0 && multipleOnly) && (tab != 8 || query.isNotBlank()) &&
-                            stories.isEmpty() && !screen.busy) item { Text(tr(R.string.empty), Modifier.padding(20.dp)) }
+                            base.isEmpty() && !screen.busy) item { Text(tr(R.string.empty), Modifier.padding(20.dp)) }
                         itemsIndexed(stories, key = { _, story -> story.id }) { index, story ->
                             val lead = index == 0 && (tab <= 2 || tab == 5) && !compact
                             Column(Modifier.fillMaxWidth().semantics { this.selected = current?.id == story.id }.clickable(role = Role.Button) {
@@ -447,8 +460,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                                         else -> MaterialTheme.typography.headlineSmall
                                     })
                                 StoryExtract(story, display, if (lead) 4 else if (compact) 2 else 3)
-                                if (tab == 1 || tab == 2) Text(tr(R.string.read_estimate, (story.seconds() + 59) / 60),
-                                    style = MaterialTheme.typography.labelMedium)
+                                CardStatus(story, snapshot.profile)
                                 EvidenceLabel(story)
                                 Text(story.sources.map { it.outlet }.distinct().joinToString(" · "),
                                     color = MaterialTheme.colorScheme.secondary,

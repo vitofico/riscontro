@@ -114,3 +114,49 @@ export function applyAppearance(
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute("content", p.paper);
 }
+
+export function typography({ typeface, scale, measure, density }: Appearance) {
+  return { typeface, scale, measure, density };
+}
+
+export const styles = {
+  scan: { typeface: "sans", scale: "small", measure: "regular", density: "compact" },
+  longRead: { typeface: "editorial", scale: "normal", measure: "regular", density: "relaxed" },
+  largePrint: { typeface: "sans", scale: "large", measure: "narrow", density: "relaxed" },
+} as const satisfies Record<string, ReturnType<typeof typography>>;
+
+export const styleNames = Object.keys(styles) as (keyof typeof styles)[];
+
+export function matchedStyle(theme: Appearance) {
+  return styleNames.find(name => sameLook(theme, { ...theme, ...styles[name] }));
+}
+
+export function resetColors(theme: Appearance) {
+  return { ...defaults, ...typography(theme) };
+}
+
+export function sameLook(a: Appearance, b: Appearance) {
+  return (Object.keys(choices) as (keyof Appearance)[]).every(k => a[k] === b[k]);
+}
+
+export function session(start: Appearance) {
+  return { start, current: start, past: [] as Appearance[], future: [] as Appearance[] };
+}
+
+export function edit(state: ReturnType<typeof session>, value: Appearance | "undo" | "redo") {
+  const { current, past, future } = state;
+  if (value === "undo") {
+    const previous = past.at(-1);
+    return previous
+      ? { ...state, current: previous, past: past.slice(0, -1), future: [current, ...future] }
+      : state;
+  }
+  const next = value === "redo" ? future[0] : value;
+  if (!next || sameLook(next, current)) return state;
+  return {
+    ...state,
+    current: next,
+    past: [...past.slice(-31), current],
+    future: value === "redo" ? future.slice(1) : [],
+  };
+}

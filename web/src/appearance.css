@@ -225,12 +225,62 @@ dialog {
   display: grid;
   place-items: center;
 }
+.look-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.look-actions button, .look-reset {
+  min-height: 42px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.look-actions button {
+  justify-content: center;
+  flex: 1 1 5rem;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--rule-strong);
+}
+.look-actions button[aria-pressed="true"] {
+  font-weight: 650;
+  background: var(--mint);
+  border-color: var(--green);
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+.look-current, .look-history {
+  margin-top: 16px;
+}
+.look-current {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--green);
+}
 .appearance-preview {
-  font: 550 calc(22px * var(--reading-scale))/1.2 var(--reading-face);
-  padding: 14px 14px 12px;
+  line-height: 1.45;
+  padding-inline: 14px;
   margin-top: 10px;
-  background: var(--sunken);
-  border-left: 3px solid var(--green);
+  border: 1px solid;
+  border-left-width: 3px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.appearance-preview > div {
+  margin-inline: auto;
+}
+.appearance-preview strong {
+  display: block;
+  font-size: 1.32em;
+  line-height: 1.15;
+  margin-block: 0.32em;
+}
+.appearance-preview small {
+  display: block;
+  font-family: var(--body-face);
+  font-weight: 650;
+}
+.appearance-preview small:last-child {
+  margin-top: 10px;
 }
 @media (max-width: 800px) {
   .layout article .dek {

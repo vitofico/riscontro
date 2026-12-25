@@ -1,0 +1,19 @@
+<resources>
+    <string name="refine_edition">Ausgabe filtern</string>
+    <string name="refine_results">Artikel</string>
+    <string name="refine_active">Aktive Filter</string>
+    <string name="refine_unread">Ungelesen</string>
+    <string name="refine_read">Gelesen</string>
+    <string name="refine_updated">Nach dem Lesen aktualisiert</string>
+    <string name="refine_saved">Gespeichert</string>
+    <string name="refine_followed">Gefolgt</string>
+    <string name="refine_topic">Thema</string>
+    <string name="refine_language">Originalsprache</string>
+    <string name="refine_all">Alle</string>
+    <string name="refine_sort">Sortieren nach</string>
+    <string name="refine_default">Wie in der Ausgabe</string>
+    <string name="refine_newest">Neueste zuerst</string>
+    <string name="refine_shortest">Kürzeste Lesezeit</string>
+    <string name="refine_reset">Filter zurücksetzen</string>
+    <string name="refine_empty">Keine Artikel entsprechen diesen Filtern.</string>
+</resources>

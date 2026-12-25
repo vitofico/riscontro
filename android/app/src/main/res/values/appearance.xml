@@ -1,0 +1,18 @@
+<resources>
+    <string name="look_presets">Reading styles</string>
+    <string name="look_scan">Quick scan</string>
+    <string name="look_long_read">Long read</string>
+    <string name="look_large_print">Large print</string>
+    <string name="look_custom">Custom</string>
+    <string name="look_reset_type">Reset text and spacing</string>
+    <string name="look_reset_colors">Reset colors</string>
+    <string name="look_undo">Undo</string>
+    <string name="look_redo">Redo</string>
+    <string name="look_revert">Revert changes</string>
+    <string name="look_sample">Preview</string>
+    <string name="look_opposite">Swap day and night</string>
+    <string name="look_before">Before edits</string>
+    <string name="look_headline">Riverside library reopens</string>
+    <string name="look_meta">Culture · 2 min</string>
+    <string name="look_paragraph">The new reading rooms on the first floor overlook the bridge and the gardens on the opposite bank.</string>
+</resources>

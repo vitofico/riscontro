@@ -15,6 +15,8 @@ try {
     [320, "it"],
     [390, "es"],
     [1366, "en"],
+    [360, "de"],
+    [412, "fr"],
   ]) {
     const page = await browser.newPage({
       viewport: { width, height: 720 },
@@ -54,6 +56,27 @@ try {
       page.locator(`html[data-palette="${id}"]`).waitFor();
     await palette("edicola");
     await show();
+    const history = dialog.locator(".look-history button");
+    const preview = dialog.locator(".appearance-preview");
+    const compare = dialog.locator(".look-compare button");
+    const scan = dialog.locator(".look-presets button").first();
+    assert.ok(await history.first().isDisabled());
+    await scan.click();
+    assert.equal(await scan.getAttribute("aria-pressed"), "true");
+    const draft = await page.evaluate(() => localStorage.getItem("riscontro.appearance.1"));
+    const draftFont = await preview.evaluate(el => getComputedStyle(el).fontFamily);
+    await compare.first().click();
+    assert.equal(await preview.getAttribute("data-palette"), "vespro");
+    await palette("edicola");
+    await compare.last().click();
+    assert.notEqual(await preview.evaluate(el => getComputedStyle(el).fontFamily), draftFont);
+    assert.equal(await page.evaluate(() => localStorage.getItem("riscontro.appearance.1")), draft);
+    await history.first().click();
+    assert.equal(await scan.getAttribute("aria-pressed"), "false");
+    await history.nth(1).click();
+    assert.equal(await scan.getAttribute("aria-pressed"), "true");
+    await history.last().click();
+    assert.ok(await compare.last().isDisabled());
     await choose("day", "riviera");
     await choose("night", "fondale");
     await palette("riviera");
@@ -76,6 +99,7 @@ try {
       )
       .waitFor();
     await show();
+    assert.ok(await history.first().isDisabled());
     await dialog.locator(".appearance-pair").click();
     await palette("aegean-dark");
     await page.emulateMedia({ colorScheme: "light" });

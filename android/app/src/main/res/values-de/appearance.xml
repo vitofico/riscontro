@@ -1,0 +1,18 @@
+<resources>
+    <string name="look_presets">Lesestile</string>
+    <string name="look_scan">Überblick</string>
+    <string name="look_long_read">Langes Lesen</string>
+    <string name="look_large_print">Großdruck</string>
+    <string name="look_custom">Individuell</string>
+    <string name="look_reset_type">Text und Abstände zurücksetzen</string>
+    <string name="look_reset_colors">Farben zurücksetzen</string>
+    <string name="look_undo">Rückgängig</string>
+    <string name="look_redo">Wiederholen</string>
+    <string name="look_revert">Änderungen verwerfen</string>
+    <string name="look_sample">Vorschau</string>
+    <string name="look_opposite">Tag und Nacht tauschen</string>
+    <string name="look_before">Vor Änderungen</string>
+    <string name="look_headline">Bibliothek am Fluss öffnet wieder</string>
+    <string name="look_meta">Kultur · 2 Min.</string>
+    <string name="look_paragraph">Von den neuen Lesesälen im ersten Stock aus sieht man die Brücke und die Gärten am anderen Ufer.</string>
+</resources>

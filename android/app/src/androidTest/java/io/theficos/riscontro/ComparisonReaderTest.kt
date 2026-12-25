@@ -33,10 +33,76 @@ class ComparisonReaderTest {
         error("Missing $text")
     }
 
+    private fun awaitGone(text: String) {
+        repeat(80) {
+            if (find(text) == null) return
+            Thread.sleep(100)
+        }
+        error("Still visible: $text")
+    }
+
     private fun tap(text: String) {
         var node = awaitText(text)
         while (!node.isClickable) node = node.parent ?: error("No action for $text")
         assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    @Test fun appearancePresetAndUndoUpdateThePreview() {
+        val bottom = mutableStateOf(false)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    activity.ReaderTheme {
+                        ReaderLanguage("en") {
+                            val scroll = rememberScrollState()
+                            LaunchedEffect(bottom.value) { scroll.scrollTo(if (bottom.value) Int.MAX_VALUE else 0) }
+                            Column(Modifier.safeDrawingPadding().verticalScroll(scroll).padding(12.dp)) {
+                                AppearanceControls()
+                            }
+                        }
+                    }
+                }
+            }
+            val initial = awaitText("Reading styles ·").text.toString()
+            val preset = if (initial.contains("Quick scan")) "Large print" else "Quick scan"
+            tap(preset)
+            awaitText("Reading styles · $preset")
+            scenario.onActivity { bottom.value = true }
+            awaitText("Riverside library reopens")
+            tap("Undo")
+            scenario.onActivity { bottom.value = false }
+            awaitText(initial)
+        }
+    }
+
+    @Test fun refineResetAndInspectListeningQueue() {
+        val report = Source("r", "Daily", "en", "Park reopens", "2026-12-24")
+        val story = Story("s", 1, report.title, report.date, "Nature", "IT", listOf(report))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
+                            var filters by remember { mutableStateOf(Refinements()) }
+                            val stories = listOf(story)
+                            val visible = refineEdition(stories, Profile(), filters)
+                            EditionFilters(stories, visible.size, filters) { filters = it }
+                            Listen(visible, "en", true)
+                        }
+                    }
+                }
+            }
+            tap("Refine edition")
+            tap("Saved")
+            awaitText("No stories match")
+            tap("Reset filters")
+            tap("Refine edition")
+            tap("Queue and transcript")
+            awaitText("Offline voices only")
+            tap("Park reopens")
+            awaitText("Play passage 1")
+            awaitText("Daily.")
+        }
     }
 
     @Test fun socialLeadsOpenOnlyAnEditionStory() {
@@ -64,14 +130,14 @@ class ComparisonReaderTest {
         }
     }
 
-    @Test fun compactOriginalOnlyShowsTitleAndLink() {
+    @Test fun compactOriginalKeepsExcerptClosedUntilRequested() {
         val report = Source("r", "RaiNews", "it", "Il nuovo parco", "2026-12-24",
             url="https://example.org/report", text="Anteprima riservata", local_only=true)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
                     ReaderLanguage("it") {
-                        Column(Modifier.safeDrawingPadding()) { Report(report, compact=true) }
+                        Column(Modifier.safeDrawingPadding()) { Report(report, compact=true, number=1) }
                     }
                 }
             }
@@ -79,6 +145,9 @@ class ComparisonReaderTest {
             awaitText("example.org")
             assertNull(find("Anteprima riservata"))
             assertNull(find("Condividi articolo"))
+            awaitText("RaiNews")
+            tap("Estratto dal feed")
+            awaitText("Anteprima riservata")
         }
     }
 
@@ -111,7 +180,7 @@ class ComparisonReaderTest {
             awaitText("Il nuovo parco")
             tap("Nuova conversazione")
             awaitText("Che cosa riferisce RaiNews?")
-            assertNull(find("Articolo technical medium"))
+            awaitGone("Articolo technical medium")
         }
     }
 

@@ -1,0 +1,144 @@
+package io.theficos.riscontro
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+internal enum class EditionSort(val label: Int) {
+    DEFAULT(R.string.refine_default),
+    NEWEST(R.string.refine_newest),
+    SHORTEST(R.string.refine_shortest)
+}
+
+internal data class Refinements(
+    val unread: Boolean = false,
+    val saved: Boolean = false,
+    val followed: Boolean = false,
+    val topic: String = "",
+    val language: String = "",
+    val sort: EditionSort = EditionSort.DEFAULT
+) {
+    val count get() = listOf(unread, saved, followed, topic.isNotEmpty(),
+        language.isNotEmpty(), sort != EditionSort.DEFAULT).count { it }
+
+    companion object {
+        val saver = listSaver<Refinements, Any>(
+            save = { listOf(it.unread, it.saved, it.followed, it.topic, it.language, it.sort.name) },
+            restore = { Refinements(it[0] as Boolean, it[1] as Boolean, it[2] as Boolean,
+                it[3] as String, it[4] as String, EditionSort.valueOf(it[5] as String)) }
+        )
+    }
+}
+
+private fun Story.lastCursor(profile: Profile) =
+    (aliases + id).mapNotNull { profile.read[it] }.maxByOrNull { it.at }
+
+private fun Story.publicationMillis() =
+    sources.asSequence().filter { it.date == date && it.published_at.isNotBlank() }
+        .mapNotNull { runCatching { Instant.parse(it.published_at).toEpochMilli() }.getOrNull() }
+        .maxOrNull() ?: runCatching {
+            LocalDate.parse(date).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }.getOrDefault(Long.MIN_VALUE)
+
+internal fun refineEdition(base: List<Story>, profile: Profile, filters: Refinements): List<Story> {
+    if (filters.count == 0) return base
+    val matches = base.filter { story ->
+        (!filters.unread || story.lastCursor(profile)?.version != story.version) &&
+            (!filters.saved || story.saved(profile)) &&
+            (!filters.followed || story.threadFollowed(profile)) &&
+            (filters.topic.isEmpty() || story.topic == filters.topic) &&
+            (filters.language.isEmpty() || story.sources.any { !it.social && it.lang == filters.language })
+    }
+    return when (filters.sort) {
+        EditionSort.DEFAULT -> matches
+        EditionSort.NEWEST -> matches.map { it to it.publicationMillis() }.sortedByDescending { it.second }.map { it.first }
+        EditionSort.SHORTEST -> matches.map { it to it.cardSeconds() }.sortedBy { it.second }.map { it.first }
+    }
+}
+
+@Composable
+private fun EditionPicker(label: String, choices: List<String>, current: String, select: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val all = tr(R.string.refine_all)
+    Box {
+        OutlinedButton({ open = true }, expandedState(open)) {
+            Text(label + " · " + current.ifEmpty { all })
+            DisclosureMark(open)
+        }
+        DropdownMenu(open, { open = false }) {
+            choices.forEach { option ->
+                DropdownMenuItem(text = { Text(option.ifEmpty { all }) },
+                    modifier = Modifier.semantics { selected = current == option },
+                    onClick = { select(option); open = false })
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements, change: (Refinements) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val active = filters.count
+    TextButton({ open = !open }, expandedState(open).fillMaxWidth()) {
+        Text(tr(R.string.refine_edition), Modifier.weight(1f))
+        Text(tr(R.string.refine_results) + " · " + count, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        DisclosureMark(open)
+    }
+    if (active > 0) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr(R.string.refine_active) + " · " + active, Modifier.padding(vertical = 12.dp))
+            TextButton({ change(Refinements()) }) { Text(tr(R.string.refine_reset)) }
+        }
+        if (count == 0 && base.isNotEmpty()) {
+            Text(tr(R.string.refine_empty), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+    }
+    if (!open) return
+    val topics = remember(base, filters.topic) {
+        (base.map { it.topic } + filters.topic + "").distinct().sorted()
+    }
+    val languages = remember(base, filters.language) {
+        (base.flatMap { it.sources }.filterNot { it.social }.map { it.lang } + filters.language + "").distinct().sorted()
+    }
+    val orders = EditionSort.entries.map { tr(it.label) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(filters.unread, { change(filters.copy(unread = !filters.unread)) },
+            { Text(tr(R.string.refine_unread)) })
+        FilterChip(filters.saved, { change(filters.copy(saved = !filters.saved)) },
+            { Text(tr(R.string.refine_saved)) })
+        FilterChip(filters.followed, { change(filters.copy(followed = !filters.followed)) },
+            { Text(tr(R.string.refine_followed)) })
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        EditionPicker(tr(R.string.refine_topic), topics, filters.topic) { change(filters.copy(topic = it)) }
+        EditionPicker(tr(R.string.refine_language), languages.map { it.uppercase() }, filters.language.uppercase()) { value ->
+            change(filters.copy(language = languages.first { it.uppercase() == value }))
+        }
+        EditionPicker(tr(R.string.refine_sort), orders, orders[filters.sort.ordinal]) {
+            change(filters.copy(sort = EditionSort.entries[orders.indexOf(it)]))
+        }
+    }
+}
+
+@Composable
+internal fun CardStatus(story: Story, profile: Profile) {
+    val read = story.lastCursor(profile)
+    val minutes = remember(story) { (story.cardSeconds() + 59) / 60 }
+    val labels = listOfNotNull(
+        tr(R.string.read_estimate, minutes),
+        if (story.saved(profile)) tr(R.string.refine_saved) else null,
+        if (story.threadFollowed(profile)) tr(R.string.refine_followed) else null,
+        if (read == null) null else tr(if (read.version == story.version) R.string.refine_read else R.string.refine_updated)
+    )
+    Text(labels.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
+        color = if (labels.size > 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+}

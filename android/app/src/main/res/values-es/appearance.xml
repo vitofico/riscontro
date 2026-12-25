@@ -1,0 +1,18 @@
+<resources>
+    <string name="look_presets">Estilos de lectura</string>
+    <string name="look_scan">Vista rápida</string>
+    <string name="look_long_read">Lectura pausada</string>
+    <string name="look_large_print">Letra grande</string>
+    <string name="look_custom">Personalizado</string>
+    <string name="look_reset_type">Restaurar texto y espaciado</string>
+    <string name="look_reset_colors">Restaurar colores</string>
+    <string name="look_undo">Deshacer</string>
+    <string name="look_redo">Rehacer</string>
+    <string name="look_revert">Revertir cambios</string>
+    <string name="look_sample">Vista previa</string>
+    <string name="look_opposite">Alternar día y noche</string>
+    <string name="look_before">Antes de los cambios</string>
+    <string name="look_headline">Reabre la biblioteca junto al río</string>
+    <string name="look_meta">Cultura · 2 min</string>
+    <string name="look_paragraph">Las nuevas salas de lectura de la primera planta dan al puente y a los jardines de la otra orilla.</string>
+</resources>

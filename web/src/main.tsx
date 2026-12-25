@@ -1,3 +1,6 @@
+import { EditionFilters, CardStatus } from "./EditionFilters";
+import { editionCopy } from "./editionCopy";
+import { initialRefinements, refineEdition } from "./editionFilter";
 import { SocialDesk, Signal } from "./SocialDesk";
 import {styleKey} from "./reading";
 import { Newspapers } from "./Newspapers";
@@ -7,6 +10,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowLeft,
+  X,
   ListFilter,
   BookOpen,
   Bookmark,
@@ -34,6 +38,7 @@ import {
   linkLabel,
 } from "./evidence";
 import { ReferenceDirectory } from "./ReferenceDirectory";
+import { ReportList } from "./ReportList";
 import { Claims, Ask, Discovery, Evidence } from "./Reader";
 import { AppearanceControl } from "./AppearanceControl";
 import { EvidenceLens, Evolution, FrontPage } from "./FrontPage";
@@ -190,6 +195,8 @@ function App({ access }: { access: Access }) {
   }
   const [scope, setScope] = useState<Scope>("all");
   const [query, setQuery] = useState("");
+  const queryInput = useRef<HTMLInputElement>(null);
+  const [refinements, refine] = useState(initialRefinements);
   const [unsupported, markUnsupported] = useState("");
   const [copied, markCopied] = useState("");
   const [copySequence, countCopies] = useState(0);
@@ -274,7 +281,8 @@ function App({ access }: { access: Access }) {
   const filtered = coverage.stories;
   const daily =
     scope === "briefing" ? briefing(filtered, snapshot, minutes) : null;
-  const feed = daily ? fit(daily.stories, minutes) : filtered;
+  const feed = daily ? fit(daily.stories, minutes)
+    : scope === "all" ? refineEdition(filtered, profile, refinements) : filtered;
   const story = detail
     ? events.find((e) => storyIds(e).includes(selected))
     : feed[0];
@@ -840,6 +848,7 @@ function App({ access }: { access: Access }) {
                 <Search size={16} />
                 <input
                   type="search"
+                  ref={queryInput}
                   value={query}
                   aria-label={t("search")}
                   placeholder={t("search")}
@@ -850,6 +859,15 @@ function App({ access }: { access: Access }) {
                   }}
                 />
               </label>
+              {query && (
+                <button type="button" aria-label={editionCopy(lang)("clear")} onClick={() => {
+                  clear();
+                  setQuery("");
+                  queryInput.current?.focus();
+                }}>
+                  <X size={17} />
+                </button>
+              )}
               {live && (
                 <>
                   {edition.sources && (
@@ -1018,6 +1036,10 @@ function App({ access }: { access: Access }) {
                 </CollectionHeading>
                 {prepareAction}
               </div>
+              {scope === "all" && (
+                <EditionFilters lang={lang} stories={filtered} count={feed.length}
+                  value={refinements} change={refine} />
+              )}
               {live && !multiOnly && scope === "all" && country === "all" && !query &&
                 !!edition.social?.length && <SocialDesk explore={discover} posts={edition.social} events={events} lang={lang} choose={choose}/>}
               {scope === "updates" && feed.length > 0 && (
@@ -1051,7 +1073,7 @@ function App({ access }: { access: Access }) {
                 </div>
               )}
               {!detail && alert}
-              {!feed.length && (
+              {!feed.length && !(scope === "all" && filtered.length) && (
                 <p className="empty">
                   {t(
                     !events.length
@@ -1129,6 +1151,7 @@ function App({ access }: { access: Access }) {
                           ) : (
                             e.sources.length + " " + t("sources").toLowerCase()
                           )}
+                          <CardStatus story={e} lang={lang} profile={profile} />
                         </small>
                       </div>
                       {live ? <Print id={e.id} /> : <Artwork id={e.id} small />}
@@ -1536,9 +1559,9 @@ function App({ access }: { access: Access }) {
                   {tab === "sources" && live && (
                     <ReferenceDirectory story={story} lang={lang} />
                   )}
-                  {tab === "sources" &&
-                    refs.map((s, i) =>
-                      i < story.sources.length || s.id === citation ? (
+                  {tab === "sources" && (
+                    <ReportList key={story.id} refs={refs} count={story.sources.length} citation={citation} lang={lang}>
+                      {(s, i) => (
                         <Evidence
                           key={s.id}
                           s={s}
@@ -1558,8 +1581,9 @@ function App({ access }: { access: Access }) {
                           returnTo={returnToClaim}
                           onVisit={() => original(story)}
                         />
-                      ) : null,
-                    )}
+                      )}
+                    </ReportList>
+                  )}
                   {tab === "sources" && live && (
                     <Newspapers
                       key={story.id + lang + story.title}
