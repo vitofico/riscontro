@@ -1,6 +1,19 @@
 import type { Language } from "./data";
 
 const labels = {
+  readAI: ["Read with AI", "Leggi con IA", "Leer con IA", "Lire avec l’IA", "Mit KI lesen"],
+  short: ["Up to 1 min", "Fino a 1 min", "Hasta 1 min", "1 min max.", "Bis 1 Min."],
+  corrections: ["With corrections", "Con rettifiche", "Con rectificaciones", "Avec rectifications", "Mit Korrekturen"],
+  show: ["Show results", "Mostra risultati", "Mostrar resultados", "Afficher les résultats", "Ergebnisse anzeigen"],
+  more: ["Show more stories", "Altre notizie", "Ver más noticias", "Voir plus d’articles", "Weitere Artikel"],
+  top: ["Back to top", "Torna in alto", "Volver arriba", "Retour en haut", "Nach oben"],
+  clearAll: ["Clear search and filters", "Azzera ricerca e filtri", "Borrar búsqueda y filtros", "Effacer la recherche et les filtres", "Suche und Filter zurücksetzen"],
+  noSaves: ["Save a story to read or export it here.", "Salva una notizia per leggerla o esportarla qui.", "Guarda una noticia para leerla o exportarla aquí.", "Enregistrez un article pour le lire ou l’exporter ici.", "Speichere Beiträge, um sie hier zu lesen oder zu exportieren."],
+  noHistory: ["Stories you open appear here.", "Qui trovi le notizie che apri.", "Aquí aparecerán las noticias que abras.", "Les articles ouverts apparaissent ici.", "Hier siehst du die Artikel, die du öffnest."],
+  checked: ["Last refreshed", "Ultimo aggiornamento", "Última actualización", "Dernière actualisation", "Zuletzt aktualisiert"],
+  help: ["Search tips", "Come cercare", "Consejos de búsqueda", "Aide à la recherche", "Suchhilfe"],
+  keyboard: ["Alt + / to search · Enter to jump to results", "Alt + / per cercare · Invio per i risultati", "Alt + / para buscar · Intro para ir a los resultados", "Alt + / pour chercher · Entrée pour les résultats", "Alt + / zum Suchen · Eingabe für Ergebnisse"],
+  paused: ["Catch-up and discovery need reading history.", "Recupero e scoperta richiedono la cronologia.", "Para ponerte al día y descubrir medios se necesita el historial.", "Le rattrapage et la découverte nécessitent l’historique.", "Rückblick und Entdecken benötigen den Leseverlauf."],
   refine: ["Refine edition", "Affina edizione", "Filtrar edición", "Affiner l’édition", "Ausgabe filtern"],
   results: ["Stories", "Notizie", "Noticias", "Articles", "Artikel"],
   active: ["Active filters", "Filtri attivi", "Filtros activos", "Filtres actifs", "Aktive Filter"],

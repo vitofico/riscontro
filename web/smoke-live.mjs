@@ -186,6 +186,24 @@ try {
         ),
         "layout overflow " + width,
       );
+    const collection = async scope => {
+      const picker = page.locator(".scope-picker select");
+      if (await picker.isVisible()) await picker.selectOption(scope);
+      else await page.locator("[data-scope=" + scope + "]").click();
+    };
+    const field = page.locator(".find input");
+    await page.locator("header nav button").first().press("End");
+    assert.ok(await page.locator("header nav button").last().evaluate(e => e === document.activeElement));
+    await page.keyboard.press("Alt+Slash");
+    assert.ok(await field.evaluate(e => e === document.activeElement));
+    await field.fill("impossibleword");
+    await page.locator(".recovery button").click();
+    assert.equal(await field.inputValue(), "");
+    await field.fill("Parlamento");
+    await field.press("Enter");
+    await page.locator(".card:focus").waitFor();
+    await field.press("Escape");
+    assert.equal(await field.inputValue(), "");
     const refinements = page.locator(".edition-filters");
     const refineToggle = refinements.locator("[aria-expanded]");
     await refineToggle.press("Enter");
@@ -227,7 +245,7 @@ try {
     await panel.locator("form button").click();
     await panel.locator(".explore summary").click();
     await panel.locator(".read-article").click();
-    await panel.locator("#story-answer").waitFor();
+    await panel.locator(".submitted-question").waitFor();
     assert.equal(writes.length,1);
     assert.ok(writes.pop().body.reading.article);
     await fits();
@@ -236,6 +254,7 @@ try {
     await search.fill("nature solar");
     await page.locator(".social-desk > summary").click();
     await fits();
+    await refineToggle.click();
     await page.locator(".origin-filter button").last().click();
     assert.equal(
       await page.locator(".card").count(),
@@ -259,7 +278,7 @@ try {
     assert.equal(await page.locator(".card").count(), 7);
     await page.locator(".daily-coverage summary").click();
     assert.equal(writes.length, 0);
-    await page.locator("[data-scope=briefing]").click();
+    await collection("briefing");
     assert.ok((await page.locator(".front-grid button").count()) <= 5);
     await page.locator(".front-grid button").first().waitFor();
     assert.equal(await page.locator(".front-grid [data-story='0']").count(), 0);
@@ -276,6 +295,7 @@ try {
     const chunks = listen.locator("li details[open] .voice-passage");
     assert.ok(await seek.nth(1).isDisabled());
     await toggle.click();
+    assert.ok(await listen.locator(":scope > select").isEnabled());
     await seek.last().click();
     assert.equal(await chunks.nth(1).getAttribute("aria-current"), "step");
     assert.equal(await page.evaluate(() => window.spoken.length), 1);
@@ -317,9 +337,9 @@ try {
     await page.locator(".front [data-window=today]").click();
     await page.getByRole("button", { name: "10 min", exact: true }).click();
     await fits();
-    await page.locator("[data-scope=all]").click();
+    await collection("all");
     await page.locator(".source-settings").click();
-    const outlets = page.locator(".outlets input");
+    const outlets = page.locator(".outlets input[type=checkbox]");
     await outlets.nth(1).uncheck();
     await outlets.first().uncheck();
     assert.equal(await page.locator(".outlets .primary").isDisabled(), true);
@@ -397,6 +417,8 @@ try {
       article: {style: "technical", depth: "medium"}, web:true,
     });
     await fits();
+    assert.equal((await page.locator(".ask .ref").last().innerText()).trim().split(/\s/)[0],
+      await page.locator(".context-links .report-number").last().innerText());
     await page.locator(".ask .ref").last().click();
     assert.equal(await page.locator(".context-links a").getAttribute("href"),"https://it.wikipedia.org/?curid=12");
     assert.equal(await page.locator("#context-web-1:focus").count(),1);
@@ -430,7 +452,7 @@ try {
     await page.reload();
     await page.locator(".actions button").first().waitFor();
     assert.equal(await page.locator(".actions [aria-pressed=true]").count(), 2);
-    await page.locator(".filter .scopes button").nth(2).click();
+    await collection("saved");
     const picker = page.locator(".export-picker");
     await picker.locator("summary").click();
     const searchSaved = picker.locator("input[type=search]");
@@ -443,6 +465,15 @@ try {
     assert.equal(await choices.count(), 1);
     await bulk.first().click();
     await searchSaved.clear();
+    const options = page.locator(".export-saved details").last();
+    await options.locator("summary").click();
+    const noLinks = options.locator("input").nth(1);
+    await noLinks.check();
+    await field.fill("noresultfortesting");
+    await page.locator(".recovery").waitFor();
+    await field.press("Escape");
+    assert.ok(await noLinks.isChecked());
+    assert.equal(await picker.locator(".choices input:checked").count(), 1);
     await fits();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -452,20 +483,21 @@ try {
     assert.ok(html.includes("Tetto agli affitti in Parlamento 0"));
     assert.ok(html.includes(institution));
     assert.ok(!html.includes("What happened?"));
+    assert.ok(!html.includes("https://example.org/report"));
     assert.ok(!html.includes("Parlamento 2"));
     await download.delete();
     await bulk.last().click();
     assert.equal(await picker.locator(".choices input:checked").count(), 1);
     assert.match(await picker.locator("label:has(input:checked)").innerText(), /Parlamento 2/);
     assert.equal(await page.locator(".export-saved [role=status] a").count(), 0);
-    await page.locator("[data-scope=updates]").click();
+    await collection("updates");
     await page.locator(".card[data-story='1']").click();
     await page.locator(".thread-links button").first().click();
     assert.match(page.url(), /story=0/);
-    await page.locator("[data-scope=updates]").click();
+    await collection("updates");
     assert.equal(await page.locator(".card").count(), 0);
     await fits();
-    await page.locator("[data-scope=following]").click();
+    await collection("following");
     await page.locator(".watch-settings input").fill("Politica");
     await page.locator(".watch-settings .primary").click();
     const conceal = page.locator(".watch-settings > button[aria-pressed]");
@@ -478,7 +510,7 @@ try {
     await conceal.click();
     await page.locator(".watch-tags button").click();
     assert.equal(await page.locator(".watch-tags button").count(), 0);
-    await page.locator("[data-scope=all]").click();
+    await collection("all");
     await page.locator(".edition-question summary").click();
     await page.locator(".edition-question input[type=checkbox]").check();
     await page
@@ -520,6 +552,38 @@ try {
     assert.equal(writes.at(-1).body.ids, undefined);
     assert.equal(await page.locator(".edition-answer .ref").count(), 0);
     assert.equal(await page.locator(".edition-evidence").count(), 0);
+    await fits();
+    // A cited, ephemeral reply must not outlive its conversation.
+    await field.fill("Parlamento 0");
+    await page.locator(".card").click();
+    await page.locator(".ask textarea").fill("Which report?");
+    await page.locator(".ask .primary").click();
+    await page.locator(".ask .ref").first().click();
+    await page.locator(".selected-claim").waitFor();
+    await page.locator(".thread-links button").first().click();
+    await page.goBack();
+    await page.locator("#evidence").waitFor();
+    assert.equal(await page.locator(".selected-claim, .citation-return").count(), 0);
+    await page.goBack();
+    // Large editions keep the full query scope, even when only a batch is mounted.
+    edition.events = Array.from({length: 95}, (_, i) => ({
+      ...events[2], id: "batch" + i, title: "Batch edition " + i,
+      sources: [{...events[2].sources[0], id: "batch-report-" + i}],
+    }));
+    await page.reload();
+    await page.locator(".batch").waitFor();
+    assert.equal(await page.locator(".card").count(), 40);
+    await page.locator(".batch button").first().click();
+    await page.locator("#card-40:focus").waitFor();
+    assert.equal(await page.locator(".card").count(), 80);
+    await field.fill("Batch 94");
+    assert.equal(await page.locator(".card").count(), 1);
+    await field.press("Escape");
+    await page.locator(".card").first().click();
+    await page.locator(".story-footer button").last().click();
+    assert.match(await page.locator(".story-footer small").innerText(), /2 \/ 95/);
+    await page.locator(".back").click();
+    await page.locator(".card:focus").waitFor();
     await fits();
     assert.deepEqual(errors, []);
     console.log("passed live reader", width, lang);

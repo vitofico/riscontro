@@ -69,7 +69,10 @@ internal class Reader(private val app: Application) {
                     vault.write(it)
                     check(cleanup.edit().remove("sources_pending").commit())
                 }
-            } else restored
+            } else restored.edition?.takeIf { restored.archived.isNotEmpty() }?.let {
+                // Older caches may include a saved copy now represented by a live alias.
+                restored.copy(archived = restored.archivedFor(it, restored.profile))
+            } ?: restored
             val now = System.currentTimeMillis()
             when {
                 (snapshot.session?.expires ?: Long.MAX_VALUE) <= now -> clear(R.string.expired)
@@ -413,6 +416,7 @@ internal class Reader(private val app: Application) {
     }
 
     fun clearConversation() = ui.update { it.copy(answer = null) }
+    fun clearAcross() = ui.update { it.copy(across = null) }
 
     fun ask(story: Story, question: String, token: String, article: ArticleRequest? = null, web: Boolean = false): Job {
         require(validQuestion(question))

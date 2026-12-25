@@ -71,6 +71,19 @@
 .signin input {
   font-size: 16px;
 }
+.signin .sheet .reveal-password {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 44px;
+  cursor: pointer;
+}
+.signin .sheet .reveal-password input {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+  accent-color: var(--green);
+}
 .signin .divider {
   margin: 22px 0;
   display: flex;

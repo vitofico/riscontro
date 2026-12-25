@@ -26,7 +26,7 @@ it("sorts reports stably without renumbering or losing external citations", () =
 });
 
 it("combines language, headline or publisher and excerpt filters while pinning an excluded citation", () => {
-  for (const query of [" DIARIO ", "PARQUE"]) {
+  for (const query of [" DIARIO ", "PARQUE", "Parque Diário"]) {
     const view = reportRows(refs, 4, "new", { ...initialReports, query, language: "es", only: true });
     expect(view.matches).toEqual([original]);
     expect(view.pinned?.id).toBe("new");

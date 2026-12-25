@@ -56,20 +56,31 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
         return minOf(origins.size, outlets.size)
     }
     fun saved(profile: Profile) = id in profile.saved || aliases.any { it in profile.saved }
+    fun lastCursor(profile: Profile): Cursor? {
+        var latest = profile.read[id]
+        for (alias in aliases) {
+            val read = profile.read[alias] ?: continue
+            if (latest == null || read.at > latest.at) latest = read
+        }
+        return latest
+    }
     val headlineOnly get() = sources.isNotEmpty() && sources.all { it.text.isBlank() }
     val knownWorld get() = country == "WORLD" && (places.isNotEmpty() || confidence != "low")
     internal val passages by lazy { searchable() }
     val thread get() = aliases + timeline.filterNot { key -> links.any { it.id == key && it.kind == "related" } }
-    fun threadFollowed(profile: Profile) = id in profile.following || thread.any { it in profile.following }
-    fun followed(profile: Profile, today: String = java.time.LocalDate.now().toString()): Boolean =
+    fun followKey(profile: Profile) = id.takeIf { it in profile.following } ?: thread.firstOrNull { it in profile.following }
+    fun threadFollowed(profile: Profile) = followKey(profile) != null
+    fun followed(profile: Profile, today: String = java.time.LocalDate.now().toString(), prior: Cursor? = null): Boolean =
         match(profile) != null || (thread + id).any { key ->
             val rule = profile.rules[key]
             key in profile.following && (rule?.until == null || today <= rule.until) &&
-                (rule?.confirm != true || originCount >= 2)
+                (rule?.confirm != true || (originCount >= 2 &&
+                    (prior == null || countOrigins(sources.filter { it.id in prior.ids }) < 2)))
         }
     fun update(profile: Profile): Boolean {
-        if (!followed(profile)) return false
-        profile.read[id]?.let { return it.version != version }
+        val last = lastCursor(profile)
+        if (last?.version == version || !followed(profile, prior = last)) return false
+        if (last != null) return true
         return thread.none { key ->
             val cursor = profile.read[key] ?: return@none false
             cursor.date > date || (cursor.date == date && links.any { it.id == key && it.kind == "follow-up" })
@@ -134,6 +145,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 
     fun archivedFor(next: Edition, preferences: Profile): List<Story> {
         val current = next.events.mapTo(hashSetOf()) { it.id }
+        next.events.forEach { current.addAll(it.aliases) }
         val muted = next.sources?.muted.orEmpty()
         return (edition?.events.orEmpty() + archived)
             .asSequence()

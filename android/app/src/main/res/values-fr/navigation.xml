@@ -1,0 +1,14 @@
+<resources>
+    <string name="sections">Rubriques</string>
+    <string name="clear_field">Effacer</string>
+    <string name="last_sync">Dernière actualisation · %1$s</string>
+    <string name="settings_failed">Impossible d’ouvrir les paramètres Android. Vérifiez les notifications dans les paramètres de votre appareil.</string>
+    <string name="saved_empty">Ouvrez un article et appuyez sur Enregistrer pour le lire ici hors connexion.</string>
+    <string name="updates_empty">Vous êtes à jour. Suivez une actualité ou ajoutez une expression pour voir les nouveautés ici.</string>
+    <string name="digest_empty">Aucun article non lu pour cette sélection. Essayez une durée plus longue ou parcourez l’édition du jour.</string>
+    <string name="search_none">Aucun article trouvé. Essayez moins de mots ou le nom d’un journal.</string>
+    <string name="reset_chat">Effacer la conversation et le brouillon en cours ?</string>
+    <string name="export_hidden">Résultats · %1$d  ·  Sélectionnés hors résultats · %2$d</string>
+    <string name="select_matches">Sélectionner les médias trouvés</string>
+    <string name="voice_empty">Aucun article dans votre langue de lecture.</string>
+</resources>

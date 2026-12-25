@@ -49,17 +49,28 @@ export function ExportSaved({
       URL.revokeObjectURL(file.url);
     };
   }, [file]);
-  // The parent keys this component by the ordered story IDs and versions.
-  const [ids, setIds] = useState(() => new Set(stories.map(s => s.id)));
+  // Keep explicit selections and privacy options when filtering saved stories.
+  // Discard any old manual download if the visible edition changes.
+  const revision = JSON.stringify(stories.map(s => [s.id, s.version]));
+  useEffect(() => {
+    setFile(undefined);
+    setFailed(false);
+  }, [revision]);
+  const [selection, setIds] = useState<Set<string>>();
+  const ids = selection ?? new Set(stories.map(s => s.id));
   const [query, search] = useState("");
   const [choose, placeholder, include, exclude, fresh, reports] = labels[lang];
   const selected = stories.filter(s => ids.has(s.id));
   const title = (s: Story) => soften && sensitive(s) ? t("clipWatch") : s.title;
   const matches = stories.filter(s => matchesExport(title(s), s, query));
-  function select(next: Set<string>) {
-    setIds(next);
+  const matchedCount = matches.filter(s => ids.has(s.id)).length;
+  function invalidate() {
     setFile(undefined);
     setFailed(false);
+  }
+  function select(next: Set<string>) {
+    setIds(next);
+    invalidate();
   }
   function start() {
     if (!selected.length) return;
@@ -90,14 +101,23 @@ export function ExportSaved({
       >
         <Download size={16} /> {t("offline")} · {selected.length}
       </button>
-      <small id="offline-note">{t("fileNote")}</small>
+      <small id="offline-note">
+        {t("fileNote")} {soften && selected.some(sensitive) && <strong>{r("fullExport")}</strong>}
+      </small>
       <details className="export-picker">
         <summary>{choose} · {selected.length}/{stories.length}</summary>
         <input type="search" aria-label={placeholder} placeholder={placeholder}
           value={query} onChange={e => search(e.target.value)} />
+        {query.trim() && <small role="status">
+          {t("matchesCount")} · {matches.length} · {choose} · {matchedCount}/{selected.length}
+        </small>}
         <div className="bulk">
           <button disabled={!matches.length} onClick={() => select(changeSelection(ids, matches, true))}>{include}</button>
           <button disabled={!matches.length} onClick={() => select(changeSelection(ids, matches, false))}>{exclude}</button>
+          {query.trim() && <button disabled={!matches.length}
+            onClick={() => select(new Set(matches.map(s => s.id)))}>
+            {r("onlyResults")}
+          </button>}
           <button onClick={() => select(new Set(stories.filter(s => needsExport(s, history)).map(s => s.id)))}>{fresh}</button>
         </div>
         <div className="choices">
@@ -129,10 +149,10 @@ export function ExportSaved({
                       ? { revisit: false }
                       : {}),
                   });
-                  setFile(undefined);
+                  invalidate();
                 }}
               />
-              {r(key)}
+              {r(key)} {key === "revisit" && options.noUrls && r("linksRequired")}
             </label>
           ),
         )}
@@ -142,7 +162,7 @@ export function ExportSaved({
             checked={appearance}
             onChange={(e) => {
               setAppearance(e.target.checked);
-              setFile(undefined);
+              invalidate();
             }}
           />
           {r("appearance")}
@@ -150,7 +170,7 @@ export function ExportSaved({
       </details>
       <div role="status">
         {failed
-          ? r("failed")
+          ? <>{r("failed")} <button className="prep" onClick={start}>{t("retry")}</button></>
           : file && (
               <>
                 {r("started")} ·{" "}

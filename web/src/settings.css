@@ -46,6 +46,11 @@
   background: var(--sunken);
   border-right: 1px solid var(--rule);
 }
+.settings-find {
+  display: flex;
+  align-items: center;
+}
+.settings-find input[type="search"]::-webkit-search-cancel-button { display: none; }
 .settings-menu nav {
   display: grid;
   gap: 6px;

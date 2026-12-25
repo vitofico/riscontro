@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import {
   date,
+  leadSource,
+  sensitive,
   originLink,
   originCount,
   type Language,
@@ -39,6 +41,15 @@ const icons = {
   answer: Sparkles,
 };
 type T = (id: Label) => string;
+export function PreviewTitle({ story, lang, soften }: {
+  story: Story;
+  lang: Language;
+  soften?: boolean;
+}) {
+  if (soften && sensitive(story)) return <span lang={lang}>{translate(lang)("clipWatch")}</span>;
+  return <span lang={story.display_lang || leadSource(story)?.lang}>{story.title}</span>;
+}
+
 export function Evidence({
   s,
   lang,
@@ -213,7 +224,8 @@ export function Claims({
   t,
   lang,
   group = "edition-ref",
-}: References & { claims: Claim[]; group?: string }) {
+  prefix = "",
+}: References & { claims: Claim[]; group?: string; prefix?: string }) {
   const r = readerCopy(lang);
   const [names, setNames] = useState(false);
   const [guide, setGuide] = useState(false);
@@ -255,7 +267,7 @@ export function Claims({
   if (!claims.length) return null;
   function focus(i: number) {
     setCurrent(i);
-    document.getElementById(group + "-text-" + i)?.focus();
+    document.getElementById(prefix + group + "-text-" + i)?.focus();
   }
   return (
     <>
@@ -277,7 +289,7 @@ export function Claims({
                 indices.map((index, ordinal) => (
                   <button
                     key={index}
-                    aria-controls={group + "-text-" + index}
+                    aria-controls={prefix + group + "-text-" + index}
                     onClick={() => focus(index)}
                   >
                     {t(kind)}
@@ -325,7 +337,7 @@ export function Claims({
                   className={guide && i === current ? "guided" : undefined}
                 >
                   <p
-                    id={group + "-text-" + i}
+                    id={prefix + group + "-text-" + i}
                     tabIndex={guide ? 0 : -1}
                     onFocus={() => setCurrent(i)}
                     onClick={() => setCurrent(i)}
@@ -336,7 +348,7 @@ export function Claims({
                       <>
                         {claim.text}{" "}
                         {item.refs.map(({ index, source }, position) => {
-                          const anchor = group + "-" + i + "-" + position;
+                          const anchor = prefix + group + "-" + i + "-" + position;
                           return (
                             <button
                               key={source.id}
@@ -404,6 +416,7 @@ export function Claims({
 }
 
 type AskProps = References & {
+  prefix?: string;
   api: Requester;
   event: Story;
   lang: Language;
@@ -430,6 +443,7 @@ export function Ask({
   learnKey,
   before,
   after,
+  prefix = "",
   ...refs
 }: AskProps) {
   const { t } = refs;
@@ -455,7 +469,9 @@ export function Ask({
   const passage = answer?.claims.at(-1)?.text;
   const size = [...question.trim()].length;
   function submit(article: boolean) {
-    if (busy || (article ? size > 0 : !size || size > 1000) || !allowed()) return;
+    if (busy || (article ? size > 0 : !size || size > 1000)) return;
+    if (article && answers.length && !window.confirm(r("replaceThread"))) return;
+    if (!allowed()) return;
     const prompt = article ? [copy.read, copy[style], durations[depth]].join(" · ") : question.trim();
     const previous = article ? [] : answers.slice(-9);
     const focus = document.activeElement;
@@ -481,7 +497,7 @@ export function Ask({
       edit("");
       requestAnimationFrame(() => {
         if (document.activeElement === document.body || document.activeElement === focus)
-          document.getElementById("story-answer")?.focus();
+          document.getElementById(prefix + "story-answer")?.focus();
       });
     });
   }
@@ -521,7 +537,7 @@ export function Ask({
       </div>
       {answer && (
         <>
-          <h3 className="submitted-question" tabIndex={-1} id="story-answer">
+          <h3 className="submitted-question" tabIndex={-1} id={prefix + "story-answer"}>
             {t("answer")} · {selected + 1}/{answers.length}
           </h3>
           <blockquote>{answer.question}</blockquote>
@@ -554,12 +570,13 @@ export function Ask({
               key={selected}
               lang={lang}
               group="answer-ref"
+              prefix={prefix}
               claims={answer.claims}
               {...refs}
               sources={[...refs.sources,...(answer.background ?? [])]}
               jump={(id,anchor,claim) => {
                 if (answer.background?.some(s => s.id === id)) {
-                  document.getElementById("context-"+id)?.focus();
+                  document.getElementById(prefix+"context-"+id)?.focus();
                 } else refs.jump(id,anchor,claim);
               }}
             />
@@ -571,14 +588,14 @@ export function Ask({
       {answer?.background && <div className="context-links">
         {answer.background.length ? <h3>{copy.background}</h3> : <small>{copy.noWeb}</small>}
         {answer.background.map((s,i) => (
-          <div tabIndex={-1} key={s.id} id={"context-"+s.id}>
-            <Evidence compact s={s} lang={lang} index={i} />
+          <div tabIndex={-1} key={s.id} id={prefix+"context-"+s.id}>
+            <Evidence compact s={s} lang={lang} index={refs.sources.length + i} />
           </div>
         ))}
       </div>}
       {answer && <>
         <button className="prep clear-conversation" disabled={busy} onClick={() => {
-          setAnswers([]); select(0); edit(""); setDraft("");
+          setAnswers([]); select(0); setDraft(""); input.current?.focus();
         }}>{copy.reset}</button>
         <small>{copy.memory}</small>
       </>}
@@ -668,7 +685,7 @@ export function Ask({
             {t("restoreDraft")}
           </button>
         )}
-        <label htmlFor="story-question">{t("question")}</label>
+        <label htmlFor={prefix + "story-question"}>{t("question")}</label>
         <div>
           <textarea
             rows={Math.min(7, Math.max(1, Math.ceil(question.length / 38)))}
@@ -683,13 +700,10 @@ export function Ask({
               }
             }}
             ref={input}
-            id="story-question"
-            aria-describedby="question-notice"
+            id={prefix + "story-question"}
+            aria-describedby={prefix + "question-notice"}
             value={question}
-            onChange={(e) => {
-              edit(e.target.value);
-              setDraft("");
-            }}
+            onChange={(e) => edit(e.target.value)}
             aria-label={t("question")}
             aria-invalid={size > 1000}
             disabled={busy}
@@ -703,7 +717,7 @@ export function Ask({
             <Send size={17} />
           </button>
         </div>
-        <small id="question-notice">
+        <small id={prefix + "question-notice"}>
           {size >= 800 && (
             <>
               {" "}
@@ -725,6 +739,7 @@ export function Discovery({post, available, ...props}: Omit<AskProps, "event"|"s
   available: boolean;
 }) {
   const {lang, api, busy} = props;
+  const prefix = useId() + "-";
   const copy = discovery[lang];
   const [terms, edit] = useState(post?.keywords ?? "");
   const [result, setResult] = useState<Story>();
@@ -755,15 +770,18 @@ export function Discovery({post, available, ...props}: Omit<AskProps, "event"|"s
         onChange={e=>{edit(e.target.value); setResult(undefined); show("");}}/>
       <button disabled={loading || busy || !/[\p{L}\p{N}]/u.test(terms)}>{copy.find}</button>
     </form>
-    <div role="status">{loading ? "…" : message}</div>
+    <div role="status">{loading ? props.t("loading") :
+      result ? props.t("sources") + " · " + result.sources.length : message}</div>
     {result && <>
-      {available && <Ask {...props} event={result} before={false} after={false}
-        sources={result.sources} jump={id=>document.getElementById("discovery-"+id)?.focus()}/>}
-      {result.sources.map(s=><p key={s.id}>
-        <small>{s.outlet} · {s.date}</small>
-        <a id={"discovery-"+s.id} target="_blank" rel="noopener noreferrer" href={s.url}>{s.title} ↗</a>
-        {s.text && <small>{s.text}</small>}
-      </p>)}
+      {available && <Ask {...props} prefix={prefix} event={result} before={false} after={false}
+        sources={result.sources} jump={id=>document.getElementById(prefix+"discovery-"+id)?.focus()}/>}
+      <div className="context-links">
+        {result.sources.map((s, index) => (
+          <div key={s.id} tabIndex={-1} id={prefix+"discovery-"+s.id}>
+            <Evidence compact s={s} index={index} lang={lang} />
+          </div>
+        ))}
+      </div>
     </>}
   </details>;
 }

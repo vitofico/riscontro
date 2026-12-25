@@ -5,7 +5,7 @@
     <string name="export_exclude">Exclure les résultats</string>
     <string name="export_fresh">Seulement les sujets nouveaux ou actualisés</string>
     <string name="export_notice">Toute personne disposant du fichier HTML peut lire les sujets et les articles cités.</string>
-    <string name="export_count">Sujets · %1$d/%2$d   Articles actuels · %3$d</string>
+    <string name="export_count">Sujets · %1$d/%2$d  ·  Articles actuels · %3$d</string>
     <string name="export_file">Exporter en HTML</string>
     <string name="export_success">Fichier HTML enregistré</string>
     <string name="export_failure">Échec de l’exportation. Vérifiez la sélection et réessayez.</string>

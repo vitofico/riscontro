@@ -28,6 +28,9 @@ import java.time.format.FormatStyle
 import java.util.Locale
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -42,7 +45,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     val display = story.readingLanguage(snapshot.editionLanguage, edition.live)
     val archived = snapshot.archived.any { it.id == story.id }
     val saved = story.saved(profile)
-    val followed = story.threadFollowed(profile)
+    val followKey = story.followKey(profile)
+    val followed = followKey != null
     val related = remember(edition, snapshot.archived, story) {
         (edition.events + snapshot.archived).filter { it.id in story.timeline }.distinctBy { it.id }.sortedBy { it.date }
     }
@@ -67,6 +71,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     var reportFilter by remember(story.id) { mutableStateOf(ReportFilter()) }
     val matches = remember(sources, reportFilter) { reportFilter.matching(sources) }
     val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     var allowance by remember(story.id, story.version) { mutableLongStateOf(if (story.headlineOnly) 10L else 90L) }
     val exposure = remember(story.id, story.version) { ReadingExposure() }
     LaunchedEffect(list) {
@@ -91,13 +96,12 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     val watchMatch = story.match(profile)
     val hasPrivate = story.sources.any { it.local_only }
     val canGenerate = !archived && (!edition.live || (edition.route != null && story.hasAiSource))
-    val hasRules = story.id in profile.following
     var awaitingComparison by remember(story.id, story.version) { mutableStateOf(false) }
     // Only move the reader after a deliberate request, never on a background refresh.
     LaunchedEffect(awaitingComparison, story.claims, screen.problem) {
         if (awaitingComparison && (sections.isNotEmpty() || screen.problem != null)) {
             if (screen.problem == null) {
-                val extra = listOf(hasRules, watchMatch != null, hasPrivate).count { it }
+                val extra = listOf(followed, watchMatch != null, hasPrivate).count { it }
                 list.animateScrollToItem(2 + extra)
             }
             awaitingComparison = false
@@ -113,10 +117,13 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             Text(listOf(localCountry(story.country), story.topic).filter(String::isNotBlank).joinToString(" · "), color = MaterialTheme.colorScheme.primary)
             Text(displayDay(story.localDay()), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (edition.live) story.sources.firstOrNull()?.let { SourceLabel(it) }
-            Text(passage(story.title, display), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
+            SelectionContainer {
+                Text(passage(story.title, display), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
+            }
             if (edition.live) {
                 EvidenceLabel(story, true)
-                Text((story.tags + story.places).distinct().joinToString(" · "), style = MaterialTheme.typography.labelLarge)
+                val tags = (story.tags + story.places).filter(String::isNotBlank).distinct()
+                if (tags.isNotEmpty()) Text(tags.joinToString(" · "), style = MaterialTheme.typography.labelLarge)
             }
             StoryExtract(story, display, Int.MAX_VALUE)
         }
@@ -132,16 +139,22 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     if (followed) reader.edit(*(story.thread + story.id).map { Edit("following", it, false) }.toTypedArray())
                     else reader.edit(Edit("following", story.id, true))
                 }, { Text(tr(if (followed) R.string.unfollow else R.string.follow)) })
+                if (reports.isNotEmpty()) TextButton({
+                    // Count from the end so long conversations and comparisons cannot move the target.
+                    val tail = matches.size + sources.count { it.social } + if (edition.live) 1 else 0
+                    val heading = list.layoutInfo.totalItemsCount - tail - 2 // tools and heading
+                    scope.launch { list.scrollToItem(heading.coerceAtLeast(0)) }
+                }) { Text(tr(R.string.sources) + " ↓") }
             }
             if (sections.isEmpty() && (!canGenerate || (edition.live && story.aiOriginCount < 2))) {
                 LocalComparison(story.sources)
             }
         }
-        if (hasRules) item {
-            val confirmation = profile.rules[story.id]?.confirm == true
-            FilterChip(confirmation, { reader.edit(Edit("confirmation", story.id, !confirmation)) },
+        if (followKey != null) item {
+            val confirmation = profile.rules[followKey]?.confirm == true
+            FilterChip(confirmation, { reader.edit(Edit("confirmation", followKey, !confirmation)) },
                 { Text(tr(R.string.wait_for_second)) })
-            profile.rules[story.id]?.until?.let { Text(tr(R.string.follow_until, displayDay(it))) }
+            profile.rules[followKey]?.until?.let { Text(tr(R.string.follow_until, displayDay(it))) }
         }
         watchMatch?.let { term -> item {
             Text(tr(R.string.matches_watch, term), style = MaterialTheme.typography.labelLarge)
@@ -211,7 +224,7 @@ internal fun LocalComparison(sources: List<Source>) {
     val reports = remember(sources) { sources.distinctBy { it.id } }
     if (reports.size < 2) return
     var open by rememberSaveable { mutableStateOf(false) }
-    Button({ open = true }, Modifier.fillMaxWidth()) { Text(tr(R.string.compare)) }
+    Button({ open = true }, Modifier.fillMaxWidth()) { Text(tr(R.string.local_comparison)) }
     if (!open) return
     ModalBottomSheet(
         onDismissRequest = { open = false },
@@ -290,7 +303,7 @@ internal fun Report(source: Source, compact: Boolean = false, number: Int? = nul
                 failed = runCatching { context.startActivity(Intent.createChooser(intent, null)) }.isFailure
             }) { Text(tr(R.string.share_report)) }
             if (failed) {
-                Text(tr(R.string.browser_error))
+                Text(tr(R.string.browser_error), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 SelectionContainer { Text(url.toString()) }
             }
         } else {
@@ -299,7 +312,8 @@ internal fun Report(source: Source, compact: Boolean = false, number: Int? = nul
         }
         if (number != null && !source.social && source.text.isNotBlank()) {
             var expanded by rememberSaveable(source.id) { mutableStateOf(false) }
-            TextButton({ expanded = !expanded }, expandedState(expanded)) {
+            val name = tr(R.string.reports_excerpt) + " · " + source.title
+            TextButton({ expanded = !expanded }, expandedState(expanded).semantics { contentDescription = name }) {
                 Text(tr(R.string.reports_excerpt))
                 DisclosureMark(expanded)
             }
@@ -517,7 +531,7 @@ private fun OtherNewspapers(headline: String) {
         }) { Text(tr(if (copied) R.string.headline_copied else R.string.copy_headline)) }
     }
     failed?.let {
-        Text(tr(R.string.browser_error))
+        Text(tr(R.string.browser_error), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         SelectionContainer { Text(it) }
     }
 }

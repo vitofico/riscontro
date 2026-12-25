@@ -1,5 +1,6 @@
 import type { Language } from "./data";
 const words = {
+  revealPassword: ["Mostra password", "Show password", "Mostrar contraseña", "Afficher le mot de passe", "Passwort anzeigen"],
   revoked: [
     "Sessione revocata.",
     "Session revoked.",

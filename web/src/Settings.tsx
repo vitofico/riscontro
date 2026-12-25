@@ -17,6 +17,7 @@ export const languages = {
   de: "Deutsch",
 };
 export function Settings({
+  appearance, openAccount,
   edition,
   lang,
   api,
@@ -50,6 +51,8 @@ export function Settings({
   close: (notice?: string) => void;
   update: (change: Partial<Edition>) => void;
   changeLanguage: (lang: Language) => void;
+  appearance: () => void;
+  openAccount: () => void;
   sources: () => void;
   sync: { failed: boolean; syncing: boolean; retry: () => void };
 }) {
@@ -59,6 +62,7 @@ export function Settings({
     s = settingsText(lang);
   const { budget, schedule, managed, live, route } = edition;
   const [query, search] = useState("");
+  const searchField = useRef<HTMLInputElement>(null);
   const [section, choose] = useState("budget");
   const [busy, working] = useState(false);
   const [message, tell] = useState("");
@@ -78,6 +82,9 @@ export function Settings({
   };
   const limit = Number(draft.limit),
     automatic = Number(draft.automatic);
+  const validBudget = draft.limit !== "" && draft.automatic !== "" &&
+    Number.isInteger(limit) && limit >= 0 && limit <= 1000 &&
+    Number.isInteger(automatic) && automatic >= 0 && automatic <= 100;
   const budgetChanged =
     limit !== budget.limit || automatic !== budget.automatic;
   const scheduleChanged =
@@ -150,11 +157,10 @@ export function Settings({
       t("ai"),
       Sparkles,
       [
-        s("schedule"),
+        ...(live && managed ? [s("schedule"), t("auto"), s("scheduledLanguage")] : []),
         t("limit"),
         t("share"),
-        t("session"),
-        t("auto"),
+        ...(route && !managed ? [t("session"), t("clearToken")] : []),
         t("prepared"),
         t("remaining"),
       ],
@@ -164,21 +170,19 @@ export function Settings({
       s("reading"),
       BookOpen,
       [
-        t("pin"),
+        ...(live ? [t("pin"), s("multiple"), s("prefer")] : []),
         s("appearance"),
-        s("multiple"),
-        s("prefer"),
         t("language"),
         t("order"),
-        t("manageOutlets"),
-        a("account"),
+        ...(edition.sources ? [t("manageOutlets")] : []),
+        ...(account ? [a("account")] : []),
       ],
     ],
     [
       "privacy",
       s("privacy"),
       ShieldCheck,
-      [t("hideGraphic"), t("pause"), t("forget"), a("sync"), a("sessions")],
+      [t("hideGraphic"), t("pause"), t("forget"), ...(account ? [a("sync"), a("sessions")] : [])],
     ],
   ] as const;
   const fold = (v: string) =>
@@ -193,8 +197,6 @@ export function Settings({
   localHour.setUTCHours(Number(draft.hour), 0, 0, 0);
   if (localHour.getTime() < Date.now())
     localHour.setUTCDate(localHour.getUTCDate() + 1);
-  const shortcut = (selector: string) =>
-    leave(() => document.querySelector<HTMLButtonElement>(selector)?.click());
   return (
     <dialog
       className="settings"
@@ -213,13 +215,20 @@ export function Settings({
       </div>
       <div className="settings-layout">
         <div className="settings-menu">
+          <div className="settings-find">
           <input
+            ref={searchField}
             type="search"
             aria-label={s("search")}
             placeholder={s("search")}
             value={query}
             onChange={(e) => search(e.target.value)}
           />
+          {query && <button aria-label={s("clearSearch")} title={s("clearSearch")}
+            onClick={() => { search(""); searchField.current?.focus(); }}>
+            <X size={16} />
+          </button>}
+          </div>
           <nav aria-label={s("title")}>
             {results.map(([id, name, Icon]) => (
               <button
@@ -266,7 +275,7 @@ export function Settings({
               <fieldset disabled={busy}>
                 <div className="settings-fields">
                   <label>
-                    {t("limit")}
+                    {t("limit")} <small>0–1000</small>
                     <input
                       type="number"
                       name="limit"
@@ -278,7 +287,7 @@ export function Settings({
                     />
                   </label>
                   <label>
-                    {t("share")}
+                    {t("share")} <small>0–100%</small>
                     <input
                       type="number"
                       name="automatic"
@@ -291,8 +300,7 @@ export function Settings({
                   </label>
                 </div>
                 <p role="status">
-                  {t("prepared")} · {Math.floor((limit * automatic) / 100)} /{" "}
-                  {s("day")}
+                  {t("prepared")} · {validBudget ? Math.floor((limit * automatic) / 100) : "—"} / {s("day")}
                 </p>
                 {managed && (
                   <small>
@@ -429,7 +437,7 @@ export function Settings({
                       ))}
                     </select>
                   </label>
-                  <button onClick={() => shortcut(".tools .appearance-open")}>
+                  <button onClick={() => leave(appearance)}>
                     {s("appearance")}
                     <ArrowUpRight size={16} />
                   </button>
@@ -461,6 +469,7 @@ export function Settings({
                     <label>
                       <input
                         type="checkbox"
+                        aria-describedby={profile.chronological ? "order-locked" : undefined}
                         checked={preferMulti && !profile.chronological}
                         disabled={profile.chronological}
                         onChange={() => prioritize(!preferMulti)}
@@ -468,6 +477,7 @@ export function Settings({
                       {s("prefer")} · {t("localOnly")}
                     </label>
                   )}
+                  {live && profile.chronological && <small id="order-locked">{s("orderNote")}</small>}
                   <label>
                     <input
                       type="checkbox"
@@ -526,7 +536,7 @@ export function Settings({
                 </>
               )}
               {account && (
-                <button onClick={() => shortcut(".tools .account-open")}>
+                <button onClick={() => leave(openAccount)}>
                   {a("account")} · {a("sessions")}
                   <ArrowUpRight size={16} />
                 </button>

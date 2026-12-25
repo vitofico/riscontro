@@ -1,6 +1,15 @@
 import type { Language } from "./data";
 
 const copy = {
+  replaceThread: ["Sostituire la conversazione con la nuova lettura?", "Replace this conversation with the new article?", "¿Sustituir la conversación por el nuevo artículo?", "Remplacer cette conversation par le nouvel article ?", "Diese Unterhaltung durch den neuen Artikel ersetzen?"],
+  clearSelection: ["Deseleziona tutto", "Deselect all", "Desmarcar todo", "Tout désélectionner", "Auswahl aufheben"],
+  previousReport: ["Fonte precedente", "Previous report", "Fuente anterior", "Source précédente", "Vorheriger Bericht"],
+  nextReport: ["Fonte successiva", "Next report", "Fuente siguiente", "Source suivante", "Nächster Bericht"],
+  findHint: ["Almeno 3 caratteri", "Enter at least 3 characters", "Escribe al menos 3 caracteres", "Saisissez au moins 3 caractères", "Mindestens 3 Zeichen eingeben"],
+  moreResults: ["Mostra tutti i risultati", "Show all matches", "Mostrar todos los resultados", "Afficher tous les résultats", "Alle Treffer anzeigen"],
+  onlyResults: ["Seleziona solo i risultati", "Select only matches", "Seleccionar solo los resultados", "Sélectionner uniquement les résultats", "Nur Treffer auswählen"],
+  fullExport: ["Il file include anche i titoli sensibili per intero.", "The file includes sensitive headlines in full.", "El archivo incluye los titulares sensibles completos.", "Le fichier contient les titres sensibles en entier.", "Die Datei enthält sensible Schlagzeilen im Wortlaut."],
+  linksRequired: ["Richiede i link nel file.", "Requires links in the file.", "Requiere enlaces en el archivo.", "Nécessite les liens dans le fichier.", "Erfordert Links in der Datei."],
   passageLabel: ["Passaggio", "Passage", "Fragmento", "Passage", "Abschnitt"],
   prevPassage: ["Passaggio precedente", "Previous passage", "Fragmento anterior", "Passage précédent", "Vorheriger Abschnitt"],
   nextPassage: ["Passaggio successivo", "Next passage", "Fragmento siguiente", "Passage suivant", "Nächster Abschnitt"],

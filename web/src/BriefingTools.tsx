@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Check, X } from "lucide-react";
 import { coverage, remaining } from "./briefing";
-import type { Budget, SourceSettings, Story } from "./data";
+import { settingsText } from "./settingsCopy";
+import { normalize } from "./signals";
+import type { Budget, Language, SourceSettings, Story } from "./data";
 import type { Correction, Reason } from "./profile";
 import type { Label } from "./i18n";
 
@@ -175,11 +177,13 @@ export function Usage({
 }
 
 export function SourcePanel({
+  lang,
   settings,
   save,
   close,
   t,
 }: {
+  lang: Language;
   settings: SourceSettings;
   save: (muted: string[]) => Promise<void>;
   close: () => void;
@@ -189,6 +193,24 @@ export function SourcePanel({
   const [muted, setMuted] = useState(() => new Set(settings.muted));
   const [status, setStatus] = useState<"idle" | "saving" | "error">("idle");
   const saving = status === "saving";
+  const s = settingsText(lang);
+  const [query, search] = useState("");
+  const [onlyMuted, filter] = useState(false);
+  const dirty = muted.size !== settings.muted.length ||
+    settings.muted.some((name) => !muted.has(name));
+  const terms = normalize(query).split(" ");
+  const results = settings.outlets.filter((name) => {
+    if (onlyMuted && !muted.has(name)) return false;
+    const text = normalize(name);
+    return terms.every((term) => text.includes(term));
+  });
+  function change(next: Set<string>) {
+    setMuted(next);
+    setStatus("idle");
+  }
+  function dismiss() {
+    if (!saving && (!dirty || window.confirm(s("discard")))) ref.current?.close();
+  }
   const valid = settings.outlets.some(
     (name) => !name.startsWith("@") && !muted.has(name),
   );
@@ -201,26 +223,39 @@ export function SourcePanel({
       className="outlets"
       aria-label={t("manageOutlets")}
       onCancel={(event) => {
-        if (saving) event.preventDefault();
+        event.preventDefault();
+        dismiss();
       }}
       onClose={close}
     >
       <div className="line">
         <h2>{t("manageOutlets")}</h2>
-        <button disabled={saving} onClick={close} aria-label={t("close")}>
+        <button disabled={saving} onClick={dismiss} aria-label={t("close")}>
           <X />
         </button>
       </div>
       <small>{t("feedHelp")}</small>
-      <button
-        className="prep"
-        disabled={saving}
-        onClick={() => setMuted(new Set())}
-      >
-        {t("enableAll")}
-      </button>
+      <input type="search" value={query} aria-label={s("sourceSearch")}
+        placeholder={s("sourceSearch")} onChange={e => search(e.target.value)} />
+      <div className="claim-outline">
+        <button aria-pressed={onlyMuted} onClick={() => filter(!onlyMuted)}>
+          {s("muted")} · {muted.size}
+        </button>
+        <button disabled={saving || !muted.size} onClick={() => change(new Set())}>
+          {t("enableAll")}
+        </button>
+        {dirty && <button disabled={saving} onClick={() => change(new Set(settings.muted))}>
+          {s("reset")}
+        </button>}
+      </div>
+      <small role="status">
+        {saving ? t("loading") : t("matchesCount") + " · " + results.length + "/" + settings.outlets.length}
+        {!results.length && <button className="prep" onClick={() => { search(""); filter(false); }}>
+          {s("clearSearch")}
+        </button>}
+      </small>
       <div className="outlet-list">
-        {settings.outlets.map((name) => (
+        {results.map((name) => (
           <label key={name}>
             <input
               type="checkbox"
@@ -230,7 +265,7 @@ export function SourcePanel({
                 const next = new Set(muted);
                 if (e.target.checked) next.delete(name);
                 else next.add(name);
-                setMuted(next);
+                change(next);
               }}
             />
             {name}

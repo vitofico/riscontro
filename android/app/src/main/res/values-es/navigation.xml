@@ -1,0 +1,14 @@
+<resources>
+    <string name="sections">Secciones</string>
+    <string name="clear_field">Borrar</string>
+    <string name="last_sync">Última actualización · %1$s</string>
+    <string name="settings_failed">No se pudieron abrir los ajustes de Android. Revisa las notificaciones en los ajustes del dispositivo.</string>
+    <string name="saved_empty">Abre una noticia y pulsa Guardar para leerla aquí sin conexión.</string>
+    <string name="updates_empty">Estás al día. Sigue una noticia o añade una frase para ver las novedades aquí.</string>
+    <string name="digest_empty">No hay noticias sin leer para esta selección. Prueba con más tiempo o consulta la edición de hoy.</string>
+    <string name="search_none">No hay noticias coincidentes. Prueba con menos palabras o el nombre de un medio.</string>
+    <string name="reset_chat">¿Borrar la conversación actual y el borrador?</string>
+    <string name="export_hidden">Resultados · %1$d  ·  Seleccionadas fuera de los resultados · %2$d</string>
+    <string name="select_matches">Seleccionar los medios encontrados</string>
+    <string name="voice_empty">No hay noticias en tu idioma de lectura.</string>
+</resources>

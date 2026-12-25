@@ -75,8 +75,7 @@ internal fun SocialDesk(posts: List<Source>, stories: Map<String,Story>, explore
             LazyColumn(Modifier.weight(1f, fill=false),state=list,contentPadding=PaddingValues(vertical=12.dp),
                 verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 item {
-                    OutlinedTextField(filters.query, { update(filters.copy(query = it)) },
-                        Modifier.fillMaxWidth(), singleLine = true, label = { Text(tr(R.string.signal_search)) })
+                    SearchField(filters.query, R.string.signal_search) { update(filters.copy(query = it)) }
                     Row(Modifier.fillMaxWidth()) {
                         TextButton({ expanded = !expanded }, Modifier.weight(1f).then(expandedState(expanded))) {
                             Text(tr(R.string.lead_filters))
@@ -110,8 +109,7 @@ internal fun SocialDesk(posts: List<Source>, stories: Map<String,Story>, explore
                                 lookup = ""
                             }) { Text(tr(R.string.signal_find)) }
                             if (searching == post.id) {
-                                OutlinedTextField(lookup, { lookup = it }, Modifier.fillMaxWidth(),
-                                    singleLine=true, label={ Text(tr(R.string.signal_find)) })
+                                SearchField(lookup, R.string.signal_find) { lookup = it }
                                 val term = words(lookup)
                                 if (term.length >= 3) {
                                     val matches = remember(term, stories) {

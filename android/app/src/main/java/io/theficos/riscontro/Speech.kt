@@ -8,7 +8,8 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -237,9 +238,12 @@ internal fun playbackQueue(items: List<Segment>, start: Int, stopAfter: Boolean)
     return items.subList(0, end)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
     val context = LocalContext.current
+    val locale = ReaderResources.current.configuration.locales[0]
+    val number = remember(locale) { java.text.NumberFormat.getNumberInstance(locale) }
     var rate by remember { mutableFloatStateOf(1f) }
     var stopAfter by remember { mutableStateOf(false) }
     var queue by remember { mutableStateOf(false) }
@@ -358,7 +362,7 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
             }
             TextButton({ queue = true }) {
                 val duration = remainingTime?.let { tr(R.string.audio_remaining, it) } ?: "≈ $minutes min"
-                Text(tr(R.string.audio_queue_title) + " · ${groups.size}/${stories.size} · $duration · $rate×")
+                Text(tr(R.string.audio_queue_title) + " · ${groups.size}/${stories.size} · $duration · ${number.format(rate)}×")
             }
         }
         if (queue) AlertDialog(
@@ -366,7 +370,8 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
             title = { Text(tr(R.string.audio_queue_title)) },
             confirmButton = { TextButton({ queue = false }) { Text(tr(R.string.close)) } },
             text = {
-                LazyColumn {
+                val queueList = rememberLazyListState()
+                LazyColumn(state = queueList) {
                     item {
                         Text(tr(R.string.audio_local_only_voice) + " · ≈ $minutes min")
                         for (lang in segments.map { it.language }.distinct()) {
@@ -378,22 +383,28 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
                             }
                         }
                         Text(tr(R.string.audio_voice_speed), style = MaterialTheme.typography.labelLarge)
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             for (speed in listOf(.75f, 1f, 1.25f, 1.5f, 2f))
-                                FilterChip(rate == speed, { rate = speed }, { Text("$speed×") }, enabled = index < 0)
+                                FilterChip(rate == speed, { rate = speed }, { Text(number.format(speed) + "×") }, enabled = index < 0)
                         }
                         SettingSwitch(tr(R.string.audio_end_story), stopAfter, index < 0) { stopAfter = it }
                         SettingSwitch(tr(R.string.audio_only_language) + " · " + language.uppercase(), single, index < 0) { single = it }
                         SettingSwitch(tr(R.string.audio_extended_voice), extended, index < 0) { extended = it }
                         SettingSwitch(tr(R.string.audio_quiet_voice), quiet) { quiet = it }
-                        if (groups.isEmpty()) Text(tr(R.string.empty))
+                        if (groups.isEmpty()) {
+                            Text(tr(R.string.voice_empty), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                            TextButton({ single = false }) { Text(tr(R.string.all_stories)) }
+                        }
                     }
-                    items(groups.keys.toList(), key = { stories[it].id }) { id ->
+                    itemsIndexed(groups.keys.toList(), key = { _, id -> stories[id].id }) { position, id ->
                         val parts = groups.getValue(id)
                         var expanded by remember { mutableStateOf(false) }
                         HorizontalDivider()
-                        TextButton({ expanded = !expanded }, expandedState(expanded).fillMaxWidth().semantics { selected = story == id }) {
-                            if (story == id) Text("▶  ")
+                        TextButton({
+                            expanded = !expanded
+                            if (expanded) queueList.requestScrollToItem(position + 1)
+                        }, expandedState(expanded).fillMaxWidth().semantics { selected = story == id }) {
+                            if (story == id) Text(if (playing) "▶  " else "Ⅱ  ", Modifier.clearAndSetSemantics {})
                             val duration = remember(parts, rate) { audioTime(parts.map { segments[it] }, rate) }
                             Text(segments[parts.first()].language.uppercase() + " · ≈ $duration · " + stories[id].title,
                                 Modifier.weight(1f), color = if (story == id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)

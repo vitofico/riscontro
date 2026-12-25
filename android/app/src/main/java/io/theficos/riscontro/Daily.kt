@@ -42,7 +42,7 @@ internal fun Snapshot.digest(
     val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toString()
     val stories = ranked(now).filter { story ->
         if (since == null && edition?.live == true && story.localDay() != today) return@filter false
-        val read = profile.read[story.id]
+        val read = story.lastCursor(profile)
         when {
             read != null -> read.version != story.version
             since == null -> true

@@ -6,6 +6,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.*
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.*
@@ -26,15 +29,19 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null) {
             var loading by remember { mutableStateOf(false) }
             var message by remember { mutableIntStateOf(0) }
             var result by remember { mutableStateOf<Story?>(null) }
+            val focus = LocalFocusManager.current
+            val count = terms.codePointCount(0, terms.length)
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TextButton({ show = false }) { Text(tr(R.string.close)) }
-                Text(tr(R.string.discover_open), style = MaterialTheme.typography.titleLarge)
+                Text(tr(R.string.discover_open), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                 Text(tr(R.string.discover_notice), style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(terms, { terms = it.take(100); result = null; message = 0 },
+                OutlinedTextField(terms, { terms = it; result = null; message = 0 },
                     Modifier.fillMaxWidth(), singleLine = true, enabled = !loading && !screen.busy,
+                    isError = count > 100, supportingText = { Text("$count/100") },
                     label = { Text(tr(R.string.discover_terms)) })
                 Button({
+                    focus.clearFocus()
                     loading = true
                     result = null
                     message = 0
@@ -54,15 +61,24 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null) {
                             loading = false
                         }
                     }
-                }, enabled = !loading && !screen.busy && terms.any { it.isLetterOrDigit() }) {
+                }, enabled = !loading && !screen.busy && count <= 100 && terms.any { it.isLetterOrDigit() }) {
                     Text(tr(R.string.discover_find))
                 }
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (message != 0) Text(tr(message))
+                if (loading || screen.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (message != 0) Text(tr(message), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 result?.let { story ->
+                    Text(story.title, Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.titleMedium)
+                    Text(tr(R.string.evidence_count, story.sources.distinctBy { it.id }.size))
                     if (edition.route != null) {
                         var token by remember { mutableStateOf("") }
                         var draft by remember { mutableStateOf("") }
+                        LifecycleResumeEffect(Unit) { onPauseOrDispose { token = "" } }
+                        screen.problem?.let {
+                            Text(tr(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                color = MaterialTheme.colorScheme.error)
+                        }
+                        if (!snapshot.canDispatch(snapshot)) Text(tr(R.string.refresh_language))
                         AiNotice(snapshot, !edition.managed)
                         if (!edition.managed) Secret(token, { token = it }, R.string.token)
                         Exploration(story, screen.answer?.takeIf { it.matches(story, language) },
@@ -74,7 +90,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null) {
                         }
                     }
                     story.sources.forEach { source ->
-                        Text(source.outlet + " · " + source.date, style = MaterialTheme.typography.labelLarge)
+                        Text(source.outlet + " · " + displayDay(source.reportDay()), style = MaterialTheme.typography.labelLarge)
                         Report(source, compact = true)
                     }
                 }
