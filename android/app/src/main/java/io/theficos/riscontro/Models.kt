@@ -20,7 +20,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val id: String, val outlet: String, val lang: String, val title: String, val date: String,
     val url: String = "", val text: String = "", val origin: String = "", val primary: Boolean = false,
     val published_at: String = "", val updated_at: String = "", val format: String = "",
-    val related: List<String> = emptyList(),
+    val related: List<String> = emptyList(), val keywords: String = "",
     val byline: String = "", val social: Boolean = false, val local_only: Boolean = false
 ) {
     val aiEligible get() = !local_only && !social && (title.isNotBlank() || text.isNotBlank())

@@ -15,7 +15,8 @@ export function Signal({story,lang,detail=false}:{story:Story;lang:Language;deta
   </details> : badge;
 }
 
-export function SocialDesk({posts,events,choose,lang}:{
+export function SocialDesk({posts,events,choose,lang,explore}:{
+  explore: (post:Article)=>React.ReactNode;
   posts:Article[]; events:Story[]; choose:(id:string)=>void; lang:Language;
 }) {
   const copy=signalCopy[lang];
@@ -74,6 +75,7 @@ export function SocialDesk({posts,events,choose,lang}:{
           {url && <a href={url} target="_blank" rel="noopener noreferrer">{copy.post} ↗</a>}
           <small>{links.length ? copy.related : copy.none}</small>
           {links.map(s=><button key={s.id} onClick={()=>choose(s.id)}>{s.title} →</button>)}
+          {explore(post)}
           <button aria-expanded={expanded===post.id} onClick={()=>{
             expand(expanded===post.id?"":post.id);find("");
           }}>{copy.find}</button>

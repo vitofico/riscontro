@@ -1,5 +1,4 @@
-//! Optional background reading. No free text, URLs, session identifiers or
-//! model credentials from the request are forwarded to search providers.
+//! Background reading and explicit keyword searches. No provider receives session or model credentials.
 use crate::{
     live,
     types::{Event, Source},
@@ -20,7 +19,7 @@ fn eligible(event: &Event) -> Option<&Source> {
     })
 }
 
-fn keywords(title: &str) -> Vec<String> {
+pub(super) fn keywords(title: &str) -> Vec<String> {
     let mut ranked = Vec::new();
     for (i, w) in title
         .split(|c: char| !c.is_alphanumeric())
@@ -49,6 +48,9 @@ fn keywords(title: &str) -> Vec<String> {
 }
 
 async fn get(url: Url) -> Option<Value> {
+    serde_json::from_slice(&download(url).await?).ok()
+}
+async fn download(url: Url) -> Option<Vec<u8>> {
     let host = url.domain()?;
     let addresses: Vec<_> = tokio::net::lookup_host((host, 443))
         .await
@@ -80,7 +82,7 @@ async fn get(url: Url) -> Option<Value> {
         }
         body.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&body).ok()
+    Some(body)
 }
 
 #[derive(Clone, Copy)]
@@ -310,5 +312,272 @@ mod tests {
             let item = provider.lookup(&words).await.expect("public search match");
             println!("{} {}", item.outlet, item.url);
         }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Query {
+    lang: String,
+    terms: String,
+    #[serde(default)]
+    language: String,
+}
+
+struct ResultSet {
+    reader: String,
+    created: Instant,
+    event: Event,
+}
+static RESULTS: Mutex<Vec<ResultSet>> = Mutex::new(Vec::new());
+fn reader_key(owner: &str, lang: &str) -> String {
+    live::digest(format!("{owner}:{lang}"))
+}
+
+pub(super) fn resolve(owner: &str, lang: &str, id: &str) -> Option<Event> {
+    let key = reader_key(owner, lang);
+    RESULTS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|r| {
+            r.reader == key && r.event.id == id && r.created.elapsed() < Duration::from_secs(1800)
+        })
+        .map(|r| r.event.clone())
+}
+
+fn news_url(lang: &str, words: &[String]) -> Option<Url> {
+    let region = match lang {
+        "en" => "US",
+        "es" => "ES",
+        "it" => "IT",
+        "de" => "DE",
+        "fr" => "FR",
+        _ => return None,
+    };
+    let mut url = Url::parse("https://news.google.com/rss/search").ok()?;
+    url.query_pairs_mut()
+        .append_pair("q", &words.join(" "))
+        .append_pair("hl", if lang == "en" { "en-US" } else { lang })
+        .append_pair("gl", region)
+        .append_pair("ceid", &format!("{region}:{lang}"));
+    Some(url)
+}
+
+fn news(bytes: &[u8], lang: &str, words: &[String]) -> Option<Vec<Source>> {
+    let feed = feed_rs::parser::parse(bytes).ok()?;
+    let mut seen = std::collections::HashSet::new();
+    Some(
+        feed.entries
+            .into_iter()
+            .filter_map(|entry| {
+                let raw = entry.title?.content;
+                let (title, outlet) = raw.rsplit_once(" - ")?;
+                let title = live::visible(title, 300);
+                let outlet = live::visible(outlet, 80);
+                let url = Url::parse(&entry.links.first()?.href).ok()?;
+                let slug = url
+                    .as_str()
+                    .strip_prefix("https://news.google.com/rss/articles/")?
+                    .split('?')
+                    .next()?;
+                let lower = title.to_lowercase();
+                if slug.is_empty()
+                    || !slug
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+                    || url.as_str().len() > 2048
+                    || title.chars().count() < 8
+                    || outlet.is_empty()
+                    || crate::catalogue::personal_outlet(&outlet)
+                    || [
+                        "el país",
+                        "el pais",
+                        "el mundo",
+                        "bluesky",
+                        "facebook",
+                        "instagram",
+                        "x.com",
+                        "twitter",
+                        "reddit",
+                        "youtube",
+                        "tiktok",
+                    ]
+                    .contains(&outlet.to_lowercase().as_str())
+                    || !words
+                        .iter()
+                        .all(|w| lower.split(|c: char| !c.is_alphanumeric()).any(|x| x == w))
+                    || !seen.insert(lower)
+                {
+                    return None;
+                }
+                Some(Source {
+                    id: format!("web-{}", live::digest(format!("{url} {title}"))),
+                    lang: lang.into(),
+                    title,
+                    origin: outlet.clone(),
+                    outlet,
+                    url: url.into(),
+                    date: entry
+                        .published
+                        .map(|d| d.date_naive().to_string())
+                        .unwrap_or_default(),
+                    ..Default::default()
+                })
+            })
+            .take(6)
+            .collect(),
+    )
+}
+
+pub(super) async fn lookup(
+    axum::extract::State(app): axum::extract::State<crate::App>,
+    axum::Extension(crate::Reader(owner)): axum::Extension<crate::Reader>,
+    axum::Json(q): axum::Json<Query>,
+) -> crate::Result<axum::Json<Option<Event>>> {
+    use crate::Error;
+    if !app.db.live || !crate::LANGUAGES.contains(&q.lang.as_str()) || q.terms.chars().count() > 100
+    {
+        return Err(Error("invalid"));
+    }
+    let lang = if crate::LANGUAGES.contains(&q.language.as_str()) {
+        &q.language
+    } else {
+        &q.lang
+    };
+    let words: Vec<_> = q
+        .terms
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .take(6)
+        .collect();
+    if words.is_empty() {
+        return Err(Error("invalid"));
+    }
+    let _permit = LIMIT.try_acquire().map_err(|_| Error("busy"))?;
+    let url = news_url(lang, &words).ok_or(Error("invalid"))?;
+    let (rss, wiki) = tokio::join!(
+        tokio::time::timeout(Duration::from_secs(6), download(url)),
+        Provider::Wiki(lang).lookup(&words)
+    );
+    let articles = rss.ok().flatten().and_then(|b| news(&b, lang, &words));
+    if articles.is_none() && wiki.is_none() {
+        return Err(Error("unavailable"));
+    }
+    let mut sources = articles.unwrap_or_default();
+    sources.extend(wiki);
+    let Some(first) = sources.first() else {
+        return Ok(axum::Json(None));
+    };
+    let reader = reader_key(&owner, &q.lang);
+    let event = Event {
+        id: format!(
+            "research-{}",
+            live::digest(serde_json::to_vec(&(&reader, &sources)).unwrap())
+        ),
+        version: crate::types::evidence_version(&sources),
+        date: first.date.clone(),
+        country: "WORLD".into(),
+        topic: "Web".into(),
+        title: first.title.clone(),
+        sources,
+        ..Default::default()
+    };
+    let mut results = RESULTS.lock().unwrap();
+    results.retain(|r| r.event.id != event.id && r.created.elapsed() < Duration::from_secs(1800));
+    if results.len() >= 128 {
+        results.remove(0);
+    }
+    results.push(ResultSet {
+        reader,
+        created: Instant::now(),
+        event: event.clone(),
+    });
+    Ok(axum::Json(Some(event)))
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+    #[tokio::test]
+    #[ignore = "requires public news search"]
+    async fn live_discovery() {
+        for (lang, one, two) in [
+            ("en", "solar", "energy"),
+            ("it", "energia", "solare"),
+            ("es", "energía", "solar"),
+            ("fr", "énergie", "solaire"),
+            ("de", "erneuerbare", "energien"),
+        ] {
+            let words = [one.into(), two.into()];
+            let bytes = tokio::time::timeout(
+                Duration::from_secs(8),
+                download(news_url(lang, &words).unwrap()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let sources = news(&bytes, lang, &words).unwrap();
+            assert!(!sources.is_empty(), "{lang}");
+            crate::answers::preflight(
+                &Event {
+                    sources,
+                    ..Default::default()
+                },
+                &[],
+            )
+            .unwrap();
+        }
+    }
+    #[test]
+    fn search_uses_canonical_locales_without_redirects() {
+        for lang in crate::LANGUAGES {
+            let url = news_url(lang, &["solar".into()]).unwrap();
+            let hl = url.query_pairs().find(|(k, _)| k == "hl").unwrap().1;
+            assert_eq!(hl, if lang == "en" { "en-US" } else { lang });
+        }
+    }
+
+    #[test]
+    fn temporary_sources_are_reader_and_language_scoped() {
+        let id = "research-scope";
+        RESULTS.lock().unwrap().push(ResultSet {
+            reader: reader_key("owner", "it"),
+            created: Instant::now(),
+            event: Event {
+                id: id.into(),
+                ..Default::default()
+            },
+        });
+        assert!(resolve("owner", "it", id).is_some());
+        assert!(resolve("other", "it", id).is_none());
+        assert!(resolve("owner", "es", id).is_none());
+        RESULTS.lock().unwrap().retain(|r| r.event.id != id);
+    }
+
+    #[test]
+    fn news_requires_topic_and_safe_links() {
+        let words = ["solar".into(), "energy".into()];
+        let rss = |link: &str, title: &str| {
+            format!(
+                r#"<rss version="2.0"><channel><title>Results</title><item><title>{title}</title><link>{link}</link></item></channel></rss>"#
+            )
+        };
+        let link = "https://news.google.com/rss/articles/ABC_123?oc=5";
+        for (url, title, count) in [
+            (link, "Solar energy - Example", 1),
+            ("https://example.org", "Solar energy - Example", 0),
+            (link, "Solar eclipse - Example", 0),
+            (link, "Solar energy - EL PAÍS", 0),
+        ] {
+            assert_eq!(
+                news(rss(url, title).as_bytes(), "en", &words)
+                    .unwrap()
+                    .len(),
+                count
+            );
+        }
+        assert!(news_url("evil", &words).is_none());
     }
 }

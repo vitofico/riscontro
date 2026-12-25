@@ -693,3 +693,53 @@ export function Ask({
     </div>
   );
 }
+
+import { discovery } from "./discovery";
+
+export function Discovery({post, available, ...props}: Omit<AskProps, "event"|"sources"|"jump"|"before"|"after"> & {
+  post?: Article;
+  available: boolean;
+}) {
+  const {lang, api, busy} = props;
+  const copy = discovery[lang];
+  const [terms, edit] = useState(post?.keywords ?? "");
+  const [result, setResult] = useState<Story>();
+  const [message, show] = useState("");
+  const [loading, pending] = useState(false);
+  async function search() {
+    pending(true);
+    show("");
+    setResult(undefined);
+    try {
+      const match = await api<Story|null>("research", {
+        terms:terms.trim(), lang, language:terms.trim() === post?.keywords ? post.lang : lang,
+      });
+      if (match) setResult(match);
+      else show(copy.empty);
+    } catch {
+      show(copy.failed);
+    } finally {
+      pending(false);
+    }
+  }
+  return <details className="discovery">
+    <summary>{copy.open}</summary>
+    <p>{copy.notice}</p>
+    <form onSubmit={e=>{ e.preventDefault(); void search(); }}>
+      <input type="search" aria-label={copy.terms} placeholder={copy.terms} value={terms}
+        maxLength={100} disabled={loading || busy}
+        onChange={e=>{edit(e.target.value); setResult(undefined); show("");}}/>
+      <button disabled={loading || busy || !/[\p{L}\p{N}]/u.test(terms)}>{copy.find}</button>
+    </form>
+    <div role="status">{loading ? "…" : message}</div>
+    {result && <>
+      {available && <Ask {...props} event={result} before={false} after={false}
+        sources={result.sources} jump={id=>document.getElementById("discovery-"+id)?.focus()}/>}
+      {result.sources.map(s=><p key={s.id}>
+        <small>{s.outlet} · {s.date}</small>
+        <a id={"discovery-"+s.id} target="_blank" rel="noopener noreferrer" href={s.url}>{s.title} ↗</a>
+        {s.text && <small>{s.text}</small>}
+      </p>)}
+    </>}
+  </details>;
+}

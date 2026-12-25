@@ -52,6 +52,12 @@ pub fn relate(posts: &mut [Value], events: &[Event]) {
             .filter(|id| seen.insert(*id))
             .take(3)
             .collect();
+        let clean = text
+            .split_whitespace()
+            .filter(|w| !w.contains("://") && !w.starts_with('@'))
+            .collect::<Vec<_>>()
+            .join(" ");
+        p["keywords"] = json!(crate::research::keywords(&clean).join(" "));
         p["related"] = json!(related);
     }
 }

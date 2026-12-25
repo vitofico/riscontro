@@ -320,7 +320,11 @@ impl App {
         claims: Vec<Claim>,
     ) -> Result<Json<InferenceResponse>> {
         let budget = self.db.budget(owner, None).await?;
-        self.check_revision(owner, lang, event, related).await?;
+        if related.is_some() && event.id.starts_with("research-") {
+            research::resolve(owner, lang, &event.id).ok_or(Error("stale"))?;
+        } else {
+            self.check_revision(owner, lang, event, related).await?;
+        }
         Ok(Json(InferenceResponse {
             background: vec![],
             claims,
@@ -516,7 +520,11 @@ async fn ask(
     let req = input.selection;
     let question = normalized_question(&input.question)?;
     let identity = input.reading.identity(question)?;
-    let events = app.db.for_reader(&owner, &req.lang).await?;
+    let events = if id.starts_with("research-") {
+        vec![research::resolve(&owner, &req.lang, &id).ok_or(Error("stale"))?]
+    } else {
+        app.db.for_reader(&owner, &req.lang).await?
+    };
     let event = events.iter().find(|e| e.id == id).ok_or(Error("missing"))?;
     if req.version != event.version {
         return Err(Error("stale"));
@@ -758,6 +766,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let api = Router::new()
         .route("/me/sources", put(catalogue::update))
         .route("/me/schedule", put(schedule))
+        .route("/research", post(research::lookup))
         .route("/events/{id}/ask", post(ask))
         .route("/ask", post(survey::ask))
         .route("/edition", get(edition))
