@@ -33,13 +33,55 @@ const title = (s: Story) =>
   `<span lang="${escape(s.display_lang || leadSource(s)?.lang || "")}">${escape(s.title)}</span>`;
 const storyLink = (s: Story) => `<a href="#${fragment(s)}">${title(s)}</a>`;
 type Evidence = { source: Article; parent: Story };
-function directory(label: string, items: Map<string, string[]>) {
+const indexLabels = {
+  it: [
+    "Per data",
+    "Lingue delle fonti",
+    "Testate",
+    "Articoli distinti",
+    "Rettifiche e questioni aperte",
+  ],
+  es: [
+    "Por fecha",
+    "Idiomas de las fuentes",
+    "Medios",
+    "Artículos distintos",
+    "Correcciones y cuestiones abiertas",
+  ],
+  en: [
+    "By date",
+    "Source languages",
+    "Publications",
+    "Distinct reports",
+    "Corrections and open issues",
+  ],
+  fr: [
+    "Par date",
+    "Langues des sources",
+    "Publications",
+    "Articles distincts",
+    "Rectifications et questions en suspens",
+  ],
+  de: [
+    "Nach Datum",
+    "Sprachen der Quellen",
+    "Medien",
+    "Verschiedene Berichte",
+    "Korrekturen und offene Punkte",
+  ],
+};
+
+function directory(
+  label: string,
+  items: Map<string, string[]>,
+  format = (key: string) => key,
+) {
   return items.size
     ? `<details><summary>${label}</summary><dl>${Array.from(items)
         .sort(([a], [b]) => a.localeCompare(b))
         .map(
           ([key, links]) =>
-            `<dt>${escape(key)}</dt>${links.map((link) => `<dd>${link}</dd>`).join("")}`,
+            `<dt>${escape(format(key))}</dt>${links.map((link) => `<dd>${link}</dd>`).join("")}`,
         )
         .join("")}</dl></details>`
     : "";
@@ -85,7 +127,13 @@ export function offlineEdition(
   stories = stories.map(redact);
   const selected = new Map(stories.map((s) => [s.id, s]));
   const topics = new Map<string, string[]>(),
-    outlets = new Map<string, string[]>();
+    outlets = new Map<string, string[]>(),
+    days = new Map<string, string[]>(),
+    languages = new Map<string, string[]>(),
+    issues = new Map<string, string[]>();
+  const reports = new Set<string>();
+  const [byDate, sourceLanguages, publications, distinctReports, openIssues] =
+    indexLabels[lang];
   const contents: string[] = [];
   const articles = stories
     .map((story, i) => {
@@ -123,6 +171,12 @@ export function offlineEdition(
             return "";
           }
           const anchor = `c${i}-${++count}`;
+          if (["correction", "disputed", "uncertain"].includes(claim.kind))
+            append(
+              issues,
+              t(claim.kind),
+              `<a href="#${anchor}">${title(story)} · ${t(claim.kind)} ${count}</a>`,
+            );
           const notes = ids.map((id) => {
             if (!register.has(id))
               register.set(id, { ...available.get(id)!, n: register.size + 1 });
@@ -137,7 +191,9 @@ export function offlineEdition(
           return `<section id="${anchor}"><h3>${t(claim.kind)} ${count}</h3><p>${escape(claim.text)} ${notes.join(" ")}</p></section>`;
         })
         .join("");
-      const heading = `${date(storyDay(story), lang)} · ${t(story.country)} · ${escape(story.topic)}`;
+      const day = storyDay(story);
+      append(days, day, storyLink(story));
+      const heading = `${date(day, lang)} · ${t(story.country)} · ${escape(story.topic)}`;
       contents.push(
         `<li>${storyLink(story)}<br><small>${heading} · ${t("sources")} ${register.size} · ${t("compare")} ${count}</small></li>`,
       );
@@ -145,11 +201,15 @@ export function offlineEdition(
       const groups = new Map<Story, string[]>();
       for (const { source: s, parent, n } of register.values()) {
         const anchor = `s${i}-${n}`;
-        append(
-          outlets,
-          s.outlet,
-          `<a href="#${anchor}">${title(story)} [${n}]</a>`,
-        );
+        // The same report can also be present in a second story's history.
+        // Keep its per-story citations, but index the report only once.
+        if (!reports.has(s.id)) {
+          reports.add(s.id);
+          const link = `<a href="#${anchor}">${title(story)} [${n}]</a>`;
+          append(outlets, s.outlet, link);
+          const language = s.lang.trim().toUpperCase();
+          if (language) append(languages, language, link);
+        }
         const url = options.noUrls ? null : originLink(s.url);
         const blocks = paragraphs(s.text);
         const back = backlinks.get(s.id);
@@ -212,7 +272,13 @@ export function offlineEdition(
  </style></head>
  <body id="top"><h1 id="index">${label}</h1>
  <small>${live ? t("downloaded") : t("demo")} ${options.noTime ? "" : `· ${now.toLocaleString(lang)} · ${now.toISOString()}`}</small>
- <nav aria-labelledby="index">${directory(r("topics"), topics)}${directory(t("sources"), outlets)}<ol>${contents.join("")}</ol></nav>
+ <small>${publications} ${outlets.size} · ${sourceLanguages} ${languages.size} · ${distinctReports} ${reports.size}</small>
+ <nav aria-labelledby="index">
+   ${directory(r("topics"), topics)}${directory(t("sources"), outlets)}
+   ${directory(sourceLanguages, languages)}${directory(byDate, days, (day) => date(day, lang))}
+   ${directory(openIssues, issues)}
+   <ol>${contents.join("")}</ol>
+ </nav>
  <main aria-label="${t("saved")}">${articles}</main></body></html>`;
 }
 

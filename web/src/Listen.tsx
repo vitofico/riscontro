@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Headphones,
+  ChevronLeft,
+  ChevronRight,
   Pause,
   Play,
   Square,
@@ -10,7 +12,18 @@ import {
 import type { Language, Story } from "./data";
 import { translate } from "./i18n";
 import { readerCopy } from "./readerCopy";
-import { narration, narrationSeconds } from "./speech";
+import {
+  narration, narrationSeconds, remainingSeconds, duration, chosenVoices, voiceGroups,
+} from "./speech";
+import "./listen.css";
+
+const controls = {
+  it: ["Voce locale", "Passaggio precedente", "Passaggio successivo", "Tempo rimasto", "Seleziona un passaggio per ascoltare da lì."],
+  en: ["Local voice", "Previous passage", "Next passage", "Time left", "Select a passage to listen from there."],
+  es: ["Voz local", "Pasaje anterior", "Pasaje siguiente", "Tiempo restante", "Selecciona un pasaje para escuchar desde ahí."],
+  fr: ["Voix locale", "Passage précédent", "Passage suivant", "Temps restant", "Sélectionnez un passage pour commencer l’écoute à cet endroit."],
+  de: ["Lokale Stimme", "Vorheriger Abschnitt", "Nächster Abschnitt", "Verbleibende Zeit", "Wähle einen Abschnitt, um dort mit dem Hören zu beginnen."],
+};
 
 export function Listen({
   stories,
@@ -21,6 +34,7 @@ export function Listen({
 }) {
   const t = translate(lang),
     r = readerCopy(lang);
+  const [voiceLabel, previous, next, remaining, hint] = controls[lang];
   const [voices, updateVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [waiting, wait] = useState(true);
   const [single, only] = useState(false);
@@ -37,9 +51,12 @@ export function Listen({
   const active = useRef<SpeechSynthesisUtterance | null>(null);
   const synth = window.speechSynthesis;
   const supported = !!synth && !!window.SpeechSynthesisUtterance;
+  const [preferences, prefer] = useState<Record<string, string>>({});
+  const groups = useMemo(() => voiceGroups(voices), [voices]);
+  const selected = useMemo(() => chosenVoices(groups, preferences), [groups, preferences]);
   const items = useMemo(
-    () => narration(stories, lang, voices, single, extended),
-    [stories, lang, voices, single, extended],
+    () => narration(stories, lang, selected, single, extended),
+    [stories, lang, selected, single, extended],
   );
   const content = useMemo(
     () => JSON.stringify(items.map((i) => [i.id, i.text, i.voice.voiceURI])),
@@ -180,6 +197,25 @@ export function Listen({
           >
             <SkipBack size={15} />
           </button>
+          <div className="passage-controls">
+            <button
+              aria-label={previous}
+              title={previous}
+              disabled={part === 0}
+              onClick={() => play(index, part - 1, paused)}
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <small>{part + 1} / {current.chunks.length}</small>
+            <button
+              aria-label={next}
+              title={next}
+              disabled={part + 1 >= current.chunks.length}
+              onClick={() => play(index, part + 1, paused)}
+            >
+              <ChevronRight size={16} />
+            </button>
+          </div>
           <button
             aria-label={t("nextAudio")}
             title={t("nextAudio")}
@@ -207,8 +243,10 @@ export function Listen({
         ))}
       </select>
       <small>
-        {t("audioLength")} · ≈ {Math.ceil(narrationSeconds(items, rate) / 60)}{" "}
-        min
+        {current ? remaining : t("audioLength")} · ≈{" "}
+        {duration(current
+          ? remainingSeconds(items, index, part, rate, stopAfter)
+          : narrationSeconds(items, rate))}
       </small>
       {error ? (
         <small role="alert">{t("voiceError")}</small>
@@ -256,22 +294,49 @@ export function Listen({
           />
           {r("extended")}
         </label>
+        {[...groups].map(([key, group]) => {
+          const item = items.find((item) => group.includes(item.voice));
+          if (group.length < 2 || !item) return null;
+          return (
+            <label key={key} className="voice-choice">
+              {voiceLabel} · {key.toUpperCase()}
+              <select
+                disabled={!!current}
+                value={item.voice.voiceURI}
+                onChange={(e) => prefer({ ...preferences, [key]: e.target.value })}
+              >
+                {group.map((voice) => (
+                  <option key={voice.voiceURI} value={voice.voiceURI}>
+                    {voice.name} ({voice.lang})
+                  </option>
+                ))}
+              </select>
+            </label>
+          );
+        })}
         <ol>
           {items.map((item, i) => (
             <li key={item.id} lang={item.voice.lang}>
               <details open={i === index}>
-                <summary lang={item.titleLang}>{item.title}</summary>
+                <summary lang={item.titleLang}>
+                  {item.title} <small>· ≈ {duration(narrationSeconds([item], rate))}</small>
+                </summary>
                 <button type="button" lang={lang} onClick={() => play(i)}>
                   {t("listen")}
                 </button>
+                <small lang={lang}>{hint}</small>
                 <p id={"audio-" + i}>
-                  {item.chunks.map((chunk, j) =>
-                    index === i && part === j ? (
-                      <mark key={j}>{chunk} </mark>
-                    ) : (
-                      <span key={j}>{chunk} </span>
-                    ),
-                  )}
+                  {item.chunks.map((chunk, j) => (
+                    <button
+                      type="button"
+                      className="passage"
+                      key={j}
+                      aria-current={index === i && part === j ? "step" : undefined}
+                      onClick={() => play(i, j)}
+                    >
+                      {chunk}
+                    </button>
+                  ))}
                 </p>
               </details>
             </li>

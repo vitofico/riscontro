@@ -153,7 +153,8 @@ try {
     await page.addInitScript(() => {
       const voices = [
         { lang: "it-IT", localService: false, voiceURI: "remote" },
-        { lang: "it-IT", localService: true, voiceURI: "local" },
+        { lang: "it-IT", localService: true, voiceURI: "local", name: "One" },
+        { lang: "it-IT", localService: true, voiceURI: "second", name: "Two" },
       ];
       Object.defineProperty(window, "speechSynthesis", {
         value: Object.assign(new EventTarget(), {
@@ -161,11 +162,12 @@ try {
           cancel: () => {},
           speak: (item) => {
             window.voiceUsed = item.voice.voiceURI;
+            window.spoken = [...(window.spoken || []), item];
           },
         }),
       });
       Object.defineProperty(window, "SpeechSynthesisUtterance", {
-        value: class {},
+        value: class { constructor(text) { this.text = text; } },
       });
     });
     await page.goto(server.resolvedUrls.local[0]);
@@ -218,10 +220,40 @@ try {
     assert.ok((await page.locator(".front-grid button").count()) <= 5);
     await page.locator(".front-grid button").first().waitFor();
     assert.equal(await page.locator(".front-grid [data-story='0']").count(), 0);
-    await page.locator(".listen select").selectOption("1.5");
-    await page.locator(".listen > button").first().click();
+    const listen = page.locator(".listen");
+    const toggle = listen.locator(":scope > button").first();
+    await listen.locator(":scope > select").selectOption("1.5");
+    await listen.locator(":scope > details > summary").click();
+    const voices = listen.locator(".voice-choice select");
+    assert.equal(await voices.locator("option").count(), 2);
+    await voices.selectOption("second");
+    await toggle.click();
+    assert.equal(await page.evaluate(() => window.voiceUsed), "second");
+    const seek = listen.locator(".passage-controls button");
+    const chunks = listen.locator("li details[open] .passage");
+    assert.ok(await seek.first().isDisabled());
+    await toggle.click();
+    await seek.last().click();
+    assert.equal(await chunks.nth(1).getAttribute("aria-current"), "step");
+    assert.equal(await page.evaluate(() => window.spoken.length), 1);
+    await toggle.click();
+    assert.equal(await page.evaluate(() => window.spoken[1].text), await chunks.nth(1).textContent());
+    await seek.first().click();
+    await chunks.last().click();
+    assert.ok(await seek.last().isDisabled());
+    await page.evaluate(() => window.spoken[2].onend());
+    assert.equal(await page.evaluate(() => window.spoken.length), 4);
+    await fits();
+    await page.evaluate(() => {
+      const synth = window.speechSynthesis;
+      const reduced = synth.getVoices().filter((v) => v.voiceURI !== "second");
+      synth.getVoices = () => reduced;
+      synth.dispatchEvent(new Event("voiceschanged"));
+    });
+    await seek.first().waitFor({ state: "detached" });
+    await toggle.click();
     assert.equal(await page.evaluate(() => window.voiceUsed), "local");
-    await page.locator(".listen > button").last().click();
+    await listen.locator(":scope > button").last().click();
     await page.evaluate(() => {
       const synth = window.speechSynthesis;
       const remote = synth.getVoices().filter((v) => !v.localService);
@@ -324,11 +356,29 @@ try {
     await page.locator("dialog .primary").click();
     await page.locator("dialog").waitFor({ state: "hidden" });
     assert.deepEqual(edition.schedule, { lang, hour: 7 });
+    await page.evaluate(() => {
+      const key = "riscontro.profile.1";
+      const profile = JSON.parse(localStorage.getItem(key));
+      profile.saved.push("2");
+      localStorage.setItem(key, JSON.stringify(profile));
+    });
     await page.reload();
     await page.locator(".actions button").first().waitFor();
     assert.equal(await page.locator(".actions [aria-pressed=true]").count(), 2);
     await page.locator(".filter .scopes button").nth(2).click();
-    await page.locator(".card").waitFor();
+    const picker = page.locator(".export-picker");
+    await picker.locator("summary").click();
+    const searchSaved = picker.locator("input[type=search]");
+    const choices = picker.locator(".choices input");
+    const bulk = picker.locator(".bulk button");
+    assert.equal(await choices.count(), 2);
+    await bulk.nth(1).click();
+    assert.ok(await page.locator(".download-saved").isDisabled());
+    await searchSaved.fill("congreso");
+    assert.equal(await choices.count(), 1);
+    await bulk.first().click();
+    await searchSaved.clear();
+    await fits();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       page.locator(".download-saved").click(),
@@ -337,7 +387,12 @@ try {
     assert.ok(html.includes("Tetto agli affitti in Parlamento 0"));
     assert.ok(html.includes(institution));
     assert.ok(!html.includes("What happened?"));
+    assert.ok(!html.includes("Parlamento 2"));
     await download.delete();
+    await bulk.last().click();
+    assert.equal(await picker.locator(".choices input:checked").count(), 1);
+    assert.match(await picker.locator("label:has(input:checked)").innerText(), /Parlamento 2/);
+    assert.equal(await page.locator(".export-saved [role=status] a").count(), 0);
     await page.locator("[data-scope=updates]").click();
     await page.locator(".card[data-story='1']").click();
     await page.locator(".thread-links button").first().click();

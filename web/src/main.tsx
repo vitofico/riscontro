@@ -45,6 +45,7 @@ import {
 } from "./desk";
 import { briefing, development } from "./briefing";
 import { Headlines, ReasonPanel, SourcePanel } from "./BriefingTools";
+import { recordExport } from "./exportSelection";
 import { ExportSaved } from "./ExportSaved";
 import { indexReports, evidenceFor } from "./readerEvidence";
 import { readerCopy } from "./readerCopy";
@@ -1033,17 +1034,12 @@ function App({ access }: { access: Access }) {
                     events={events}
                     lang={lang}
                     live={live}
-                    onDownload={() => {
+                    history={profile.exports}
+                    soften={live && !!profile.soften}
+                    onDownload={(downloaded) => {
                       setProfile((p) => ({
                         ...p,
-                        exports: Object.fromEntries(
-                          [
-                            ...Object.entries(p.exports ?? {}).filter(([id]) =>
-                              p.saved.includes(id),
-                            ),
-                            ...feed.map((e) => [e.id, e.version]),
-                          ].slice(-500),
-                        ),
+                        exports: recordExport(p, downloaded),
                       }));
                     }}
                   />

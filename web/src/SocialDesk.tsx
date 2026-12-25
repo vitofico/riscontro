@@ -1,3 +1,6 @@
+import { defaultFilters, filterLabels, filterLeads } from "./socialFilters";
+import { translate } from "./i18n";
+import "./socialFilters.css";
 import { useState } from "react";
 import { date, originLink, type Article, type Story, type Language } from "./data";
 import { signal, signalCopy, normalize } from "./signals";
@@ -16,25 +19,55 @@ export function SocialDesk({posts,events,choose,lang}:{
   posts:Article[]; events:Story[]; choose:(id:string)=>void; lang:Language;
 }) {
   const copy=signalCopy[lang];
-  const [query,edit]=useState("");
+  const labels = filterLabels[lang];
+  const [filters, setFilters] = useState(defaultFilters);
   const [expanded,expand]=useState("");
   const [lookup,find]=useState("");
-  const terms=normalize(query).split(" ");
-  const results=posts.filter(p=>terms.every(t=>normalize(p.outlet+" "+p.title).includes(t)));
-  const byId=new Map(events.map(e=>[e.id,e]));
+  const accounts = [...new Set(posts.map((post) => post.outlet))].sort();
+  const languages = [...new Set(posts.map((post) => post.lang))].sort();
+  // Keep the selected value visible if a refresh removes the last matching post.
+  if (filters.account && !accounts.includes(filters.account)) accounts.push(filters.account);
+  if (filters.language && !languages.includes(filters.language)) languages.push(filters.language);
+  const results = filterLeads(posts, events, filters);
+  function update(changes: Partial<typeof filters>) {
+    setFilters({ ...filters, ...changes });
+    expand("");
+    find("");
+  }
+  function select(key: Exclude<keyof typeof filters, "query">, options: [string, string][]) {
+    return (
+      <select aria-label={labels[key]} value={filters[key]}
+        onChange={(e) => update({ [key]: e.target.value })}>
+        <option value="">{labels[key]}</option>
+        {options.map(([value, label]) => (
+          <option value={value} key={value}>{label}</option>
+        ))}
+      </select>
+    );
+  }
   const matches=normalize(lookup).length >= 3 ? events.filter(e=>
     [e.title,...e.sources.map(s=>s.title)].some(t=>normalize(t).includes(normalize(lookup)))
   ).slice(0,5) : [];
   return <details className="social-desk">
     <summary>{copy.leads} · {posts.length}</summary>
     <small>{copy.notice}</small>
-    <input type="search" aria-label={copy.search} placeholder={copy.search} value={query}
-      onChange={e=>{edit(e.target.value);expand("");}}/>
+    <input type="search" aria-label={copy.search} placeholder={copy.search} value={filters.query}
+      onChange={(e) => update({ query: e.target.value })}/>
+    <div className="social-filters">
+      {select("account", accounts.map((name) => [name, name]))}
+      {select("language", languages.map((code) => [code, code.toUpperCase()]))}
+      {select("related", [["linked", labels.linked], ["unlinked", labels.unlinked]])}
+      {select("order", [["newest", labels.newest], ["oldest", labels.oldest]])}
+    </div>
+    <div className="social-count">
+      <small role="status">{translate(lang)("matchesCount")} · {results.length} / {posts.length}</small>
+      <button type="button" disabled={!Object.values(filters).some(Boolean)}
+        onClick={() => update(defaultFilters)}>{labels.reset}</button>
+    </div>
     {!results.length && <p>{copy.empty}</p>}
     <div className="social-list">
-      {results.map(post=>{
+      {results.map(({post, links})=>{
         const url=originLink(post.url);
-        const links=(post.related??[]).flatMap(id=>byId.get(id)??[]);
         return <section key={post.id}>
           <small>{post.outlet} · {date(post.date,lang)}</small>
           <p lang={post.lang}>{post.title}</p>

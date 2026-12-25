@@ -1,0 +1,36 @@
+.export-picker input[type=search] {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  padding: .6rem;
+  font: inherit;
+  color: inherit;
+  background: var(--sunken);
+  border: 1px solid var(--rule);
+  border-radius: .4rem;
+}
+.export-picker .choices {
+  max-height: 34vh;
+  overflow-y: auto;
+  margin-block: .4rem;
+}
+.export-picker .choices label {
+  border-top: 1px solid var(--rule);
+  cursor: pointer;
+  min-height: 2rem;
+}
+.export-picker button {
+  text-align: start;
+  padding: .45rem .55rem;
+  border-radius: .4rem;
+  border: 1px solid var(--rule);
+  color: var(--green);
+  font: inherit;
+}
+.export-picker .bulk {
+  display: flex;
+  gap: .35rem;
+  flex-wrap: wrap;
+  margin-block: .55rem;
+}

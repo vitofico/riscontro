@@ -1,0 +1,28 @@
+.listen .passage-controls {
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+}
+.listen .voice-choice {
+  flex-wrap: wrap;
+}
+.listen .voice-choice select {
+  max-width: 100%;
+  border-bottom: 1px solid var(--rule-strong);
+}
+.listen button.passage {
+  display: block;
+  width: 100%;
+  text-align: start;
+  border-radius: 0;
+  border: none;
+  border-inline-start: 3px solid transparent;
+  padding: .35rem .6rem;
+  font: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.listen button.passage[aria-current] {
+  border-inline-start-color: var(--green);
+  background: var(--mint);
+}
