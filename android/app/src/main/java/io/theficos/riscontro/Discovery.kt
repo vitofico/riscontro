@@ -14,13 +14,16 @@ import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.*
 
 @Composable
-internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null) {
+internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, storyId: String? = null, restricted: Boolean = false, secondary: Boolean = false) {
     val snapshot = screen.snapshot
     val session = snapshot.session ?: return
     val edition = snapshot.edition ?: return
     val language = snapshot.editionLanguage
     var show by remember(session.id, language, post?.id) { mutableStateOf(false) }
-    OutlinedButton({ show = true }) { Text(tr(R.string.discover_open)) }
+    val title = tr(if (storyId != null) R.string.deep_explore else R.string.discover_open)
+    if (secondary) TextButton({ show = true }) { Text(tr(R.string.one_manual)) }
+    else if (storyId != null) Button({ show = true }, Modifier.fillMaxWidth()) { Text(title) }
+    else OutlinedButton({ show = true }) { Text(title) }
     if (!show) return
     Dialog({ show = false }) {
         Surface(shape = MaterialTheme.shapes.large) {
@@ -35,10 +38,33 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null) {
             var result by remember { mutableStateOf<Story?>(null) }
             val focus = LocalFocusManager.current
             val count = terms.codePointCount(0, terms.length)
+            suspend fun search(id: String?) {
+                loading = true
+                result = null
+                message = 0
+                try {
+                    val request = Api(session.origin,session)
+                    val query = terms.trim()
+                    val lang = locale
+                    result = withContext(Dispatchers.IO) { request.research(language, query, lang, id) }
+                    if (result == null) message = R.string.discover_empty
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    message = R.string.discover_failed
+                } finally {
+                    loading = false
+                }
+            }
+            LaunchedEffect(storyId) { if (storyId != null) search(storyId) }
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TextButton({ show = false }) { Text(tr(R.string.close)) }
-                Text(tr(R.string.discover_open), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                if (storyId != null) Text(tr(if (restricted) R.string.one_private else R.string.one_free))
+                var refine by remember { mutableStateOf(false) }
+                if (result != null) TextButton({ refine = !refine }) { Text(tr(R.string.one_manual)) }
+                if (!loading && (result == null || refine)) {
                 Text(tr(R.string.discover_notice), style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(terms, { terms = it; result = null; message = 0 },
                     Modifier.fillMaxWidth(), singleLine = true, enabled = !loading && !screen.busy,
@@ -55,27 +81,10 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null) {
                 }, enabled = !loading && !screen.busy) { Text(tr(R.string.studio_resetterms)) }
                 Button({
                     focus.clearFocus()
-                    loading = true
-                    result = null
-                    message = 0
-                    scope.launch {
-                        try {
-                            val query = terms.trim()
-                            result = withContext(Dispatchers.IO) {
-                                Api(session.origin, session).research(language, query,
-                                    locale)
-                            }
-                            if (result == null) message = R.string.discover_empty
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            message = R.string.discover_failed
-                        } finally {
-                            loading = false
-                        }
-                    }
+                    scope.launch { refine = false; search(null) }
                 }, enabled = !loading && !screen.busy && count <= 100 && words.size <= 6 && terms.any { it.isLetterOrDigit() }) {
                     Text(tr(R.string.discover_find))
+                }
                 }
                 if (loading || screen.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (message != 0) Text(tr(message), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -83,7 +92,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null) {
                     Text(story.title, Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.titleMedium)
                     Text(tr(R.string.evidence_count, story.sources.distinctBy { it.id }.size))
-                    if (edition.route != null) {
+                    if (edition.route != null && (edition.budget.spent < edition.budget.limit || screen.answer?.matches(story,language) == true)) {
                         var token by remember { mutableStateOf("") }
                         var draft by remember { mutableStateOf("") }
                         LifecycleResumeEffect(Unit) { onPauseOrDispose { token = "" } }
@@ -102,9 +111,8 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null) {
                             token = ""
                         }
                     }
-                    story.sources.forEach { source ->
-                        Text(source.outlet + " · " + displayDay(source.reportDay()), style = MaterialTheme.typography.labelLarge)
-                        Report(source, compact = true)
+                    story.sources.forEachIndexed { index, source ->
+                        Report(source, compact = true, number = index+1)
                     }
                 }
             }

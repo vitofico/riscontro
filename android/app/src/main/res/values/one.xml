@@ -1,0 +1,15 @@
+<resources>
+    <string name="one_why">What happened, why it matters and what remains unclear.</string>
+    <string name="one_options">Length and sources</string>
+    <string name="one_online">Search the web</string>
+    <string name="one_cost">1 AI request</string>
+    <string name="one_again">Refresh reading</string>
+    <string name="one_manual">Find other sources</string>
+    <string name="one_results">More sources found</string>
+    <string name="one_free">Browse public sources without using your AI budget.</string>
+    <string name="one_private">Find public coverage. Personal feed text stays private.</string>
+    <string name="one_terms">Search uses words from a public headline. Search providers never receive your question.</string>
+    <string name="one_ask">Ask a question</string>
+    <string name="one_details">Read with these sources</string>
+    <string name="one_found">Search matches to check</string>
+</resources>

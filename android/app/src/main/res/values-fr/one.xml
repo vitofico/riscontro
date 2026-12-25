@@ -1,0 +1,15 @@
+<resources>
+    <string name="one_why">Les faits, les enjeux et les questions en suspens.</string>
+    <string name="one_options">Durée et sources</string>
+    <string name="one_online">Recherche web</string>
+    <string name="one_cost">1 requête IA</string>
+    <string name="one_again">Actualiser la lecture</string>
+    <string name="one_manual">Chercher d’autres sources</string>
+    <string name="one_results">Autres sources trouvées</string>
+    <string name="one_free">Consultez les sources publiques sans utiliser votre budget IA.</string>
+    <string name="one_private">Recherchez des sources publiques. Les textes privés restent confidentiels.</string>
+    <string name="one_terms">La recherche utilise les mots d’un titre public. Votre question reste hors des moteurs de recherche.</string>
+    <string name="one_ask">Poser une question</string>
+    <string name="one_details">Lire avec ces sources</string>
+    <string name="one_found">Résultats à vérifier</string>
+</resources>

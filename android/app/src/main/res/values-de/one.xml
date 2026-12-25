@@ -1,0 +1,15 @@
+<resources>
+    <string name="one_why">Was passiert ist, warum es zählt und was offen bleibt.</string>
+    <string name="one_options">Dauer und Quellen</string>
+    <string name="one_online">Im Web suchen</string>
+    <string name="one_cost">1 KI-Anfrage</string>
+    <string name="one_again">Text aktualisieren</string>
+    <string name="one_manual">Weitere Quellen suchen</string>
+    <string name="one_results">Weitere Quellen gefunden</string>
+    <string name="one_free">Öffentliche Quellen ohne KI-Budget lesen.</string>
+    <string name="one_private">Öffentliche Berichte suchen. Private Feed-Texte bleiben privat.</string>
+    <string name="one_terms">Die Suche verwendet Wörter einer öffentlichen Überschrift. Ihre Frage wird nicht an Suchdienste gesendet.</string>
+    <string name="one_ask">Frage stellen</string>
+    <string name="one_details">Mit diesen Quellen lesen</string>
+    <string name="one_found">Zu prüfende Suchtreffer</string>
+</resources>

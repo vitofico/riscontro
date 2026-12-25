@@ -546,7 +546,7 @@ async fn ask(
     let event = selected.as_ref().unwrap_or(event);
     answers::preflight(event, &context)?;
     let background = if input.reading.web && app.db.live {
-        research::search(event).await
+        research::search(event, if selected.is_some() { &[] } else { &events }).await
     } else {
         Vec::new()
     };

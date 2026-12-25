@@ -142,11 +142,14 @@ internal class Api(
         }
         return json.decodeFromString(send("/api/v1/ask", payload.toString(), inference = true).first)
     }
-    fun research(language: String, terms: String, sourceLanguage: String): Story? {
+    fun research(language: String, terms: String, sourceLanguage: String, event: String? = null): Story? {
         val payload = buildJsonObject {
             put("lang", language)
-            put("terms", terms)
-            put("language", sourceLanguage)
+            if (event != null) put("event", event)
+            else {
+                put("terms", terms)
+                put("language", sourceLanguage)
+            }
         }
         return json.decodeFromString(send("/api/v1/research", payload.toString()).first)
     }
