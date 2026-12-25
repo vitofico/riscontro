@@ -12,12 +12,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.*
 
-internal class Turn(val question: String, val claims: List<Claim>)
+internal class Turn(val question: String, val claims: List<Claim>, val background: List<Source>? = null)
 internal class ArticleRequest(val style: String, val depth: String)
 
 private fun String.excerpt(limit: Int) = substring(0, offsetByCodePoints(0, minOf(limit, codePointCount(0, length))))
 
-internal fun readingOptions(article: ArticleRequest?, turns: List<Turn>): JsonObject? = when {
+internal fun readingOptions(article: ArticleRequest?, turns: List<Turn>, web: Boolean = false): JsonObject? {
+    if (web) return buildJsonObject {
+        readingOptions(article, turns)?.let { options -> options.forEach { (k,v) -> put(k,v) } }
+        put("web",true)
+    }
+    return when {
     article != null -> buildJsonObject {
         putJsonObject("article") {
             put("style", article.style)
@@ -35,6 +40,27 @@ internal fun readingOptions(article: ArticleRequest?, turns: List<Turn>): JsonOb
     }
 }
 
+}
+
+internal fun Story.readingTopic() = topic_key.ifBlank { topic }
+
+internal fun Snapshot.learnStyle(story: Story, choice: ArticleRequest): Snapshot {
+    if (profile.paused || story.readingTopic().isBlank()) return this
+    val topic = story.readingTopic()
+    val recent = (readingChoices[topic].orEmpty() + "${choice.style}/${choice.depth}").takeLast(5)
+    return copy(readingChoices = (readingChoices - topic).entries.toList().takeLast(63)
+        .associate { it.key to it.value } + (topic to recent))
+}
+
+internal fun Snapshot.learnedStyle(story: Story): ArticleRequest? {
+    if (profile.paused) return null
+    val choices = readingChoices[story.readingTopic()]?.asReversed() ?: return null
+    fun favorite(values: List<String>) = values.maxByOrNull { v -> values.count { it == v } }
+    val style = favorite(choices.map { it.substringBefore('/') }) ?: return null
+    val depth = favorite(choices.map { it.substringAfter('/') }) ?: return null
+    return if (style in styles && depth in depths) ArticleRequest(style, depth) else null
+}
+
 private val styles = mapOf("news" to R.string.deep_news, "plain" to R.string.deep_plain,
     "technical" to R.string.deep_technical, "narrative" to R.string.deep_narrative,
     "brief" to R.string.deep_brief, "analysis" to R.string.deep_analysis)
@@ -44,10 +70,12 @@ private val depths = mapOf("flash" to "30 s", "short" to "2 min", "medium" to "5
 @Composable
 internal fun Exploration(
     story: Story, answer: Answer?, evidence: Map<String, Source>, enabled: Boolean, busy: Boolean,
-    draft: String, edit: (String) -> Unit, clear: () -> Unit, send: (String, ArticleRequest?) -> Unit
+    draft: String, edit: (String) -> Unit, clear: () -> Unit,
+    learned: ArticleRequest? = null, forget: () -> Unit = {}, send: (String, ArticleRequest?, Boolean) -> Unit
 ) {
-    var style by rememberSaveable { mutableStateOf("news") }
-    var depth by rememberSaveable { mutableStateOf("short") }
+    var style by rememberSaveable(learned?.style) { mutableStateOf(learned?.style ?: "news") }
+    var depth by rememberSaveable(learned?.depth) { mutableStateOf(learned?.depth ?: "short") }
+    var web by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     val start = remember { BringIntoViewRequester() }
     var waiting by remember { mutableStateOf(false) }
@@ -64,7 +92,13 @@ internal fun Exploration(
             Text(tr(R.string.deep_explore), Modifier.weight(1f))
             DisclosureMark(expanded)
         }
+        SettingSwitch(tr(R.string.deep_search), web, !busy) { web = it }
+        if (web) Text(tr(R.string.deep_disclosure) + " Wikipedia · GOV.UK · Europe PMC", style = MaterialTheme.typography.bodySmall)
         if (expanded) {
+            if (learned != null) {
+                Text(tr(R.string.deep_learned), style = MaterialTheme.typography.bodySmall)
+                TextButton(forget, enabled = !busy) { Text(tr(R.string.deep_forgetstyle)) }
+            }
             Text(tr(R.string.deep_style), style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 styles.forEach { (id, label) ->
@@ -80,7 +114,7 @@ internal fun Exploration(
             val label = tr(R.string.deep_read)
             val title = label + " · " + tr(styles.getValue(style)) + " · " + depths.getValue(depth)
             Text(tr(R.string.deep_length), style = MaterialTheme.typography.bodySmall)
-            Button({ waiting = true; send(title, ArticleRequest(style, depth)) },
+            Button({ waiting = true; send(title, ArticleRequest(style, depth), web) },
                 Modifier.fillMaxWidth(), enabled = enabled && draft.isBlank()) { Text(label) }
         }
         val turns = remember(answer) { answer?.turns().orEmpty() }
@@ -95,7 +129,15 @@ internal fun Exploration(
                 }
             }
             if (turn.claims.isEmpty()) Text(tr(R.string.insufficient))
-            turn.claims.forEach { ClaimPassage(it, evidence) }
+            val references = remember(turn, evidence) { evidence + turn.background.orEmpty().associateBy { it.id } }
+            turn.claims.forEach { ClaimPassage(it, references) }
+            turn.background?.let { reports ->
+                if (reports.isEmpty()) Text(tr(R.string.deep_noweb), style = MaterialTheme.typography.bodySmall)
+                else {
+                    Text(tr(R.string.deep_background), style = MaterialTheme.typography.titleMedium)
+                    reports.forEach { Report(it, compact = true) }
+                }
+            }
             TextButton({ edit(""); clear() }, enabled = !busy) { Text(tr(R.string.deep_reset)) }
             Text(tr(R.string.deep_memory), style = MaterialTheme.typography.bodySmall)
         }
@@ -118,7 +160,7 @@ internal fun Exploration(
         OutlinedTextField(draft, { edit(it) }, Modifier.fillMaxWidth(), maxLines = 5, enabled = !busy,
             isError = draft.length > 1000, supportingText = { QuestionCounter(draft) },
             label = { Text(tr(R.string.ask)) })
-        Button({ waiting = true; send(draft.trim(), null) }, enabled = enabled && validQuestion(draft)) {
+        Button({ waiting = true; send(draft.trim(), null, web) }, enabled = enabled && validQuestion(draft)) {
             Text(tr(R.string.send))
         }
     }

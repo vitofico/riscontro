@@ -232,6 +232,8 @@ pub(crate) fn question_key(
 // constrained output schema and every citation.
 #[derive(Serialize)]
 struct Report<'a> {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    background: bool,
     id: String,
     event: String,
     #[serde(flatten)]
@@ -247,6 +249,7 @@ fn reports_for_model<'a>(current: &str, evidence: &'a [Passage<'a>]) -> Vec<Repo
             let next = events.len() + 1;
             let event = events.entry(passage.event).or_insert(next);
             Report {
+                background: passage.event == "web-background",
                 id: format!("R{}", index + 1),
                 event: format!("E{event}"),
                 passage,
@@ -428,7 +431,11 @@ fn parse(
             if !report.date.is_empty() && guards::publication_date(text, report.date) {
                 local.insert(report.date.to_string());
             }
-            if !report.primary && !origin.is_empty() && origin != "unknown" {
+            if report.event != "web-background"
+                && !report.primary
+                && !origin.is_empty()
+                && origin != "unknown"
+            {
                 if corroborate {
                     for quantity in &local {
                         witnesses
@@ -515,6 +522,34 @@ mod tests {
             .into_iter()
             .find(|e| e.id == "rent-vote")
             .unwrap()
+    }
+
+    #[test]
+    fn search_results_can_be_cited_but_never_confirm_news() {
+        let news = event();
+        let mut context = Event {
+            id: "web-background".into(),
+            ..Default::default()
+        };
+        for outlet in ["Wikipedia", "Europe PMC"] {
+            context.sources.push(Source {
+                id: outlet.into(),
+                outlet: outlet.into(),
+                origin: outlet.into(),
+                title: "Solar energy".into(),
+                lang: "en".into(),
+                ..Default::default()
+            });
+        }
+        let related = [context];
+        let reports = checked_passages(&news, &related).unwrap();
+        let input = reports_for_model(&news.id, &reports);
+        assert_eq!(input.iter().filter(|r| r.background).count(), 2);
+        let mut reply = json!({"claims":[{"kind":"emphasis","text":"Energia solare.","evidence":[
+            {"source":"Wikipedia","quote":"Solar energy"},{"source":"Europe PMC","quote":"Solar energy"}]}]});
+        assert!(parse(&reply.to_string(), &reports, false).is_ok());
+        reply["claims"][0]["kind"] = json!("agreement");
+        assert!(parse(&reply.to_string(), &reports, false).is_err());
     }
 
     #[test]

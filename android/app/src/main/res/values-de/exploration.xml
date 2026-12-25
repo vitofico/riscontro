@@ -17,4 +17,11 @@
     <string name="deep_changes">Was hat sich seit den früheren Berichten geändert?</string>
     <string name="deep_gaps">Was bleibt offen?</string>
     <string name="deep_explain">Kannst du diese Passage näher erklären?</string>
+    <string name="deep_search">Im Web suchen</string>
+    <string name="deep_disclosure">Nur Stichwörter einer öffentlichen Schlagzeile, eventuell übersetzt. Die Suchdienste erhalten keine Frage.</string>
+    <string name="deep_background">Hintergrundquellen</string>
+    <string name="deep_noweb">Keine passenden Webtreffer. Nur vorhandene Berichte wurden verwendet.</string>
+    <string name="deep_learned">Gelernte Einstellungen für dieses Thema</string>
+    <string name="deep_forgetstyle">Stil und Dauer zurücksetzen</string>
+    <string name="deep_providers">Verwendete Quellen</string>
 </resources>

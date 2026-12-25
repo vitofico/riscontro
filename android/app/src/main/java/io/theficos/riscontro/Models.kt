@@ -85,7 +85,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val route: String? = null, val live: Boolean = false, val managed: Boolean = false
 )
 @Serializable data class Across(val events: List<Story>, val claims: List<Claim>, val budget: Budget)
-@Serializable data class Synthesis(val claims: List<Claim>, val budget: Budget)
+@Serializable data class Synthesis(val claims: List<Claim>, val budget: Budget, val background: List<Source> = emptyList())
 @Serializable data class Cursor(val at: Long, val version: Int, val date: String, val ids: List<String>)
 @Serializable data class FollowRule(val until: String? = null, val confirm: Boolean = false)
 @Serializable data class Profile(
@@ -107,6 +107,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val session: Session? = null, val pending: Pending? = null,
     val edition: Edition? = null, val editionLanguage: String = "",
     val profile: Profile = Profile(), val edits: List<Edit> = emptyList(),
+    val readingChoices: Map<String, List<String>> = emptyMap(),
     val interest: Map<String, Interest> = emptyMap(), val notifications: Boolean = false,
     val archived: List<Story> = emptyList(),
     val quiet: QuietHours = QuietHours(), val editionTag: String? = null,

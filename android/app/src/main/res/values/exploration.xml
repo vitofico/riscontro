@@ -17,4 +17,11 @@
     <string name="deep_changes">What changed since earlier reports?</string>
     <string name="deep_gaps">What remains unclear?</string>
     <string name="deep_explain">Can you explain this passage in more detail?</string>
+    <string name="deep_search">Search the web</string>
+    <string name="deep_disclosure">Only keywords from a public headline, possibly translated. Search providers never receive your question.</string>
+    <string name="deep_background">Background sources</string>
+    <string name="deep_noweb">No usable web results. Only existing reports were used.</string>
+    <string name="deep_learned">Learned preferences for this topic</string>
+    <string name="deep_forgetstyle">Reset style and length</string>
+    <string name="deep_providers">Sources consulted</string>
 </resources>

@@ -17,4 +17,11 @@
     <string name="deep_changes">¿Qué ha cambiado desde las primeras noticias?</string>
     <string name="deep_gaps">¿Qué queda por aclarar?</string>
     <string name="deep_explain">¿Puedes explicar mejor este pasaje?</string>
+    <string name="deep_search">Buscar en la web</string>
+    <string name="deep_disclosure">Solo palabras clave de un titular público, posiblemente traducidas. La pregunta no se envía al buscador.</string>
+    <string name="deep_background">Fuentes de contexto</string>
+    <string name="deep_noweb">Sin resultados web utilizables. Solo se usaron las fuentes disponibles.</string>
+    <string name="deep_learned">Preferencias aprendidas para este tema</string>
+    <string name="deep_forgetstyle">Restablecer estilo y duración</string>
+    <string name="deep_providers">Fuentes consultadas</string>
 </resources>

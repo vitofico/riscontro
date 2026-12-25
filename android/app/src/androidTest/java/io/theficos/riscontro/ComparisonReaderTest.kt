@@ -39,6 +39,24 @@ class ComparisonReaderTest {
         assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
+    @Test fun compactOriginalOnlyShowsTitleAndLink() {
+        val report = Source("r", "RaiNews", "it", "Il nuovo parco", "2026-12-24",
+            url="https://example.org/report", text="Anteprima riservata", local_only=true)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        Column(Modifier.safeDrawingPadding()) { Report(report, compact=true) }
+                    }
+                }
+            }
+            awaitText("Il nuovo parco")
+            awaitText("example.org")
+            assertNull(find("Anteprima riservata"))
+            assertNull(find("Condividi articolo"))
+        }
+    }
+
     @Test fun chooseArticleThenReadCitedTextAndReset() {
         val report = Source("r", "RaiNews", "it", "Il nuovo parco", "2026-12-24")
         val story = Story("s", 1, report.title, report.date, "Natura", "IT", listOf(report))
@@ -50,7 +68,8 @@ class ComparisonReaderTest {
                         var draft by remember { mutableStateOf("") }
                         Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
                             Exploration(story, answer, mapOf("r" to report), true, false,
-                                draft, { draft = it }, { answer = null }) { text, article ->
+                                draft, { draft = it }, { answer = null }) { text, article, web ->
+                                check(!web)
                                 answer = Answer("s", 1, "it", text,
                                     listOf(Claim("overview", "Articolo ${article?.style} ${article?.depth}", listOf("r"))))
                             }

@@ -1,3 +1,4 @@
+import {styleKey} from "./reading";
 import { Newspapers } from "./Newspapers";
 import { Settings, languages } from "./Settings";
 import { settingsText } from "./settingsCopy";
@@ -1510,7 +1511,8 @@ function App({ access }: { access: Access }) {
                     <div hidden={tab !== "compare"}>
                       <Ask
                         api={api}
-                        key={story.id + lang + story.version}
+                        key={JSON.stringify([story.id,lang,story.version,profile.paused,account?.id])}
+                        learnKey={profile.paused ? undefined : styleKey(account?.id)}
                         last={earlier?.at}
                         event={story}
                         before={!!before}
@@ -1548,6 +1550,7 @@ function App({ access }: { access: Access }) {
                           s={s}
                           lang={lang}
                           index={i}
+                          compact={s.id !== citation && !s.social}
                           active={s.id === citation}
                           opened={opened.has(s.id)}
                           selected={
@@ -1656,6 +1659,7 @@ function App({ access }: { access: Access }) {
           sync={sync}
           forget={() => {
             forget();
+            try { localStorage.removeItem(styleKey(account?.id)); } catch { /* Storage unavailable */ }
             setPrevious(undefined);
             clear();
           }}

@@ -33,14 +33,14 @@ struct Feed {
     #[serde(default)]
     social: bool,
 }
-fn digest(data: impl AsRef<[u8]>) -> String {
+pub(crate) fn digest(data: impl AsRef<[u8]>) -> String {
     Sha256::digest(data)[..12]
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
 }
 
-fn visible(text: &str, max: usize) -> String {
+pub(crate) fn visible(text: &str, max: usize) -> String {
     let html = scraper::Html::parse_fragment(text);
     let joined = html.root_element().text().collect::<Vec<_>>().join(" ");
     let text = joined.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -430,7 +430,7 @@ fn leads(feed: &Feed, bytes: &[u8], intake: &mut Intake) -> Option<Vec<Source>> 
     )
 }
 
-fn internet(ip: IpAddr) -> bool {
+pub(crate) fn internet(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(a) => {
             !a.is_private()

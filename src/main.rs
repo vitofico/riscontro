@@ -11,6 +11,7 @@ mod embeddings;
 mod ingest;
 mod live;
 mod model;
+mod research;
 mod scheduler;
 mod spending;
 mod store;
@@ -159,6 +160,8 @@ fn explicit_payer_and_question_policy() {
 
 #[derive(Serialize)]
 struct InferenceResponse {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    background: Vec<types::Source>,
     claims: Vec<Claim>,
     version: i32,
     budget: store::Budget,
@@ -315,6 +318,7 @@ impl App {
         let budget = self.db.budget(owner, None).await?;
         self.check_revision(owner, lang, event, related).await?;
         Ok(Json(InferenceResponse {
+            background: vec![],
             claims,
             version: event.version,
             budget,
@@ -522,13 +526,30 @@ async fn ask(
     let token = app.payer(req.token.as_deref())?.token();
     let c = app.connection.as_ref().ok_or(Error("token"))?;
     answers::preflight(event, &related)?;
-    // Only the hash of the question enters the ledger. Related versions also invalidate answers.
-    let key = answers::question_key(input.reading.task(), &req.lang, &identity, &related)?;
+    let mut context = related.clone();
+    let background = if input.reading.web && app.db.live {
+        research::search(event).await
+    } else {
+        Vec::new()
+    };
+    if !background.is_empty() {
+        context.insert(
+            0,
+            Event {
+                id: "web-background".into(),
+                sources: background.clone(),
+                ..Default::default()
+            },
+        );
+    }
+    answers::preflight(event, &context)?;
+    // Cache identity includes the exact retrieved evidence, never just the search terms.
+    let key = answers::question_key(input.reading.task(), &req.lang, &identity, &context)?;
     let claims = app
         .infer(&owner, event, &key, Mode::Manual, token.is_some(), async {
             answers::ask(
                 event,
-                &related,
+                &context,
                 &req.lang,
                 question,
                 &input.reading,
@@ -537,8 +558,11 @@ async fn ask(
             .await
         })
         .await?;
-    app.deliver(&owner, &req.lang, event, Some(&related), claims)
-        .await
+    let mut response = app
+        .deliver(&owner, &req.lang, event, Some(&related), claims)
+        .await?;
+    response.0.background = background;
+    Ok(response)
 }
 
 async fn budget(
