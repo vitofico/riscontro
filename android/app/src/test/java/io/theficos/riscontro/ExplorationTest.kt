@@ -5,6 +5,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ExplorationTest {
+    @Test fun postsAndWireCopiesNeverRaiseTheEvidenceLevel() {
+        val a=Source("a","A","it","Eclissi","2026-12-24",origin="Agence")
+        val b=a.copy(id="b",outlet="B")
+        val leads=listOf(a.copy(id="p",social=true,origin="Social"),a.copy(id="d",primary=true,origin="Agency"))
+        val story=Story("s",1,"Eclissi","2026-12-24","Natura","IT",listOf(a,b)+leads)
+        assertEquals(R.string.signal_single,story.signal())
+        val independent=story.copy(sources=listOf(a,b.copy(origin="Desk B")))
+        assertEquals(R.string.signal_multiple,independent.signal())
+        val agreement=Claim("agreement","Fact",listOf("a","b"))
+        assertEquals(R.string.signal_agreement,independent.copy(claims=listOf(agreement)).signal())
+        assertEquals(R.string.signal_conflict,independent.copy(claims=listOf(agreement,agreement.copy(kind="disputed"))).signal())
+    }
+
     @Test fun preferencesAreByTopicBoundedAndPaused() {
         val story = Story("id",1,"A","2026-01-01","Tech","IT",emptyList())
         val plain = ArticleRequest("plain","flash")

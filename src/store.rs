@@ -290,7 +290,7 @@ impl Database {
         if !self.live {
             return Ok(Vec::new());
         }
-        Ok(self.connect().await?.query("SELECT data FROM articles WHERE data->>'social'='true' AND seen_at>now()-interval '1 hour' ORDER BY data->>'date' DESC LIMIT 25",&[]).await?.into_iter().map(|r|r.get(0)).collect())
+        Ok(self.connect().await?.query("SELECT data FROM articles WHERE data->>'social'='true' AND seen_at>now()-interval '1 hour' ORDER BY data->>'published_at' DESC,id LIMIT 60",&[]).await?.into_iter().map(|r|r.get(0)).collect())
     }
     pub async fn ready(&self) -> Result<bool> {
         let row = self

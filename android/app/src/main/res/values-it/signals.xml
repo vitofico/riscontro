@@ -1,0 +1,21 @@
+<resources>
+    <string name="signal_level">Riscontri</string>
+    <string name="signal_conflict">Versioni discordanti</string>
+    <string name="signal_correction">Rettifica segnalata</string>
+    <string name="signal_uncertain">Punti ancora incerti</string>
+    <string name="signal_agreement">Accordo su alcuni fatti</string>
+    <string name="signal_multiple">Più origini</string>
+    <string name="signal_single">Una sola origine</string>
+    <string name="signal_direct">Solo fonte diretta</string>
+    <string name="signal_unclear">Origine da verificare</string>
+    <string name="signal_help">L’indicatore descrive le fonti disponibili. Più testate possono riprendere la stessa agenzia. Post e comunicati non contano come conferme indipendenti. Anche quando le fonti concordano, verifica i dettagli.</string>
+    <string name="signal_leads">Segnalazioni Bluesky</string>
+    <string name="signal_search">Cerca tra i post e gli account</string>
+    <string name="signal_notice">Post pubblici selezionati, da verificare. I collegamenti sono suggeriti per somiglianza tra i titoli.</string>
+    <string name="signal_related">Notizie da approfondire</string>
+    <string name="signal_none">Nessuna notizia collegata trovata</string>
+    <string name="signal_find">Cerca altre notizie</string>
+    <string name="signal_empty">Nessun post trovato</string>
+    <string name="signal_reports">Testate e documenti</string>
+    <string name="signal_post">Post originale</string>
+</resources>

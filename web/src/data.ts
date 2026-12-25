@@ -20,6 +20,7 @@ export type Claim = {
   sources: string[];
 };
 export type Article = {
+  related?: string[];
   id: string;
   outlet: string;
   url: string;

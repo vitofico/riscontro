@@ -1,0 +1,21 @@
+<resources>
+    <string name="signal_level">Evidence</string>
+    <string name="signal_conflict">Conflicting accounts</string>
+    <string name="signal_correction">Correction reported</string>
+    <string name="signal_uncertain">Open questions</string>
+    <string name="signal_agreement">Agreement on some facts</string>
+    <string name="signal_multiple">Multiple origins</string>
+    <string name="signal_single">Single origin</string>
+    <string name="signal_direct">First-party only</string>
+    <string name="signal_unclear">Origin unclear</string>
+    <string name="signal_help">This describes the available evidence. Outlets may share one wire report. Posts and official statements do not count as independent confirmation. Check details even when sources agree.</string>
+    <string name="signal_leads">Bluesky leads</string>
+    <string name="signal_search">Search posts and accounts</string>
+    <string name="signal_notice">Selected public posts need verification. Links are suggested by headline similarity.</string>
+    <string name="signal_related">Stories to explore</string>
+    <string name="signal_none">No linked story found</string>
+    <string name="signal_find">Find other stories</string>
+    <string name="signal_empty">No posts found</string>
+    <string name="signal_reports">Reports and documents</string>
+    <string name="signal_post">Original post</string>
+</resources>

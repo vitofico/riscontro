@@ -13,6 +13,7 @@ mod live;
 mod model;
 mod research;
 mod scheduler;
+mod social;
 mod spending;
 mod store;
 mod survey;
@@ -203,6 +204,9 @@ impl App {
         if self.db.live {
             translation::present(&mut events, lang).await;
         }
+        let unavailable = social.is_none();
+        let mut leads = social.unwrap_or_default();
+        social::relate(&mut leads, &events);
         Ok(EditionResponse {
             coverage: briefing::coverage(&events),
             sources,
@@ -213,8 +217,8 @@ impl App {
             route: self.connection.as_ref().map(|c| c.1.clone()),
             live: self.db.live,
             managed: self.managed.is_some(),
-            social_unavailable: social.is_none(),
-            social: social.unwrap_or_default(),
+            social_unavailable: unavailable,
+            social: leads,
             schedule: schedule?,
         })
     }

@@ -32,6 +32,8 @@ struct Feed {
     country: String,
     #[serde(default)]
     social: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    did: String,
 }
 pub(crate) fn digest(data: impl AsRef<[u8]>) -> String {
     Sha256::digest(data)[..12]
@@ -387,13 +389,20 @@ fn leads(feed: &Feed, bytes: &[u8], intake: &mut Intake) -> Option<Vec<Source>> 
             .iter()
             .filter_map(|entry| {
                 let p = &entry["post"];
-                if p["author"]["handle"] != handle
+                if feed.did.is_empty()
+                    || p["author"]["did"] != feed.did
+                    || p["author"]["handle"] != handle
+                    || !p["author"]["labels"].as_array().is_none_or(Vec::is_empty)
+                    || p["record"].get("reply").is_some()
+                    || entry.get("reply").is_some()
                     || entry.get("reason").is_some()
                     || !p["labels"].as_array().is_none_or(Vec::is_empty)
                 {
                     return None;
                 }
-                let key = p["uri"].as_str()?.rsplit_once("/app.bsky.feed.post/")?.1;
+                let key = p["uri"]
+                    .as_str()?
+                    .strip_prefix(&format!("at://{}/app.bsky.feed.post/", feed.did))?;
                 if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric()) {
                     return None;
                 }
@@ -401,7 +410,13 @@ fn leads(feed: &Feed, bytes: &[u8], intake: &mut Intake) -> Option<Vec<Source>> 
                 let published = DateTime::parse_from_rfc3339(p["record"]["createdAt"].as_str()?)
                     .ok()?
                     .with_timezone(&Utc);
-                let title = visible(p["record"]["text"].as_str()?, 120);
+                let raw = p["record"]["text"]
+                    .as_str()?
+                    .split_whitespace()
+                    .filter(|w| !w.starts_with("https://") && !w.starts_with("http://"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let title = visible(&raw, 160);
                 if title.is_empty() {
                     return None;
                 }
@@ -1618,5 +1633,31 @@ mod tests {
                 .filter(|e| e.comparable())
                 .count()
         );
+    }
+}
+
+#[test]
+fn bluesky_accounts_are_pinned_and_exclude_replies_reposts_and_labels() {
+    use serde_json::json;
+    let feeds: Vec<Feed> = serde_json::from_str(include_str!("../sources.json")).unwrap();
+    let social: Vec<_> = feeds.iter().filter(|f| f.social).collect();
+    assert_eq!(social.len(), 12);
+    for f in social {
+        let handle = f.outlet.strip_prefix('@').unwrap();
+        assert!(f.did.starts_with("did:plc:"));
+        let valid = json!({"post":{"author":{"did":f.did,"handle":handle},"uri":format!("at://{}/app.bsky.feed.post/key",f.did),"record":{"createdAt":"2026-12-24T12:00:00Z","text":"Solar eclipse visible across Spain"}}});
+        let mut feed = vec![valid; 5];
+        feed[1]["post"]["author"]["did"] = json!("other");
+        feed[2]["reason"] = json!({});
+        feed[3]["post"]["labels"] = json!([{}]);
+        feed[4]["post"]["record"]["reply"] = json!({});
+        let rows = leads(
+            f,
+            &serde_json::to_vec(&json!({"feed":feed})).unwrap(),
+            &mut Intake::default(),
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].social);
     }
 }

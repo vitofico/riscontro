@@ -1,3 +1,4 @@
+import { Signal } from "./SocialDesk";
 import {
   type Article,
   headlineOnly,
@@ -13,18 +14,9 @@ import { translate, type Label } from "./i18n";
 
 export function CardFacts({ story, lang }: { story: Story; lang: Language }) {
   const t = translate(lang);
-  const count = originCount(story);
   return (
     <>
-      {count === 0
-        ? t(
-            story.sources.every((s) => s.primary)
-              ? "institutionsOnly"
-              : "unknownOrigin",
-          )
-        : count === 1
-          ? t("oneOrigin")
-          : count + " " + t("origins")}
+      <Signal story={story} lang={lang}/>
       {" · "}
       {[...new Set(story.sources.map((s) => s.lang.toUpperCase()))].join(" / ")}
       {headlineOnly(story) && " · " + t("titleOnly")}

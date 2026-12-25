@@ -20,6 +20,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val id: String, val outlet: String, val lang: String, val title: String, val date: String,
     val url: String = "", val text: String = "", val origin: String = "", val primary: Boolean = false,
     val published_at: String = "", val updated_at: String = "", val format: String = "",
+    val related: List<String> = emptyList(),
     val byline: String = "", val social: Boolean = false, val local_only: Boolean = false
 ) {
     val aiEligible get() = !local_only && !social && (title.isNotBlank() || text.isNotBlank())
@@ -82,7 +83,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 @Serializable data class Edition(
     val events: List<Story>, val budget: Budget, val defaultCountries: List<String> = emptyList(),
     val sources: Selection? = null, val usage: Usage? = null,
-    val route: String? = null, val live: Boolean = false, val managed: Boolean = false
+    val route: String? = null, val live: Boolean = false, val managed: Boolean = false,
+    val social: List<Source> = emptyList()
 )
 @Serializable data class Across(val events: List<Story>, val claims: List<Claim>, val budget: Budget)
 @Serializable data class Synthesis(val claims: List<Claim>, val budget: Budget, val background: List<Source> = emptyList())
@@ -125,7 +127,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
         val muted = outlets.toSet()
         fun visible(story: Story) = story.sources.none { it.outlet in muted }
         val filtered = edition?.copy(sources = if (confirmed) edition.sources?.copy(muted = outlets) else edition.sources,
-            events = edition.events.filter(::visible))
+            social = edition.social.filterNot { it.outlet in muted }, events = edition.events.filter(::visible))
         return copy(editionTag = null, edition = filtered, archived = archived.filter(::visible), lastRefresh = 0)
     }
 

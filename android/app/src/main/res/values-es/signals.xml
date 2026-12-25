@@ -1,0 +1,21 @@
+<resources>
+    <string name="signal_level">Contraste</string>
+    <string name="signal_conflict">Versiones contradictorias</string>
+    <string name="signal_correction">Rectificación</string>
+    <string name="signal_uncertain">Cuestiones abiertas</string>
+    <string name="signal_agreement">Coincidencia parcial</string>
+    <string name="signal_multiple">Varios orígenes</string>
+    <string name="signal_single">Un solo origen</string>
+    <string name="signal_direct">Solo fuente directa</string>
+    <string name="signal_unclear">Origen incierto</string>
+    <string name="signal_help">Este indicador describe las fuentes. Varios medios pueden usar la misma agencia. Las publicaciones sociales y los comunicados no cuentan como confirmaciones independientes. Verifica los detalles aunque coincidan.</string>
+    <string name="signal_leads">Pistas de Bluesky</string>
+    <string name="signal_search">Buscar publicaciones y cuentas</string>
+    <string name="signal_notice">Publicaciones públicas seleccionadas, pendientes de verificar. Enlaces sugeridos por similitud de titulares.</string>
+    <string name="signal_related">Noticias para profundizar</string>
+    <string name="signal_none">Sin noticias relacionadas</string>
+    <string name="signal_find">Buscar otras noticias</string>
+    <string name="signal_empty">Sin publicaciones</string>
+    <string name="signal_reports">Medios y documentos</string>
+    <string name="signal_post">Publicación original</string>
+</resources>

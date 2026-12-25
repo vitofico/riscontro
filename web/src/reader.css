@@ -219,3 +219,46 @@
 }
 .ask .research-switch input { width: 1.2rem; height: 1.2rem; }
 .context-links > div:focus { outline: 2px solid var(--green); outline-offset: 3px; }
+
+.signal {
+  font: 650 .85rem/1.45 var(--body-face);
+  color: var(--green);
+}
+.signal.conflict, .signal.correction, .signal.uncertain {
+  color: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: .22em;
+}
+.social-desk, .signal-note {
+  padding: .6rem .8rem;
+  margin: .5rem 0;
+  background: var(--sunken);
+  border-radius: .75rem;
+  overflow-wrap: anywhere;
+}
+.social-desk summary, .signal-note summary {
+  color: var(--green);
+  font: 650 .95rem/1.5 var(--body-face);
+  padding: .35rem 0;
+}
+.social-desk input {
+  display:block;
+  width:100%;
+  margin: .55rem 0;
+  color:inherit;
+  background:var(--raised);
+  padding:.65rem;
+  border:1px solid var(--field);
+  border-radius:.6rem;
+}
+.social-list { max-height:60dvh; overflow:auto; }
+.social-list section { padding:.9rem .35rem; border-top:1px solid var(--rule); }
+.social-list p, .signal-note p { margin:.35rem 0; line-height:1.55; }
+.social-list small { display:block; margin-top:.4rem; }
+.social-list button, .social-list a {
+  display:block;
+  text-align:start;
+  font:600 .92rem/1.45 var(--body-face);
+  padding:.5rem .1rem;
+  color:var(--green);
+}

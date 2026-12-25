@@ -402,6 +402,12 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                         if (tab <= 2) item {
                             EditionHeading(if (tab == 1) today else day, since.takeIf { tab == 2 }, minutes.takeIf { tab > 0 }) { minutes = it }
                         }
+                        if (tab == 0 && !multipleOnly && snapshot.edition.social.isNotEmpty()) item {
+                            SocialDesk(snapshot.edition.social, byId) { story ->
+                                trail = emptyList()
+                                selected = story.id
+                            }
+                        }
                         if (tab == 0) item {
                             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                                 FilterChip(multipleOnly, {
