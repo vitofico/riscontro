@@ -1,4 +1,4 @@
-import { readingCopy, styles, durations, historyFor, type ReadingTurn } from "./reading";
+import { learnedChoice, rememberChoice, readingCopy, styles, durations, historyFor, type ReadingTurn } from "./reading";
 import { readerCopy } from "./readerCopy";
 import { indexReports, evidenceFor, paragraphs } from "./readerEvidence";
 import "./reader.css";
@@ -41,6 +41,7 @@ export function Evidence({
   s,
   lang,
   index,
+  compact,
   active,
   onVisit,
   opened,
@@ -51,6 +52,7 @@ export function Evidence({
   s: Article;
   lang: Language;
   index: number;
+  compact?: boolean;
   active?: boolean;
   onVisit?: () => void;
   opened?: boolean;
@@ -63,6 +65,14 @@ export function Evidence({
   const titleId = useId();
   const r = readerCopy(lang),
     blocks = paragraphs(s.text);
+  if (compact) return (
+    <div className="compact-report">
+      <strong lang={s.lang}>{s.title}</strong>
+      {url && <a className="outbound" href={url} target="_blank" rel="noopener noreferrer" onClick={onVisit}>
+        {new URL(url).hostname} ↗<span className="visually-hidden"> {s.title} · {t("newWindow")}</span>
+      </a>}
+    </div>
+  );
   const published = Date.parse(s.published_at ?? "");
   return (
     <section
@@ -346,7 +356,7 @@ export function Claims({
                         <div key={index}>
                           <small>
                             <b className="report-number">{index + 1}</b>{" "}
-                            {s.outlet} · {date(s.date, lang)} ·{" "}
+                            {s.outlet} · {s.date && date(s.date, lang) + " · "}
                             {s.text.trim() ? r("excerpt") : t("titleOnly")}
                           </small>
                           <strong lang={s.lang}>{s.title}</strong>
@@ -379,6 +389,7 @@ type AskProps = References & {
   run: (action: () => Promise<void>) => void;
   onBudget: (b: Budget) => void;
   last?: number;
+  learnKey?: string;
   before: boolean;
   after: boolean;
 };
@@ -392,6 +403,7 @@ export function Ask({
   run,
   onBudget,
   last,
+  learnKey,
   before,
   after,
   ...refs
@@ -407,8 +419,11 @@ export function Ask({
   }
   const [question, edit] = useState("");
   const [answers, setAnswers] = useState<ReadingTurn[]>([]);
-  const [style, setStyle] = useState<typeof styles[number]>("news");
-  const [depth, setDepth] = useState<keyof typeof durations>("short");
+  const topic = event.topic_key || event.topic;
+  const [learned, setLearned] = useState(() => learnKey ? learnedChoice(learnKey,topic) : undefined);
+  const [web, setWeb] = useState(false);
+  const [style, setStyle] = useState<typeof styles[number]>(learned?.style ?? "news");
+  const [depth, setDepth] = useState<keyof typeof durations>(learned?.depth ?? "short");
   const copy = readingCopy[lang];
   const outlet = event.sources.find(s => !s.local_only && !s.social)?.outlet;
   const [selected, select] = useState(0);
@@ -421,15 +436,22 @@ export function Ask({
     const previous = article ? [] : answers.slice(-9);
     const focus = document.activeElement;
     run(async () => {
-      const reply = await api<{ claims: Claim[]; budget: Budget }>(
+      const reply = await api<{ claims: Claim[]; budget: Budget; background?: Article[] }>(
         "events/" + encodeURIComponent(event.id) + "/ask",
         {
           lang, version: event.version, token: token || undefined, question: prompt,
-          reading: article ? { article: {style, depth} } : previous.length ? {history: historyFor(previous)} : undefined,
+          reading: article || previous.length || web ? {
+            ...(web && {web:true}),
+            ...(article ? {article:{style,depth}} : {history:historyFor(previous)}),
+          } : undefined,
         },
       );
       onBudget(reply.budget);
-      setAnswers([...previous, { claims: reply.claims, question: prompt }]);
+      if (article && learnKey && reply.claims.length) {
+        rememberChoice(learnKey,topic,{style,depth});
+        setLearned(learnedChoice(learnKey,topic));
+      }
+      setAnswers([...previous, { claims: reply.claims, question: prompt, background:web ? reply.background ?? [] : undefined }]);
       select(previous.length);
       setDraft("");
       edit("");
@@ -441,8 +463,18 @@ export function Ask({
   }
   return (
     <div className="ask">
+      <label className="research-switch">
+        <input type="checkbox" checked={web} disabled={busy} onChange={e => setWeb(e.target.checked)} />
+        {copy.search}
+      </label>
+      {web && <small>{copy.disclosure} Wikipedia · GOV.UK · Europe PMC</small>}
       <details className="explore">
         <summary><Sparkles size={16} /> {copy.explore}</summary>
+        {learned && learnKey && <small>{copy.learned} · <button type="button" className="prep" disabled={busy}
+          onClick={() => {
+            rememberChoice(learnKey,topic);
+            setLearned(undefined); setStyle("news"); setDepth("short");
+          }}>{copy.forgetStyle}</button></small>}
         <div className="reading-options">
           <label>{copy.style}
             <select value={style} disabled={busy} onChange={e => setStyle(e.target.value as typeof style)}>
@@ -500,12 +532,26 @@ export function Ask({
               group="answer-ref"
               claims={answer.claims}
               {...refs}
+              sources={[...refs.sources,...(answer.background ?? [])]}
+              jump={(id,anchor,claim) => {
+                if (answer.background?.some(s => s.id === id)) {
+                  document.getElementById("context-"+id)?.focus();
+                } else refs.jump(id,anchor,claim);
+              }}
             />
           ) : (
             <p>{r("insufficient")}</p>
           )}
         </>
       )}
+      {answer?.background && <div className="context-links">
+        {answer.background.length ? <h3>{copy.background}</h3> : <small>{copy.noWeb}</small>}
+        {answer.background.map((s,i) => (
+          <div tabIndex={-1} key={s.id} id={"context-"+s.id}>
+            <Evidence compact s={s} lang={lang} index={i} />
+          </div>
+        ))}
+      </div>}
       {answer && <>
         <button className="prep clear-conversation" disabled={busy} onClick={() => {
           setAnswers([]); select(0); edit(""); setDraft("");

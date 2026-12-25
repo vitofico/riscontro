@@ -197,3 +197,25 @@
   font-weight: 700;
 }
 .ask .clear-conversation { display: block; margin-block: .75rem; }
+.compact-report {
+  display: grid;
+  padding: .65rem 0;
+  gap: .25rem;
+  border-bottom: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+.compact-report .outbound {
+  margin: 0;
+  padding: .25rem 0;
+  width: fit-content;
+  font: 600 .9rem/1.35 var(--body-face);
+}
+.research-switch {
+  display: flex;
+  gap: .55rem;
+  align-items: center;
+  font-weight: 600;
+  min-height: 44px;
+}
+.ask .research-switch input { width: 1.2rem; height: 1.2rem; }
+.context-links > div:focus { outline: 2px solid var(--green); outline-offset: 3px; }

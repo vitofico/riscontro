@@ -168,8 +168,9 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     Text(tr(if (edition.live && story.aiOriginCount < 2) R.string.read_source else R.string.compare))
                 }
                 if (edition.route != null) {
-                    Exploration(story, answers, evidence, enabled, screen.busy, question, { question = it }, reader::clearConversation) { text, article ->
-                        reader.ask(story, text, token, article)
+                    Exploration(story, answers, evidence, enabled, screen.busy, question, { question = it }, reader::clearConversation,
+                        snapshot.learnedStyle(story), { reader.forgetStyle(story) }) { text, article, web ->
+                        reader.ask(story, text, token, article, web)
                         token = ""
                     }
                 }
@@ -188,7 +189,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             }
         }
         item { Heading(R.string.sources) }
-        items(story.sources.distinctBy { it.id }, key = { "source:${it.id}" }, contentType = { "source" }) { Report(it) }
+        items(story.sources.distinctBy { it.id }, key = { "source:${it.id}" }, contentType = { "source" }) { Report(it, compact = true) }
         if (edition.live) item(key = "other-newspapers") { OtherNewspapers(story.title) }
     }
 }
@@ -244,25 +245,25 @@ internal fun passage(text: String, lang: String?): AnnotatedString =
 private fun SourceLabel(source: Source) {
     Text(listOf(source.outlet, source.origin).filter(String::isNotBlank).distinct().joinToString(" · "),
         fontWeight = FontWeight.Bold)
-    Text(tr(R.string.original_lang, source.lang.uppercase()) + " · " + displayDay(source.date), style = MaterialTheme.typography.labelMedium)
+    Text(tr(R.string.original_lang, source.lang.uppercase()) + (if (source.date.isBlank()) "" else " · " + displayDay(source.date)), style = MaterialTheme.typography.labelMedium)
     if (source.local_only) Text(tr(R.string.excluded_from_ai), style = MaterialTheme.typography.labelMedium)
     if (source.primary) Text(tr(R.string.institution), color = MaterialTheme.colorScheme.secondary)
 }
 
 @Composable
-private fun Report(source: Source) {
+internal fun Report(source: Source, compact: Boolean = false) {
     val context = LocalContext.current
     val url = remember(source.url) { source.url.toHttpUrlOrNull()?.takeIf {
         it.username.isEmpty() && it.password.isEmpty()
     } }
     var failed by remember(url) { mutableStateOf(false) }
     Column {
-        SourceLabel(source)
-        if (source.byline.isNotBlank()) Text(source.byline)
+        if (!compact) SourceLabel(source)
+        if (!compact && source.byline.isNotBlank()) Text(source.byline)
         SelectionContainer {
             Column {
-                Text(passage(source.title, source.lang), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                if (source.text.isNotBlank()) Text(passage(source.text, source.lang))
+                Text(passage(source.title, source.lang), Modifier.semantics { heading() }, style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
+                if (!compact && source.text.isNotBlank()) Text(passage(source.text, source.lang))
             }
         }
         if (url != null) {
@@ -270,8 +271,8 @@ private fun Report(source: Source) {
             TextButton({
                 failed = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toString()))
                     .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isFailure
-            }, Modifier.semantics { contentDescription = name }) { Text(tr(R.string.original) + " · " + url.host + " ↗") }
-            TextButton({
+            }, Modifier.semantics { contentDescription = name }) { Text(if (compact) url.host + " ↗" else tr(R.string.original) + " · " + url.host + " ↗") }
+            if (!compact) TextButton({
                 val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url.toString())
                     .putExtra(Intent.EXTRA_TITLE, source.title)
                 failed = runCatching { context.startActivity(Intent.createChooser(intent, null)) }.isFailure

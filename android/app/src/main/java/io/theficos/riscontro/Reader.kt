@@ -21,8 +21,8 @@ class Riscontro : Application() {
 }
 
 internal class Answer(val id: String, val version: Int, val language: String, val question: String, val claims: List<Claim>,
-    val previous: List<Turn> = emptyList()) {
-    fun turns() = previous + Turn(question, claims)
+    val previous: List<Turn> = emptyList(), val background: List<Source>? = null) {
+    fun turns() = previous + Turn(question, claims, background)
     fun matches(story: Story, currentLanguage: String) =
         id == story.id && version == story.version && language == currentLanguage
     override fun toString() = "Answer(redacted)"
@@ -387,14 +387,18 @@ internal class Reader(private val app: Application) {
     }
     fun compare(story: Story, token: String) = generate(story, null, token)
 
-    fun clearConversation() = ui.update { it.copy(answer = null) }
-
-    fun ask(story: Story, question: String, token: String, article: ArticleRequest? = null): Job {
-        require(validQuestion(question))
-        return generate(story, question, token, article)
+    fun forgetStyle(story: Story) = action {
+        persist(data.copy(readingChoices = data.readingChoices - story.readingTopic()))
     }
 
-    private fun generate(story: Story, question: String?, token: String, article: ArticleRequest? = null): Job {
+    fun clearConversation() = ui.update { it.copy(answer = null) }
+
+    fun ask(story: Story, question: String, token: String, article: ArticleRequest? = null, web: Boolean = false): Job {
+        require(validQuestion(question))
+        return generate(story, question, token, article, web)
+    }
+
+    private fun generate(story: Story, question: String?, token: String, article: ArticleRequest? = null, web: Boolean = false): Job {
         val requested = data
         val language = requested.editionLanguage
         return action {
@@ -407,12 +411,13 @@ internal class Reader(private val app: Application) {
                 article == null && question != null && it.matches(story, language)
             }?.turns().orEmpty().takeLast(9)
             val result = Api(session.origin, session).generate(story, language, question, token,
-                readingOptions(article, previous))
+                readingOptions(article, previous, web))
             val events = edition.events.map {
                 if (it.id == story.id && question == null) it.copy(claims = result.claims) else it
             }
-            persist(data.withLocalEdition(edition.copy(budget = result.budget, events = events)))
-            ui.update { if (question == null) it else it.copy(answer = Answer(story.id, story.version, language, question, result.claims, previous)) }
+            val next = data.withLocalEdition(edition.copy(budget = result.budget, events = events))
+            persist(if (article != null && result.claims.isNotEmpty()) next.learnStyle(story, article) else next)
+            ui.update { if (question == null) it else it.copy(answer = Answer(story.id, story.version, language, question, result.claims, previous, result.background.takeIf { web })) }
         }
     }
 

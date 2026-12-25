@@ -140,6 +140,11 @@ try {
                   { kind: "answer", text: "Approvato", sources: ["ref1"] },
                 ],
               };
+      if (body?.reading?.web) {
+        reply.background = [{...events[0].sources[0], id:"web-1", outlet:"Wikipedia",
+          title:"Storia degli affitti", url:"https://it.wikipedia.org/?curid=12"}];
+        reply.claims[0].sources.push("web-1");
+      }
       await route.fulfill({
         json: path === "budget" ? budget : path === "ask" ? reply : edition,
       });
@@ -252,6 +257,9 @@ try {
       ),
     );
     assert.equal(await page.locator('article a[href*="camera.it"]').count(), 1);
+    const compact = page.locator(".compact-report").first();
+    assert.equal(await compact.locator("a").count(), 1);
+    assert.ok(!(await compact.innerText()).includes("Una nuova legge"));
     await page.locator(".other-papers summary").click();
     assert.equal(
       await page.locator('.other-papers a[rel~="noreferrer"]').count(),
@@ -269,12 +277,18 @@ try {
     await page.locator(".explore summary").click();
     await page.locator(".reading-options select").first().selectOption("technical");
     await page.locator(".reading-options select").last().selectOption("medium");
+    assert.equal(await page.locator(".research-switch input").isChecked(), false);
+    await page.locator(".research-switch input").check();
     await page.locator(".read-article").click();
     await page.locator("#story-answer").waitFor();
     assert.deepEqual(writes.filter(w => w.path === "ask").at(-1).body.reading, {
-      article: {style: "technical", depth: "medium"},
+      article: {style: "technical", depth: "medium"}, web:true,
     });
     await fits();
+    await page.locator(".ask .ref").last().click();
+    assert.equal(await page.locator(".context-links a").getAttribute("href"),"https://it.wikipedia.org/?curid=12");
+    assert.equal(await page.locator("#context-web-1:focus").count(),1);
+    await page.locator(".research-switch input").uncheck();
     await page.locator(".question-shortcuts button").first().click();
     assert.match(await page.locator(".ask textarea").inputValue(), /Approvato/);
     assert.equal(writes.filter(w => w.path === "ask").length, 1);
@@ -282,6 +296,7 @@ try {
     await page.locator(".ask .primary").click();
     await page.locator(".ask .claim-outline button").nth(1).waitFor();
     assert.equal(writes.filter(w => w.path === "ask").at(-1).body.reading.history[0].answer, "Approvato");
+    assert.equal(await page.locator(".context-links").count(), 0);
     await page.locator(".ref").first().click();
     await page.locator("#evidence").waitFor();
     assert.equal(

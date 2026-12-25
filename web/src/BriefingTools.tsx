@@ -37,6 +37,7 @@ export function Headlines({
                 " · " + t("likelyTranslation")}
             </small>
             <strong lang={source.lang}>{source.title}</strong>
+            {source.text && source.text !== source.title && <span lang={source.lang}>{source.text.slice(0,240)}</span>}
             {shared && (
               <small>
                 {t("sameOrigin")} · {source.origin}
