@@ -1,0 +1,20 @@
+<resources>
+    <string name="deep_explore">Vertiefen</string>
+    <string name="deep_style">Stil</string>
+    <string name="deep_duration">Maximale Lesezeit</string>
+    <string name="deep_news">Nachrichten</string>
+    <string name="deep_plain">Einfach erklärt</string>
+    <string name="deep_technical">Fachlich</string>
+    <string name="deep_narrative">Erzählend</string>
+    <string name="deep_brief">Kurzfassung</string>
+    <string name="deep_analysis">Analyse</string>
+    <string name="deep_read">Artikel lesen</string>
+    <string name="deep_length">Die Länge hängt von den Quellen ab. Eine KI-Anfrage.</string>
+    <string name="deep_reset">Neues Gespräch</string>
+    <string name="deep_memory">Die letzten drei gekürzten Beiträge mit Antworten gehen als Kontext an die KI.</string>
+    <string name="deep_outlet">Was berichtet %s?</string>
+    <string name="deep_impact">Welche Folgen sind belegt?</string>
+    <string name="deep_changes">Was hat sich seit den früheren Berichten geändert?</string>
+    <string name="deep_gaps">Was bleibt offen?</string>
+    <string name="deep_explain">Kannst du diese Passage näher erklären?</string>
+</resources>

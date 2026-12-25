@@ -1,3 +1,4 @@
+import { readingCopy, styles, durations, historyFor, type ReadingTurn } from "./reading";
 import { readerCopy } from "./readerCopy";
 import { indexReports, evidenceFor, paragraphs } from "./readerEvidence";
 import "./reader.css";
@@ -278,10 +279,9 @@ export function Claims({
             data-claim={kind}
             className={group === "claim-ref" ? "comparison-part" : undefined}
           >
-            <h3>
-              <Icon size={19} />
-              {t(kind)}
-            </h3>
+            {group !== "answer-ref" || kind === "correction" || kind === "uncertain" || kind === "disputed" ? (
+              <h3><Icon size={19} />{t(kind)}</h3>
+            ) : null}
             {indices.map((i) => {
               const item = items[i],
                 claim = claims[i];
@@ -406,18 +406,60 @@ export function Ask({
     input.current?.focus();
   }
   const [question, edit] = useState("");
-  const [answers, setAnswers] = useState<
-    { question: string; claims: Claim[] }[]
-  >([]);
+  const [answers, setAnswers] = useState<ReadingTurn[]>([]);
+  const [style, setStyle] = useState<typeof styles[number]>("news");
+  const [depth, setDepth] = useState<keyof typeof durations>("short");
+  const copy = readingCopy[lang];
+  const outlet = event.sources.find(s => !s.local_only && !s.social)?.outlet;
   const [selected, select] = useState(0);
   const answer = answers[selected];
+  const passage = answer?.claims.at(-1)?.text;
   const size = [...question.trim()].length;
+  function submit(article: boolean) {
+    if (busy || (article ? size > 0 : !size || size > 1000) || !allowed()) return;
+    const prompt = article ? [copy.read, copy[style], durations[depth]].join(" · ") : question.trim();
+    const previous = article ? [] : answers.slice(-9);
+    const focus = document.activeElement;
+    run(async () => {
+      const reply = await api<{ claims: Claim[]; budget: Budget }>(
+        "events/" + encodeURIComponent(event.id) + "/ask",
+        {
+          lang, version: event.version, token: token || undefined, question: prompt,
+          reading: article ? { article: {style, depth} } : previous.length ? {history: historyFor(previous)} : undefined,
+        },
+      );
+      onBudget(reply.budget);
+      setAnswers([...previous, { claims: reply.claims, question: prompt }]);
+      select(previous.length);
+      setDraft("");
+      edit("");
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body || document.activeElement === focus)
+          document.getElementById("story-answer")?.focus();
+      });
+    });
+  }
   return (
     <div className="ask">
-      <h3>
-        <Sparkles size={16} />
-        {t("ask")}
-      </h3>
+      <details className="explore">
+        <summary><Sparkles size={16} /> {copy.explore}</summary>
+        <div className="reading-options">
+          <label>{copy.style}
+            <select value={style} disabled={busy} onChange={e => setStyle(e.target.value as typeof style)}>
+              {styles.map(id => <option key={id} value={id}>{copy[id]}</option>)}
+            </select>
+          </label>
+          <label>{copy.duration}
+            <select value={depth} disabled={busy} onChange={e => setDepth(e.target.value as typeof depth)}>
+              {Object.entries(durations).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </label>
+        </div>
+        <small>{copy.length}</small>
+        <button type="button" className="read-article" disabled={busy || size > 0} onClick={() => submit(true)}>
+          <BookOpen size={17} /> {copy.read}
+        </button>
+      </details>
       <div role="status" className="visually-hidden">
         {answer && (answer.claims.length ? t("answer") : t("unsupported"))}
       </div>
@@ -464,41 +506,24 @@ export function Ask({
           )}
         </>
       )}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (busy || !size || size > 1000 || !allowed()) return;
-          const focusAnswer = e.currentTarget.contains(document.activeElement);
-          run(async () => {
-            const reply = await api<{ claims: Claim[]; budget: Budget }>(
-              "events/" + encodeURIComponent(event.id) + "/ask",
-              {
-                lang,
-                version: event.version,
-                token: token || undefined,
-                question: question.trim(),
-              },
-            );
-            onBudget(reply.budget);
-            setAnswers([
-              ...answers.slice(-9),
-              { claims: reply.claims, question },
-            ]);
-            select(Math.min(answers.length, 9));
-            setDraft("");
-            edit("");
-            if (focusAnswer)
-              requestAnimationFrame(() => {
-                if (
-                  document.activeElement === document.body ||
-                  document.activeElement === input.current
-                )
-                  document.getElementById("story-answer")?.focus();
-              });
-          });
-        }}
-      >
+      {answer && <>
+        <button className="prep clear-conversation" disabled={busy} onClick={() => {
+          setAnswers([]); select(0); edit(""); setDraft("");
+        }}>{copy.reset}</button>
+        <small>{copy.memory}</small>
+      </>}
+      <h3><CircleHelp size={16} /> {t("ask")}</h3>
+      <form onSubmit={e => { e.preventDefault(); submit(false); }}>
         <div className="question-shortcuts">
+          {passage && <button className="prep" type="button" disabled={busy}
+            onClick={() => suggest(copy.explain + " «" + passage + "»")}>
+            {copy.explain} «{[...passage].slice(0, 68).join("")}{[...passage].length > 68 ? "…" : ""}»
+          </button>}
+          {[answer ? copy.gaps : outlet && copy.outlet.replace("%s", () => outlet),
+            event.timeline.length ? copy.changes : copy.impact].map(prompt => prompt && (
+            <button type="button" key={prompt} className="prep" disabled={busy}
+              onClick={() => suggest(prompt)}>{prompt} →</button>
+          ))}
           {event.sources[0] && event.sources[0].lang !== lang && (
             <>
               <button

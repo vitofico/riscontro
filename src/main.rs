@@ -91,7 +91,21 @@ struct Question {
     #[serde(flatten)]
     selection: Synthesis,
     question: String,
+    #[serde(default)]
+    reading: answers::Reading,
 }
+#[test]
+fn reading_request_keeps_selection_and_legacy_question_keys() {
+    let mut body = json!({"question":"Why?", "lang":"en","version":2});
+    let legacy: Question = serde_json::from_value(body.clone()).unwrap();
+    assert_eq!(legacy.reading.task(), "ask");
+    assert_eq!(legacy.reading.identity("Why?").unwrap(), "Why?");
+    body["reading"] = json!({"article":{"style":"analysis","depth":"flash"}});
+    let article: Question = serde_json::from_value(body).unwrap();
+    assert_eq!(article.selection.version, 2);
+    assert_eq!(article.reading.task(), "reading-v1");
+}
+
 fn normalized_question(question: &str) -> Result<&str> {
     let q = question.trim();
     if q.is_empty() || q.chars().count() > 1000 {
@@ -493,6 +507,7 @@ async fn ask(
 ) -> Result<Json<InferenceResponse>> {
     let req = input.selection;
     let question = normalized_question(&input.question)?;
+    let identity = input.reading.identity(question)?;
     let events = app.db.for_reader(&owner, &req.lang).await?;
     let event = events.iter().find(|e| e.id == id).ok_or(Error("missing"))?;
     if req.version != event.version {
@@ -508,7 +523,7 @@ async fn ask(
     let c = app.connection.as_ref().ok_or(Error("token"))?;
     answers::preflight(event, &related)?;
     // Only the hash of the question enters the ledger. Related versions also invalidate answers.
-    let key = answers::question_key("ask", &req.lang, question, &related)?;
+    let key = answers::question_key(input.reading.task(), &req.lang, &identity, &related)?;
     let claims = app
         .infer(&owner, event, &key, Mode::Manual, token.is_some(), async {
             answers::ask(
@@ -516,6 +531,7 @@ async fn ask(
                 &related,
                 &req.lang,
                 question,
+                &input.reading,
                 (&c.0, &c.1, token.unwrap_or_default()),
             )
             .await

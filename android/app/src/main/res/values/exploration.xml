@@ -1,0 +1,20 @@
+<resources>
+    <string name="deep_explore">Explore further</string>
+    <string name="deep_style">Style</string>
+    <string name="deep_duration">Time limit</string>
+    <string name="deep_news">News</string>
+    <string name="deep_plain">Plain language</string>
+    <string name="deep_technical">Technical</string>
+    <string name="deep_narrative">Narrative</string>
+    <string name="deep_brief">Essentials</string>
+    <string name="deep_analysis">Analysis</string>
+    <string name="deep_read">Read article</string>
+    <string name="deep_length">Length depends on available reporting. One AI request.</string>
+    <string name="deep_reset">New conversation</string>
+    <string name="deep_memory">We send the last three shortened exchanges to AI for context.</string>
+    <string name="deep_outlet">What does %s report?</string>
+    <string name="deep_impact">Which consequences are documented?</string>
+    <string name="deep_changes">What changed since earlier reports?</string>
+    <string name="deep_gaps">What remains unclear?</string>
+    <string name="deep_explain">Can you explain this passage in more detail?</string>
+</resources>

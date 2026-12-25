@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
@@ -36,6 +37,38 @@ class ComparisonReaderTest {
         var node = awaitText(text)
         while (!node.isClickable) node = node.parent ?: error("No action for $text")
         assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    @Test fun chooseArticleThenReadCitedTextAndReset() {
+        val report = Source("r", "RaiNews", "it", "Il nuovo parco", "2026-12-24")
+        val story = Story("s", 1, report.title, report.date, "Natura", "IT", listOf(report))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        var answer by remember { mutableStateOf<Answer?>(null) }
+                        var draft by remember { mutableStateOf("") }
+                        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
+                            Exploration(story, answer, mapOf("r" to report), true, false,
+                                draft, { draft = it }, { answer = null }) { text, article ->
+                                answer = Answer("s", 1, "it", text,
+                                    listOf(Claim("overview", "Articolo ${article?.style} ${article?.depth}", listOf("r"))))
+                            }
+                        }
+                    }
+                }
+            }
+            tap("Approfondisci")
+            tap("Tecnico")
+            tap("5 min")
+            tap("Leggi l’articolo")
+            awaitText("Articolo technical medium")
+            tap("RaiNews")
+            awaitText("Il nuovo parco")
+            tap("Nuova conversazione")
+            awaitText("Che cosa riferisce RaiNews?")
+            assertNull(find("Articolo technical medium"))
+        }
     }
 
     @Test fun privateReportsCanBeComparedWithoutAi() {

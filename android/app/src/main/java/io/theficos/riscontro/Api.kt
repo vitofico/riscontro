@@ -142,7 +142,7 @@ internal class Api(
         }
         return json.decodeFromString(send("/api/v1/ask", payload.toString(), inference = true).first)
     }
-    fun generate(story: Story, language: String, question: String?, token: String): Synthesis {
+    fun generate(story: Story, language: String, question: String?, token: String, reading: JsonObject? = null): Synthesis {
         require(Regex("[a-zA-Z0-9_-]+").matches(story.id))
         require(language in languages)
         require(question == null || validQuestion(question))
@@ -151,6 +151,7 @@ internal class Api(
             put("version", story.version)
             put("lang", language)
             if (question != null) put("question", question)
+            if (reading != null) put("reading", reading)
             if (token.isNotBlank()) put("token", token)
         }
         return json.decodeFromString(send("/api/v1/events/${story.id}/$action", payload.toString(), inference = true).first)

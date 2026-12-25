@@ -168,24 +168,11 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     Text(tr(if (edition.live && story.aiOriginCount < 2) R.string.read_source else R.string.compare))
                 }
                 if (edition.route != null) {
-                    OutlinedTextField(question, { question = it }, Modifier.fillMaxWidth(), maxLines = 5,
-                        isError = question.length > 1000, supportingText = { QuestionCounter(question) },
-                        label = { Text(tr(R.string.ask)) })
-                    Button({
-                        reader.ask(story, question, token)
+                    Exploration(story, answers, evidence, enabled, screen.busy, question, { question = it }, reader::clearConversation) { text, article ->
+                        reader.ask(story, text, token, article)
                         token = ""
-                    }, enabled = enabled && validQuestion(question)) { Text(tr(R.string.send)) }
+                    }
                 }
-            }
-        }
-        if (answers != null) {
-            item {
-                Heading(R.string.answer)
-                Text(answers.question)
-                if (answers.claims.isEmpty()) Text(tr(R.string.insufficient))
-            }
-            itemsIndexed(answers.claims, key = { index, claim -> "answer:$index:${claim.hashCode()}" }, contentType = { _, _ -> "claim" }) { _, claim ->
-                ClaimCard(claim, evidence)
             }
         }
         if (related.isNotEmpty()) item { Heading(R.string.timeline) }
@@ -321,7 +308,7 @@ internal fun ClaimCard(claim: Claim, sources: Map<String, Source>) =
     ComparisonCard(ComparisonSection(claim.kind, listOf(claim)), sources)
 
 @Composable
-private fun DisclosureMark(open: Boolean) {
+internal fun DisclosureMark(open: Boolean) {
     val color = LocalContentColor.current
     Canvas(Modifier.size(20.dp).rotate(if (open) 180f else 0f)) {
         val mid = Offset(size.width * .5f, size.height * .64f)
@@ -371,7 +358,7 @@ internal fun ComparisonCard(section: ComparisonSection, sources: Map<String, Sou
 }
 
 @Composable
-private fun ClaimPassage(claim: Claim, sources: Map<String, Source>) {
+internal fun ClaimPassage(claim: Claim, sources: Map<String, Source>) {
     var expanded by rememberSaveable(claim) { mutableStateOf(false) }
     val ids = claim.sources.distinct()
     val evidence = ids.mapNotNull { sources[it] }
