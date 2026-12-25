@@ -14,4 +14,10 @@
     <string name="coverage_info">Cómo funciona la búsqueda</string>
     <string name="coverage_empty">Aún no hay otras fuentes públicas sobre esta noticia. Puedes leer los artículos originales.</string>
     <string name="coverage_manual">Buscar por palabras clave</string>
+    <string name="reading_unverified">No he podido verificar el texto de la IA. La solicitud se ha contabilizado.</string>
+    <string name="story_changed">La noticia ha cambiado. Actualiza la edición.</string>
+    <string name="ai_busy">Ya hay una solicitud en curso.</string>
+    <string name="ai_unavailable">El servicio de IA no está disponible temporalmente.</string>
+    <string name="ai_evidence">Las fuentes disponibles no bastan para verificar la respuesta.</string>
+    <string name="ai_key">Comprueba el token del servicio de IA.</string>
 </resources>

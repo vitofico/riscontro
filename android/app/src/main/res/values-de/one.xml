@@ -14,4 +14,10 @@
     <string name="coverage_info">So funktioniert die Suche</string>
     <string name="coverage_empty">Noch keine passende öffentliche Quelle gefunden. Die Originalberichte bleiben verfügbar.</string>
     <string name="coverage_manual">Nach Stichwort suchen</string>
+    <string name="reading_unverified">Ich konnte den KI-Text nicht überprüfen. Die Anfrage wurde mitgezählt.</string>
+    <string name="story_changed">Die Meldung hat sich geändert. Aktualisiere die Ausgabe.</string>
+    <string name="ai_busy">Eine Anfrage läuft bereits.</string>
+    <string name="ai_unavailable">Der KI-Dienst ist vorübergehend nicht verfügbar.</string>
+    <string name="ai_evidence">Die Quellen reichen für eine überprüfbare Antwort nicht aus.</string>
+    <string name="ai_key">Prüfe das Token für den KI-Dienst.</string>
 </resources>

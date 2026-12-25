@@ -98,7 +98,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val social: List<Source> = emptyList()
 )
 @Serializable data class Across(val events: List<Story>, val claims: List<Claim>, val budget: Budget)
-@Serializable data class Synthesis(val claims: List<Claim>, val budget: Budget, val background: List<Source> = emptyList())
+@Serializable data class Synthesis(val claims: List<Claim>, val budget: Budget, val background: List<Source> = emptyList(),
+    val reading_fallback: Boolean = false)
 @Serializable data class Cursor(val at: Long, val version: Int, val date: String, val ids: List<String>)
 @Serializable data class FollowRule(val until: String? = null, val confirm: Boolean = false)
 @Serializable data class Profile(

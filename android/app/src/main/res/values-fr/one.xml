@@ -14,4 +14,10 @@
     <string name="coverage_info">Fonctionnement de la recherche</string>
     <string name="coverage_empty">Aucune autre source publique trouvée pour le moment. Les articles originaux restent accessibles.</string>
     <string name="coverage_manual">Rechercher par mots-clés</string>
+    <string name="reading_unverified">Je n’ai pas pu vérifier le texte de l’IA. La demande a été comptabilisée.</string>
+    <string name="story_changed">L’article a changé. Actualisez l’édition.</string>
+    <string name="ai_busy">Une demande est déjà en cours.</string>
+    <string name="ai_unavailable">Le service d’IA est momentanément indisponible.</string>
+    <string name="ai_evidence">Les sources disponibles ne suffisent pas pour vérifier la réponse.</string>
+    <string name="ai_key">Vérifiez le jeton du service d’IA.</string>
 </resources>

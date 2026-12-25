@@ -1,5 +1,6 @@
 export const readingCopy = {
   "it": {
+    "unverified": "Non ho potuto verificare il testo IA. La richiesta è stata conteggiata.",
     "explore": "Approfondisci",
     "style": "Stile",
     "duration": "Tempo massimo",
@@ -27,6 +28,7 @@ export const readingCopy = {
     "providers": "Fonti consultate"
   },
   "en": {
+    "unverified": "I couldn’t verify the AI text. This request counted toward your limit.",
     "explore": "Explore further",
     "style": "Style",
     "duration": "Time limit",
@@ -54,6 +56,7 @@ export const readingCopy = {
     "providers": "Sources consulted"
   },
   "es": {
+    "unverified": "No he podido verificar el texto de la IA. La solicitud se ha contabilizado.",
     "explore": "Profundiza",
     "style": "Estilo",
     "duration": "Tiempo máximo",
@@ -81,6 +84,7 @@ export const readingCopy = {
     "providers": "Fuentes consultadas"
   },
   "fr": {
+    "unverified": "Je n’ai pas pu vérifier le texte de l’IA. La demande a été comptabilisée.",
     "explore": "Approfondir",
     "style": "Style",
     "duration": "Durée maximale",
@@ -108,6 +112,7 @@ export const readingCopy = {
     "providers": "Sources consultées"
   },
   "de": {
+    "unverified": "Ich konnte den KI-Text nicht überprüfen. Die Anfrage wurde mitgezählt.",
     "explore": "Vertiefen",
     "style": "Stil",
     "duration": "Maximale Lesezeit",
@@ -138,9 +143,9 @@ export const readingCopy = {
 
 export const styles = ["news","plain","technical","narrative","brief","analysis"] as const;
 export const durations = {flash:"30 s", short:"2 min", medium:"5 min", long:"10 min"};
-export type ReadingTurn = { background?: import("./data").Article[]; question: string; claims: import("./data").Claim[] };
+export type ReadingTurn = { reading_fallback?: boolean; background?: import("./data").Article[]; question: string; claims: import("./data").Claim[] };
 export function historyFor(turns: ReadingTurn[]) {
-  return turns.slice(-3).map(({question, claims}) => ({
+  return turns.filter(turn => !turn.reading_fallback).slice(-3).map(({question, claims}) => ({
     question: [...question.trim()].slice(0,200).join(""),
     answer: [...claims.map(c => c.text).join(" ")].slice(0,440).join(""),
   }));

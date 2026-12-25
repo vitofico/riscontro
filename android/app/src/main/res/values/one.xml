@@ -14,4 +14,10 @@
     <string name="coverage_info">How search works</string>
     <string name="coverage_empty">No matching public coverage yet. You can still read the original reports.</string>
     <string name="coverage_manual">Search by keyword</string>
+    <string name="reading_unverified">I couldn’t verify the AI text. This request counted toward your limit.</string>
+    <string name="story_changed">This story has changed. Refresh the edition.</string>
+    <string name="ai_busy">A request is already in progress.</string>
+    <string name="ai_unavailable">The AI service is temporarily unavailable.</string>
+    <string name="ai_evidence">There isn’t enough verifiable material for this request.</string>
+    <string name="ai_key">Check the AI service token.</string>
 </resources>

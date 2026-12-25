@@ -161,6 +161,8 @@ fn explicit_payer_and_question_policy() {
 
 #[derive(Serialize)]
 struct InferenceResponse {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    reading_fallback: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     background: Vec<types::Source>,
     claims: Vec<Claim>,
@@ -326,6 +328,7 @@ impl App {
             self.check_revision(owner, lang, event, related).await?;
         }
         Ok(Json(InferenceResponse {
+            reading_fallback: false,
             background: vec![],
             claims,
             version: event.version,
@@ -511,6 +514,36 @@ async fn schedule(
     Ok(Json(json!({"schedule":committed})))
 }
 
+// Infer has already recorded the attempt. Never retry or expose rejected text.
+// Deliver still verifies the revision before returning any search results.
+fn reading_result(article: bool, result: Result<Vec<Claim>>) -> Result<(Vec<Claim>, bool)> {
+    match result {
+        Err(Error("unsupported_response")) if article => Ok((vec![], true)),
+        other => other.map(|claims| (claims, false)),
+    }
+}
+
+#[test]
+fn only_unverified_article_output_falls_back_to_sources() {
+    let rejected = || Err(Error("unsupported_response"));
+    let (claims, fallback) = reading_result(true, rejected()).unwrap();
+    assert!(fallback && claims.is_empty());
+    assert!(!reading_result(true, Ok(vec![])).unwrap().1);
+    assert!(reading_result(false, rejected()).is_err());
+    for code in [
+        "invalid_evidence",
+        "session",
+        "stale",
+        "model",
+        "token",
+        "exhausted",
+        "busy",
+        "database",
+    ] {
+        assert!(matches!(reading_result(true,Err(Error(code))),Err(Error(e)) if e==code));
+    }
+}
+
 async fn ask(
     State(app): State<App>,
     Extension(Reader(owner)): Extension<Reader>,
@@ -575,10 +608,12 @@ async fn ask(
             )
             .await
         })
-        .await?;
+        .await;
+    let (claims, fallback) = reading_result(input.reading.is_article(), claims)?;
     let mut response = app
         .deliver(&owner, &req.lang, event, Some(&related), claims)
         .await?;
+    response.0.reading_fallback = fallback;
     response.0.background = background;
     Ok(response)
 }

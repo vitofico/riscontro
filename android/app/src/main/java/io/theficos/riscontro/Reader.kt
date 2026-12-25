@@ -21,8 +21,8 @@ class Riscontro : Application() {
 }
 
 internal class Answer(val id: String, val version: Int, val language: String, val question: String, val claims: List<Claim>,
-    val previous: List<Turn> = emptyList(), val background: List<Source>? = null) {
-    fun turns() = previous + Turn(question, claims, background)
+    val previous: List<Turn> = emptyList(), val background: List<Source>? = null, val fallback: Boolean = false) {
+    fun turns() = previous + Turn(question, claims, background, fallback)
     fun matches(story: Story, currentLanguage: String) =
         id == story.id && version == story.version && language == currentLanguage
     override fun toString() = "Answer(redacted)"
@@ -175,8 +175,7 @@ internal class Reader(private val app: Application) {
                     e is ResponseTooLarge -> R.string.response_too_large
                     e is javax.net.ssl.SSLException -> R.string.connection_security
                     e is android.content.ActivityNotFoundException -> R.string.browser_missing
-                    e is Failure && e.status == 429 -> R.string.limited
-                    e is Failure -> R.string.rejected
+                    e is Failure -> e.messageId()
                     e is IOException -> R.string.offline
                     else -> R.string.invalid
                 }
@@ -443,7 +442,7 @@ internal class Reader(private val app: Application) {
             }
             val next = data.withLocalEdition(edition.copy(budget = result.budget, events = events))
             persist(if (!temporary && article != null && result.claims.isNotEmpty()) next.learnStyle(story, article) else next)
-            ui.update { if (question == null) it else it.copy(answer = Answer(story.id, story.version, language, question, result.claims, previous, result.background.takeIf { web })) }
+            ui.update { if (question == null) it else it.copy(answer = Answer(story.id, story.version, language, question, result.claims, previous, result.background.takeIf { web }, result.reading_fallback)) }
         }
     }
 
