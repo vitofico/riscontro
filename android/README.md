@@ -81,3 +81,11 @@ During device verification, exercise independent day and night choices, Aegean i
 - Conditional edition refreshes reuse the encrypted snapshot for a matching server validator, language and session. Changes to sources, budgets or local comparisons invalidate the validator.
 
 During device verification, exercise offline narration, missing voices, multiple languages and interruption. Verify overnight silence, grouped alerts after waking, local and remote topic edits, source removal, conditional refreshes and answer isolation on logout.
+
+## Joint releases
+
+When both builds ship from the same source, the Joint release workflow adds
+the APK version (without `v`) to the Riscontro server image. It checks that this
+tag resolves to the same digest as the source SHA. Independent builds need
+no matching release. Deploy by digest. To retry pairing, run Joint release
+on main with the full server source SHA.
