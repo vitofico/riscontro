@@ -1,0 +1,20 @@
+<resources>
+    <string name="deep_explore">Approfondisci</string>
+    <string name="deep_style">Stile</string>
+    <string name="deep_duration">Tempo massimo</string>
+    <string name="deep_news">Giornalistico</string>
+    <string name="deep_plain">Divulgativo</string>
+    <string name="deep_technical">Tecnico</string>
+    <string name="deep_narrative">Narrativo</string>
+    <string name="deep_brief">Essenziale</string>
+    <string name="deep_analysis">Analitico</string>
+    <string name="deep_read">Leggi l’articolo</string>
+    <string name="deep_length">La lunghezza dipende dalle fonti disponibili. Una richiesta IA.</string>
+    <string name="deep_reset">Nuova conversazione</string>
+    <string name="deep_memory">Per dare contesto inviamo all’IA gli ultimi tre scambi abbreviati.</string>
+    <string name="deep_outlet">Che cosa riferisce %s?</string>
+    <string name="deep_impact">Quali conseguenze sono documentate?</string>
+    <string name="deep_changes">Cosa è cambiato rispetto alle notizie precedenti?</string>
+    <string name="deep_gaps">Quali punti restano da chiarire?</string>
+    <string name="deep_explain">Puoi spiegare meglio questo passaggio?</string>
+</resources>

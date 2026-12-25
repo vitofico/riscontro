@@ -20,7 +20,9 @@ class Riscontro : Application() {
     internal val reader by lazy { Reader(this) }
 }
 
-internal data class Answer(val id: String, val version: Int, val language: String, val question: String, val claims: List<Claim>) {
+internal class Answer(val id: String, val version: Int, val language: String, val question: String, val claims: List<Claim>,
+    val previous: List<Turn> = emptyList()) {
+    fun turns() = previous + Turn(question, claims)
     fun matches(story: Story, currentLanguage: String) =
         id == story.id && version == story.version && language == currentLanguage
     override fun toString() = "Answer(redacted)"
@@ -385,12 +387,14 @@ internal class Reader(private val app: Application) {
     }
     fun compare(story: Story, token: String) = generate(story, null, token)
 
-    fun ask(story: Story, question: String, token: String): Job {
+    fun clearConversation() = ui.update { it.copy(answer = null) }
+
+    fun ask(story: Story, question: String, token: String, article: ArticleRequest? = null): Job {
         require(validQuestion(question))
-        return generate(story, question, token)
+        return generate(story, question, token, article)
     }
 
-    private fun generate(story: Story, question: String?, token: String): Job {
+    private fun generate(story: Story, question: String?, token: String, article: ArticleRequest? = null): Job {
         val requested = data
         val language = requested.editionLanguage
         return action {
@@ -399,12 +403,16 @@ internal class Reader(private val app: Application) {
             require(data.canDispatch(requested) && edition.events.any {
                 it.id == story.id && it.version == story.version && (!edition.live || it.hasAiSource)
             })
-            val result = Api(session.origin, session).generate(story, language, question, token)
+            val previous = ui.value.answer?.takeIf {
+                article == null && question != null && it.matches(story, language)
+            }?.turns().orEmpty().takeLast(9)
+            val result = Api(session.origin, session).generate(story, language, question, token,
+                readingOptions(article, previous))
             val events = edition.events.map {
                 if (it.id == story.id && question == null) it.copy(claims = result.claims) else it
             }
             persist(data.withLocalEdition(edition.copy(budget = result.budget, events = events)))
-            ui.update { it.copy(answer = if (question == null) null else Answer(story.id, story.version, language, question, result.claims)) }
+            ui.update { if (question == null) it else it.copy(answer = Answer(story.id, story.version, language, question, result.claims, previous)) }
         }
     }
 

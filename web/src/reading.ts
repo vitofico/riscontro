@@ -1,0 +1,112 @@
+export const readingCopy = {
+  "it": {
+    "explore": "Approfondisci",
+    "style": "Stile",
+    "duration": "Tempo massimo",
+    "news": "Giornalistico",
+    "plain": "Divulgativo",
+    "technical": "Tecnico",
+    "narrative": "Narrativo",
+    "brief": "Essenziale",
+    "analysis": "Analitico",
+    "read": "Leggi l’articolo",
+    "length": "La lunghezza dipende dalle fonti disponibili. Una richiesta IA.",
+    "reset": "Nuova conversazione",
+    "memory": "Per dare contesto inviamo all’IA gli ultimi tre scambi abbreviati.",
+    "outlet": "Che cosa riferisce %s?",
+    "impact": "Quali conseguenze sono documentate?",
+    "changes": "Cosa è cambiato rispetto alle notizie precedenti?",
+    "gaps": "Quali punti restano da chiarire?",
+    "explain": "Puoi spiegare meglio questo passaggio?"
+  },
+  "en": {
+    "explore": "Explore further",
+    "style": "Style",
+    "duration": "Time limit",
+    "news": "News",
+    "plain": "Plain language",
+    "technical": "Technical",
+    "narrative": "Narrative",
+    "brief": "Essentials",
+    "analysis": "Analysis",
+    "read": "Read article",
+    "length": "Length depends on available reporting. One AI request.",
+    "reset": "New conversation",
+    "memory": "We send the last three shortened exchanges to AI for context.",
+    "outlet": "What does %s report?",
+    "impact": "Which consequences are documented?",
+    "changes": "What changed since earlier reports?",
+    "gaps": "What remains unclear?",
+    "explain": "Can you explain this passage in more detail?"
+  },
+  "es": {
+    "explore": "Profundiza",
+    "style": "Estilo",
+    "duration": "Tiempo máximo",
+    "news": "Periodístico",
+    "plain": "Divulgativo",
+    "technical": "Técnico",
+    "narrative": "Narrativo",
+    "brief": "Esencial",
+    "analysis": "Analítico",
+    "read": "Leer el artículo",
+    "length": "La extensión depende de las fuentes disponibles. Una consulta de IA.",
+    "reset": "Nueva conversación",
+    "memory": "Enviamos a la IA los tres últimos intercambios abreviados como contexto.",
+    "outlet": "¿Qué cuenta %s?",
+    "impact": "¿Qué consecuencias están documentadas?",
+    "changes": "¿Qué ha cambiado desde las primeras noticias?",
+    "gaps": "¿Qué queda por aclarar?",
+    "explain": "¿Puedes explicar mejor este pasaje?"
+  },
+  "fr": {
+    "explore": "Approfondir",
+    "style": "Style",
+    "duration": "Durée maximale",
+    "news": "Journalistique",
+    "plain": "Vulgarisé",
+    "technical": "Technique",
+    "narrative": "Narratif",
+    "brief": "Essentiel",
+    "analysis": "Analytique",
+    "read": "Lire l’article",
+    "length": "La longueur dépend des sources disponibles. Une requête IA.",
+    "reset": "Nouvelle conversation",
+    "memory": "Les trois derniers échanges abrégés sont transmis à l’IA pour le contexte.",
+    "outlet": "Que rapporte %s ?",
+    "impact": "Quelles conséquences sont documentées ?",
+    "changes": "Qu’est-ce qui a changé depuis les premières informations ?",
+    "gaps": "Que reste-t-il à éclaircir ?",
+    "explain": "Peux-tu détailler ce passage ?"
+  },
+  "de": {
+    "explore": "Vertiefen",
+    "style": "Stil",
+    "duration": "Maximale Lesezeit",
+    "news": "Nachrichten",
+    "plain": "Einfach erklärt",
+    "technical": "Fachlich",
+    "narrative": "Erzählend",
+    "brief": "Kurzfassung",
+    "analysis": "Analyse",
+    "read": "Artikel lesen",
+    "length": "Die Länge hängt von den Quellen ab. Eine KI-Anfrage.",
+    "reset": "Neues Gespräch",
+    "memory": "Die letzten drei gekürzten Beiträge mit Antworten gehen als Kontext an die KI.",
+    "outlet": "Was berichtet %s?",
+    "impact": "Welche Folgen sind belegt?",
+    "changes": "Was hat sich seit den früheren Berichten geändert?",
+    "gaps": "Was bleibt offen?",
+    "explain": "Kannst du diese Passage näher erklären?"
+  }
+};
+
+export const styles = ["news","plain","technical","narrative","brief","analysis"] as const;
+export const durations = {flash:"30 s", short:"2 min", medium:"5 min", long:"10 min"};
+export type ReadingTurn = { question: string; claims: import("./data").Claim[] };
+export function historyFor(turns: ReadingTurn[]) {
+  return turns.slice(-3).map(({question, claims}) => ({
+    question: [...question.trim()].slice(0,200).join(""),
+    answer: [...claims.map(c => c.text).join(" ")].slice(0,440).join(""),
+  }));
+}

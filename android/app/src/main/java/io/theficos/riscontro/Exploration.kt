@@ -1,0 +1,125 @@
+package io.theficos.riscontro
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import kotlinx.serialization.json.*
+
+internal class Turn(val question: String, val claims: List<Claim>)
+internal class ArticleRequest(val style: String, val depth: String)
+
+private fun String.excerpt(limit: Int) = substring(0, offsetByCodePoints(0, minOf(limit, codePointCount(0, length))))
+
+internal fun readingOptions(article: ArticleRequest?, turns: List<Turn>): JsonObject? = when {
+    article != null -> buildJsonObject {
+        putJsonObject("article") {
+            put("style", article.style)
+            put("depth", article.depth)
+        }
+    }
+    turns.isEmpty() -> null
+    else -> buildJsonObject {
+        putJsonArray("history") {
+            for (turn in turns.takeLast(3)) addJsonObject {
+                put("question", turn.question.trim().excerpt(200))
+                put("answer", turn.claims.joinToString(" ") { it.text }.excerpt(440))
+            }
+        }
+    }
+}
+
+private val styles = mapOf("news" to R.string.deep_news, "plain" to R.string.deep_plain,
+    "technical" to R.string.deep_technical, "narrative" to R.string.deep_narrative,
+    "brief" to R.string.deep_brief, "analysis" to R.string.deep_analysis)
+private val depths = mapOf("flash" to "30 s", "short" to "2 min", "medium" to "5 min", "long" to "10 min")
+
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun Exploration(
+    story: Story, answer: Answer?, evidence: Map<String, Source>, enabled: Boolean, busy: Boolean,
+    draft: String, edit: (String) -> Unit, clear: () -> Unit, send: (String, ArticleRequest?) -> Unit
+) {
+    var style by rememberSaveable { mutableStateOf("news") }
+    var depth by rememberSaveable { mutableStateOf("short") }
+    var expanded by remember { mutableStateOf(false) }
+    val start = remember { BringIntoViewRequester() }
+    var waiting by remember { mutableStateOf(false) }
+    LaunchedEffect(answer) {
+        if (waiting && answer != null) {
+            waiting = false
+            edit("")
+            expanded = false
+            start.bringIntoView()
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton({ expanded = !expanded }, Modifier.fillMaxWidth().then(expandedState(expanded))) {
+            Text(tr(R.string.deep_explore), Modifier.weight(1f))
+            DisclosureMark(expanded)
+        }
+        if (expanded) {
+            Text(tr(R.string.deep_style), style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                styles.forEach { (id, label) ->
+                    FilterChip(style == id, { style = id }, { Text(tr(label)) }, enabled = !busy)
+                }
+            }
+            Text(tr(R.string.deep_duration), style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                depths.forEach { (id, label) ->
+                    FilterChip(depth == id, { depth = id }, { Text(label) }, enabled = !busy)
+                }
+            }
+            val label = tr(R.string.deep_read)
+            val title = label + " · " + tr(styles.getValue(style)) + " · " + depths.getValue(depth)
+            Text(tr(R.string.deep_length), style = MaterialTheme.typography.bodySmall)
+            Button({ waiting = true; send(title, ArticleRequest(style, depth)) },
+                Modifier.fillMaxWidth(), enabled = enabled && draft.isBlank()) { Text(label) }
+        }
+        val turns = remember(answer) { answer?.turns().orEmpty() }
+        var selected by remember(answer) { mutableIntStateOf(turns.lastIndex) }
+        if (answer != null) {
+            val turn = turns[selected]
+            Text(turn.question, Modifier.bringIntoViewRequester(start).semantics { heading() },
+                style = MaterialTheme.typography.titleLarge)
+            if (turns.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                turns.indices.forEach { index ->
+                    FilterChip(index == selected, { selected = index }, { Text(tr(R.string.answer) + " " + (index + 1)) })
+                }
+            }
+            if (turn.claims.isEmpty()) Text(tr(R.string.insufficient))
+            turn.claims.forEach { ClaimPassage(it, evidence) }
+            TextButton({ edit(""); clear() }, enabled = !busy) { Text(tr(R.string.deep_reset)) }
+            Text(tr(R.string.deep_memory), style = MaterialTheme.typography.bodySmall)
+        }
+        Text(tr(R.string.ask), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        val outlet = story.sources.firstOrNull { it.aiEligible }?.outlet
+        val prompts = listOfNotNull(
+            if (answer != null) tr(R.string.deep_gaps) else outlet?.let { tr(R.string.deep_outlet, it) },
+            tr(if (story.timeline.isNotEmpty()) R.string.deep_changes else R.string.deep_impact)
+        )
+        if (draft.isBlank()) turns.getOrNull(selected)?.claims?.lastOrNull()?.let { claim ->
+            val explain = tr(R.string.deep_explain)
+            val short = claim.text.excerpt(68)
+            OutlinedButton({ edit("$explain «${claim.text}»") }, enabled = !busy) {
+                Text("$explain «$short" + (if (short == claim.text) "»" else "…»"))
+            }
+        }
+        if (draft.isBlank()) prompts.forEach { prompt ->
+            OutlinedButton({ edit(prompt) }, enabled = !busy) { Text(prompt) }
+        }
+        OutlinedTextField(draft, { edit(it) }, Modifier.fillMaxWidth(), maxLines = 5, enabled = !busy,
+            isError = draft.length > 1000, supportingText = { QuestionCounter(draft) },
+            label = { Text(tr(R.string.ask)) })
+        Button({ waiting = true; send(draft.trim(), null) }, enabled = enabled && validQuestion(draft)) {
+            Text(tr(R.string.send))
+        }
+    }
+}

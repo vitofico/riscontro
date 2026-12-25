@@ -21,7 +21,7 @@ The Rust types in [types.rs](../src/types.rs) mirror the [client types](../web/s
 | POST /events/{id}/syntheses | {lang, version, token?} | Claims and budget |
 | POST /prepare | {lang, token?, ids?, versions?} | Up to five unique event IDs. Optional versions maps each ID to the version shown in the preview. An oversized or duplicate selection returns 400. A missing or changed story returns 409. Both checks precede any debit. Omitting IDs selects up to three eligible events. |
 | POST /ask | {lang, question, ids?, token?} | Matching events, cited claims and budget |
-| POST /events/{id}/ask | {lang, version, token?, question} | Claims citing the selected event or its timeline, and budget |
+| POST /events/{id}/ask | {lang, version, token?, question, reading?} | Claims citing the selected event or its timeline, and budget |
 | PUT /me/schedule | {lang, hour} | Managed preparation schedule, 0 to 23 UTC or null to disable |
 
 Editions include live, managed, route, schedule, social leads and defaultCountries. Original URLs are empty in demo mode. An empty answer means insufficient evidence. Questions are limited to 1000 characters.
@@ -70,3 +70,9 @@ Live preparation skips single-origin events before reserving budget. The default
 ### Personal RSS
 
 A private newspaper source can carry a short original-language feed preview in `text`. The reader may show a local translation or the original in `summary` with `summary_kind: excerpt`. A source with `local_only: true` contributes to manual comparison and provenance. Exclude it from external inference and saved HTML text. Missing or false preserves existing behavior. Reporting-origin counts can exceed the number of sources eligible for automatic AI preparation.
+
+### Reading and follow-up questions
+
+The story question endpoint also accepts an optional `reading` object. For an article, send a localized question label and `{"article":{"style":"plain","depth":"short"}}` inside `reading`. Styles are `news`, `plain`, `technical`, `narrative`, `brief`, and `analysis`. Depths are `flash`, `short`, `medium`, and `long` (approximate ceilings of 30 seconds, 2, 5 and 10 minutes). Evidence, model limits and validation can shorten or prevent an answer.
+
+For a follow-up, send `{"history":[{"question":"…","answer":"…"}]}` instead, in chronological order. The server accepts at most three exchanges with up to 200 and 440 Unicode characters respectively. History helps resolve references and cannot supply citations. New article requests start fresh. The clients retain up to ten exchanges in memory. Clearing the conversation drops that context from subsequent requests. As with other questions, the server caches validated results under a reader-specific fingerprint and the configured model receives the submitted content. This feature does not fetch additional pages.

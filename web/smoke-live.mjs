@@ -266,11 +266,22 @@ try {
     await page.locator(".why summary").click();
     await page.locator(".why button").first().click();
     await page.locator(".why [role=status]").waitFor();
+    await page.locator(".explore summary").click();
+    await page.locator(".reading-options select").first().selectOption("technical");
+    await page.locator(".reading-options select").last().selectOption("medium");
+    await page.locator(".read-article").click();
+    await page.locator("#story-answer").waitFor();
+    assert.deepEqual(writes.filter(w => w.path === "ask").at(-1).body.reading, {
+      article: {style: "technical", depth: "medium"},
+    });
+    await fits();
     await page.locator(".question-shortcuts button").first().click();
-    assert.ok((await page.locator(".ask textarea").inputValue()).length > 20);
-    assert.ok(!writes.some((w) => w.path === "ask"));
+    assert.match(await page.locator(".ask textarea").inputValue(), /Approvato/);
+    assert.equal(writes.filter(w => w.path === "ask").length, 1);
     await page.locator(".ask textarea").fill("What happened?");
     await page.locator(".ask .primary").click();
+    await page.locator(".ask .claim-outline button").nth(1).waitFor();
+    assert.equal(writes.filter(w => w.path === "ask").at(-1).body.reading.history[0].answer, "Approvato");
     await page.locator(".ref").first().click();
     await page.locator("#evidence").waitFor();
     assert.equal(

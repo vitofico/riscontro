@@ -390,6 +390,7 @@ pub(crate) async fn ask(
                 &req.lang,
                 Some(question),
                 true,
+                &answers::Reading::default(),
                 (&route.0, &route.1, token.unwrap_or_default()),
             )
             .await
