@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
+mod article;
 mod reading;
 pub(crate) use reading::Reading;
 mod quantities;
@@ -130,6 +131,16 @@ fn passages<'a>(event: &'a Event, related: &'a [Event]) -> Result<Vec<Passage<'a
                         && !(s.text.trim().is_empty() && s.title.trim().is_empty())
                 })
                 .map(move |s| Passage::new(item, s))
+                .collect::<Vec<_>>()
+        })
+        .map(|mut group| {
+            // Reserve room for reporting before repeated headlines fill the
+            // round-robin slots, while keeping the current lead first.
+            if !related.is_empty() {
+                let keep = usize::from(group.first().is_some_and(|p| p.event == event.id));
+                group[keep..].sort_by_key(|r| !quotable(r.text.trim()));
+            }
+            group.into_iter()
         })
         .collect();
     let mut result = Vec::new();
@@ -276,6 +287,17 @@ pub(super) async fn generate(
         _ => return Err("invalid_language".into()),
     };
     let evidence = checked_passages(event, related)?;
+    if reading.is_article() {
+        return article::generate(
+            event,
+            &evidence,
+            lang,
+            language,
+            reading,
+            (base, route, token),
+        )
+        .await;
+    }
     let task = if across {
         "Answer the question using the selected stories. They are search matches, not necessarily related. Identify each event separately and order developments by date. Compare countries or coverage when asked. Never infer a causal link, shared facts or a dispute across distinct events. If these reports cannot answer the question return an empty claims array."
     } else if question.is_some() {
@@ -299,12 +321,6 @@ pub(super) async fn generate(
     let reports = reports_for_model(&event.id, &evidence);
     let mut input = json!({"question":question,"reports":reports});
     reading.configure(&mut system, &mut input);
-    if reading.is_article() {
-        system.push_str(" Use overview for the lead, emphasis for attributed details, uncertain for an open question and correction only for an explicit correction. Avoid consensus language. Cite a report only once per paragraph. For a headline without body text copy its original title exactly as the quote, including punctuation. Use only digits present in the exact quote. Never add a date from metadata. Never include report labels in prose. Omit unsupported details.");
-        if reports.iter().all(|r| r.passage.text.trim().is_empty()) {
-            system.push_str(" All reports are headlines. Override the length target with just 1–3 short paragraphs. Start with E1 and distinguish any other event explicitly.");
-        }
-    }
     if event.id.starts_with("research-") {
         system.push_str(" Search matches may concern different events. Separate them. Attribute headline-only information explicitly and explain limits. Never use agreement or disputed for search results. Never infer confirmation of a social post or independent corroboration from search rank or repeated titles.");
     }
@@ -314,53 +330,39 @@ pub(super) async fn generate(
     let body = json!({
         "model":route,"stream":false,"max_tokens":2500,
         "messages":[{"role":"system","content":system},{"role":"user","content":input.to_string()}],
-        "response_format":{"type":"json_schema","json_schema":{"name":"cited_answer","strict":true,"schema":schema(&reports, reading.is_article())}}
+        "response_format":{"type":"json_schema","json_schema":{"name":"cited_answer","strict":true,"schema":schema(&reports)}}
     });
     let reply = model::dispatch(base, token, body).await?;
-    let content = model::content(&reply).inspect_err(|_| {
-        if reading.is_article() {
-            eprintln!("article validation failed at model response envelope");
-        }
-    })?;
     let aliases = reports
         .iter()
         .map(|r| (r.id.as_str(), r.passage.id))
         .collect();
-    parse(content, &evidence, question.is_none(), lang, &aliases)
-        .inspect_err(|_| {
-            if reading.is_article() {
-                eprintln!("article validation failed at claims or evidence");
-            }
-        })
-        .map_err(String::from)
+    parse(
+        model::content(&reply)?,
+        &evidence,
+        question.is_none(),
+        lang,
+        &aliases,
+    )
+    .map_err(String::from)
 }
 
 fn quotable(field: &str) -> bool {
     field.chars().nth(7).is_some() && field.chars().any(char::is_alphanumeric)
 }
 
-fn schema(evidence: &[Report<'_>], article: bool) -> Value {
+fn schema(evidence: &[Report<'_>]) -> Value {
+    let ids: Vec<_> = evidence.iter().map(|p| &p.id).collect();
+    let reference = json!({"type":"object","additionalProperties":false,"required":["source","quote"],
+        "properties":{"source":{"type":"string","enum":ids},"quote":{"type":"string"}}});
+    claim_schema(reference, false)
+}
+
+fn claim_schema(reference: Value, article: bool) -> Value {
     let mut kinds = vec!["overview", "emphasis", "uncertain", "correction"];
     if !article {
         kinds.extend(["agreement", "disputed"]);
     }
-    let ids: Vec<_> = evidence.iter().map(|p| &p.id).collect();
-    // Exact titles are the only available quotes on headline-only requests.
-    // Constrain the generator too. The parser still checks each source/quote pair.
-    let quote = if article
-        && !evidence.is_empty()
-        && evidence
-            .iter()
-            .all(|r| r.passage.text.is_empty() && quotable(r.passage.title))
-    {
-        let titles: std::collections::BTreeSet<_> =
-            evidence.iter().map(|r| r.passage.title).collect();
-        json!({"type":"string","enum":titles})
-    } else {
-        json!({"type":"string"})
-    };
-    let reference = json!({"type":"object","additionalProperties":false,"required":["source","quote"],
-        "properties":{"source":{"type":"string","enum":ids},"quote":quote}});
     let claim = json!({"type":"object","additionalProperties":false,"required":["kind","text","evidence"],
         "properties":{"kind":{"type":"string","enum":kinds},
         "text":{"type":"string"},"evidence":{"type":"array","items":reference}}});
@@ -395,6 +397,17 @@ fn parse(
     aliases: &HashMap<&str, &str>,
 ) -> Result<Vec<Claim>, &'static str> {
     let answer: Answer = serde_json::from_str(content).map_err(|_| INVALID)?;
+    validate(answer, reports, comparison, lang, aliases, false)
+}
+
+fn validate(
+    answer: Answer,
+    reports: &[Passage<'_>],
+    comparison: bool,
+    lang: &str,
+    aliases: &HashMap<&str, &str>,
+    article: bool,
+) -> Result<Vec<Claim>, &'static str> {
     if answer.claims.len() > 12 || (comparison && answer.claims.is_empty()) {
         return Err(INVALID);
     }
@@ -406,7 +419,7 @@ fn parse(
             text,
             evidence,
         } = statement;
-        if comparison && (index == 0) != (kind == "overview") {
+        if (comparison || article) && (index == 0) != (kind == "overview") {
             return Err(INVALID);
         }
         let corroborate = kind == "agreement" || consensus(&text);
@@ -436,7 +449,7 @@ fn parse(
             let source = *aliases.get(reference.source.as_str()).ok_or(INVALID)?;
             let report = by_id.get(source).ok_or(INVALID)?;
             let quote = reference.quote.trim();
-            if !quotable(quote) || sources.iter().any(|id| id == source) {
+            if !quotable(quote) || (!article && sources.iter().any(|id| id == source)) {
                 return Err(INVALID);
             }
             events.insert(report.event);
@@ -459,7 +472,7 @@ fn parse(
                 .intersection(&original_numbers)
                 .cloned()
                 .collect();
-            if !report.date.is_empty() && guards::publication_date(text, report.date) {
+            if !article && !report.date.is_empty() && guards::publication_date(text, report.date) {
                 local.insert(report.date.to_string());
             }
             if report.event != "web-background"
@@ -479,7 +492,9 @@ fn parse(
                 origins.add(report.outlet, &origin);
             }
             supported.extend(local);
-            sources.push(source.to_owned());
+            if !sources.iter().any(|id| id == source) {
+                sources.push(source.to_owned());
+            }
         }
         let quantities = numbers(text, lang);
         if sources.is_empty()
@@ -713,6 +728,14 @@ mod tests {
         let app=Router::new().route("/v1/chat/completions",post(|Json(body):Json<Value>|async move {
             let input:Value=serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
             assert!(!input.to_string().contains("Social lead"));
+            if input.get("article").is_some() {
+                let system = body["messages"][0]["content"].as_str().unwrap();
+                assert!(system.contains("mechanisms") && system.contains("850 words") && system.contains("Spanish"));
+                assert!(input.get("history").is_none());
+                let key=input["reports"][0]["passages"].as_array().unwrap().iter().find(|p|p["text"].as_str().unwrap().contains("Con 178 votos")).unwrap()["id"].clone();
+                let content=json!({"claims":[{"kind":"overview","text":"La ley logró 178 votos.", "evidence":[key]}]});
+                return Json(json!({"choices":[{"finish_reason":"stop","message":{"content":content.to_string()}}]}));
+            }
             let mut value=if input.get("current_event").is_none() {
                 assert!(input["reports"].as_array().unwrap().iter().all(|r| matches!(r["event"].as_str(),Some("E2" | "E1"))));
                 json!({"claims":[
@@ -725,10 +748,6 @@ mod tests {
                 translated()
             } else {
                 let system = body["messages"][0]["content"].as_str().unwrap();
-                if input["question"] == "Artículo" {
-                    assert!(system.contains("mechanisms") && system.contains("850 words"));
-                    assert!(input.get("history").is_none());
-                }
                 if input["question"] == "¿Y después?" {
                     assert_eq!(input["history"][0]["answer"], "Primera respuesta");
                     assert!(!system.contains("Primera respuesta"));
@@ -796,7 +815,10 @@ mod tests {
             )
             .await
             .unwrap();
-            assert_eq!(reply[0].sources, ["prior"]);
+            assert_eq!(
+                reply[0].sources,
+                [if reading.is_article() { "es1" } else { "prior" }]
+            );
         }
         let answer = ask(
             &current,

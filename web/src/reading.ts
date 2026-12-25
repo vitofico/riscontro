@@ -163,7 +163,7 @@ export const readingCopy = {
 
 export const styles = ["news","plain","technical","narrative","brief","analysis"] as const;
 export const durations = {flash:"30 s", short:"2 min", medium:"5 min", long:"10 min"};
-export type ReadingTurn = { source_reading?: import("./data").ReadingItem[]; reading_fallback?: boolean; background?: import("./data").Article[]; question: string; claims: import("./data").Claim[] };
+export type ReadingTurn = { article?: boolean; source_reading?: import("./data").ReadingItem[]; reading_fallback?: boolean; background?: import("./data").Article[]; question: string; claims: import("./data").Claim[] };
 export function historyFor(turns: ReadingTurn[]) {
   return turns.filter(turn => !turn.reading_fallback).slice(-3).map(({question, claims}) => ({
     question: [...question.trim()].slice(0,200).join(""),

@@ -1,9 +1,13 @@
 package io.theficos.riscontro
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
@@ -52,6 +56,42 @@ internal fun citedText(claims: List<Claim>, references: Map<String,Source>): Str
     }.joinToString("\n")
 }
 
+internal fun Claim.hasReferences(references: Map<String, Source>) =
+    sources.isNotEmpty() && sources.all { it in references }
+
+private val word = Regex("\\S+")
+internal fun articleWordCount(claims: List<Claim>, references: Map<String, Source>) =
+    claims.filter { it.hasReferences(references) }.sumOf { word.findAll(it.text).count() }
+
+internal fun List<Claim>.citationOrder(references: Map<String, Source>) =
+    filter { it.hasReferences(references) }.flatMap { it.sources }.distinct()
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ArticleSources(
+    shown: List<String>, order: List<String>, references: Map<String, Source>,
+    actions: PassageActions?, dismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = dismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(tr(R.string.article_citations), Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.titleLarge)
+            TextButton(dismiss) { Text(tr(R.string.close)) }
+        }
+        val quotation = actions?.let { PassageActions(it.language) { text -> dismiss(); it.draft(text) } }
+        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            itemsIndexed(shown, key = { _, id -> id }) { _, id ->
+                val source = references[id] ?: return@itemsIndexed
+                Text("[" + (order.indexOf(id) + 1) + "]", color = MaterialTheme.colorScheme.secondary,
+                    style = MaterialTheme.typography.labelLarge)
+                Report(source, actions = quotation)
+            }
+        }
+    }
+}
+
 @Suppress("DEPRECATION")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -69,7 +109,9 @@ internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, 
     val matches = matchingParagraphs(claims, query, filter, marked, source)
     val pos = page.coerceIn(0, matches.lastIndex.coerceAtLeast(0))
     val shown = if (focus) matches.drop(pos).take(1) else matches
-    val ids = claims.flatMap { it.sources }.distinct()
+    val ids = remember(claims, references) { claims.citationOrder(references) }
+    var cited by remember(claims, references) { mutableStateOf<List<String>?>(null) }
+    cited?.let { ArticleSources(it, ids, references, actions) { cited = null } }
     if (matches.size < claims.size || query.isNotEmpty() || source.isNotEmpty() || filter != "all") {
         TextButton({ query = ""; filter = "all"; source = "" }) {
             Text(tr(R.string.studio_clear) + " · ${matches.size}/${claims.size}")
@@ -92,7 +134,13 @@ internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, 
         val body = if (!large && !space) normal else normal.copy(fontSize = size.sp,
             lineHeight = (size * (if (space) 1.95 else 1.58)).sp)
         if (open || focus) Text(tr(R.string.studio_paragraph) + " ${index+1}", style = MaterialTheme.typography.labelMedium)
-        ClaimPassage(claim, references, body, actions)
+        if (claim.hasReferences(references)) {
+            val sources = claim.sources.distinct()
+            val marker = sources.joinToString(",", "[", "]") { (ids.indexOf(it) + 1).toString() }
+            val quotation = actions?.takeIf { sources.all { references[it]?.aiEligible == true } }
+            ReadingText(AnnotatedString(claim.text), quotation, Modifier.padding(bottom = 6.dp),
+                body, citation = Citation(marker) { cited = sources })
+        } else Text(tr(R.string.insufficient))
         if (open || focus) FlowRow {
             TextButton({ marked = if (index in marked) marked - index else marked + index }) {
                 Text(tr(if (index in marked) R.string.studio_unmark else R.string.studio_mark) + " · ${index+1}")
@@ -102,12 +150,14 @@ internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, 
             }
         }
     }
-    val words = remember(claims) { claims.sumOf { Regex("\\S+").findAll(it.text).count() } }
-    Text("$words " + tr(R.string.studio_words) + " · " + tr(R.string.evidence_count, ids.size),
-        style = MaterialTheme.typography.labelLarge)
-    OutlinedButton({ open = !open }, Modifier.fillMaxWidth().expandedState(open)) {
-        Text(tr(R.string.studio_tools), Modifier.weight(1f))
-        DisclosureMark(open)
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        if (ids.isNotEmpty()) TextButton({ cited = ids }) {
+            Text(tr(R.string.article_citations) + " · " + ids.size)
+        }
+        TextButton({ open = !open }, Modifier.expandedState(open)) {
+            Text(tr(R.string.studio_tools))
+            DisclosureMark(open)
+        }
     }
     if (open) {
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
@@ -129,7 +179,8 @@ internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, 
         TextButton({
             clipboard.setText(AnnotatedString(citedText(shown.map { claims[it] }, references)))
             copied = true
-        }, enabled = shown.isNotEmpty() && ids.all { references[it]?.aiEligible == true }) {
+        }, enabled = shown.isNotEmpty() && shown.all { claims[it].hasReferences(references) } &&
+            ids.all { references[it]?.aiEligible == true }) {
             Text(tr(if (copied) R.string.studio_copied else R.string.studio_copy))
         }
     }

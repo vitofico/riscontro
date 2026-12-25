@@ -514,6 +514,8 @@ export function Ask({
   const items = answer?.source_reading ?? (!answer || answer.reading_fallback ? event.source_reading : undefined);
   const digest = items?.length ? <SourceReading items={items} lang={lang}
     sources={[...event.sources,...(answer?.background ?? [])]} /> : null;
+  const generated = !!(answer?.article && answer.claims.length && !answer.reading_fallback && !digest);
+  const words = generated ? answer.claims.map(c=>c.text).join(" ").match(/\S+/gu)?.length ?? 0 : 0;
   const passage = answer?.claims.at(-1)?.text;
   const size = [...question.trim()].length;
   function submit(article: boolean) {
@@ -540,7 +542,7 @@ export function Ask({
           setLearned(learnedChoice(learnKey,topic));
         }
         store([...previous, {
-          claims: reply.claims, reading_fallback: reply.reading_fallback, question: prompt,
+          article, claims: reply.claims, reading_fallback: reply.reading_fallback, question: prompt,
           source_reading: reply.source_reading,
           background: web && !(article && found && !reply.background?.length) ? reply.background ?? [] : undefined,
         }]);
@@ -594,14 +596,13 @@ export function Ask({
         <button type="button" className="read-article" disabled={busy || !eligible.length}
           onClick={()=>submit(true)}>
           <BookOpen size={19}/>{waiting ? l.loading : event.id.startsWith("research-") ? ui.details : copy.explore}
-          <small>{durations[depth]}</small>
         </button>
         <details className="explore">
           <summary>{ui.options}</summary>
           <small>{ui.why}</small>
           <div className="studio-row">
             {(["flash","short","medium"] as const).map(d=><button key={d} disabled={busy}
-              aria-pressed={depth===d} onClick={()=>setDepth(d)}>{durations[d]}</button>)}
+              aria-pressed={depth===d} onClick={()=>setDepth(d)}>{ui[d]}</button>)}
           </div>
           {learned && learnKey && <button className="prep" disabled={busy} onClick={()=>{
             rememberChoice(learnKey,topic);setLearned(undefined);setDepth("short")
@@ -625,10 +626,11 @@ export function Ask({
       {waiting && <div role="status" className="studio-info"><progress/>{l.loading}</div>}
       {answer && (
         <>
-          <h3 ref={answerHeading} className="submitted-question" tabIndex={-1} id={prefix + "story-answer"}>
-            {answer.reading_fallback || digest ? copy.sourceReading : answers.length===1 ? answer.question : t("answer")+" · "+(selected+1)+"/"+answers.length}
+          <h3 ref={answerHeading} className="submitted-question" data-article={generated} tabIndex={-1} id={prefix + "story-answer"}>
+            {generated ? ui.articleTitle + (words > 1 ? " · " + words + " " + l.words : "") :
+              answer.reading_fallback || digest ? copy.sourceReading : answers.length===1 ? answer.question : t("answer")+" · "+(selected+1)+"/"+answers.length}
           </h3>
-          {answers.length>1 && <blockquote>{answer.question}</blockquote>}
+          {!generated && answers.length>1 && <blockquote>{answer.question}</blockquote>}
           {answers.length > 1 && (
             <div className="claim-outline">
               {answers.map((a, i) => (
@@ -645,7 +647,7 @@ export function Ask({
             </div>
           )}
           {digest}
-          {!answer.reading_fallback && !digest && <small>{r("answer")}</small>}
+          {!generated && !answer.reading_fallback && !digest && <small>{r("answer")}</small>}
           {answer.claims.length ? (
             <Studio key={selected+"-"+answers.length+"-"+answer.question} claims={answer.claims}
               sources={[...refs.sources,...(answer.background??[])]} lang={lang} busy={busy}

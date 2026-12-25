@@ -92,14 +92,44 @@ enum Provider<'a> {
     Science,
 }
 
+// TextExtracts only permits a single result beyond the lead section.
+// Use the existing request and passage limits, and omit clipped final facts.
+fn wiki_excerpt(raw: &str) -> String {
+    let prose = raw
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("=="))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut text = live::visible(&prose, 1200);
+    if text.ends_with("...") || text.ends_with('…') {
+        let end = text
+            .char_indices()
+            .rev()
+            .find(|&(i, c)| {
+                matches!(c, '.' | '!' | '?') && text[i + 1..].starts_with(char::is_whitespace)
+            })
+            .map_or(0, |(i, _)| i + 1);
+        text.truncate(end);
+    }
+    text
+}
+
 impl Provider<'_> {
     fn request(self, words: &[String]) -> Option<Url> {
         let query = words.join(" ");
-        let mut url=match self {
-            Self::Wiki(lang) if crate::LANGUAGES.contains(&lang) => Url::parse(&format!("https://{lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=4&prop=extracts&exintro=1&explaintext=1&exchars=650&format=json&formatversion=2")).ok()?,
-            Self::Wiki(_)=>return None,
-            Self::Government=>Url::parse("https://www.gov.uk/api/search.json?fields=title,link,description,public_timestamp&count=4").ok()?,
-            Self::Science=>Url::parse("https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&pageSize=4").ok()?,
+        let mut url = match self {
+            Self::Wiki(lang) if crate::LANGUAGES.contains(&lang) => Url::parse(&format!(
+                "https://{lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=1\
+                &prop=extracts%7Cpageprops&ppprop=disambiguation&explaintext=1&exchars=1200\
+                &format=json&formatversion=2"
+            )).ok()?,
+            Self::Wiki(_) => return None,
+            Self::Government => Url::parse(
+                "https://www.gov.uk/api/search.json?fields=title,link,description,public_timestamp&count=4",
+            ).ok()?,
+            Self::Science => Url::parse(
+                "https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&pageSize=4",
+            ).ok()?,
         };
         match self {
             Self::Wiki(_) => url.query_pairs_mut().append_pair("gsrsearch", &query),
@@ -152,8 +182,23 @@ impl Provider<'_> {
                 )
             }
         };
-        let text = live::visible(text, 680);
-        let hay = format!("{title} {text}").to_lowercase();
+        let text = if matches!(self, Self::Wiki(_)) {
+            if row["pageprops"].get("disambiguation").is_some()
+                || row["pageid"] == 0
+                || !title
+                    .to_lowercase()
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|term| words.iter().any(|w| w == term))
+            {
+                return None;
+            }
+            wiki_excerpt(text)
+        } else {
+            live::visible(text, 680)
+        };
+        // Require the original keyword match near the beginning. A passing
+        // mention in a later section must never make a page relevant.
+        let hay = format!("{title} {}", text.chars().take(680).collect::<String>()).to_lowercase();
         if title.chars().count() < 3
             || !words
                 .iter()
@@ -199,10 +244,12 @@ impl Provider<'_> {
 static CACHE: Mutex<Vec<(String, Instant, Vec<Source>)>> = Mutex::new(Vec::new());
 static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 
+type TitleTerms = std::collections::BTreeSet<String>;
+
 // Comparisons use the original edition graph. Search candidates are only background.
 // These aliases are for finding related coverage only. They must not
 // change clustering or turn two stories on the same topic into one event.
-fn coverage_terms(title: &str) -> std::collections::BTreeSet<String> {
+fn coverage_terms(title: &str) -> TitleTerms {
     live::terms(title)
         .into_iter()
         .filter_map(|word| match word.as_str() {
@@ -221,7 +268,7 @@ fn coverage_terms(title: &str) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-type Headline = (String, std::collections::BTreeSet<String>);
+type Headline = (String, TitleTerms);
 
 fn headlines_for_matching(event: &Event) -> Vec<Headline> {
     let restricted = eligible(event).is_none();
@@ -238,6 +285,26 @@ fn headlines_for_matching(event: &Event) -> Vec<Headline> {
 // matches. A pair of names alone is too weak to bridge languages or long titles.
 fn relevance(seeds: &[Headline], report: &Source) -> Option<usize> {
     let terms = coverage_terms(&report.title);
+    // A reference page is often titled with just the subject's name. Require
+    // that whole subject AND two other clues in the same seed headline;
+    // a namesake or an incidental mention in the extract is not enough.
+    if report.outlet == "Wikipedia" && report.id.starts_with("web-") {
+        let context = coverage_terms(&report.text);
+        return seeds
+            .iter()
+            .filter_map(|(_, keys)| {
+                if terms.is_empty() || !terms.is_subset(keys) {
+                    return None;
+                }
+                let clues = keys
+                    .difference(&terms)
+                    .filter(|word| context.contains(*word))
+                    .count();
+                (clues >= 2 && terms.len() + clues >= 4)
+                    .then_some((terms.len() + clues) * 50 / keys.len())
+            })
+            .max();
+    }
     seeds
         .iter()
         .filter_map(|(lang, keys)| {
@@ -273,11 +340,17 @@ fn public_matches(event: &Event, edition: &[Event], seeds: &[Headline]) -> Vec<S
                 continue;
             }
             if let Some(score) = relevance(seeds, report) {
-                ranked.push((score, !report.text.is_empty(), report));
+                ranked.push((
+                    score,
+                    !report.text.trim().is_empty() && report.text.trim() != report.title.trim(),
+                    report,
+                ));
             }
         }
     }
-    ranked.sort_by_key(|(score, excerpt, _)| std::cmp::Reverse((*score, *excerpt)));
+    // Every candidate already passed the date and topic checks. Prefer
+    // quotable reporting over a closer headline that only repeats the seed.
+    ranked.sort_by_key(|(score, excerpt, _)| std::cmp::Reverse((*excerpt, *score)));
     let mut seen = std::collections::HashSet::new();
     ranked
         .into_iter()
@@ -287,7 +360,7 @@ fn public_matches(event: &Event, edition: &[Event], seeds: &[Headline]) -> Vec<S
         .collect()
 }
 
-async fn headlines(lang: &str, words: &[String]) -> Option<Vec<Source>> {
+async fn headlines(lang: &str, words: &[String], date: Option<&str>) -> Option<Vec<Source>> {
     if words.is_empty() {
         return Some(vec![]);
     }
@@ -295,7 +368,7 @@ async fn headlines(lang: &str, words: &[String]) -> Option<Vec<Source>> {
     let bytes = tokio::time::timeout(Duration::from_secs(5), download(url))
         .await
         .ok()??;
-    news(&bytes, lang, words)
+    news(&bytes, lang, words, date)
 }
 
 fn near_event(event: &str, published: &str) -> bool {
@@ -306,12 +379,46 @@ fn near_event(event: &str, published: &str) -> bool {
     }
 }
 
+fn title_terms(title: &str) -> TitleTerms {
+    let mut terms = live::terms(title);
+    // Keep short negations lost by the clustering normalizer.
+    if title
+        .to_lowercase()
+        .split(|c: char| !c.is_alphabetic())
+        .any(|token| {
+            matches!(
+                token,
+                "no" | "non" | "not" | "ne" | "pas" | "kein" | "nicht"
+            )
+        })
+    {
+        terms.insert("negation".into());
+    }
+    terms
+}
+
+// Compare one lead at a time: unrelated headlines must not jointly
+// suppress a new report. Preserve conflicting numbers or a denial.
+fn repeated_headline(old: &TitleTerms, new: &TitleTerms) -> bool {
+    let number = |word: &&String| word.chars().any(char::is_numeric);
+    if old.contains("negation") != new.contains("negation")
+        || !old.iter().filter(number).eq(new.iter().filter(number))
+    {
+        return false;
+    }
+    new.is_subset(old)
+        || (new.intersection(old).take(4).count() == 4
+            && new.iter().any(|term| number(&term))
+            && new.difference(old).count() == 1)
+}
+
 fn distinct(event: &Event, candidates: Vec<Source>) -> Vec<Source> {
     let mut titles = std::collections::HashSet::new();
     let mut ids = std::collections::HashSet::new();
     let mut urls = std::collections::HashSet::new();
     let mut outlets = std::collections::HashSet::new();
     let mut found = vec![];
+    let mut news_titles = Vec::new();
     for (original, r) in event
         .sources
         .iter()
@@ -326,18 +433,30 @@ fn distinct(event: &Event, candidates: Vec<Source>) -> Vec<Source> {
         {
             continue;
         }
-        let new_id = ids.insert(r.id.clone());
-        let new_title = titles.insert(live::terms(&r.title));
-        let new_url = urls.insert(r.url.clone());
-        let fresh = new_id && new_title && new_url;
-        if !original
-            && fresh
-            && !r.social
-            && !r.local_only()
-            && outlets.insert(r.outlet.to_lowercase())
-        {
+        let terms = title_terms(&r.title);
+        let outlet = r.outlet.to_lowercase();
+        if !original {
+            if r.social
+                || r.local_only()
+                || ids.contains(&r.id)
+                || urls.contains(&r.url)
+                || titles.contains(&terms)
+                || outlets.contains(&outlet)
+            {
+                continue;
+            }
+            if r.url.starts_with("https://news.google.com/") {
+                if news_titles.iter().any(|old| repeated_headline(old, &terms)) {
+                    continue;
+                }
+                news_titles.push(terms.clone());
+            }
+            outlets.insert(outlet);
             found.push(r.clone());
         }
+        ids.insert(r.id.clone());
+        titles.insert(terms);
+        urls.insert(r.url.clone());
     }
     found.truncate(8);
     found
@@ -347,10 +466,15 @@ pub async fn search(event: &Event, edition: &[Event]) -> Vec<Source> {
     let seeds = headlines_for_matching(event);
     let mut reports = public_matches(event, edition, &seeds);
     let mut extra = external(event).await;
-    if event.id.starts_with("research-") {
-        // Asking a follow-up must not reintroduce broad hits excluded below.
-        extra.retain(|report| relevance(&seeds, report).is_some());
-    }
+    // Search keywords alone can match a namesake or an unrelated story.
+    // Government and science queries may use translated keywords, so keep
+    // their provider-specific filters for ordinary news.
+    extra.retain(|report| {
+        let require_match = event.id.starts_with("research-")
+            || report.url.starts_with("https://news.google.com/")
+            || report.outlet == "Wikipedia";
+        !require_match || relevance(&seeds, report).is_some()
+    });
     reports.extend(extra);
     distinct(event, reports)
 }
@@ -359,7 +483,7 @@ async fn external(event: &Event) -> Vec<Source> {
     let Some(source) = eligible(event) else {
         return vec![];
     };
-    let key = live::digest(format!("{}:{}", source.lang, source.title));
+    let key = live::digest(format!("{}:{}:{}", source.lang, event.date, source.title));
     if let Some((_, _, results)) = CACHE
         .lock()
         .unwrap()
@@ -390,10 +514,11 @@ async fn external(event: &Event) -> Vec<Source> {
         Provider::Wiki(&source.lang).lookup(&words),
         Provider::Government.lookup(&english),
         Provider::Science.lookup(&english),
-        headlines(&source.lang, &words)
+        headlines(&source.lang, &words, Some(&event.date))
     );
     let mut found: Vec<_> = [a, b, c].into_iter().flatten().collect();
-    found.extend(news.unwrap_or_default());
+    let reports = select_news(source, &found, news.unwrap_or_default());
+    found.extend(reports);
     if found.is_empty() {
         return found;
     }
@@ -405,6 +530,9 @@ async fn external(event: &Event) -> Vec<Source> {
     cache.push((key, Instant::now(), found.clone()));
     found
 }
+
+#[cfg(test)]
+mod context_tests;
 
 #[cfg(test)]
 mod tests {
@@ -530,7 +658,46 @@ fn news_url(lang: &str, words: &[String]) -> Option<Url> {
     Some(url)
 }
 
-fn news(bytes: &[u8], lang: &str, words: &[String]) -> Option<Vec<Source>> {
+// Keep the first news lead. Promote later angles only when a public
+// reference extract also contains those terms. A sensational new word
+// in a title alone earns no boost. Manual searches retain provider order.
+fn select_news(seed: &Source, references: &[Source], mut hits: Vec<Source>) -> Vec<Source> {
+    let seeds = [(seed.lang.clone(), coverage_terms(&seed.title))];
+    let mut context: TitleTerms = references
+        .iter()
+        .flat_map(|r| coverage_terms(&r.text))
+        .collect();
+    context.retain(|term| !seeds[0].1.contains(term));
+    let mut selected = Vec::new();
+    while selected.len() < 6 && !hits.is_empty() {
+        let mut best = 0;
+        let mut score = 0;
+        if !selected.is_empty() && !context.is_empty() {
+            for (i, hit) in hits.iter().enumerate() {
+                let terms = coverage_terms(&hit.title);
+                let fresh = terms.intersection(&context).count();
+                if fresh < 2 {
+                    continue;
+                }
+                // Prefer a focused match over a long headline with one
+                // grounded phrase and many uncorroborated additions.
+                let added = terms.difference(&seeds[0].1).count();
+                if fresh * 2 >= added && fresh > score && relevance(&seeds, hit).is_some() {
+                    best = i;
+                    score = fresh;
+                }
+            }
+        }
+        let hit = hits.remove(best);
+        let terms = coverage_terms(&hit.title);
+        context.retain(|t| !terms.contains(t));
+        hits.retain(|other| !other.outlet.eq_ignore_ascii_case(&hit.outlet));
+        selected.push(hit);
+    }
+    selected
+}
+
+fn news(bytes: &[u8], lang: &str, words: &[String], date: Option<&str>) -> Option<Vec<Source>> {
     let feed = feed_rs::parser::parse(bytes).ok()?;
     let mut seen = std::collections::HashSet::new();
     Some(
@@ -547,6 +714,10 @@ fn news(bytes: &[u8], lang: &str, words: &[String]) -> Option<Vec<Source>> {
                     .strip_prefix("https://news.google.com/rss/articles/")?
                     .split('?')
                     .next()?;
+                let published = entry
+                    .published
+                    .map(|d| d.date_naive().to_string())
+                    .unwrap_or_default();
                 let lower = title.to_lowercase();
                 if slug.is_empty()
                     || !slug
@@ -557,6 +728,8 @@ fn news(bytes: &[u8], lang: &str, words: &[String]) -> Option<Vec<Source>> {
                     || outlet.is_empty()
                     || crate::catalogue::personal_outlet(&outlet)
                     || [
+                        "open",
+                        "il fatto quotidiano",
                         "el país",
                         "el pais",
                         "el mundo",
@@ -573,6 +746,7 @@ fn news(bytes: &[u8], lang: &str, words: &[String]) -> Option<Vec<Source>> {
                     || !words
                         .iter()
                         .all(|w| lower.split(|c: char| !c.is_alphanumeric()).any(|x| x == w))
+                    || date.is_some_and(|day| !near_event(day, &published))
                     || !seen.insert(lower)
                 {
                     return None;
@@ -584,14 +758,11 @@ fn news(bytes: &[u8], lang: &str, words: &[String]) -> Option<Vec<Source>> {
                     origin: outlet.clone(),
                     outlet,
                     url: url.into(),
-                    date: entry
-                        .published
-                        .map(|d| d.date_naive().to_string())
-                        .unwrap_or_default(),
+                    date: published,
                     ..Default::default()
                 })
             })
-            .take(6)
+            .take(if date.is_some() { 48 } else { 6 })
             .collect(),
     )
 }
@@ -663,8 +834,10 @@ pub(super) async fn lookup(
             return Err(Error("invalid"));
         }
         let _permit = LIMIT.try_acquire().map_err(|_| Error("busy"))?;
-        let (articles, wiki) =
-            tokio::join!(headlines(lang, &words), Provider::Wiki(lang).lookup(&words));
+        let (articles, wiki) = tokio::join!(
+            headlines(lang, &words, None),
+            Provider::Wiki(lang).lookup(&words)
+        );
 
         if articles.is_none() && wiki.is_none() {
             return Err(Error("unavailable"));
@@ -738,7 +911,7 @@ mod discovery_tests {
             .await
             .unwrap()
             .unwrap();
-            let sources = news(&bytes, lang, &words).unwrap();
+            let sources = news(&bytes, lang, &words, None).unwrap();
             assert!(!sources.is_empty(), "{lang}");
             crate::answers::preflight(
                 &Event {
@@ -965,7 +1138,7 @@ mod discovery_tests {
             (link, "Solar energy - EL PAÍS", 0),
         ] {
             assert_eq!(
-                news(rss(url, title).as_bytes(), "en", &words)
+                news(rss(url, title).as_bytes(), "en", &words, None)
                     .unwrap()
                     .len(),
                 count

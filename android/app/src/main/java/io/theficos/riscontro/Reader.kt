@@ -22,8 +22,8 @@ class Riscontro : Application() {
 
 internal class Answer(val id: String, val version: Int, val language: String, val question: String, val claims: List<Claim>,
     val previous: List<Turn> = emptyList(), val background: List<Source>? = null, val fallback: Boolean = false,
-    val reading: List<ReadingItem> = emptyList()) {
-    fun turns() = previous + Turn(question, claims, background, fallback, reading)
+    val reading: List<ReadingItem> = emptyList(), val article: Boolean = false) {
+    fun turns() = previous + Turn(question, claims, background, fallback, reading, article)
     fun matches(story: Story, currentLanguage: String) =
         id == story.id && version == story.version && language == currentLanguage
     override fun toString() = "Answer(redacted)"
@@ -444,7 +444,7 @@ internal class Reader(private val app: Application) {
             val next = data.withLocalEdition(edition.copy(budget = result.budget, events = events))
             persist(if (!temporary && article != null && result.claims.isNotEmpty()) next.learnStyle(story, article) else next)
             ui.update { if (question == null) it else it.copy(answer = Answer(story.id, story.version, language, question, result.claims, previous, result.background.takeIf { web && !(temporary && article != null && it.isEmpty()) },
-                result.reading_fallback, result.source_reading)) }
+                result.reading_fallback, result.source_reading, article = article != null)) }
         }
     }
 

@@ -1,12 +1,17 @@
 package io.theficos.riscontro
 
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -17,12 +22,18 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.getSelectedText
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.dp
 
 // A summary can combine several reports. Never infer that its first outlet
 // makes all selected words public.
 internal val Story.canQuote get() = sources.isNotEmpty() && sources.all { it.aiEligible }
+
+internal class Citation(val marker: String, val open: () -> Unit)
 
 internal class PassageActions(val language: String, val draft: (String) -> Unit)
 
@@ -30,15 +41,39 @@ internal class PassageActions(val language: String, val draft: (String) -> Unit)
 @Composable
 internal fun ReadingText(
     text: AnnotatedString, actions: PassageActions?, modifier: Modifier = Modifier,
-    style: TextStyle = MaterialTheme.typography.bodyLarge, original: Boolean = false
+    style: TextStyle = MaterialTheme.typography.bodyLarge, original: Boolean = false,
+    citation: Citation? = null
 ) {
+    val marked = if (citation == null) text else buildAnnotatedString {
+        append(text)
+        withStyle(SpanStyle(color = MaterialTheme.colorScheme.secondary, fontSize = 0.8.em,
+            baselineShift = BaselineShift.Superscript)) { append("\u00a0" + citation.marker) }
+    }
+    var layout by remember(marked) { mutableStateOf<TextLayoutResult?>(null) }
+    val references = if (citation == null) emptyList() else listOf(
+        CustomAccessibilityAction(tr(R.string.article_citations) + " " + citation.marker) { citation.open(); true }
+    )
+    // Read-only fields support text selection but do not dispatch inline links.
+    // Intercept only taps on a reference. Leave scrolling and long presses to Compose.
+    val link = if (citation == null) modifier else modifier.pointerInput(marked) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val result = layout ?: return@awaitEachGesture
+            if ((text.length + 1 until marked.length).none { result.getBoundingBox(it).contains(down.position) })
+                return@awaitEachGesture
+            if (waitForUpOrCancellation(PointerEventPass.Initial) != null) citation.open()
+        }
+    }
     if (actions == null) {
-        SelectionContainer { Text(text, modifier, style = style) }
+        SelectionContainer {
+            Text(marked, link.semantics { customActions = references }, style = style, onTextLayout = { layout = it })
+        }
         return
     }
-    var value by remember(text) { mutableStateOf(TextFieldValue(text)) }
-    var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
-    val selection = value.getSelectedText().text.trim()
+    var value by remember(marked) { mutableStateOf(TextFieldValue(marked)) }
+    // Never put bibliographic numbers in an explanation or question draft.
+    val selection = text.text.substring(value.selection.min.coerceAtMost(text.length),
+        value.selection.max.coerceAtMost(text.length)).trim()
     val focus = LocalFocusManager.current
     val choices = if (selection.isEmpty()) emptyList() else buildList {
         add(tr(R.string.passage_explain) to tr(R.string.deep_explain))
@@ -47,15 +82,15 @@ internal fun ReadingText(
     }
     fun use(prompt: String): Boolean {
         focus.clearFocus()
-        value = TextFieldValue(text)
+        value = TextFieldValue(marked)
         actions.draft(quotePrompt(prompt, selection))
         return true
     }
     Column(Modifier.fillMaxWidth()
-        .onFocusChanged { if (!it.hasFocus && !value.selection.collapsed) value = TextFieldValue(text) }
+        .onFocusChanged { if (!it.hasFocus && !value.selection.collapsed) value = TextFieldValue(marked) }
         .focusGroup()) {
-        BasicTextField(value, { value = it }, modifier.fillMaxWidth().semantics {
-            customActions = choices.map { (name, prompt) -> CustomAccessibilityAction(name) { use(prompt) } }
+        BasicTextField(value, { value = it }, link.fillMaxWidth().semantics {
+            customActions = references + choices.map { (name, prompt) -> CustomAccessibilityAction(name) { use(prompt) } }
         }, readOnly = true, textStyle = style.copy(color = LocalContentColor.current), onTextLayout = { layout = it })
         if (choices.isNotEmpty()) {
             // In a long paragraph place the tools just below the selection,

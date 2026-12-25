@@ -105,7 +105,7 @@ fn reading_request_keeps_selection_and_legacy_question_keys() {
     body["reading"] = json!({"article":{"style":"analysis","depth":"flash"}});
     let article: Question = serde_json::from_value(body).unwrap();
     assert_eq!(article.selection.version, 2);
-    assert_eq!(article.reading.task(), "reading-v1");
+    assert_eq!(article.reading.task(), "article-v2");
 }
 
 fn normalized_question(question: &str) -> Result<&str> {

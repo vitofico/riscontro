@@ -27,6 +27,14 @@ async fn source_isolation() {
     let other = Uuid::new_v4().to_string();
     let mut event = crate::ingest::events("it").remove(0);
     event.sources.truncate(2);
+    // This test seeds the Italian edition without a translation worker.
+    for (i, source) in event.sources.iter_mut().enumerate() {
+        source.lang = "it".into();
+        source.title = format!("Il Parlamento vota la legge sugli affitti, resoconto {i}");
+        source.text = "La proposta passa al Senato.".into();
+    }
+    event.title.clone_from(&event.sources[0].title);
+    event.summary.clone_from(&event.sources[0].text);
     event.sources[0].outlet = "DIRE".to_owned();
     event.sources[1].outlet = "RaiNews".to_owned();
     event.claims.clear();

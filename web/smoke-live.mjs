@@ -490,6 +490,9 @@ try {
     await page.locator(".explore .studio-row button").last().click();
     await page.locator(".read-article").press("Enter");
     await page.locator("#story-answer:focus").waitFor();
+    assert.equal(await page.locator("#story-answer").getAttribute("data-article"), "true");
+    assert.doesNotMatch(await page.locator("#story-answer").innerText(), /\d+ min/);
+    assert.equal(await page.locator("article > .dek:visible").count(),0);
     const tools=page.locator(".studio");
     await selectText(tools.locator('[data-passage="cited"]').first());
     assert.equal(await actions.locator("button").count(),3);

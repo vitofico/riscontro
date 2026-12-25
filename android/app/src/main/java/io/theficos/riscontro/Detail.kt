@@ -170,7 +170,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             ReadingText(passage(story.title, display), actions,
                 Modifier.padding(bottom = 10.dp).semantics { heading() }, MaterialTheme.typography.headlineMedium,
                 original = reports.any { it.title == story.title })
-            StoryExtract(story, display, Int.MAX_VALUE, actions)
+            val article = answers?.article == true && !answers.fallback && answers.claims.isNotEmpty()
+            if (!article) StoryExtract(story, display, Int.MAX_VALUE, actions)
         }
         item(key = "reading:" + story.id) {
             if (edition.route != null && (available || answers != null)) {

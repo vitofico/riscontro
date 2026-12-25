@@ -343,7 +343,7 @@ article .ask, .discovery .ask {
   background:var(--green); color:var(--on-accent); font:700 1.08rem/1.4 var(--body-face);
   margin: .7rem 0 .25rem;
 }
-.one-reading .read-article small { margin-left:auto; color:inherit; font-size:.88rem; }
+article:has(#story-answer[data-article="true"]) > .dek { display:none; }
 .one-line { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.25rem; }
 .one-line .research-switch { font:600 .94rem var(--body-face); cursor:pointer; }
 .one-line input { accent-color:var(--green); }

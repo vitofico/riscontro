@@ -589,6 +589,62 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun generatedArticleUsesNumberedReferencesAndKeepsTheOriginalsAccessible() {
+        val first = source.copy(id = "a", outlet = "La Piazza", lang = "it", title = "Riapre il parco lungo il fiume",
+            text = "Il sentiero torna accessibile sabato.")
+        val second = first.copy(id = "b", outlet = "Il Diario", title = "La riapertura del ponte",
+            text = "Il ponte è ancora chiuso.")
+        val third = first.copy(id = "c", outlet = "La Riva", title = "Nuova pista ciclabile", text = "")
+        val story = park.copy(title = first.title, sources = listOf(first), summary = "Estratto iniziale del giornale.",
+            display_lang = "it")
+        val claims = listOf(
+            Claim("overview", "Da sabato si potrà tornare a percorrere il sentiero sulla riva del fiume. " +
+                "I lavori hanno richiesto sei mesi, durante i quali il parco è rimasto chiuso.", listOf("a")),
+            Claim("context", "Per attraversare il fiume bisognerà ancora usare il ponte della stazione. " +
+                "La passerella del parco resterà chiusa fino a marzo.", listOf("b")),
+            Claim("context", "Chi arriva in bicicletta potrà invece entrare dal cancello nord, collegato alla nuova pista ciclabile.", listOf("c", "a"))
+        )
+        val edition = sample(story)
+        val answer = Answer(story.id, story.version, "it", "Approfondisci · 2 min", claims,
+            background = listOf(second, third), article = true)
+        val screen = edition.copy(snapshot = edition.snapshot.copy(editionLanguage = "it",
+            profile = edition.snapshot.profile.copy(language = "it")), answer = answer)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        activity.ReaderTheme {
+                            Surface(Modifier.fillMaxSize()) {
+                                Column(Modifier.safeDrawingPadding()) {
+                                    Detail(reader, screen, story, false, null, {}, {}, {})
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            awaitText("Lettura IA")
+            awaitText("[3,1]")
+            awaitText("Fonti citate · 3")
+            awaitGone("2 min")
+            awaitGone(story.summary)
+            awaitGone(second.outlet)
+            awaitGone("Altre fonti trovate")
+            capture("article")
+            var node = awaitText("Per attraversare")
+            while (node.actionList.none { it.label?.contains("Fonti citate [2]") == true }) {
+                node = node.parent ?: error("No paragraph citation action")
+            }
+            val action = node.actionList.first { it.label?.contains("Fonti citate [2]") == true }
+            assertTrue(node.performAction(action.id))
+            awaitText(second.title)
+            awaitGone(third.title)
+            tap("Chiudi")
+            awaitGone(second.title)
+        }
+    }
+
     @Test fun chooseArticleThenReadCitedTextAndReset() {
         val report = Source("r", "RaiNews", "it", "Il nuovo parco", "2026-12-24")
         val story = Story("s", 1, report.title, report.date, "Natura", "IT", listOf(report))
@@ -603,20 +659,23 @@ class ComparisonReaderTest {
                                 draft, { draft = it }, { answer = null }) { text, article, web ->
                                 check(web)
                                 answer = Answer("s", 1, "it", text,
-                                    listOf(Claim("overview", "Articolo ${article?.style} ${article?.depth}", listOf("r"))))
+                                    listOf(Claim("overview", "Articolo ${article?.style} ${article?.depth}", listOf("r"))),
+                                    article = article != null)
                             }
                         }
                     }
                 }
             }
             awaitGone("Cerca sul web")
-            tap("Durata e fonti")
+            tap("Formato e fonti")
             awaitText("Cerca sul web")
-            tap("Durata e fonti")
+            tap("Formato e fonti")
             awaitText("1 richiesta IA")
             awaitGone("Leggi con IA")
             awaitGone("Tecnico")
             tap("Approfondisci")
+            awaitText("Lettura IA · 3 parole")
+            awaitGone("2 min")
             awaitText("Articolo news short")
             tap("Strumenti di lettura")
             tap("Un paragrafo alla volta")
@@ -626,8 +685,10 @@ class ComparisonReaderTest {
             awaitText("Togli segno")
             tap("Tutti · 1/1")
             awaitGone("Paragrafo 1")
-            tap("RaiNews")
+            tap("Fonti citate · 1")
             awaitText("Il nuovo parco")
+            tap("Chiudi")
+            awaitGone("Il nuovo parco")
             tap("Nuova conversazione")
             awaitText("Cancellare la conversazione")
             tap("Chiudi")
@@ -635,7 +696,7 @@ class ComparisonReaderTest {
             tap("Nuova conversazione")
             awaitText("Cancellare la conversazione")
             tap("Nuova conversazione")
-            tap("Durata e fonti")
+            tap("Formato e fonti")
             awaitText("Cerca sul web")
             awaitText("Cosa è successo, perché conta")
             awaitGone("Articolo news short")

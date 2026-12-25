@@ -1,6 +1,6 @@
 <resources>
     <string name="one_why">Was passiert ist, warum es zählt und was offen bleibt.</string>
-    <string name="one_options">Dauer und Quellen</string>
+    <string name="one_options">Umfang und Quellen</string>
     <string name="one_online">Im Web suchen</string>
     <string name="one_cost">1 KI-Anfrage</string>
     <string name="one_manual">Weitere Quellen suchen</string>
@@ -23,4 +23,9 @@
     <string name="from_sources">Aus den Quellen</string>
     <string name="translated_item">Automatisch übersetzt</string>
     <string name="all_results">Alle Ergebnisse</string>
+    <string name="generated_article">KI-Lesetext</string>
+    <string name="depth_brief">Kurz</string>
+    <string name="depth_standard">Standard</string>
+    <string name="depth_extended">Ausführlich</string>
+    <string name="article_citations">Zitierte Quellen</string>
 </resources>

@@ -33,11 +33,11 @@ const model = createServer(async (req, res) => {
     for await (const chunk of req) text += chunk;
     assert.ok(!text.includes(token));
     const input = JSON.parse(JSON.parse(text).messages[1].content);
-    if (input.question === "Read the story") {
-      // Well-formed model output with a fabricated quote must never reach the reader.
+    if (input.article) {
+      // Well-formed model output with a fabricated passage ID must never reach the reader.
       const claims = [{
         kind: "overview", text: "Rejected model prose",
-        evidence: [{ source: input.reports[0].id, quote: "A fabricated quotation" }],
+        evidence: ["P999999"],
       }];
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ choices: [{

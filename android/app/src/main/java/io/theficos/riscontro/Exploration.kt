@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.*
 
 internal class Turn(val question: String, val claims: List<Claim>, val background: List<Source>? = null, val fallback: Boolean = false,
-    val reading: List<ReadingItem> = emptyList())
+    val reading: List<ReadingItem> = emptyList(), val article: Boolean = false)
 internal class ArticleRequest(val style: String, val depth: String, val angle: String = "general", val sources: List<String>? = null)
 
 private fun String.excerpt(limit: Int) = substring(0, offsetByCodePoints(0, minOf(limit, codePointCount(0, length))))
@@ -75,6 +75,7 @@ internal fun Snapshot.learnedStyle(story: Story): ArticleRequest? {
 private val styles = mapOf("news" to R.string.deep_news, "plain" to R.string.deep_plain,
     "technical" to R.string.deep_technical, "narrative" to R.string.deep_narrative,
     "brief" to R.string.deep_brief, "analysis" to R.string.deep_analysis)
+// Keep the request and previous question history compatible with existing servers.
 private val depths = mapOf("flash" to "30 s", "short" to "2 min", "medium" to "5 min", "long" to "10 min")
 
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -142,7 +143,7 @@ internal fun Exploration(
                     sources = eligible.map { it.id }.takeIf { skipped.isNotEmpty() })
                 send(label + " · " + depths.getValue(depth), choice, web)
             }, Modifier.fillMaxWidth().heightIn(min = 50.dp), enabled = enabled && eligible.isNotEmpty()) {
-                Text(label + " · " + depths.getValue(depth) + " · " + tr(R.string.one_cost))
+                Text(label + " · " + tr(R.string.one_cost))
             }
         }
         if (busy && waiting) {
@@ -168,8 +169,9 @@ internal fun Exploration(
                 if (!found) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
                 Text(tr(R.string.one_why), style = MaterialTheme.typography.bodyMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (id in listOf("flash","short","medium")) {
-                        FilterChip(depth == id, { depth = id }, { Text(depths.getValue(id)) }, enabled = !busy)
+                    for ((id, name) in listOf("flash" to R.string.depth_brief, "short" to R.string.depth_standard,
+                        "medium" to R.string.depth_extended)) {
+                        FilterChip(depth == id, { depth = id }, { Text(tr(name)) }, enabled = !busy)
                     }
                 }
                 if (learned != null) TextButton({ depth = "short"; forget() }, enabled = !busy) { Text(tr(R.string.deep_forgetstyle)) }
@@ -187,23 +189,34 @@ internal fun Exploration(
         if (answer != null) {
             val turn = turns[selected]
             val reading = turn.reading.ifEmpty { if (turn.fallback && found) story.source_reading else emptyList() }
-            Text(if (turn.fallback || reading.isNotEmpty()) tr(R.string.from_sources) else turn.question,
-                Modifier.bringIntoViewRequester(start).semantics { heading() },
-                style = MaterialTheme.typography.titleLarge)
+            val references = remember(turn, evidence) { evidence + turn.background.orEmpty().associateBy { it.id } }
+            val article = turn.article && !turn.fallback && reading.isEmpty()
+            val title = when {
+                turn.fallback || reading.isNotEmpty() -> tr(R.string.from_sources)
+                article -> {
+                    val count = remember(turn, references) { articleWordCount(turn.claims, references) }
+                    tr(R.string.generated_article) + if (count > 0) " · $count " + tr(R.string.studio_words) else ""
+                }
+                else -> turn.question
+            }
+            Text(title, Modifier.bringIntoViewRequester(start).semantics { heading() },
+                style = if (article) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleLarge,
+                color = if (article) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
             if (turns.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 turns.indices.forEach { index ->
                     FilterChip(index == selected, { selected = index }, { Text(tr(R.string.answer) + " " + (index + 1)) })
                 }
             }
-            val references = remember(turn, evidence) { evidence + turn.background.orEmpty().associateBy { it.id } }
             if (reading.isNotEmpty()) SourceReading(reading, references)
             if (turn.fallback) Text(tr(R.string.reading_unverified), style = MaterialTheme.typography.bodySmall)
             else if (turn.claims.isEmpty()) Text(tr(R.string.insufficient))
             val actions = if (canQuote && story.canQuote && !busy) PassageActions(answer.language, ::suggest) else null
             key(turn) { StudioReading(turn.claims, references, actions) }
-            turn.background?.let { reports ->
+            val cited = remember(turn) { turn.claims.flatMap { it.sources }.toSet() }
+            turn.background?.let { background ->
+                val reports = background.filterNot { it.id in cited }
                 if (reports.isEmpty()) {
-                    if (reading.isEmpty()) Text(tr(R.string.deep_noweb), style = MaterialTheme.typography.bodySmall)
+                    if (background.isEmpty() && reading.isEmpty()) Text(tr(R.string.deep_noweb), style = MaterialTheme.typography.bodySmall)
                 }
                 else {
                     var reveal by remember(turn) { mutableStateOf(turn.claims.isEmpty() && reading.isEmpty()) }
@@ -217,7 +230,10 @@ internal fun Exploration(
                     }
                 }
             }
-            TextButton({ resetting = true }, enabled = !busy) { Text(tr(R.string.deep_reset)) }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                questionButton()
+                TextButton({ resetting = true }, enabled = !busy) { Text(tr(R.string.deep_reset)) }
+            }
             if (resetting) ConfirmAction(R.string.reset_chat, R.string.deep_reset, { resetting = false }) {
                 resetting = false
                 parked = ""
@@ -225,9 +241,8 @@ internal fun Exploration(
                 edit("")
                 clear()
             }
-            if (!turn.fallback) Text(tr(R.string.deep_memory), style = MaterialTheme.typography.bodySmall)
+            if (composing && !turn.fallback) Text(tr(R.string.deep_memory), style = MaterialTheme.typography.bodySmall)
         }
-        if (answer != null) questionButton()
         if (composing) {
             if (found || answer != null || !expanded) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
             val prompt = tr(if (answer == null) R.string.deep_impact else R.string.deep_gaps)
