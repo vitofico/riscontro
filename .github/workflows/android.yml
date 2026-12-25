@@ -1,10 +1,10 @@
 name: Android
 on:
   pull_request:
-    paths: ["android/**", "!android/**/*.md", ".github/workflows/android.yml"]
+    paths: ["android/**", "!android/**/*.md", ".github/workflows/android.yml", "scripts/*android_version.py"]
   push:
     branches: [main]
-    paths: ["android/**", "!android/**/*.md", ".github/workflows/android.yml"]
+    paths: ["android/**", "!android/**/*.md", ".github/workflows/android.yml", "scripts/*android_version.py"]
   workflow_dispatch:
 concurrency:
   group: android-${{ github.event.pull_request.number || github.run_id }}
@@ -34,9 +34,10 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           code=$(git rev-list --first-parent --count HEAD)
-          day=$(date -u -d "@$(git show -s --format=%ct HEAD)" +%Y.%m.%d)
+          python3 -m unittest discover -s scripts -p test_android_version.py
+          version=$(python3 scripts/android_version.py)
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "version=$day.$code" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           # Workflow edits still test both variants, but should not prompt an update.
           if [[ "$GITHUB_EVENT_NAME" == push ]] && git diff --quiet "$BEFORE" HEAD -- android ':(exclude)android/**/*.md' ':(exclude)android/*.md'; then
             echo "release=false" >> "$GITHUB_OUTPUT"
@@ -128,6 +129,7 @@ jobs:
           repo="$GITHUB_REPOSITORY"
           tag="v$VERSION"
           if gh release view "$tag" -R "$repo" >/dev/null 2>&1; then
+            test "$(gh api "repos/$repo/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
             echo "Release already exists. Leaving assets unchanged."
             exit 0
           fi

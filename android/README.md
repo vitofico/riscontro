@@ -13,7 +13,7 @@ Debug builds have a different signature. Preserve any local data before uninstal
 
 ## Publishing
 
-Android source changes on main trigger testing and publication. Workflow-only changes test both variants without releasing a duplicate APK. Manual runs on main can still publish. The UTC date of the commit and its first-parent commit count form the version name. The count is also the Android version code. Keep main history append-only to keep updates increasing.
+Android source changes on main trigger testing and publication. Workflow-only changes test both variants without releasing a duplicate APK. Manual runs on main can still publish. Release names use `YYYY.MM.DD.N`. The first release for each UTC commit date starts at 1. Later releases use the highest suffix for that date plus one, and retries reuse the existing tag. The first-parent commit count remains the Android version code. Keep main history append-only to keep updates increasing.
 
 After tests, lint and assembly, a separate runner signs the universal APK using the repository secrets `RISCONTRO_KEYSTORE_B64` and `RISCONTRO_STORE_PASSWORD` with the PKCS12 alias `riscontro`. It checks the pinned certificate, package, version, release flags and alignment before publishing. Pull requests only build and test. Keep an encrypted backup of the original keystore for future updates.
 
