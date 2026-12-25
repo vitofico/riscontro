@@ -385,3 +385,19 @@ fn article_schema_uses_attribution_and_keeps_comparison_kinds_for_comparisons() 
         }
     }
 }
+
+#[test]
+fn headline_only_article_schema_limits_quotes_to_public_titles() {
+    let mut event = crate::ingest::events("it").remove(0);
+    event.sources.truncate(2);
+    event.sources[1].social = true;
+    event.sources[0].text.clear();
+    let evidence = checked_passages(&event, &[]).unwrap();
+    let reports = reports_for_model(&event.id, &evidence);
+    let path = "/properties/claims/items/properties/evidence/items/properties/quote/enum";
+    assert_eq!(
+        schema(&reports, true).pointer(path),
+        Some(&json!([event.sources[0].title]))
+    );
+    assert!(schema(&reports, false).pointer(path).is_none());
+}

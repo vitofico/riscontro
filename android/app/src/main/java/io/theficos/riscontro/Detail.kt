@@ -550,7 +550,7 @@ internal fun StoryExtract(story: Story, language: String, lines: Int, actions: P
         if (lines == Int.MAX_VALUE) ReadingText(passage(story.summary, language), actions, Modifier.padding(top = 6.dp))
         else Text(passage(story.summary, language), Modifier.padding(top = 6.dp), maxLines = lines,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-    } else story.originalExcerpt()?.let { report ->
+    } else story.originalExcerpt()?.takeIf { language != "it" || it.lang == language }?.let { report ->
         Text(tr(R.string.original_excerpt, report.outlet, report.lang.uppercase()),
             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
         if (lines == Int.MAX_VALUE) ReadingText(passage(report.text, report.lang), actions?.takeIf { report.aiEligible }, original = true)

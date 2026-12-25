@@ -136,7 +136,9 @@ try {
       if (path === "research") {
         if (body.terms === "no match") return route.fulfill({contentType:"application/json",body:"null"});
         assert.deepEqual(body,{lang,language:"en",terms:"solar energy"});
-        return route.fulfill({json:{...events[0],id:"research-test"}});
+        const sources = Array.from({length:9},(_,i)=>({...events[0].sources[0],id:"ref"+i,lang:"es"}));
+        return route.fulfill({json:{...events[0],id:"research-test",sources,
+          source_reading:[{id:"ref1",text:"A public excerpt",headline:false,translated:true}]}});
       }
       if (body) writes.push({ path, body });
       if (path === "ask" && pendingReply) await pendingReply;
@@ -164,6 +166,7 @@ try {
         if (unverified && body.reading.article) {
           reply.claims = [];
           reply.reading_fallback = true;
+          if (route.request().url().includes("research-test")) delete reply.background;
         } else reply.claims[0].sources.push("web-1");
       }
       await route.fulfill({
@@ -266,10 +269,18 @@ try {
     await panel.locator("> summary").click();
     assert.equal(await panel.locator("input").inputValue(),"solar energy");
     await panel.locator("form button").click();
+    await panel.locator(".source-reading p").waitFor();
+    assert.equal(writes.length,0);
+    assert.equal(await panel.locator(".context-links .compact-report").count(),9);
+    assert.equal(await panel.locator(".context-links[open]").count(),0);
     assert.ok(await panel.locator(".research-switch input").isChecked());
     assert.equal(await panel.locator(".studio-angle").count(),0);
+    unverified = true;
     await panel.locator(".read-article").click();
     await panel.locator(".submitted-question").waitFor();
+    unverified = false;
+    assert.equal(await panel.locator(".source-reading p").innerText(), "A public excerpt");
+    assert.equal(await panel.locator(".result-list").count(),0);
     assert.equal(writes.length,1);
     assert.deepEqual(writes.pop().body.reading.article,{style:"news",depth:"short"});
     await fits();

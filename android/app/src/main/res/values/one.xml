@@ -20,4 +20,7 @@
     <string name="ai_unavailable">The AI service is temporarily unavailable.</string>
     <string name="ai_evidence">There isn’t enough verifiable material for this request.</string>
     <string name="ai_key">Check the AI service token.</string>
+    <string name="from_sources">From the sources</string>
+    <string name="translated_item">Translated</string>
+    <string name="all_results">All results</string>
 </resources>

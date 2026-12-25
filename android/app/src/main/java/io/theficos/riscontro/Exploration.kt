@@ -14,7 +14,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.*
 
-internal class Turn(val question: String, val claims: List<Claim>, val background: List<Source>? = null, val fallback: Boolean = false)
+internal class Turn(val question: String, val claims: List<Claim>, val background: List<Source>? = null, val fallback: Boolean = false,
+    val reading: List<ReadingItem> = emptyList())
 internal class ArticleRequest(val style: String, val depth: String, val angle: String = "general", val sources: List<String>? = null)
 
 private fun String.excerpt(limit: Int) = substring(0, offsetByCodePoints(0, minOf(limit, codePointCount(0, length))))
@@ -89,6 +90,7 @@ internal fun Exploration(
         mutableStateOf(learned?.depth?.takeIf { it == "flash" || it == "medium" } ?: "short")
     }
     var skipped by remember(story.id, story.version) { mutableStateOf(setOf<String>()) }
+    val found = story.id.startsWith("research-")
     var web by rememberSaveable(story.id) { mutableStateOf(true) }
     var expanded by remember { mutableStateOf(false) }
     var composing by remember { mutableStateOf(draft.isNotBlank()) }
@@ -163,7 +165,7 @@ internal fun Exploration(
             }
             if (eligible.isEmpty()) Text(tr(R.string.studio_one))
             if (expanded) {
-                SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
+                if (!found) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
                 Text(tr(R.string.one_why), style = MaterialTheme.typography.bodyMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (id in listOf("flash","short","medium")) {
@@ -171,7 +173,7 @@ internal fun Exploration(
                     }
                 }
                 if (learned != null) TextButton({ depth = "short"; forget() }, enabled = !busy) { Text(tr(R.string.deep_forgetstyle)) }
-                if (web) SearchProviders()
+                if (web && !found) SearchProviders()
                 if (options.size > 1) options.forEach { report ->
                     SettingSwitch(report.outlet + " · " + report.title, report.id !in skipped, !busy) {
                         skipped = if (it) skipped - report.id else skipped + report.id
@@ -184,22 +186,27 @@ internal fun Exploration(
         var selected by remember(answer) { mutableIntStateOf(turns.lastIndex) }
         if (answer != null) {
             val turn = turns[selected]
-            Text(turn.question, Modifier.bringIntoViewRequester(start).semantics { heading() },
+            val reading = turn.reading.ifEmpty { if (turn.fallback && found) story.source_reading else emptyList() }
+            Text(if (turn.fallback || reading.isNotEmpty()) tr(R.string.from_sources) else turn.question,
+                Modifier.bringIntoViewRequester(start).semantics { heading() },
                 style = MaterialTheme.typography.titleLarge)
             if (turns.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 turns.indices.forEach { index ->
                     FilterChip(index == selected, { selected = index }, { Text(tr(R.string.answer) + " " + (index + 1)) })
                 }
             }
-            if (turn.fallback) Text(tr(R.string.reading_unverified), style = MaterialTheme.typography.bodyMedium)
-            else if (turn.claims.isEmpty()) Text(tr(R.string.insufficient))
             val references = remember(turn, evidence) { evidence + turn.background.orEmpty().associateBy { it.id } }
+            if (reading.isNotEmpty()) SourceReading(reading, references)
+            if (turn.fallback) Text(tr(R.string.reading_unverified), style = MaterialTheme.typography.bodySmall)
+            else if (turn.claims.isEmpty()) Text(tr(R.string.insufficient))
             val actions = if (canQuote && story.canQuote && !busy) PassageActions(answer.language, ::suggest) else null
             key(turn) { StudioReading(turn.claims, references, actions) }
             turn.background?.let { reports ->
-                if (reports.isEmpty()) Text(tr(R.string.deep_noweb), style = MaterialTheme.typography.bodySmall)
+                if (reports.isEmpty()) {
+                    if (reading.isEmpty()) Text(tr(R.string.deep_noweb), style = MaterialTheme.typography.bodySmall)
+                }
                 else {
-                    var reveal by remember(turn) { mutableStateOf(turn.claims.isEmpty()) }
+                    var reveal by remember(turn) { mutableStateOf(turn.claims.isEmpty() && reading.isEmpty()) }
                     TextButton({ reveal = !reveal }, Modifier.fillMaxWidth().expandedState(reveal)) {
                         Text(tr(R.string.one_results) + " · " + reports.size, Modifier.weight(1f))
                         DisclosureMark(reveal)
@@ -222,7 +229,7 @@ internal fun Exploration(
         }
         if (answer != null) questionButton()
         if (composing) {
-            if (answer != null || !expanded) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
+            if (found || answer != null || !expanded) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
             val prompt = tr(if (answer == null) R.string.deep_impact else R.string.deep_gaps)
             if (draft.isBlank()) TextButton({ suggest(prompt) }, enabled = !busy) { Text(prompt) }
             if (parked.isNotBlank()) TextButton({

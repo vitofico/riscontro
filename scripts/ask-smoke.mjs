@@ -197,6 +197,12 @@ try {
   };
   const fallback = await (await send(path, c, article, 200)).json();
   assert.equal(fallback.reading_fallback, true);
+  assert.ok(fallback.source_reading.length > 0);
+  for (const item of fallback.source_reading) {
+    const source = story.sources.find(s => s.id === item.id);
+    assert.ok(source && !source.local_only && !source.social);
+    assert.equal(item.text, (item.headline ? source.title : source.text).trim());
+  }
   assert.deepEqual(fallback.claims, []);
   assert.equal(fallback.version, story.version);
   assert.equal(fallback.budget.spent, 1);

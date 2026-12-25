@@ -20,4 +20,7 @@
     <string name="ai_unavailable">El servicio de IA no está disponible temporalmente.</string>
     <string name="ai_evidence">Las fuentes disponibles no bastan para verificar la respuesta.</string>
     <string name="ai_key">Comprueba el token del servicio de IA.</string>
+    <string name="from_sources">De las fuentes</string>
+    <string name="translated_item">Traducción automática</string>
+    <string name="all_results">Todos los resultados</string>
 </resources>

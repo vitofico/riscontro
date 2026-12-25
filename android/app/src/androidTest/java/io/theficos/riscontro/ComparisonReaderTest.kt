@@ -525,6 +525,48 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun ninePublicResultsStayReadableAfterRejection() {
+        val lookup = StoryResearch()
+        val reports = (1..9).map { source.copy(id = "s$it", title = "Titolo $it", outlet = "Testata $it",
+            url = "https://example.org/$it", lang = "es", local_only = false) }
+        val reading = listOf(ReadingItem("s3", "Il negoziato è ripreso a Roma.", false, true),
+            ReadingItem("s2", "Le parti si incontreranno domani.", true, true))
+        val match = park.copy(id = "research-results", sources = reports, source_reading = reading)
+        val restricted = park.copy(sources = listOf(source.copy(local_only = true)))
+        val result = Answer(match.id, match.version, "it", "Leggi con le fonti trovate · 2 min",
+            emptyList(), fallback = true, reading = reading)
+        val shown = mutableStateOf<Answer?>(null)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        val base = sample(restricted)
+                        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
+                            Discovery(reader, base.copy(snapshot = base.snapshot.copy(editionLanguage = "it",
+                                profile = base.snapshot.profile.copy(language = "it")), answer = shown.value),
+                                story = restricted, state = lookup)
+                        }
+                    }
+                }
+            }
+            kotlinx.coroutines.runBlocking { lookup.load(true) { match } }
+            awaitText(reading.first().text)
+            awaitText("Traduzione automatica")
+            awaitText("Leggi con le fonti trovate")
+            scenario.onActivity { shown.value = result }
+            awaitText("Altre fonti trovate · 9")
+            awaitGone("Aggiorna la rassegna")
+            awaitText("Dalle fonti")
+            awaitText(reading.last().text)
+            awaitGone("Fonti citate")
+            awaitGone("2 min")
+            capture("findings")
+            tap("Tutti i risultati")
+            awaitText("Titolo 1")
+        }
+    }
+
     @Test fun unverifiedArticleShowsSearchResultsInline() {
         val report = Source("r", "RaiNews", "it", "La tregua a Kherson", "2026-12-25")
         val story = Story("s", 1, report.title, report.date, "Mondo", "IT", listOf(report))

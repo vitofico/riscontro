@@ -435,3 +435,9 @@ article .byline { margin-block:.3rem; }
 .layout .ask .read-article:active { filter:brightness(.93); }
 .layout .tabs { flex-wrap:wrap; }
 .layout .tabs button { height:auto; min-height:48px; }
+
+.source-reading { margin-block: 1rem; overflow-wrap: anywhere; }
+.source-reading > div + div { margin-block-start: 1.25rem; }
+.source-reading p { margin: 0 0 .25rem; line-height: 1.65; }
+.source-reading small { display: block; line-height: 1.6; }
+.source-reading a { font-weight: 600; color: var(--green); }

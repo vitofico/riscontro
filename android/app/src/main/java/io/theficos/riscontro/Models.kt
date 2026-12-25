@@ -25,6 +25,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 ) {
     val aiEligible get() = !local_only && !social && (title.isNotBlank() || text.isNotBlank())
 }
+@Serializable data class ReadingItem(val id: String, val text: String, val headline: Boolean, val translated: Boolean)
 @Serializable data class StoryLink(val id: String, val kind: String, val reason: String)
 @Serializable data class Claim(val kind: String, val text: String, val sources: List<String>)
 @Serializable data class Story(
@@ -34,7 +35,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val tags: List<String> = emptyList(), val places: List<String> = emptyList(),
     val aliases: List<String> = emptyList(), val topic_key: String = "", val regions: List<String> = emptyList(),
     val confidence: String = "", val genre: String = "", val links: List<StoryLink> = emptyList(),
-    val tag_keys: List<String> = emptyList(), val display_lang: String? = null, val summary_kind: String = ""
+    val tag_keys: List<String> = emptyList(), val display_lang: String? = null, val summary_kind: String = "",
+    val source_reading: List<ReadingItem> = emptyList()
 ) {
     // Keep this conservative count aligned with web/src/data.ts. Multiple
     // outlets syndicating a wire report are still a single reporting origin.
@@ -99,7 +101,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 )
 @Serializable data class Across(val events: List<Story>, val claims: List<Claim>, val budget: Budget)
 @Serializable data class Synthesis(val claims: List<Claim>, val budget: Budget, val background: List<Source> = emptyList(),
-    val reading_fallback: Boolean = false)
+    val reading_fallback: Boolean = false, val source_reading: List<ReadingItem> = emptyList())
 @Serializable data class Cursor(val at: Long, val version: Int, val date: String, val ids: List<String>)
 @Serializable data class FollowRule(val until: String? = null, val confirm: Boolean = false)
 @Serializable data class Profile(
@@ -217,6 +219,24 @@ internal fun payload(remote: Revision, profile: Profile): Revision {
 
 @Serializable data class Interest(val score: Double, val time: Long) {
     fun value(now: Long) = score * 0.5.pow((now - time).coerceAtLeast(0) / (21.0 * 86400000))
+}
+
+// Do not flash untranslated cards from an older offline edition at startup.
+// Preserve saved originals in the archive and fetch a fresh edition.
+internal fun Snapshot.withItalianCards(): Snapshot {
+    val old = edition ?: return this
+    if (!old.live || editionLanguage != "it") return this
+    val visible = old.events.filter { it.readingLanguage("it", true) == "it" }.map { event ->
+        val mixed = event.sources.any { s ->
+            s.lang != "it" && s.text.isNotBlank() && event.summary.endsWith(s.text) &&
+                (event.summary == s.text || event.summary.endsWith(" · " + s.lang.uppercase() + " — " + s.text))
+        }
+        if (mixed) event.copy(summary = "") else event
+    }
+    val leads = old.social.filter { it.lang == "it" }
+    if (visible == old.events && leads == old.social) return this
+    val filtered = old.copy(events = visible, social = leads)
+    return copy(edition = filtered, archived = archivedFor(filtered, profile), editionTag = null, lastRefresh = 0)
 }
 
 internal fun Snapshot.ranked(now: Long): List<Story> {

@@ -39,7 +39,9 @@ export type Article = {
   text: string;
   date: string;
 };
+export type ReadingItem = { id: string; text: string; headline: boolean; translated: boolean };
 export type Story = {
+  source_reading?: ReadingItem[];
   display_lang?: string;
   summary_kind?: string;
   id: string;

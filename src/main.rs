@@ -161,6 +161,8 @@ fn explicit_payer_and_question_policy() {
 
 #[derive(Serialize)]
 struct InferenceResponse {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    source_reading: Vec<translation::ReadingItem>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     reading_fallback: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -205,9 +207,13 @@ impl App {
         let budget = budget?;
         if self.db.live {
             translation::present(&mut events, lang).await;
+            translation::retain_readable(&mut events, lang);
         }
         let unavailable = social.is_none();
         let mut leads = social.unwrap_or_default();
+        if self.db.live && lang == "it" {
+            leads.retain(|post| post["lang"] == lang);
+        }
         social::relate(&mut leads, &events);
         Ok(EditionResponse {
             coverage: briefing::coverage(&events),
@@ -328,6 +334,7 @@ impl App {
             self.check_revision(owner, lang, event, related).await?;
         }
         Ok(Json(InferenceResponse {
+            source_reading: vec![],
             reading_fallback: false,
             background: vec![],
             claims,
@@ -578,7 +585,10 @@ async fn ask(
     };
     let event = selected.as_ref().unwrap_or(event);
     answers::preflight(event, &context)?;
-    let background = if input.reading.web && app.db.live {
+    // A research article already has its web results. A second search on the
+    // first hit changes the subject and defeats an explicit source selection.
+    let use_results = input.reading.is_article() && id.starts_with("research-");
+    let background = if input.reading.web && app.db.live && !use_results {
         research::search(event, if selected.is_some() { &[] } else { &events }).await
     } else {
         Vec::new()
@@ -610,9 +620,15 @@ async fn ask(
         })
         .await;
     let (claims, fallback) = reading_result(input.reading.is_article(), claims)?;
+    let source_reading = if input.reading.is_article() && claims.is_empty() {
+        translation::source_reading(event.sources.iter().chain(&background), &req.lang).await
+    } else {
+        vec![]
+    };
     let mut response = app
         .deliver(&owner, &req.lang, event, Some(&related), claims)
         .await?;
+    response.0.source_reading = source_reading;
     response.0.reading_fallback = fallback;
     response.0.background = background;
     Ok(response)

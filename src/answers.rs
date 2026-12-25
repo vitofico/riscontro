@@ -300,7 +300,7 @@ pub(super) async fn generate(
     let mut input = json!({"question":question,"reports":reports});
     reading.configure(&mut system, &mut input);
     if reading.is_article() {
-        system.push_str(" Use overview for the lead, emphasis for attributed details, uncertain for an open question and correction only for an explicit correction. Avoid consensus language. Cite a report only once per paragraph. For a headline without body text copy its original title exactly as the quote, including punctuation. Keep dates and figures as quoted. Omit unsupported details.");
+        system.push_str(" Use overview for the lead, emphasis for attributed details, uncertain for an open question and correction only for an explicit correction. Avoid consensus language. Cite a report only once per paragraph. For a headline without body text copy its original title exactly as the quote, including punctuation. Use only digits present in the exact quote. Never add a date from metadata. Never include report labels in prose. Omit unsupported details.");
         if reports.iter().all(|r| r.passage.text.trim().is_empty()) {
             system.push_str(" All reports are headlines. Override the length target with just 1–3 short paragraphs. Start with E1 and distinguish any other event explicitly.");
         }
@@ -317,18 +317,22 @@ pub(super) async fn generate(
         "response_format":{"type":"json_schema","json_schema":{"name":"cited_answer","strict":true,"schema":schema(&reports, reading.is_article())}}
     });
     let reply = model::dispatch(base, token, body).await?;
+    let content = model::content(&reply).inspect_err(|_| {
+        if reading.is_article() {
+            eprintln!("article validation failed at model response envelope");
+        }
+    })?;
     let aliases = reports
         .iter()
         .map(|r| (r.id.as_str(), r.passage.id))
         .collect();
-    parse(
-        model::content(&reply)?,
-        &evidence,
-        question.is_none(),
-        lang,
-        &aliases,
-    )
-    .map_err(String::from)
+    parse(content, &evidence, question.is_none(), lang, &aliases)
+        .inspect_err(|_| {
+            if reading.is_article() {
+                eprintln!("article validation failed at claims or evidence");
+            }
+        })
+        .map_err(String::from)
 }
 
 fn quotable(field: &str) -> bool {
@@ -341,8 +345,22 @@ fn schema(evidence: &[Report<'_>], article: bool) -> Value {
         kinds.extend(["agreement", "disputed"]);
     }
     let ids: Vec<_> = evidence.iter().map(|p| &p.id).collect();
+    // Exact titles are the only available quotes on headline-only requests.
+    // Constrain the generator too. The parser still checks each source/quote pair.
+    let quote = if article
+        && !evidence.is_empty()
+        && evidence
+            .iter()
+            .all(|r| r.passage.text.is_empty() && quotable(r.passage.title))
+    {
+        let titles: std::collections::BTreeSet<_> =
+            evidence.iter().map(|r| r.passage.title).collect();
+        json!({"type":"string","enum":titles})
+    } else {
+        json!({"type":"string"})
+    };
     let reference = json!({"type":"object","additionalProperties":false,"required":["source","quote"],
-        "properties":{"source":{"type":"string","enum":ids},"quote":{"type":"string"}}});
+        "properties":{"source":{"type":"string","enum":ids},"quote":quote}});
     let claim = json!({"type":"object","additionalProperties":false,"required":["kind","text","evidence"],
         "properties":{"kind":{"type":"string","enum":kinds},
         "text":{"type":"string"},"evidence":{"type":"array","items":reference}}});

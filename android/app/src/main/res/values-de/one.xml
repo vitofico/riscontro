@@ -20,4 +20,7 @@
     <string name="ai_unavailable">Der KI-Dienst ist vorübergehend nicht verfügbar.</string>
     <string name="ai_evidence">Die Quellen reichen für eine überprüfbare Antwort nicht aus.</string>
     <string name="ai_key">Prüfe das Token für den KI-Dienst.</string>
+    <string name="from_sources">Aus den Quellen</string>
+    <string name="translated_item">Automatisch übersetzt</string>
+    <string name="all_results">Alle Ergebnisse</string>
 </resources>

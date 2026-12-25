@@ -596,11 +596,18 @@ fn news(bytes: &[u8], lang: &str, words: &[String]) -> Option<Vec<Source>> {
     )
 }
 
+#[derive(serde::Serialize)]
+pub(super) struct Lookup {
+    #[serde(flatten)]
+    event: Event,
+    source_reading: Vec<crate::translation::ReadingItem>,
+}
+
 pub(super) async fn lookup(
     axum::extract::State(app): axum::extract::State<crate::App>,
     axum::Extension(crate::Reader(owner)): axum::Extension<crate::Reader>,
     axum::Json(q): axum::Json<Query>,
-) -> crate::Result<axum::Json<Option<Event>>> {
+) -> crate::Result<axum::Json<Option<Lookup>>> {
     use crate::Error;
     if !app.db.live || !crate::LANGUAGES.contains(&q.lang.as_str()) || q.terms.chars().count() > 100
     {
@@ -685,9 +692,15 @@ pub(super) async fn lookup(
     };
     // Return a readable extract in the edition language. Keep the original
     // reports in the evidence store for later, explicitly requested answers.
-    if q.event.is_some() {
-        crate::translation::present(std::slice::from_mut(&mut event), &q.lang).await;
-    }
+    let reports = event.sources.clone();
+    let (source_reading, ()) = tokio::join!(
+        crate::translation::source_reading(reports.iter(), &q.lang),
+        async {
+            if q.event.is_some() {
+                crate::translation::present(std::slice::from_mut(&mut event), &q.lang).await;
+            }
+        }
+    );
     let mut results = RESULTS.lock().unwrap();
     results.retain(|r| r.event.id != event.id && r.created.elapsed() < Duration::from_secs(1800));
     if results.len() >= 128 {
@@ -698,7 +711,10 @@ pub(super) async fn lookup(
         created: Instant::now(),
         event: event.clone(),
     });
-    Ok(axum::Json(Some(event)))
+    Ok(axum::Json(Some(Lookup {
+        event,
+        source_reading,
+    })))
 }
 
 #[cfg(test)]
