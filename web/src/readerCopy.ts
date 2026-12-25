@@ -1,7 +1,7 @@
 import type { Language } from "./data";
 
 const copy = {
-  replaceThread: ["Sostituire la conversazione con la nuova lettura?", "Replace this conversation with the new article?", "¿Sustituir la conversación por el nuevo artículo?", "Remplacer cette conversation par le nouvel article ?", "Diese Unterhaltung durch den neuen Artikel ersetzen?"],
+  replaceThread: ["Eliminare le risposte e la bozza di questa conversazione?", "Delete the replies and draft in this conversation?", "¿Eliminar las respuestas y el borrador de esta conversación?", "Effacer les réponses et le brouillon de cette conversation ?", "Antworten und Entwurf dieser Unterhaltung löschen?"],
   clearSelection: ["Deseleziona tutto", "Deselect all", "Desmarcar todo", "Tout désélectionner", "Auswahl aufheben"],
   previousReport: ["Fonte precedente", "Previous report", "Fuente anterior", "Source précédente", "Vorheriger Bericht"],
   nextReport: ["Fonte successiva", "Next report", "Fuente siguiente", "Source suivante", "Nächster Bericht"],

@@ -24,7 +24,7 @@ internal fun Story.signal(): Int = when {
 }
 
 @Composable
-internal fun EvidenceSignal(story: Story, detail: Boolean) {
+internal fun EvidenceSignal(story: Story) {
     val level = remember(story) { story.signal() }
     val color = when (level) {
         R.string.signal_conflict, R.string.signal_correction -> MaterialTheme.colorScheme.error
@@ -32,12 +32,8 @@ internal fun EvidenceSignal(story: Story, detail: Boolean) {
         else -> MaterialTheme.colorScheme.secondary
     }
     val label = tr(R.string.signal_level) + " · " + tr(level)
-    if (!detail) {
-        Text(label, color=color, style=MaterialTheme.typography.labelLarge)
-        return
-    }
     var expanded by remember { mutableStateOf(false) }
-    TextButton({ expanded = !expanded }, Modifier.fillMaxWidth().then(expandedState(expanded)),
+    TextButton({ expanded = !expanded }, Modifier.fillMaxWidth().expandedState(expanded),
         contentPadding = PaddingValues(0.dp)) {
         Text(label, Modifier.weight(1f), color=color)
         DisclosureMark(expanded)
@@ -45,18 +41,17 @@ internal fun EvidenceSignal(story: Story, detail: Boolean) {
     if (expanded) {
         Text(tr(R.string.news_origins,story.originCount) + " · " + tr(R.string.signal_reports) + " " +
             story.sources.count { !it.social }, style=MaterialTheme.typography.labelLarge)
+        val context = (listOf(story.genre) + story.tags + story.places + story.sources.map { it.lang.uppercase() })
+            .filter(String::isNotBlank).distinct()
+        if (context.isNotEmpty()) Text(context.joinToString(" · "), style = MaterialTheme.typography.labelLarge)
         Text(tr(R.string.signal_help), style=MaterialTheme.typography.bodyMedium)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SocialDesk(posts: List<Source>, stories: Map<String,Story>, explore: @Composable (Source) -> Unit = {}, open: (Story) -> Unit) {
-    var visible by remember { mutableStateOf(false) }
-    OutlinedButton({ visible = true }, Modifier.padding(horizontal=16.dp)) {
-        Text(tr(R.string.signal_leads) + " · " + posts.size)
-    }
-    if (!visible) return
+internal fun SocialDesk(posts: List<Source>, stories: Map<String, Story>, explore: @Composable (Source) -> Unit,
+    dismiss: () -> Unit, open: (Story) -> Unit) {
     var searching by remember { mutableStateOf("") }
     var lookup by remember { mutableStateOf("") }
     var filters by remember { mutableStateOf(LeadFilters()) }
@@ -69,7 +64,7 @@ internal fun SocialDesk(posts: List<Source>, stories: Map<String,Story>, explore
     val results = remember(filters, posts, stories) { filters.results(posts, stories) }
     val list = rememberLazyListState()
     LaunchedEffect(filters) { list.scrollToItem(0) }
-    ModalBottomSheet(onDismissRequest={ visible=false }, sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
+    ModalBottomSheet(onDismissRequest=dismiss, sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
             Text(tr(R.string.signal_leads),style=MaterialTheme.typography.titleLarge)
             LazyColumn(Modifier.weight(1f, fill=false),state=list,contentPadding=PaddingValues(vertical=12.dp),
@@ -77,7 +72,7 @@ internal fun SocialDesk(posts: List<Source>, stories: Map<String,Story>, explore
                 item {
                     SearchField(filters.query, R.string.signal_search) { update(filters.copy(query = it)) }
                     Row(Modifier.fillMaxWidth()) {
-                        TextButton({ expanded = !expanded }, Modifier.weight(1f).then(expandedState(expanded))) {
+                        TextButton({ expanded = !expanded }, Modifier.weight(1f).expandedState(expanded)) {
                             Text(tr(R.string.lead_filters))
                             DisclosureMark(expanded)
                         }
@@ -102,7 +97,7 @@ internal fun SocialDesk(posts: List<Source>, stories: Map<String,Story>, explore
                             Text(tr(if (links.isEmpty()) R.string.signal_none else R.string.signal_related),
                                 style=MaterialTheme.typography.labelMedium)
                             links.forEach { story ->
-                                TextButton({ visible=false; open(story) }) { Text(story.title+" →") }
+                                TextButton({ dismiss(); open(story) }) { Text(story.title+" →") }
                             }
                             TextButton({
                                 searching = if (searching == post.id) "" else post.id
@@ -119,7 +114,7 @@ internal fun SocialDesk(posts: List<Source>, stories: Map<String,Story>, explore
                                     }
                                     if (matches.isEmpty()) Text(tr(R.string.signal_none))
                                     matches.forEach { story ->
-                                        TextButton({ visible=false; open(story) }) { Text(story.title+" →") }
+                                        TextButton({ dismiss(); open(story) }) { Text(story.title+" →") }
                                     }
                                 }
                             }
@@ -127,7 +122,7 @@ internal fun SocialDesk(posts: List<Source>, stories: Map<String,Story>, explore
                     }
                 }
             }
-            TextButton({ visible=false }) { Text(tr(R.string.close)) }
+            TextButton(dismiss) { Text(tr(R.string.close)) }
         }
     }
 }
@@ -160,7 +155,7 @@ private fun LeadOptions(posts: List<Source>, filters: LeadFilters, update: (Lead
 private fun <T> LeadMenu(current: T, options: List<Pair<T, String>>, change: (T) -> Unit) {
     var show by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton({ show = true }, Modifier.fillMaxWidth().then(expandedState(show))) {
+        OutlinedButton({ show = true }, Modifier.fillMaxWidth().expandedState(show)) {
             // A refresh may remove the last matching account or feed language.
             Text(options.find { it.first == current }?.second ?: current.toString(), Modifier.weight(1f))
             DisclosureMark(show)

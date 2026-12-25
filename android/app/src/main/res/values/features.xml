@@ -11,7 +11,6 @@
     <string name="pending_count">Unread updates · %1$d</string>
     <string name="listen">Listen to briefing</string>
     <string name="stop_voice">Stop reading aloud</string>
-    <string name="no_voice">An offline voice is unavailable. Check installed voices for the languages in this briefing.</string>
     <string name="institution">Institutional release</string>
     <string name="ask_all">Ask across stories</string>
     <string name="ask_all_help">Ask about the available edition. Check the cited passages. New answers use your daily AI allowance.</string>

@@ -14,6 +14,12 @@ import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.*
 
 @Composable
+internal fun SearchProviders() {
+    Text(tr(R.string.one_terms) + " Google News · Wikipedia · GOV.UK · Europe PMC",
+        style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
 internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, storyId: String? = null, restricted: Boolean = false, secondary: Boolean = false) {
     val snapshot = screen.snapshot
     val session = snapshot.session ?: return
@@ -21,9 +27,15 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
     val language = snapshot.editionLanguage
     var show by remember(session.id, language, post?.id) { mutableStateOf(false) }
     val title = tr(if (storyId != null) R.string.deep_explore else R.string.discover_open)
-    if (secondary) TextButton({ show = true }) { Text(tr(R.string.one_manual)) }
-    else if (storyId != null) Button({ show = true }, Modifier.fillMaxWidth()) { Text(title) }
-    else OutlinedButton({ show = true }) { Text(title) }
+    if (storyId == null) {
+        OutlinedButton({ show = true }) { Text(title) }
+    } else {
+        if (!secondary) Text(tr(if (restricted) R.string.one_private else R.string.one_free),
+            style = MaterialTheme.typography.bodySmall)
+        SearchProviders()
+        if (secondary) TextButton({ show = true }) { Text(tr(R.string.one_manual)) }
+        else Button({ show = true }, Modifier.fillMaxWidth()) { Text(title + " · " + tr(R.string.one_online)) }
+    }
     if (!show) return
     Dialog({ show = false }) {
         Surface(shape = MaterialTheme.shapes.large) {
@@ -104,9 +116,10 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                         AiNotice(snapshot, !edition.managed)
                         if (!edition.managed) Secret(token, { token = it }, R.string.token)
                         Exploration(story, screen.answer?.takeIf { it.matches(story, language) },
-                            story.sources.associateBy { it.id }, snapshot.canDispatch(snapshot) &&
+                            story.sources.associateBy { it.id }, edition.budget.spent < edition.budget.limit && snapshot.canDispatch(snapshot) &&
                                 !screen.busy && (edition.managed || token.isNotBlank()),
-                            screen.busy, draft, { draft = it }, reader::clearConversation) { text, article, web ->
+                            screen.busy, draft, { draft = it }, reader::clearConversation,
+                            canQuote = edition.budget.spent < edition.budget.limit && snapshot.canDispatch(snapshot)) { text, article, web ->
                             reader.ask(story, text, token, article, web)
                             token = ""
                         }

@@ -11,7 +11,6 @@
     <string name="pending_count">Nouveautés non lues · %1$d</string>
     <string name="listen">Écouter le résumé</string>
     <string name="stop_voice">Arrêter la lecture</string>
-    <string name="no_voice">Une voix hors connexion manque. Vérifiez les voix installées pour les langues du résumé.</string>
     <string name="institution">Communiqué officiel</string>
     <string name="ask_all">Interroger plusieurs articles</string>
     <string name="ask_all_help">Posez une question sur cette édition. Vérifiez les passages cités. Chaque nouvelle réponse est décomptée de votre quota quotidien d’IA.</string>

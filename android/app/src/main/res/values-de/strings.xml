@@ -48,14 +48,12 @@
     <string name="overview">Übersicht</string>
     <string name="archive">Gespeicherte Kopie · nicht mehr in dieser Ausgabe</string>
     <string name="cache_hits">Zwischengespeicherte Ergebnisse · %1$d</string>
-    <string name="adjust">Tageskontingent anpassen</string>
     <string name="limit">Anfragen pro Tag</string>
     <string name="automatic">Automatischer Anteil (%)</string>
     <string name="publishers">Nachrichtenmedien</string>
     <string name="pause_learning">Lernen pausieren</string>
     <string name="headline_only">Nur Überschrift</string>
     <string name="news_origins">Eigenständige Berichtsquellen · %1$d</string>
-    <string name="read_source">Mit KI lesen</string>
     <string name="background_story">Hintergrund</string>
     <string name="follow_story">Folgebericht</string>
     <string name="reaction_story">Reaktion</string>

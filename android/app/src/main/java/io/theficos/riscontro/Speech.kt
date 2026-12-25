@@ -242,7 +242,7 @@ internal fun playbackQueue(items: List<Segment>, start: Int, stopAfter: Boolean)
 @Composable
 internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
     val context = LocalContext.current
-    val locale = ReaderResources.current.configuration.locales[0]
+    val locale = LocalReaderResources.current.configuration.locales[0]
     val number = remember(locale) { java.text.NumberFormat.getNumberInstance(locale) }
     var rate by remember { mutableFloatStateOf(1f) }
     var stopAfter by remember { mutableStateOf(false) }
@@ -403,7 +403,7 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
                         TextButton({
                             expanded = !expanded
                             if (expanded) queueList.requestScrollToItem(position + 1)
-                        }, expandedState(expanded).fillMaxWidth().semantics { selected = story == id }) {
+                        }, Modifier.expandedState(expanded).fillMaxWidth().semantics { selected = story == id }) {
                             if (story == id) Text(if (playing) "▶  " else "Ⅱ  ", Modifier.clearAndSetSemantics {})
                             val duration = remember(parts, rate) { audioTime(parts.map { segments[it] }, rate) }
                             Text(segments[parts.first()].language.uppercase() + " · ≈ $duration · " + stories[id].title,

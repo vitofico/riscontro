@@ -496,7 +496,6 @@ input {
   margin: 10px 0;
 }
 .filter,
-.scopes,
 .find,
 .actions,
 .ask form div {
@@ -512,19 +511,16 @@ input {
   font-weight: 600;
   flex-wrap: wrap;
 }
-.scopes,
 .actions {
   gap: 4px;
   flex-wrap: wrap;
 }
-.scopes button,
 .actions button,
 .find button {
   padding: 7px 10px;
   border-radius: 20px;
   gap: 6px;
 }
-.scopes button[aria-pressed="true"],
 .actions button[aria-pressed="true"],
 .find button[aria-pressed="true"] {
   background: var(--mint);
@@ -653,13 +649,6 @@ aside details,
     gap: 8px;
     padding: 10px 0;
   }
-  .scopes {
-    gap: 1px;
-    font-size: 12px;
-  }
-  .scopes button {
-    padding: 7px;
-  }
   .find {
     width: 100%;
   }
@@ -760,7 +749,6 @@ summary:focus-visible {
   display: block;
   overflow-wrap: anywhere;
 }
-.scopes button[aria-pressed="true"],
 .actions button[aria-pressed="true"] {
   text-decoration: underline;
   text-underline-offset: 3px;

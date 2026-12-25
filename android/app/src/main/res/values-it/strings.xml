@@ -48,14 +48,12 @@
     <string name="overview">Sintesi</string>
     <string name="archive">Copia salvata · non più in questa edizione</string>
     <string name="cache_hits">Risultati dalla cache · %1$d</string>
-    <string name="adjust">Modifica limite giornaliero</string>
     <string name="limit">Richieste giornaliere</string>
     <string name="automatic">Quota automatica (%)</string>
     <string name="publishers">Testate</string>
     <string name="pause_learning">Sospendi apprendimento</string>
     <string name="headline_only">Solo titolo</string>
     <string name="news_origins">Fonti giornalistiche %1$d</string>
-    <string name="read_source">Leggi con IA</string>
     <string name="background_story">Contesto</string>
     <string name="follow_story">Sviluppo</string>
     <string name="reaction_story">Reazione</string>

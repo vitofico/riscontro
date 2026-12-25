@@ -11,7 +11,6 @@
     <string name="pending_count">Novità da leggere · %1$d</string>
     <string name="listen">Ascolta la rassegna</string>
     <string name="stop_voice">Interrompi ascolto</string>
-    <string name="no_voice">Voce offline non disponibile. Controlla le voci installate per le lingue della rassegna.</string>
     <string name="institution">Comunicato istituzionale</string>
     <string name="ask_all">Chiedi tra le notizie</string>
     <string name="ask_all_help">Fai una domanda sulle notizie disponibili. Verifica i passaggi citati. Le nuove risposte consumano la quota IA giornaliera.</string>

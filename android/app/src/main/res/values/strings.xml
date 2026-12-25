@@ -48,14 +48,12 @@
     <string name="overview">Overview</string>
     <string name="archive">Saved copy · no longer in this edition</string>
     <string name="cache_hits">Cached results · %1$d</string>
-    <string name="adjust">Adjust daily allowance</string>
     <string name="limit">Daily requests</string>
     <string name="automatic">Automatic share (%)</string>
     <string name="publishers">News outlets</string>
     <string name="pause_learning">Pause learning</string>
     <string name="headline_only">Headline only</string>
     <string name="news_origins">Reporting origins %1$d</string>
-    <string name="read_source">Read with AI</string>
     <string name="background_story">Background</string>
     <string name="follow_story">Follow-up</string>
     <string name="reaction_story">Reaction</string>

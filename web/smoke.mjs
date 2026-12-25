@@ -14,7 +14,8 @@ try {
       if (r.status() >= 400) errors.push(r.url() + " " + r.status());
     });
     await page.goto("http://127.0.0.1:3917");
-    await page.waitForSelector(".prep:enabled");
+    await page.locator(".open-more").click();
+    await page.waitForSelector(".prep-tools .prep:enabled");
     assert.equal(await page.locator(".card").count(), 7);
     const fits = async () =>
       assert.ok(
@@ -55,7 +56,8 @@ try {
     await page.locator("dialog .primary").click();
     await page.locator("dialog").waitFor({ state: "hidden" });
     await page.goto("http://127.0.0.1:3917/");
-    await page.waitForSelector(".prep:enabled");
+    await page.locator(".open-more").click();
+    await page.waitForSelector(".prep-tools .prep:enabled");
     await page.locator(".tools .budget-open").click();
     assert.equal(
       await page.locator("dialog progress").getAttribute("value"),

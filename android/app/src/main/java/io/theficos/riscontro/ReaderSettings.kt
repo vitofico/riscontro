@@ -118,7 +118,7 @@ internal fun ReaderSettings(
                                 R.string.serif, R.string.sans, R.string.look_presets, R.string.defaults, R.string.display_mode) +
                                 TextPreset.entries.map { it.label } + Mode.entries.map { it.label } +
                                 Day.entries.map { it.label } + Night.entries.map { it.label }
-                            val resources = ReaderResources.current
+                            val resources = LocalReaderResources.current
                             add(R.string.appearance to (tr(R.string.reading_size, LocalAppearance.current.size) + " " +
                                 labels.joinToString(" ") { resources.getString(it) }))
                             add(R.string.notifications to tr(R.string.quiet))
@@ -127,7 +127,7 @@ internal fun ReaderSettings(
                             add(R.string.account to listOf(session.name, session.origin, tr(R.string.logout), tr(R.string.sync_now)).joinToString(" "))
                         }
                         val term = words(filter)
-                        val strings = ReaderResources.current
+                        val strings = LocalReaderResources.current
                         val visibleSections = sections.filter { (label, extra) ->
                             term in words(strings.getString(label) + " " + extra)
                         }
@@ -153,7 +153,7 @@ internal fun ReaderSettings(
                                 val open = expanded == label
                                 OutlinedCard(Modifier.fillMaxWidth()) {
                                     TextButton({ expanded = if (expanded == label) 0 else label },
-                                        Modifier.fillMaxWidth().then(expandedState(open))) {
+                                        Modifier.fillMaxWidth().expandedState(open)) {
                                         Column(Modifier.weight(1f)) {
                                             Text(tr(label), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                                             Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

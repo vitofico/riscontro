@@ -1,6 +1,11 @@
 package io.theficos.riscontro
 
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -45,6 +50,267 @@ class ComparisonReaderTest {
         var node = awaitText(text)
         while (!node.isClickable) node = node.parent ?: error("No action for $text")
         assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    private fun capture(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("readingScreens") != "true") return
+        automation.waitForIdle(400, 5000)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.openFileOutput("reading-$name.png", 0).use { output ->
+            automation.takeScreenshot().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)
+        }
+    }
+
+    private fun select(text: String, length: Int) {
+        val node = awaitText(text)
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val range = Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, length)
+        }
+        assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, range))
+    }
+
+    private fun swipe(down: Boolean) {
+        val bounds = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics
+        val x = bounds.widthPixels / 2
+        val upper = bounds.heightPixels / 4
+        val lower = upper * 3
+        val command = if (down) "input swipe $x $lower $x $upper 500" else "input swipe $x $upper $x $lower 500"
+        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes() }
+    }
+
+    private val source = Source("r", "Chronicle", "en", "The park reopens", "2026-12-24",
+        url = "https://example.org/park", origin = "a", text = "The park has reopened.")
+    private val park = Story("park", 1, source.title, source.date, "Nature", "IT", listOf(source),
+        summary = "Riverside paths have reopened. The bridge will stay closed until March.")
+
+    private fun sample(vararg stories: Story) = Screen(Snapshot(
+        session = Session("https://example.test", "mock", "id", "user", Long.MAX_VALUE),
+        profile = Profile(language = "en", paused = true), editionLanguage = "en",
+        lastRefresh = System.currentTimeMillis(),
+        edition = Edition(stories.toList(), Budget(0, 10, 0), route = "mock", live = true, managed = true)
+    ), ready = true)
+
+    @Test fun selectNewsTextToStartAnEditableTranslation() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        Column(Modifier.safeDrawingPadding().imePadding()) {
+                            Detail(reader, sample(park), park, false, null, {}, {}, {})
+                        }
+                    }
+                }
+            }
+            select(park.title, "The park".length)
+            awaitText("Explain")
+            tap("Translate")
+            val field = awaitText("Translate this passage into English. «The park»")
+            assertTrue(field.isEditable)
+            assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Please also explain the context")
+            }))
+            awaitText("Please also explain the context")
+        }
+    }
+
+    @Test fun selectingGeneratedTextNeverSendsTheDraft() {
+        var requests = 0
+        val quote = "Two paths are open."
+        val answer = Answer(park.id, 1, "en", "Report", listOf(Claim("answer", quote, listOf(source.id))))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        var draft by remember { mutableStateOf("Earlier question") }
+                        Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                            Exploration(park, answer, mapOf(source.id to source), true, false,
+                                draft, { draft = it }, {}) { _, _, _ -> requests++ }
+                        }
+                    }
+                }
+            }
+            select(quote, 9)
+            awaitText("Explain")
+            assertNull(find("Translate"))
+            tap("Explain")
+            assertTrue(awaitText("Can you explain this passage in more detail? «Two paths»").isEditable)
+            assertEquals(0, requests)
+        }
+    }
+
+    @Test fun darkNarrowReaderAtLargeTypeRestoresNavigationWhenScrollingBack() {
+        val edition = sample(park.copy(summary = park.summary + " " +
+            "Visitors can use the north gate and the footpath alongside the gardens. " +
+            "A temporary route connects the station to the riverside market. " +
+            "The council has published a map of the accessible entrances."))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    val look = Appearance(mode = Mode.DARK, size = 21, serif = true)
+                    SideEffect {
+                        androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                            .isAppearanceLightStatusBars = false
+                    }
+                    CompositionLocalProvider(LocalAppearance provides look,
+                        LocalDensity provides Density(LocalDensity.current.density * 1.24f, 1.3f)) {
+                        MaterialTheme(colorScheme = look.colors(true), typography = look.typography()) {
+                            Surface(Modifier.fillMaxSize()) {
+                                ReaderLanguage("en") {
+                                    Column(Modifier.safeDrawingPadding()) { Newspaper(reader, edition, 0) {} }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            tap(park.title)
+            awaitText("← Today")
+            capture("dark")
+            swipe(true)
+            awaitGone("← Today")
+            awaitGone("Settings")
+            swipe(false)
+            awaitText("← Today")
+            awaitText("Settings")
+        }
+    }
+
+    @Test fun linkedStoryAndSearchSurviveSavedStateRestorationAndInbox() {
+        val linked = park.copy(id = "bridge", title = "The bridge repairs", summary = "Renovation began in July.")
+        val edition = sample(park.copy(timeline = listOf(linked.id)), linked)
+        val inbox = mutableIntStateOf(0)
+        val attached = mutableStateOf(true)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        val holder = rememberSaveableStateHolder()
+                        if (attached.value) holder.SaveableStateProvider("reader") {
+                            Column(Modifier.safeDrawingPadding()) {
+                                Newspaper(reader, edition, inbox.intValue) { inbox.intValue = 0 }
+                            }
+                        }
+                    }
+                }
+            }
+            tap("More")
+            tap("Search offline")
+            awaitText("Search downloaded stories")
+            fun editable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+                if (node.isEditable) node else (0 until node.childCount).firstNotNullOfOrNull { node.getChild(it)?.let(::editable) }
+            val field = checkNotNull(editable(automation.rootInActiveWindow))
+            assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Riverside")
+            }))
+            tap(park.title)
+            awaitText("Original reports · 1")
+            swipe(true)
+            tap(linked.title)
+            awaitText(linked.summary)
+            scenario.onActivity { attached.value = false }
+            awaitGone(linked.summary)
+            scenario.onActivity { attached.value = true }
+            awaitText(linked.summary)
+            scenario.onActivity { inbox.intValue = 1 }
+            awaitText("caught up")
+            fun back() = scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            back()
+            awaitText(linked.summary)
+            back()
+            awaitText(park.summary)
+            back()
+            awaitText("Riverside")
+            awaitText(park.title)
+        }
+    }
+
+    @Test fun openStoryAndReachOriginalReportsFromTheReadingActions() {
+        val lead = Source("a", "La Piazza", "it", "Riapre il parco lungo il fiume", "2026-12-24",
+            url = "https://example.org/parco", origin = "a", text = "Il parco è di nuovo aperto.")
+        val other = lead.copy(id = "b", outlet = "Il Diario", title = "Nuovi percorsi lungo il fiume", origin = "b")
+        val story = Story("park", 1, lead.title, lead.date, "Ambiente", "IT", listOf(lead, other),
+            summary = "Dopo sei mesi di lavori tornano accessibili i sentieri e la pista ciclabile. Il ponte pedonale resta chiuso.")
+        val next = story.copy(id = "train", title = "Due nuove corse serali per Milano", topic = "Trasporti",
+            summary = "Il nuovo orario parte lunedì. I treni fermeranno anche a Lodi e a Pavia.", sources = listOf(other))
+        val snapshot = Snapshot(session = Session("https://example.test", "mock", "id", "user", Long.MAX_VALUE),
+            profile = Profile(language = "it", paused = true), editionLanguage = "it",
+            lastRefresh = System.currentTimeMillis() - REFRESH_INTERVAL_MS - 1000,
+            edition = Edition(listOf(story, next), Budget(0, 10, 0), route = "mock", live = true, managed = true))
+        val screen = mutableStateOf(Screen(snapshot, ready = true))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        activity.ReaderTheme {
+                            Surface(Modifier.fillMaxSize()) {
+                                Column(Modifier.safeDrawingPadding()) {
+                                    Newspaper(reader, screen.value, 0) {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            awaitText("Affina edizione")
+            awaitText(lead.title)
+            assertNull(find("Solo con almeno 2 fonti"))
+            awaitText("Ultimo aggiornamento")
+            val fresh = snapshot.copy(lastRefresh = System.currentTimeMillis())
+            scenario.onActivity { screen.value = Screen(fresh, ready = true) }
+            awaitGone("Ultimo aggiornamento")
+            capture("feed")
+            tap("Affina edizione")
+            awaitText("Ultimo aggiornamento")
+            tap("Affina edizione")
+            awaitGone("Ultimo aggiornamento")
+            scenario.onActivity { screen.value = screen.value.copy(problem = R.string.offline) }
+            awaitText("Ultimo aggiornamento")
+            scenario.onActivity { screen.value = screen.value.copy(problem = null) }
+            tap(lead.title)
+            awaitText("Apri originale")
+            awaitText("Salva")
+            awaitText("Segui")
+            capture("story")
+            tap("Articoli originali · 2")
+            awaitText("Filtra articoli")
+            awaitText(other.title)
+            tap("Prossima notizia")
+            awaitText(next.title)
+            tap("Articoli originali · 1")
+            awaitText("Estratto dal feed")
+            assertNull(find("Filtra articoli"))
+        }
+    }
+
+    @Test fun storySearchDisclosesProvidersBeforeOpeningEitherSearch() {
+        val secondary = mutableStateOf(false)
+        val snapshot = Snapshot(session = Session("https://example.test", "mock", "id", "user", Long.MAX_VALUE),
+            editionLanguage = "en", edition = Edition(emptyList(), Budget(0, 0, 0), live = true))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        Column(Modifier.safeDrawingPadding()) {
+                            Discovery(reader, Screen(snapshot), storyId = "s", restricted = true, secondary = secondary.value)
+                        }
+                    }
+                }
+            }
+            awaitText("Explore further")
+            awaitText("Personal feed text stays private")
+            awaitText("Google News · Wikipedia · GOV.UK · Europe PMC")
+            scenario.onActivity { secondary.value = true }
+            awaitText("Find other sources")
+            awaitText("Search uses words from a public headline")
+            awaitText("Google News · Wikipedia · GOV.UK · Europe PMC")
+        }
     }
 
     @Test fun currentSectionRemainsVisibleOnNarrowPane() {
@@ -144,8 +410,10 @@ class ComparisonReaderTest {
                 }
             }
             tap("Refine edition")
+            tap("Only 2+ reporting sources")
+            awaitText("No stories have two distinct")
             tap("Saved")
-            awaitText("No stories match")
+            awaitText("Active filters · 2")
             tap("Reset filters")
             tap("Refine edition")
             tap("Queue and transcript")
@@ -167,12 +435,15 @@ class ComparisonReaderTest {
                     ReaderLanguage("it") {
                         var selected by remember { mutableStateOf<Story?>(null) }
                         Column(Modifier.safeDrawingPadding()) {
-                            SocialDesk(listOf(post), mapOf("s" to story)) { selected=it }
-                            selected?.let { EvidenceSignal(it,true) }
+                            var leads by remember { mutableStateOf(false) }
+                            SectionBar(Section.TODAY, {}, false, { leads = true }) {}
+                            if (leads) SocialDesk(listOf(post), mapOf("s" to story), {}, { leads = false }) { selected = it }
+                            selected?.let { EvidenceSignal(it) }
                         }
                     }
                 }
             }
+            tap("Altro")
             tap("Segnalazioni Bluesky")
             awaitText("Solar eclipse visible")
             tap("Eclissi di sole")
@@ -223,6 +494,7 @@ class ComparisonReaderTest {
                 }
             }
             awaitText("Cerca sul web")
+            awaitText("1 richiesta IA")
             awaitGone("Leggi con IA")
             awaitGone("Tecnico")
             tap("Approfondisci")
@@ -244,6 +516,8 @@ class ComparisonReaderTest {
             tap("Nuova conversazione")
             awaitText("Cancellare la conversazione")
             tap("Nuova conversazione")
+            awaitText("Cerca sul web")
+            tap("Durata e fonti")
             awaitText("Cosa è successo, perché conta")
             awaitGone("Articolo news short")
         }

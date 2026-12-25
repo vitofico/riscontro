@@ -68,14 +68,16 @@ class EditionQualityTest {
         val multi = single.copy(id = "2", sources = single.sources + source.copy(id = "other", origin = "B", outlet = "Second", published_at = ""))
         val old = multi.copy(id = "3", date = "2026-03-26")
         val state = Snapshot(edition = Edition(listOf(single, multi, old), Budget(0, 0, 0), live = true))
-        assertEquals(listOf(single, multi, old), state.todayStories(now, false))
+        assertEquals(listOf(single, multi, old), state.todayStories(now))
         val preferred = state.copy(multipleFirst = true)
         val restored = json.decodeFromString<Snapshot>(json.encodeToString(Snapshot.serializer(), preferred))
-        assertEquals(listOf(multi, single, old), restored.todayStories(now, false))
-        assertEquals(listOf(multi, old), restored.todayStories(now, true))
+        assertEquals(listOf(multi, single, old), restored.todayStories(now))
+        val multiple = Refinements(multiple = true)
+        assertEquals(listOf(multi, old), refineEdition(restored.todayStories(now), restored.profile, multiple))
         assertEquals(listOf(single, multi, old), restored.ranked(now))
         assertFalse(json.decodeFromString<Snapshot>("{}").multipleFirst)
-        assertTrue(state.copy(edition = state.edition!!.copy(events = listOf(single))).todayStories(now, true).isEmpty())
+        assertTrue(refineEdition(listOf(single), state.profile, multiple).isEmpty())
+        assertEquals(listOf(single), refineEdition(listOf(single), state.profile, Refinements()))
     }
 
     @Test fun newspaperLinksAreLanguageSpecificHomePagesWithoutQueries() {

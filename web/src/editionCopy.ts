@@ -1,7 +1,9 @@
 import type { Language } from "./data";
 
 const labels = {
-  readAI: ["Read with AI", "Leggi con IA", "Leer con IA", "Lire avec l’IA", "Mit KI lesen"],
+  storyTools: ["More story actions", "Altre azioni", "Más acciones", "Autres actions", "Weitere Aktionen"],
+  tools: ["Edition tools", "Strumenti", "Herramientas", "Outils", "Werkzeuge"],
+  related: ["Related stories", "Notizie collegate", "Noticias relacionadas", "Articles associés", "Ähnliche Beiträge"],
   short: ["Up to 1 min", "Fino a 1 min", "Hasta 1 min", "1 min max.", "Bis 1 Min."],
   corrections: ["With corrections", "Con rettifiche", "Con rectificaciones", "Avec rectifications", "Mit Korrekturen"],
   show: ["Show results", "Mostra risultati", "Mostrar resultados", "Afficher les résultats", "Ergebnisse anzeigen"],

@@ -45,7 +45,7 @@ internal fun ReportTools(
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
-        TextButton({ expanded = !expanded }, expandedState(expanded).fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+        TextButton({ expanded = !expanded }, Modifier.expandedState(expanded).fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
             Text(tr(R.string.reports_filters) + " · $matched / ${reports.size}",
                 Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
             DisclosureMark(expanded)

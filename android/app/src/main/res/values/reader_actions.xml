@@ -30,7 +30,7 @@
     <string name="unlock_retry">Retry opening local data</string>
     <string name="reset_device">Erase local data and sign in again</string>
     <string name="erase_warning">Erase saved articles and unsynced changes on this device? This cannot be undone.</string>
-    <string name="login_here">Start sign-in in this app on this device, then return from the browser.</string>
+    <string name="login_here">Start signing in from this app on this device, then return from the browser.</string>
     <string name="notification_cadence">Checks for updates about every three hours while connected. Android may delay delivery.</string>
     <string name="notification_empty">Follow a story or add a phrase in Topics to receive updates.</string>
     <string name="quiet_distinct">Start and end must differ. Turn off quiet hours to allow alerts all day.</string>

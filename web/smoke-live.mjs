@@ -54,6 +54,7 @@ try {
       }),
     );
     events[1].timeline = ["0"];
+    events[1].display_lang = lang;
     events[0].directory = "camera";
     events[0].links = [{ id: "1", kind: "follow-up", reason: "budget" }];
     events[1].links = [{ id: "0", kind: "background", reason: "budget" }];
@@ -110,6 +111,7 @@ try {
       schedule: null,
     };
     const writes = [];
+    let pendingReply;
     await page.route("**/auth/session", (route) =>
       route.fulfill({
         json: {
@@ -133,6 +135,7 @@ try {
         return route.fulfill({json:{...events[0],id:"research-test"}});
       }
       if (body) writes.push({ path, body });
+      if (path === "ask" && pendingReply) await pendingReply;
       if (path === "schedule") edition.schedule = body;
       if (path === "sources") {
         assert.equal(route.request().method(), "PUT");
@@ -191,17 +194,24 @@ try {
         "layout overflow " + width,
       );
     const collection = async scope => {
-      const picker = page.locator(".scope-picker select");
-      if (await picker.isVisible()) await picker.selectOption(scope);
-      else await page.locator("[data-scope=" + scope + "]").click();
+      await page.locator(".scope-picker select").selectOption(scope);
     };
     const field = page.locator(".find input");
-    await page.locator("header nav button").first().press("End");
-    assert.ok(await page.locator("header nav button").last().evaluate(e => e === document.activeElement));
+    const openSearch = async () => {
+      if (!await field.isVisible()) await page.locator(".open-search").click();
+    };
+    const refineToggle = page.locator('[aria-controls="filter-panel"]');
+    const more = page.locator(".open-more");
+    assert.ok((await page.locator(".card").first().boundingBox()).y < 200);
+    assert.ok(!await page.locator(".social-desk").isVisible());
+    await refineToggle.press("Enter");
+    await page.locator(".regions button").first().press("End");
+    assert.ok(await page.locator(".regions button").last().evaluate(e => e === document.activeElement));
     await page.keyboard.press("Alt+Slash");
-    assert.ok(await field.evaluate(e => e === document.activeElement));
+    await page.locator(".find input:focus").waitFor();
     await field.fill("impossibleword");
     await page.locator(".recovery button").click();
+    await page.locator("#collection-title:focus").waitFor();
     assert.equal(await field.inputValue(), "");
     await field.fill("Parlamento");
     await field.press("Enter");
@@ -209,7 +219,6 @@ try {
     await field.press("Escape");
     assert.equal(await field.inputValue(), "");
     const refinements = page.locator(".edition-filters");
-    const refineToggle = refinements.locator("[aria-expanded]");
     await refineToggle.press("Enter");
     await refinements.locator("select").nth(2).selectOption("newest");
     assert.equal(await page.locator(".card").last().getAttribute("data-story"), "0");
@@ -217,7 +226,8 @@ try {
     await refinements.locator("select").nth(1).selectOption("es");
     assert.equal(await page.locator(".card").count(), 1);
     assert.equal(await page.locator(".card").getAttribute("data-story"), "0");
-    await page.locator(".card-status").waitFor();
+    assert.equal(await page.locator(".card-status").count(),0);
+    await page.locator(".card .signal").waitFor();
     await fits();
     await refinements.locator("[aria-pressed]").nth(1).click();
     assert.equal(await page.locator(".card").count(), 0);
@@ -226,11 +236,13 @@ try {
     await fits();
     await refinements.locator("button").last().click();
     assert.equal(await page.locator(".card").count(), 7);
+    await openSearch();
     await page.locator(".find input").fill("Parlamento 0");
     await fits();
     await page.locator(".find label + button").click();
     assert.equal(await page.locator(".find input").inputValue(), "");
     assert.equal(await page.locator(".find input:focus").count(), 1);
+    await more.click();
     await page.locator(".social-desk > summary").click();
     const search=page.locator(".social-desk > input");
     await search.fill("missing");
@@ -343,6 +355,7 @@ try {
     await page.getByRole("button", { name: "10 min", exact: true }).click();
     await fits();
     await collection("all");
+    await more.click();
     await page.locator(".source-settings").click();
     const outlets = page.locator(".outlets input[type=checkbox]");
     await outlets.nth(1).uncheck();
@@ -353,12 +366,42 @@ try {
     await page.locator(".outlets").waitFor({ state: "detached" });
     await page.locator(".card").first().waitFor();
     assert.deepEqual(edition.sources.muted, ["Il Giornale"]);
+    await openSearch();
     await page.locator(".find input").fill("Parlamento 0");
     await page.locator(".card").click();
     await fits();
     await page.locator(".actions button").nth(0).click();
     await page.locator(".actions button").nth(1).click();
     assert.match(page.url(), /story=0/);
+    const actions = page.locator(".passage-actions");
+    const selectionDraft = page.locator("#story-question");
+    const selectText = async target => {
+      await target.evaluate(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node.firstChild);
+        const selection = document.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
+      await actions.waitFor();
+    };
+    await page.locator(".ask-question > summary").click();
+    await selectionDraft.fill("Do not lose this");
+    await page.locator(".ask-question > summary").click();
+    await selectText(page.locator("article .dek"));
+    assert.equal(await actions.locator("button").count(),4);
+    await fits();
+    await actions.locator("button").nth(1).click();
+    await page.locator("#story-question:focus").waitFor();
+    assert.match(await selectionDraft.inputValue(),/«Il testo passa al Senato\.»/);
+    await page.locator(".ask-question form > button.prep").click();
+    assert.equal(await selectionDraft.inputValue(),"Do not lose this");
+    await selectionDraft.fill("");
+    await page.locator(".ask-question > summary").click();
+    assert.equal(writes.filter(w => w.path === "ask").length,0);
+    const storyMore = page.locator(".story-more");
+    assert.equal(await page.locator(".byline a[rel~=noreferrer]").getAttribute("href"), "https://example.org/report");
+    await storyMore.click();
     await page.locator("details:has(.follow-controls) summary").click();
     await page.locator(".follow-controls input[type=checkbox]").check();
     await page.locator(".follow-controls input[type=date]").fill("2099-12-24");
@@ -367,6 +410,13 @@ try {
     await page.locator(".signal-note summary").click();
     await page.locator(".signal-note p").waitFor();
     await page.locator(".headlines summary").click();
+    await page.locator("article").evaluate(el=>el.scrollIntoView({block:"start"}));
+    await page.evaluate(()=>new Promise(r => requestAnimationFrame(()=>requestAnimationFrame(r))));
+    await page.evaluate(() => window.scrollBy(0, 170));
+    await page.locator(".reading-bar[data-away]").waitFor({state:"attached"});
+    await page.evaluate(() => window.scrollBy(0, -90));
+    await page.locator(".reading-bar:not([data-away])").waitFor();
+
     assert.equal(await page.locator(".headlines button").count(), 2);
     await fits();
     await page.locator(".headlines button").last().click();
@@ -420,10 +470,19 @@ try {
     assert.ok(await page.locator(".read-article").isDisabled());
     for (const box of await articleSources.locator("input").all()) await box.check();
     await page.locator(".explore .studio-row button").last().click();
-    await page.locator(".read-article").click();
-    await page.locator("#story-answer").waitFor();
+    await page.locator(".read-article").press("Enter");
+    await page.locator("#story-answer:focus").waitFor();
     const tools=page.locator(".studio");
+    await selectText(tools.locator('[data-passage="cited"]').first());
+    assert.equal(await actions.locator("button").count(),3);
+    await page.keyboard.press("Alt+Enter");
+    await actions.locator("button:focus").press("Enter");
+    assert.match(await selectionDraft.inputValue(),/«Approvato»/);
+    await selectionDraft.fill("");
+    await page.locator(".ask-question > summary").click();
+    assert.equal(await tools.locator(".claim-preview").count(),0);
     await tools.locator("> details > summary").click();
+    await tools.locator(".claim-preview").waitFor();
     await tools.locator('input[type="search"]').fill("absent");
     assert.equal(await tools.locator("[data-claim]").count(),0);
     await tools.locator('input[type="search"]').fill("approvato");
@@ -442,6 +501,7 @@ try {
       await page.locator(".context-links .report-number").last().innerText());
     assert.equal(await page.locator(".context-links a").getAttribute("href"),"https://it.wikipedia.org/?curid=12");
     assert.equal(await page.locator("#context-web-1:focus").count(),1);
+    await page.locator(".ask-question > summary").click();
     await page.locator(".research-switch input").uncheck();
     await page.locator(".question-shortcuts button").first().click();
     assert.match(await page.locator(".ask textarea").inputValue(), /Approvato/);
@@ -449,6 +509,12 @@ try {
     await page.locator(".ask textarea").fill("What happened?");
     await page.locator(".ask .primary").click();
     await page.locator(".ask .claim-outline button").nth(1).waitFor();
+    await page.locator("#story-answer:focus").waitFor();
+    await page.waitForFunction(() => {
+      const rect = document.querySelector("#story-answer").getBoundingClientRect();
+      return rect.top >= (document.querySelector(".reading-bar")?.getBoundingClientRect().bottom ?? 0) - 1 &&
+        rect.bottom <= innerHeight;
+    });
     assert.equal(writes.filter(w => w.path === "ask").at(-1).body.reading.history[0].answer, "Approvato");
     assert.equal(await page.locator(".context-links").count(), 0);
     await page.locator(".ref").first().click();
@@ -489,6 +555,7 @@ try {
     await options.locator("summary").click();
     const noLinks = options.locator("input").nth(1);
     await noLinks.check();
+    await openSearch();
     await field.fill("noresultfortesting");
     await page.locator(".recovery").waitFor();
     await field.press("Escape");
@@ -512,6 +579,7 @@ try {
     assert.equal(await page.locator(".export-saved [role=status] a").count(), 0);
     await collection("updates");
     await page.locator(".card[data-story='1']").click();
+    await storyMore.click();
     await page.locator(".thread-links button").first().click();
     assert.match(page.url(), /story=0/);
     await collection("updates");
@@ -531,6 +599,7 @@ try {
     await page.locator(".watch-tags button").click();
     assert.equal(await page.locator(".watch-tags button").count(), 0);
     await collection("all");
+    await more.click();
     await page.locator(".edition-question summary").click();
     await page.locator(".edition-question input[type=checkbox]").check();
     await page
@@ -574,6 +643,7 @@ try {
     assert.equal(await page.locator(".edition-evidence").count(), 0);
     await fits();
     // A cited, ephemeral reply must not outlive its conversation.
+    await openSearch();
     await field.fill("Parlamento 0");
     await page.locator(".card").click();
     await page.locator(".ask-question > summary").click();
@@ -581,17 +651,115 @@ try {
     await page.locator(".ask .primary").click();
     await page.locator(".ask .ref").first().click();
     await page.locator(".selected-claim").waitFor();
+    await storyMore.click();
     await page.locator(".thread-links button").first().click();
+    await selectText(page.locator('#story-title[data-passage="translated"]'));
+    assert.equal(await actions.locator("button").count(),3);
+    await page.keyboard.press("Escape");
+    await actions.waitFor({state:"hidden"});
     await page.goBack();
     await page.locator("#evidence").waitFor();
     assert.equal(await page.locator(".selected-claim, .citation-return").count(), 0);
     await page.goBack();
+    // Reading consumes the cursor. Keep the original result order until Back.
+    await page.reload();
+    await refineToggle.click();
+    await page.locator(".edition-filters [aria-pressed]").first().click();
+    await page.locator(".apply-filters").click();
+    const unread = await page.locator(".card").evaluateAll(nodes => nodes.map(n => n.dataset.story));
+    assert.ok(unread.length >= 3);
+    await page.locator(".card").first().click();
+    const footer = page.locator(".story-footer button");
+    for (const id of unread.slice(1,3)) {
+      await footer.last().click();
+      assert.equal(new URL(page.url()).searchParams.get("story"),id);
+    }
+    await footer.nth(1).click();
+    assert.equal(new URL(page.url()).searchParams.get("story"),unread[1]);
+    await page.locator(".back").click();
+    await page.waitForURL(u => !u.searchParams.has("story"));
+    assert.equal(await page.locator(".card").count(), unread.length - 3);
+    await page.locator(".card").first().click();
+    await refineToggle.click();
+    await page.locator(".apply-filters").click();
+    assert.equal(new URL(page.url()).searchParams.has("story"),false);
+    await page.locator(".card").first().waitFor();
+    // An answer finishing on another story stays available without spending again.
+    await page.reload();
+    await page.locator(".card").first().click();
+    let release;
+    pendingReply = new Promise(done => { release = done; });
+    const previousAsks = writes.filter(w => w.path === "ask").length;
+    const sent = page.waitForRequest(req => req.url().endsWith("/ask"));
+    await page.locator(".read-article").click();
+    await sent;
+    await footer.last().click();
+    release();
+    pendingReply = undefined;
+    await page.locator(".read-article:enabled").waitFor();
+    assert.equal(await page.locator("#story-answer").count(), 0);
+    await page.goBack();
+    await page.locator("#story-answer").waitFor();
+    assert.equal(writes.filter(w => w.path === "ask").length,previousAsks+1);
+    await page.locator(".ask-question > summary").click();
+    const question = page.locator("#story-question");
+    await page.locator(".research-switch input").uncheck();
+    await question.fill("Local sources");
+    pendingReply = new Promise(done => { release = done; });
+    const localSent = page.waitForRequest(req => req.url().endsWith("/ask"));
+    await page.locator(".ask .primary").click();
+    assert.equal((await localSent).postDataJSON().reading.web, undefined);
+    await footer.last().click();
+    await page.goBack();
+    await page.locator("#story-answer").waitFor();
+    release();
+    pendingReply = undefined;
+    await page.locator(".ask .claim-outline button").nth(1).waitFor();
+    await page.locator(".ask-question > summary").click();
+    assert.equal(await page.locator(".research-switch input").isChecked(),false);
+    await page.locator(".research-switch input").check();
+    await question.fill("Draft");
+    await page.locator(".question-shortcuts button").first().click();
+    const reset = page.locator(".clear-conversation");
+    page.once("dialog", dialog => dialog.dismiss());
+    await reset.click();
+    assert.match(await question.inputValue(),/Approvato/);
+    await page.locator(".ask .ref").first().click();
+    await page.locator(".selected-claim").waitFor();
+    page.once("dialog", dialog => dialog.accept());
+    await reset.click();
+    assert.equal(await page.locator("#story-answer").count(),0);
+    assert.equal(await page.locator(".selected-claim, .citation-return").count(), 0);
+    await page.locator("#evidence").waitFor();
+    assert.equal(await question.inputValue(),"");
+    await page.locator(".ask-question > summary").click();
+    await question.fill("New conversation");
+    budget.spent = budget.limit;
+    const freshReply = page.waitForRequest(req => req.url().endsWith("/ask"));
+    await page.locator(".ask .primary").click();
+    assert.deepEqual((await freshReply).postDataJSON().reading.history,[]);
+    await page.locator("#story-answer").waitFor();
+    await page.locator(".studio > details > summary").click();
+    await page.locator(".studio [data-claim] .studio-row button").waitFor();
+    assert.equal(await page.locator(".ask-question").count(),0);
+    assert.equal(await page.locator(".studio [data-claim] .studio-row button").count(),1);
+    page.once("dialog", dialog => dialog.accept());
+    await reset.click();
+    assert.equal(await page.locator("#story-answer").count(),0);
+    budget.spent = 0;
+    await page.goto(server.resolvedUrls.local[0]);
     // Personal stories only send the story ID. Free sources stay readable without a model.
+    edition.events = [{...events[0],sources:[{...events[0].sources[0], local_only:true},events[0].sources[1]]}];
+    await page.reload();
+    await page.locator(".card").first().click();
+    assert.equal(await page.locator("article .dek[data-passage], #story-title[data-passage]").count(), 0);
+    await page.goto(server.resolvedUrls.local[0]);
     const route = edition.route;
     edition.route = null;
     edition.events=[{...events[0],id:"restricted",title:"Restricted",sources:[{...events[0].sources[0],local_only:true}]}];
     await page.reload();
     await page.locator(".card").first().click();
+    assert.match(await page.locator(".one-fallback > summary").innerText(),/Google News.*Europe PMC/);
     await page.locator(".one-fallback > summary").click();
     await page.locator(".one-fallback .compact-report").first().waitFor();
     assert.equal(await page.locator(".read-article").count(),0);
@@ -609,6 +777,7 @@ try {
     await page.locator(".batch button").first().click();
     await page.locator("#card-40:focus").waitFor();
     assert.equal(await page.locator(".card").count(), 80);
+    await openSearch();
     await field.fill("Batch 94");
     assert.equal(await page.locator(".card").count(), 1);
     await field.press("Escape");

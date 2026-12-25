@@ -1,15 +1,16 @@
-import { useRef, useState } from "react";
-import { ChevronDown, Clock3, X } from "lucide-react";
+import { X } from "lucide-react";
 import { type Language, type Story } from "./data";
 import { type Profile, lastRead, followsThread, bookmarked } from "./profile";
 import { translate } from "./i18n";
 import { editionCopy } from "./editionCopy";
 import {
-  choiceCounts, estimatedSeconds, initialRefinements, refinementCount, type Refinements,
+  choiceCounts, initialRefinements, refinementCount, type Refinements,
 } from "./editionFilter";
 import "./editionFilters.css";
 
-export function EditionFilters({ lang, stories, topics, count, value, change, multiple, clearMultiple, children, failures }: {
+export function EditionFilters({ open, close, lang, stories, topics, count, value, change, multiple, clearMultiple, children, failures }: {
+  open: boolean;
+  close: () => void;
   children?: React.ReactNode;
   multiple: string;
   clearMultiple: () => void;
@@ -22,8 +23,6 @@ export function EditionFilters({ lang, stories, topics, count, value, change, mu
   change: (next: Refinements) => void;
 }) {
   const t = editionCopy(lang);
-  const [open, expand] = useState(false);
-  const toggle = useRef<HTMLButtonElement>(null);
   const active = refinementCount(value) + Number(!!multiple);
   const flags = ["unread", "saved", "followed", "updated", "short", "corrections"] as const;
   function display(field: "topic" | "language", key: string) {
@@ -51,12 +50,10 @@ export function EditionFilters({ lang, stories, topics, count, value, change, mu
       </label>
     );
   }
+  if (!open && !active && !failures) return null;
   return (
     <div className="edition-filters">
       <div>
-        <button ref={toggle} type="button" aria-expanded={open} onClick={() => expand(!open)}>
-          {t("refine")} <ChevronDown size={16} aria-hidden />
-        </button>
         <small aria-live="polite">{t("results")} · {count}</small>
         {!!failures && <small>{translate(lang)("partialFeeds")} · {failures}</small>}
         {!!active && <small>{t("active")} · {active}</small>}
@@ -81,13 +78,13 @@ export function EditionFilters({ lang, stories, topics, count, value, change, mu
           </label>
         </div>
         {children}
-        <button className="apply-filters" onClick={() => { expand(false); toggle.current?.focus(); }}>
+        <button className="apply-filters" onClick={() => { close(); }}>
           {t("show")} · {count}
         </button>
       </>}
       {!!active && <div>
         {!open && applied.map(({label, remove}, i) =>
-          <button className="filter-chip" key={i} onClick={() => { remove(); toggle.current?.focus(); }}>
+          <button className="filter-chip" key={i} onClick={() => { remove(); close(); }}>
             {label} <X size={14} aria-hidden />
             <span className="visually-hidden">{t("reset")}</span>
           </button>)}
@@ -95,7 +92,7 @@ export function EditionFilters({ lang, stories, topics, count, value, change, mu
         <button type="button" onClick={() => {
           clearMultiple();
           change(initialRefinements);
-          toggle.current?.focus();
+          close();
         }}>{t("reset")}</button>
       </div>}
     </div>
@@ -112,10 +109,6 @@ export function CardStatus({ lang, story, profile }: {
     followsThread(profile, story) && t("followed"),
     read && t(read.version === story.version ? "read" : "updated"),
   ].filter(Boolean);
-  return (
-    <span className="card-status">
-      <Clock3 size={13} aria-hidden /> ≈ {Math.ceil(estimatedSeconds(story) / 60)} min
-      {!!flags.length && <span>{flags.join(" · ")}</span>}
-    </span>
-  );
+
+  return flags.length ? <span className="card-status">{flags.join(" · ")}</span> : null;
 }

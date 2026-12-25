@@ -1,7 +1,8 @@
+import { PassageActions } from "./PassageActions";
 import {one} from "./oneCopy";
 import {Studio} from "./Studio";
 import {studio} from "./studioCopy";
-import { learnedChoice, rememberChoice, readingCopy, styles, durations, historyFor, type ReadingTurn } from "./reading";
+import { learnedChoice, rememberChoice, readingCopy, durations, historyFor, type ReadingTurn } from "./reading";
 import { reportCopy } from "./reportCopy";
 import { reportTime } from "./ReportList";
 import { readerCopy } from "./readerCopy";
@@ -81,6 +82,7 @@ export function Evidence({
   const titleId = useId();
   const r = readerCopy(lang),
     blocks = paragraphs(s.text);
+  const passage = !s.social && !s.local_only ? "original" : undefined;
   if (compact) {
     const time = reportTime(s);
     const credit = [
@@ -92,7 +94,7 @@ export function Evidence({
     return (
       <div className="compact-report">
         <small className="report-credit"><b className="report-number">{index + 1}</b> {credit}</small>
-        <strong lang={s.lang}>{s.title}</strong>
+        <strong data-passage={passage} lang={s.lang}>{s.title}</strong>
         {s.byline && <small>{s.byline}</small>}
         {url ? (
           <a className="outbound" href={url} target="_blank" rel="noopener noreferrer" onClick={onVisit}>
@@ -103,7 +105,7 @@ export function Evidence({
           <details>
             <summary>{r("excerpt")}<span className="visually-hidden"> · {s.title}</span></summary>
             <blockquote lang={s.lang}>
-              {blocks.map((text, i) => <p key={i}>{text}</p>)}
+              {blocks.map((text, i) => <p key={i} data-passage={passage}>{text}</p>)}
             </blockquote>
           </details>
         ) : <small>{t("titleOnly")}</small>}
@@ -131,7 +133,7 @@ export function Evidence({
           <b className="report-number">{index + 1}</b> {s.outlet}{" "}
           <b>{s.lang.toUpperCase()}</b> {opened && <b>{r("opened")}</b>}
         </span>
-        <span lang={s.lang}>{s.title}</span>
+        <span data-passage={passage} lang={s.lang}>{s.title}</span>
       </h2>
       <small>
         {s.social ? t("social") : blocks.length ? r("excerpt") : t("titleOnly")}{" "}
@@ -171,7 +173,7 @@ export function Evidence({
       {blocks.length > 0 && (
         <blockquote lang={s.lang}>
           {blocks.map((text, i) => (
-            <p key={i}>{text}</p>
+            <p key={i} data-passage={passage}>{text}</p>
           ))}
         </blockquote>
       )}
@@ -234,7 +236,6 @@ export function Claims({
   const [names, setNames] = useState(false);
   const [guide, setGuide] = useState(false);
   const [current, setCurrent] = useState(0);
-  const [showTip, setTip] = useState(true);
   const byId = indexReports(sources);
   const counts = new Map<Claim["kind"], number[]>();
   const sections: { kind: Claim["kind"]; indices: number[] }[] = [];
@@ -277,16 +278,9 @@ export function Claims({
     <>
       {group === "claim-ref" && (
         <div className="reader-tools">
-          {showTip && (
-            <small>
-              {r("tips")}{" "}
-              <button onClick={() => setTip(false)} aria-label={t("close")}>
-                ×
-              </button>
-            </small>
-          )}
           <details>
             <summary>{r("legend")}</summary>
+            <small>{r("tips")}</small>
             <small>{r("meanings")}</small>
             <div className="claim-outline">
               {Array.from(counts, ([kind, indices]) =>
@@ -350,7 +344,7 @@ export function Claims({
                       r("missing")
                     ) : (
                       <>
-                        {claim.text}{" "}
+                        <span data-passage={item.refs.every(({ source }) => !source.local_only) ? "cited" : undefined}>{claim.text}</span>{" "}
                         {item.refs.map(({ index, source }, position) => {
                           const anchor = prefix + group + "-" + i + "-" + position;
                           return (
@@ -380,14 +374,14 @@ export function Claims({
                     )}
                   </p>
                   {item && actions?.(claim)}
-                  {item && (
+                  {item && (group !== "answer-ref" || actions) && (
                     <details className="claim-preview">
                       <summary>
                         {names
                           ? r("preview")
                           : [...new Set(item.refs.map(({ source }) => source.outlet))].join(" · ")}
                         {item.repeated > 0 &&
-                          " · " + item.repeated + " " + r("repeated")}
+                          " · " + r("repeated") + " · " + item.repeated}
                       </summary>
                       <small>
                         {t("sources")} {item.refs.length} · {item.origins} {t("origins")}
@@ -431,10 +425,9 @@ type AskProps = References & {
   busy: boolean;
   run: (action: () => Promise<void>) => void;
   onBudget: (b: Budget) => void;
-  last?: number;
+  onClearAnswer?: () => void;
+  conversations?: Map<string, ReadingTurn[]>;
   learnKey?: string;
-  before: boolean;
-  after: boolean;
 };
 export function Ask({
   exhausted, fallbackView, api,
@@ -445,16 +438,16 @@ export function Ask({
   busy,
   run,
   onBudget,
-  last,
+  conversations,
+  onClearAnswer,
   learnKey,
-  before,
-  after,
   prefix = "",
   ...refs
 }: AskProps) {
   const { t } = refs;
   const input = useRef<HTMLTextAreaElement>(null);
   const composer = useRef<HTMLDetailsElement>(null);
+  const answerHeading = useRef<HTMLHeadingElement>(null);
   const ui=one[lang];
   const r = readerCopy(lang);
   const [draft, setDraft] = useState("");
@@ -463,12 +456,27 @@ export function Ask({
     edit(text);
     if(composer.current) composer.current.open=true;
     input.current?.focus();
+    input.current?.scrollIntoView({block:"center"});
   }
   const [question, edit] = useState("");
-  const [answers, setAnswers] = useState<ReadingTurn[]>([]);
+  // Only public story answers survive a story switch. The parent owns this
+  // bounded in-memory cache for the current account, locale and privacy mode.
+  const key = JSON.stringify([event.id, event.version]);
+  const [localAnswers, setAnswers] = useState<ReadingTurn[]>([]);
+  const answers = conversations?.get(key) ?? localAnswers;
+  function store(turns: ReadingTurn[]) {
+    if (conversations) {
+      conversations.delete(key);
+      if (turns.length) conversations.set(key, turns);
+      if (conversations.size > 5) conversations.delete(conversations.keys().next().value!);
+    }
+    setAnswers(turns);
+  }
   const topic = event.topic_key || event.topic;
   const [learned, setLearned] = useState(() => learnKey ? learnedChoice(learnKey,topic) : undefined);
-  const [web, setWeb] = useState(true);
+  const [webChoice, setWeb] = useState<boolean>();
+  // A reply may finish after the reader has left and returned to this story.
+  const web = webChoice ?? (!answers.length || answers.at(-1)?.background !== undefined);
   const [depth,setDepth] = useState<"flash"|"short"|"medium">(
     learned?.depth==="flash" || learned?.depth==="medium"?learned.depth:"short");
   const style = depth==="flash"?"brief":"news";
@@ -479,13 +487,13 @@ export function Ask({
   const options=event.sources.filter(s=>!s.social&&!s.local_only&&(s.title||s.text));
   const eligible=options.filter(s=>!skipped.includes(s.id));
   const [failed,fail]=useState(false);
-  const [selected, select] = useState(0);
+  const [turn, select] = useState<number>();
+  const selected = turn ?? Math.max(0, answers.length - 1);
   const answer = answers[selected];
   const passage = answer?.claims.at(-1)?.text;
   const size = [...question.trim()].length;
   function submit(article: boolean) {
     if (busy || (article ? !eligible.length : !size || size > 1000)) return;
-    if (article && answers.length && !window.confirm(r("replaceThread"))) return;
     if (!allowed()) return;
     const prompt = article ? [copy.explore,durations[depth]].join(" · ") : question.trim();
     const previous = article ? [] : answers.slice(-9);
@@ -503,41 +511,65 @@ export function Ask({
             } : undefined,
           },
         );
-        onBudget(reply.budget);
         if (article && learnKey && reply.claims.length) {
           rememberChoice(learnKey,topic,{style,depth});
           setLearned(learnedChoice(learnKey,topic));
         }
-        setAnswers([...previous, { claims: reply.claims, question: prompt, background:web ? reply.background ?? [] : undefined }]);
-        select(previous.length);
+        store([...previous, { claims: reply.claims, question: prompt, background:web ? reply.background ?? [] : undefined }]);
+        select(undefined);
+        onBudget(reply.budget);
         if (!article) { setDraft(""); edit(""); }
-        if (composer.current) composer.current.open=true;
         requestAnimationFrame(() => {
-          if (document.activeElement === document.body || document.activeElement === focus)
-            document.getElementById(prefix + "story-answer")?.focus();
+          if (document.activeElement === document.body || document.activeElement === focus) {
+            const heading = answerHeading.current;
+            heading?.focus({preventScroll: true});
+            if (heading) {
+              const top = heading.getBoundingClientRect().top;
+              const inset = document.querySelector(".reading-bar")?.clientHeight ?? 0;
+              if (top < inset || top > window.innerHeight * .42)
+                heading.scrollIntoView({block: "start"});
+            }
+          }
         });
       } catch(error) {fail(true); throw error;} finally { wait(false); }
     });
   }
+  const reset = (
+    <button type="button" className="prep clear-conversation" disabled={busy} onClick={() => {
+      if (!window.confirm(r("replaceThread"))) return;
+      onClearAnswer?.();
+      store([]); select(undefined); setDraft(""); edit("");
+      if (!composer.current) document.getElementById("story-title")?.focus();
+      if (composer.current) {
+        composer.current.open=false;
+        composer.current.querySelector("summary")?.focus();
+      }
+    }}>{copy.reset}</button>
+  );
+  const consent = (
+    <div className="one-line">
+      <label className="research-switch">
+        <input type="checkbox" checked={web} disabled={busy} onChange={e=>setWeb(e.target.checked)}/>
+        {ui.online}
+      </label>
+      <small>{ui.cost}</small>
+    </div>
+  );
   if (!answer && exhausted) return <>{fallbackView ?? <small>{ui.free}</small>}</>;
   return (
-    <div className="ask">
-      <div className="one-reading">
-        {!answer && <p>{ui.why}</p>}
-        {!answer && <button type="button" className="read-article" disabled={busy || !eligible.length}
+    <div className={answer ? "ask" : "ask start-reading"}>
+      {conversations && !exhausted && !busy &&
+        <PassageActions key={selected} lang={lang} suggest={suggest}/>}
+      {!answer && <div className="one-reading">
+        {consent}
+        <button type="button" className="read-article" disabled={busy || !eligible.length}
           onClick={()=>submit(true)}>
           <BookOpen size={19}/>{waiting ? l.loading : event.id.startsWith("research-") ? ui.details : copy.explore}
           <small>{durations[depth]}</small>
-        </button>}
-        <div className="one-line">
-          <label className="research-switch">
-            <input type="checkbox" checked={web} disabled={busy} onChange={e=>setWeb(e.target.checked)}/>
-            {ui.online}
-          </label>
-          {!answer && <small>{ui.cost}</small>}
-        </div>
-        {!answer && <details className="explore">
-          <summary>{ui.options} · {eligible.length}</summary>
+        </button>
+        <details className="explore">
+          <summary>{ui.options}</summary>
+          <small>{ui.why}</small>
           <div className="studio-row">
             {(["flash","short","medium"] as const).map(d=><button key={d} disabled={busy}
               aria-pressed={depth===d} onClick={()=>setDepth(d)}>{durations[d]}</button>)}
@@ -554,9 +586,9 @@ export function Ask({
             </label>)}
           </div>}
           {!!skipped.length && <small>{l.scope}</small>}
-        </details>}
+        </details>
         {!eligible.length && <small role="alert">{l.one}</small>}
-      </div>
+      </div>}
       <div role="status" className="visually-hidden">
         {answer && (answer.claims.length ? t("answer") : t("unsupported"))}
       </div>
@@ -564,7 +596,7 @@ export function Ask({
       {waiting && <div role="status" className="studio-info"><progress/>{l.loading}</div>}
       {answer && (
         <>
-          <h3 className="submitted-question" tabIndex={-1} id={prefix + "story-answer"}>
+          <h3 ref={answerHeading} className="submitted-question" tabIndex={-1} id={prefix + "story-answer"}>
             {answers.length===1 ? answer.question : t("answer")+" · "+(selected+1)+"/"+answers.length}
           </h3>
           {answers.length>1 && <blockquote>{answer.question}</blockquote>}
@@ -587,7 +619,7 @@ export function Ask({
           {answer.claims.length ? (
             <Studio key={selected+"-"+answers.length+"-"+answer.question} claims={answer.claims}
               sources={[...refs.sources,...(answer.background??[])]} lang={lang} busy={busy}
-              explain={text=>suggest(copy.explain+" «"+text+"»")}>
+              explain={exhausted ? undefined : text=>suggest(copy.explain+" «"+text+"»")}>
               {(shown,actions)=><Claims actions={actions}
               key={selected}
               lang={lang}
@@ -620,14 +652,14 @@ export function Ask({
           </div>
         ))}
       </details>}
-      {answer && <>
-        <button className="prep clear-conversation" disabled={busy} onClick={() => {
-          setAnswers([]); select(0); setDraft(""); if(composer.current) composer.current.open=false;
-        }}>{copy.reset}</button>
-        <small>{copy.memory}</small>
-      </>}
+      {answer && exhausted && <><small>{t("exhausted")}</small>{reset}</>}
       {!exhausted && <details className="ask-question" ref={composer}>
         <summary>{ui.ask}</summary>
+        {answer && <>
+          {consent}
+          <small>{copy.memory}</small>
+          {reset}
+        </>}
         <form onSubmit={e=>{e.preventDefault();submit(false)}}>
           <div className="question-shortcuts">
             {passage && <button type="button" className="prep" disabled={busy}
@@ -700,7 +732,7 @@ export function Ask({
 
 import { discovery } from "./discovery";
 
-export function Discovery({post, available, fallback, privateOnly, ...props}: Omit<AskProps, "event"|"sources"|"jump"|"before"|"after"> & {
+export function Discovery({post, available, fallback, privateOnly, ...props}: Omit<AskProps, "event"|"sources"|"jump"> & {
   post?: Article;
   available: boolean; fallback?:string; privateOnly?:boolean;
 }) {
@@ -739,12 +771,15 @@ export function Discovery({post, available, fallback, privateOnly, ...props}: Om
   return <details className={"discovery"+(fallback?" one-fallback":"")} onToggle={e=>{
     if (fallback && e.currentTarget.open && !loading && !result && !message) void search(fallback);
   }}>
-    <summary>{fallback?readingCopy[lang].explore:copy.open}</summary>
+    <summary>{fallback ? <>
+      {readingCopy[lang].explore} · {ui.online}
+      <small>{ui.terms} Google News · Wikipedia · GOV.UK · Europe PMC</small>
+    </> : copy.open}</summary>
     {fallback && <p>{privateOnly?ui.private:ui.free}</p>}
     <div role="status">{loading ? props.t("loading") :
       result ? ui.found + " · " + result.sources.length : message}</div>
     {result && <>
-      {available && <Ask {...props} prefix={prefix} event={result} before={false} after={false}
+      {available && <Ask {...props} prefix={prefix} event={result} key={result.id}
         sources={result.sources} jump={id=>document.getElementById(prefix+"discovery-"+id)?.focus()}/>}
       <div className="context-links">
         {result.sources.map((s, index) => (

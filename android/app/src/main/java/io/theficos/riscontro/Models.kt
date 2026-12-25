@@ -306,9 +306,8 @@ internal fun Story.originalExcerpt(): Source? = if (summary.isNotBlank()) null e
 
 // Scope the preference to Today. It must not hide a saved article, change a
 // digest budget or affect which alerts are delivered.
-internal fun Snapshot.todayStories(now: Long, multipleOnly: Boolean): List<Story> {
+internal fun Snapshot.todayStories(now: Long): List<Story> {
     val stories = ranked(now)
-    if (multipleOnly) return stories.filter { it.originCount >= 2 }
     if (!multipleFirst) return stories
     if (profile.chronological) {
         return stories.sortedWith(compareByDescending<Story> { it.date }.thenByDescending { it.originCount >= 2 })
