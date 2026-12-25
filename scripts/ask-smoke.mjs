@@ -33,6 +33,18 @@ const model = createServer(async (req, res) => {
     for await (const chunk of req) text += chunk;
     assert.ok(!text.includes(token));
     const input = JSON.parse(JSON.parse(text).messages[1].content);
+    if (input.question === "Read the story") {
+      // Well-formed model output with a fabricated quote must never reach the reader.
+      const claims = [{
+        kind: "overview", text: "Rejected model prose",
+        evidence: [{ source: input.reports[0].id, quote: "A fabricated quotation" }],
+      }];
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ choices: [{
+        finish_reason: "stop", message: { content: JSON.stringify({ claims }) },
+      }] }));
+      return;
+    }
     assert.equal(input.question, question);
     assert.deepEqual(
       new Set(input.reports.map((r) => r.event)),
@@ -176,6 +188,22 @@ try {
   await ask(a, { token, ids: ["rent-vote"] }, 429);
   await ask(b, { token }, 429);
   assert.equal(calls, 1);
+  const c = await reader(1);
+  const story = answer.events[0];
+  const path = "/api/v1/events/" + story.id + "/ask";
+  const article = {
+    lang: "en", version: story.version, token, question: "Read the story",
+    reading: { article: { style: "news", depth: "short" }, web: true },
+  };
+  const fallback = await (await send(path, c, article, 200)).json();
+  assert.equal(fallback.reading_fallback, true);
+  assert.deepEqual(fallback.claims, []);
+  assert.equal(fallback.version, story.version);
+  assert.equal(fallback.budget.spent, 1);
+  assert.ok(!JSON.stringify(fallback).includes("Rejected model prose"));
+  await send(path, c, article, 429);
+  assert.equal(calls, 2);
+  console.log("Rejected article discarded with one charged attempt and no retry");
   console.log(
     "Cross-story citations, reader isolation, budget and cache passed",
   );
