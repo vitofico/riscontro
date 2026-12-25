@@ -103,7 +103,8 @@ try {
       },
       budget,
       events,
-      social: [],
+      social: [{...events[0].sources[0],id:"p",social:true,outlet:"@nature.com",title:"Solar eclipse",
+        url:"https://bsky.app/profile/nature.com/post/test",related:["absent","1"]}],
       schedule: null,
     };
     const writes = [];
@@ -177,6 +178,18 @@ try {
         ),
         "layout overflow " + width,
       );
+    await page.locator(".social-desk summary").click();
+    const search=page.locator(".social-desk > input");
+    await search.fill("missing");
+    assert.equal(await page.locator(".social-list section").count(),0);
+    await search.fill("nature solar");
+    assert.equal(await page.locator(".social-list section").count(),1);
+    assert.match(await page.locator(".social-list button").first().innerText(),/Parlamento 1/);
+    await page.locator(".social-list button").last().click();
+    await page.locator(".social-list input").fill("Parlamento 0");
+    assert.equal(await page.locator(".social-list button").count(),3);
+    await fits();
+    await page.locator(".social-desk summary").click();
     await fits();
     await page.locator(".origin-filter button").last().click();
     assert.equal(
@@ -244,6 +257,8 @@ try {
     await page.locator(".follow-controls input[type=date]").fill("2099-12-24");
     await fits();
     await page.locator(".follow-controls input[type=checkbox]").uncheck();
+    await page.locator(".signal-note summary").click();
+    await page.locator(".signal-note p").waitFor();
     await page.locator(".headlines summary").click();
     assert.equal(await page.locator(".headlines button").count(), 2);
     await fits();

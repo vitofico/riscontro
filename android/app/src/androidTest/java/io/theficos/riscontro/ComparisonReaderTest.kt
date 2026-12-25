@@ -39,6 +39,31 @@ class ComparisonReaderTest {
         assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
+    @Test fun socialLeadsOpenOnlyAnEditionStory() {
+        val post = Source("p","@nature.com","en","Solar eclipse visible","2026-12-24",
+            url="https://bsky.app/profile/nature.com/post/test",social=true,related=listOf("absent","s"))
+        val story = Story("s",1,"Eclissi di sole","2026-12-24","Natura","IT",listOf(
+            Source("a","A","it","Eclissi","2026-12-24",origin="A")))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        var selected by remember { mutableStateOf<Story?>(null) }
+                        Column(Modifier.safeDrawingPadding()) {
+                            SocialDesk(listOf(post), mapOf("s" to story)) { selected=it }
+                            selected?.let { EvidenceSignal(it,true) }
+                        }
+                    }
+                }
+            }
+            tap("Segnalazioni Bluesky")
+            awaitText("Solar eclipse visible")
+            tap("Eclissi di sole")
+            tap("Una sola origine")
+            awaitText("L’indicatore descrive")
+        }
+    }
+
     @Test fun compactOriginalOnlyShowsTitleAndLink() {
         val report = Source("r", "RaiNews", "it", "Il nuovo parco", "2026-12-24",
             url="https://example.org/report", text="Anteprima riservata", local_only=true)

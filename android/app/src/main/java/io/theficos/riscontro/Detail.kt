@@ -110,7 +110,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             if (edition.live) story.sources.firstOrNull()?.let { SourceLabel(it) }
             Text(passage(story.title, display), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
             if (edition.live) {
-                EvidenceLabel(story)
+                EvidenceLabel(story, true)
                 Text((story.tags + story.places).distinct().joinToString(" · "), style = MaterialTheme.typography.labelLarge)
             }
             StoryExtract(story, display, Int.MAX_VALUE)
@@ -385,13 +385,11 @@ internal fun ClaimPassage(claim: Claim, sources: Map<String, Source>) {
 }
 
 @Composable
-internal fun EvidenceLabel(story: Story) {
+internal fun EvidenceLabel(story: Story, detail: Boolean = false) {
     val labels = mutableListOf<String>()
     story.genre.takeIf { it.isNotBlank() }?.let { labels.add(it) }
     if (story.headlineOnly) labels.add(tr(R.string.headline_only))
-    Text(tr(R.string.news_origins, story.originCount), style = MaterialTheme.typography.labelLarge,
-        color = if (story.originCount >= 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-        fontWeight = FontWeight.SemiBold)
+    EvidenceSignal(story, detail)
     labels.addAll(story.sources.map { it.lang.uppercase() }.distinct())
     if (labels.isNotEmpty()) Text(labels.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.secondary)

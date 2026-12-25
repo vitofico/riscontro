@@ -1,3 +1,4 @@
+import { SocialDesk, Signal } from "./SocialDesk";
 import {styleKey} from "./reading";
 import { Newspapers } from "./Newspapers";
 import { Settings, languages } from "./Settings";
@@ -1011,6 +1012,8 @@ function App({ access }: { access: Access }) {
                 </CollectionHeading>
                 {prepareAction}
               </div>
+              {live && !multiOnly && scope === "all" && country === "all" && !query &&
+                !!edition.social?.length && <SocialDesk posts={edition.social} events={events} lang={lang} choose={choose}/>}
               {scope === "updates" && feed.length > 0 && (
                 <div className="brief-note">
                   <small>
@@ -1132,18 +1135,6 @@ function App({ access }: { access: Access }) {
                   </li>
                 ))}
               </ol>
-              {!multiOnly &&
-                edition.social?.length > 0 &&
-                scope === "all" &&
-                country === "all" &&
-                !query && (
-                  <details>
-                    <summary>Bluesky · {t("social")}</summary>
-                    {edition.social.map((s, i) => (
-                      <Evidence s={s} key={s.id} index={i} lang={lang} />
-                    ))}
-                  </details>
-                )}
             </aside>
             {subduedPreview && story && (
               <article>
@@ -1413,6 +1404,7 @@ function App({ access }: { access: Access }) {
                   </h2>
                   {tab === "compare" && (
                     <>
+                      {live && <Signal story={story} lang={lang} detail/>}
                       {story.sources.some((s) => s.local_only) && (
                         <p className="notice">
                           {readerCopy(lang)("privatePapers")}

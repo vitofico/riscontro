@@ -1,0 +1,21 @@
+<resources>
+    <string name="signal_level">Recoupement</string>
+    <string name="signal_conflict">Versions divergentes</string>
+    <string name="signal_correction">Rectificatif</string>
+    <string name="signal_uncertain">Questions ouvertes</string>
+    <string name="signal_agreement">Accord sur certains faits</string>
+    <string name="signal_multiple">Plusieurs origines</string>
+    <string name="signal_single">Une seule origine</string>
+    <string name="signal_direct">Source directe seule</string>
+    <string name="signal_unclear">Origine incertaine</string>
+    <string name="signal_help">Cet indicateur décrit les sources. Plusieurs médias peuvent reprendre une dépêche. Les publications sociales et communiqués ne comptent pas comme confirmations indépendantes. Vérifiez les détails même en cas d’accord.</string>
+    <string name="signal_leads">Pistes Bluesky</string>
+    <string name="signal_search">Rechercher des publications et des comptes</string>
+    <string name="signal_notice">Publications publiques sélectionnées à vérifier. Liens suggérés par similarité des titres.</string>
+    <string name="signal_related">À approfondir</string>
+    <string name="signal_none">Aucun article associé</string>
+    <string name="signal_find">Chercher d’autres articles</string>
+    <string name="signal_empty">Aucune publication</string>
+    <string name="signal_reports">Articles et documents</string>
+    <string name="signal_post">Publication originale</string>
+</resources>

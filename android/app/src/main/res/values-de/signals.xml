@@ -1,0 +1,21 @@
+<resources>
+    <string name="signal_level">Beleglage</string>
+    <string name="signal_conflict">Widersprüchliche Berichte</string>
+    <string name="signal_correction">Korrektur gemeldet</string>
+    <string name="signal_uncertain">Offene Fragen</string>
+    <string name="signal_agreement">Teilweise Übereinstimmung</string>
+    <string name="signal_multiple">Mehrere Ursprünge</string>
+    <string name="signal_single">Ein Ursprung</string>
+    <string name="signal_direct">Nur Eigenangaben</string>
+    <string name="signal_unclear">Ursprung unklar</string>
+    <string name="signal_help">Die Anzeige beschreibt die Quellen. Mehrere Medien können dieselbe Meldung übernehmen. Beiträge und offizielle Mitteilungen zählen nicht als unabhängige Bestätigung. Auch bei Übereinstimmung Details prüfen.</string>
+    <string name="signal_leads">Bluesky-Hinweise</string>
+    <string name="signal_search">Beiträge und Konten suchen</string>
+    <string name="signal_notice">Ausgewählte öffentliche Beiträge müssen geprüft werden. Ähnliche Titel liefern mögliche Verknüpfungen.</string>
+    <string name="signal_related">Weiterführende Berichte</string>
+    <string name="signal_none">Kein passender Bericht</string>
+    <string name="signal_find">Weitere Berichte suchen</string>
+    <string name="signal_empty">Keine Beiträge</string>
+    <string name="signal_reports">Berichte und Dokumente</string>
+    <string name="signal_post">Originalbeitrag</string>
+</resources>

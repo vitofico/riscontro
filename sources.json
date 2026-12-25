@@ -28,5 +28,16 @@
   {"outlet":"RaiNews","lang":"it","url":"https://www.rainews.it/rss/ambiente"},
   {"outlet":"Global Voices","lang":"en","url":"https://globalvoices.org/-/topics/environment/feed/"},
   {"outlet":"Global Voices","lang":"en","url":"https://globalvoices.org/-/topics/technology/feed/"},
-  {"outlet":"@globalvoices.org","lang":"en","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=globalvoices.org&limit=5","social":true}
+  {"outlet":"@globalvoices.org","lang":"en","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=globalvoices.org&filter=posts_no_replies&limit=12","social":true,"did":"did:plc:5x3a6jke5p3ni7mnpd57ijhw"},
+  {"outlet":"@ilpost.it","lang":"it","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=ilpost.it&filter=posts_no_replies&limit=12","social":true,"did":"did:plc:edlhbnew2fu4x3huxgrtybsp"},
+  {"outlet":"@eldiario.es","lang":"es","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=eldiario.es&filter=posts_no_replies&limit=12","social":true,"did":"did:plc:sv2ivxvf7fxchmo2xamo3wwx"},
+  {"outlet":"@maldita.es","lang":"es","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=maldita.es&filter=posts_no_replies&limit=12","social":true,"did":"did:plc:vfkjywr2mppr2gyvlhsltn7j"},
+  {"outlet":"@arstechnica.com","lang":"en","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=arstechnica.com&filter=posts_no_replies&limit=12","social":true,"did":"did:plc:wld6fad6xsm4tz4kfkoikun2"},
+  {"outlet":"@theverge.com","lang":"en","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=theverge.com&filter=posts_no_replies&limit=12","social":true,"did":"did:plc:7exlcsle4mjfhu3wnhcgizz6"},
+  {"outlet":"@nature.com","lang":"en","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=nature.com&filter=posts_no_replies&limit=12","social":true,"did":"did:plc:vrsppvjc5fysqnm2zshiirey"},
+  {"outlet":"@science.org","lang":"en","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=science.org&filter=posts_no_replies&limit=12","social":true,"did":"did:plc:vqgovau5gkirnk3ss5qwjdmz"},
+  {"outlet":"@esa.int","lang":"en","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=esa.int&filter=posts_no_replies&limit=12","social":true,"did":"did:plc:yqfmy2p54vqgekrcz5zzykhl"},
+  {"outlet":"@carbonbrief.org","lang":"en","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=carbonbrief.org&filter=posts_no_replies&limit=12","social":true,"did":"did:plc:2d6kuvaoa7qi6bq5cwq4isee"},
+  {"outlet":"@newscientist.com","lang":"en","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=newscientist.com&filter=posts_no_replies&limit=12","social":true,"did":"did:plc:546qgaw5whiyfktyiyzv4z3p"},
+  {"outlet":"@theguardian.com","lang":"en","url":"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=theguardian.com&filter=posts_no_replies&limit=12","social":true,"did":"did:plc:vovinwhtulbsx4mwfw26r5ni"}
 ]
