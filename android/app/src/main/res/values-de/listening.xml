@@ -1,0 +1,14 @@
+<resources>
+    <string name="audio_passage_label">Abschnitt</string>
+    <string name="audio_prev_passage">Vorheriger Abschnitt</string>
+    <string name="audio_next_passage">Nächster Abschnitt</string>
+    <string name="audio_replay_story">Beitrag wiederholen</string>
+    <string name="audio_play_passage">Abschnitt abspielen</string>
+    <string name="audio_voice_speed">Tempo</string>
+    <string name="audio_queue_title">Warteschlange und Transkript</string>
+    <string name="audio_end_story">Nach diesem Beitrag stoppen</string>
+    <string name="audio_local_only_voice">Nur Offline-Stimmen</string>
+    <string name="audio_quiet_voice">Weniger Ansagen</string>
+    <string name="audio_only_language">Nur Lesesprache</string>
+    <string name="audio_extended_voice">Korrekturen, Streitpunkte und Unsicherheiten vorlesen</string>
+</resources>

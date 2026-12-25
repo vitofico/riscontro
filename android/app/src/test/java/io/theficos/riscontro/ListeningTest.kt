@@ -1,0 +1,37 @@
+package io.theficos.riscontro
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class ListeningTest {
+    @Test fun passagesStayWithinTheirStoryAndSpeedChangesEstimate() {
+        val segments = listeningPassages(listOf(
+            Segment("en", "One. Two! Three?", 1),
+            Segment("it", "Altro.", 4)
+        ))
+        assertEquals(listOf("One.", "Two!", "Three?", "Altro."), segments.map { it.text })
+        assertEquals(listOf(1,1,1,4), segments.map { it.story })
+        assertEquals(segments.take(3), playbackQueue(segments, 1, true))
+        assertEquals(segments, playbackQueue(segments, 1, false))
+        assertEquals(segments, playbackQueue(segments, 3, true))
+        val minute = listOf(Segment("en", "word ".repeat(150)))
+        assertEquals(2, listeningMinutes(minute, .75f))
+        assertEquals(1, listeningMinutes(minute, 1f))
+        assertEquals(1, listeningMinutes(minute + minute, 2f))
+    }
+
+    @Test fun extendedListeningOnlyIncludesPublicCitedMaterial() {
+        val source = Source("r", "Outlet", "en", "Headline", "2026-03-07")
+        val story = Story("id", 1, "Headline", source.date, "News", "IT", listOf(source),
+            claims = listOf(Claim("overview", "Summary", listOf("r")),
+                Claim("answer", "Private", listOf("r")),
+                Claim("uncertain", "Unverified", listOf("missing")),
+                Claim("correction", "Revised", listOf("r"))))
+        val labels = mapOf("answer" to "Answer", "uncertain" to "Uncertain", "correction" to "Correction")
+        val speech = narration(listOf(story), "en", extraLabels = labels).single().text
+        assertTrue(speech.contains("Correction. Revised"))
+        assertFalse(speech.contains("Private"))
+        assertFalse(speech.contains("Unverified"))
+        assertFalse(narration(listOf(story), "en").single().text.contains("Revised"))
+    }
+}

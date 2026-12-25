@@ -1,0 +1,14 @@
+<resources>
+    <string name="reports_filters">Filtra articoli</string>
+    <string name="reports_query">Testata o titolo</string>
+    <string name="reports_all">Tutte le lingue</string>
+    <string name="reports_only">Solo con estratto</string>
+    <string name="reports_newest">Più recenti prima</string>
+    <string name="reports_reset">Azzera filtri</string>
+    <string name="reports_empty">Nessun articolo corrispondente</string>
+    <string name="reports_excerpt">Estratto dal feed</string>
+    <string name="reports_headline">Solo titolo</string>
+    <string name="reports_unsafe">Link non sicuro nascosto</string>
+    <string name="reports_missing">Link originale non disponibile</string>
+    <string name="reports_social">Post non verificato</string>
+</resources>

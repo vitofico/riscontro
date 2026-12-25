@@ -1,0 +1,47 @@
+import { expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { Article } from "./data";
+import { initialReports, reportRows } from "./ReportList";
+import { Evidence } from "./Reader";
+
+const original: Article = {
+  id: "original", outlet: "Diario", lang: "es", title: "El nuevo parque", origin: "Diario",
+  text: "Extracto", byline: "Ana", date: "2026-03-21", url: "https://example.org", social: false,
+};
+const refs = [
+  { ...original, id: "unknown", date: "", lang: "de" },
+  original,
+  { ...original, id: "new", text: " ", published_at: "2026-03-21T13:00:00Z" },
+  { ...original, id: "post", social: true },
+  { ...original, id: "timeline" },
+];
+
+it("sorts reports stably without renumbering or losing external citations", () => {
+  const view = reportRows(refs, 4, "timeline", { ...initialReports, newest: true });
+  expect(view.matches.map(s => view.index.get(s.id))).toEqual([2, 1, 0]);
+  expect(view.rows.at(-1)?.id).toBe("post");
+  expect(view.pinned?.id).toBe("timeline");
+  expect(view.originals).toHaveLength(3);
+  expect(reportRows(refs, 4, "", initialReports).matches).toEqual(refs.slice(0, 3));
+});
+
+it("combines language, headline or publisher and excerpt filters while pinning an excluded citation", () => {
+  for (const query of [" DIARIO ", "PARQUE"]) {
+    const view = reportRows(refs, 4, "new", { ...initialReports, query, language: "es", only: true });
+    expect(view.matches).toEqual([original]);
+    expect(view.pinned?.id).toBe("new");
+  }
+  expect(reportRows(refs, 4, "", { ...initialReports, query: "unknown" }).matches).toEqual([]);
+});
+
+it("keeps compact excerpts folded and blocks unsafe links in each edition language", () => {
+  for (const lang of ["en", "es", "it", "fr", "de"] as const) {
+    const html = renderToStaticMarkup(<Evidence compact index={0} lang={lang}
+      s={{ ...original, local_only: true, url: "https://me:password@example.org" }}/>);
+    expect(html).toContain("Diario");
+    expect(html).toContain("Ana");
+    expect(html).toContain("<details>");
+    expect(html).not.toContain("href=");
+    expect(html).not.toContain("password");
+  }
+});

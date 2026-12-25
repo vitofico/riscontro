@@ -16,10 +16,18 @@ private val space = Regex("\\s+")
 
 // Estimate only the text available inside Riscontro. Linked newspaper pages
 // have unknown length and are never downloaded to calculate this estimate.
+private fun Story.readableText() = sequenceOf(title, summary) + claims.asSequence().map { it.text } +
+    sources.asSequence().flatMap { sequenceOf(it.title, it.text) }
+
+// Same card estimate as web/src/desk.ts. Keep the existing conservative
+// Android time budget for selecting a fixed-length digest.
+internal fun Story.cardSeconds(): Int {
+    val count = readableText().map { it.trim() }.filter(String::isNotEmpty).distinct().sumOf { it.split(space).size }
+    return maxOf(6, 5 + ceil(count * 60.0 / 190).toInt())
+}
+
 internal fun Story.seconds(): Int {
-    val words = sequenceOf(title, summary) + claims.asSequence().map { it.text } +
-        sources.asSequence().flatMap { sequenceOf(it.title, it.text) }
-    val count = words.filter(String::isNotBlank).distinct().sumOf { it.trim().split(space).size }
+    val count = readableText().filter(String::isNotBlank).distinct().sumOf { it.trim().split(space).size }
     return maxOf(25, 10 + ceil(count / 3.5).toInt())
 }
 

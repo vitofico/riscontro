@@ -1,0 +1,19 @@
+<resources>
+    <string name="refine_edition">Affiner l’édition</string>
+    <string name="refine_results">Articles</string>
+    <string name="refine_active">Filtres actifs</string>
+    <string name="refine_unread">Non lus</string>
+    <string name="refine_read">Lu</string>
+    <string name="refine_updated">Mis à jour depuis la lecture</string>
+    <string name="refine_saved">Enregistré</string>
+    <string name="refine_followed">Suivi</string>
+    <string name="refine_topic">Sujet</string>
+    <string name="refine_language">Langue originale</string>
+    <string name="refine_all">Tout</string>
+    <string name="refine_sort">Trier par</string>
+    <string name="refine_default">Ordre de l’édition</string>
+    <string name="refine_newest">Plus récents</string>
+    <string name="refine_shortest">Lecture la plus courte</string>
+    <string name="refine_reset">Réinitialiser les filtres</string>
+    <string name="refine_empty">Aucun article ne correspond à ces filtres.</string>
+</resources>

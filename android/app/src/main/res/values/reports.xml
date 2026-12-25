@@ -1,0 +1,14 @@
+<resources>
+    <string name="reports_filters">Filter reports</string>
+    <string name="reports_query">Publisher or headline</string>
+    <string name="reports_all">All languages</string>
+    <string name="reports_only">With excerpts only</string>
+    <string name="reports_newest">Newest first</string>
+    <string name="reports_reset">Reset filters</string>
+    <string name="reports_empty">No matching reports</string>
+    <string name="reports_excerpt">Feed excerpt</string>
+    <string name="reports_headline">Headline only</string>
+    <string name="reports_unsafe">Unsafe link hidden</string>
+    <string name="reports_missing">Original link unavailable</string>
+    <string name="reports_social">Unverified post</string>
+</resources>

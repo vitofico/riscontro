@@ -1,0 +1,62 @@
+.report-tools {
+  margin-block: 1rem;
+  padding-inline: .85rem;
+  border-block: 1px solid var(--rule);
+  font-size: .94rem;
+  overflow-wrap: anywhere;
+}
+.report-tools details > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+  align-items: center;
+  padding-bottom: .65rem;
+}
+.report-tools summary, .compact-report summary {
+  color: var(--green);
+  font-weight: 650;
+  padding-block: .7rem;
+  cursor: pointer;
+}
+.report-tools label, .report-tools button, .report-tools select {
+  min-height: 44px;
+}
+.report-tools label:has(input[type="search"]) {
+  display: grid;
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.report-tools input[type="search"], .report-tools select {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: .45rem;
+  padding: .6rem;
+  font-size: 1rem;
+}
+.report-tools input[type="checkbox"] {
+  accent-color: var(--green);
+}
+.compact-report .report-credit {
+  color: var(--fade);
+  font-weight: 600;
+  line-height: 1.5;
+}
+.compact-report blockquote {
+  margin: 0 0 .75rem;
+  padding-inline-start: .9rem;
+  border-inline-start: 2px solid var(--rule);
+}
+.report > small, .social-lead > small {
+  display: block;
+  line-height: 1.45;
+  margin-top: .25rem;
+  overflow-wrap: anywhere;
+}
+.report-tools label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+}

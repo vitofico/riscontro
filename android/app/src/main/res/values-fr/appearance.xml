@@ -1,0 +1,18 @@
+<resources>
+    <string name="look_presets">Styles de lecture</string>
+    <string name="look_scan">Lecture rapide</string>
+    <string name="look_long_read">Lecture longue</string>
+    <string name="look_large_print">Grands caractères</string>
+    <string name="look_custom">Personnalisé</string>
+    <string name="look_reset_type">Réinitialiser le texte et les espacements</string>
+    <string name="look_reset_colors">Réinitialiser les couleurs</string>
+    <string name="look_undo">Annuler</string>
+    <string name="look_redo">Rétablir</string>
+    <string name="look_revert">Annuler les modifications</string>
+    <string name="look_sample">Aperçu</string>
+    <string name="look_opposite">Inverser le jour et la nuit</string>
+    <string name="look_before">Avant modification</string>
+    <string name="look_headline">La bibliothèque du quai rouvre</string>
+    <string name="look_meta">Culture · 2 min</string>
+    <string name="look_paragraph">Les nouvelles salles de lecture du premier étage donnent sur le pont et les jardins de l’autre rive.</string>
+</resources>
