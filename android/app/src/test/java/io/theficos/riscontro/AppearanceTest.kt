@@ -44,4 +44,34 @@ class AppearanceTest {
             }
         }
     }
+
+    @Test fun textPresetsMatchReadingFieldsOnly() {
+        val start = Appearance(day = Day.RIVIERA, night = Night.AEGEAN, mode = Mode.OLED)
+        for (preset in TextPreset.entries) {
+            val changed = start.withTextOf(preset.settings)
+            assertEquals(preset, changed.preset())
+            assertNull(changed.copy(size = 23).preset())
+            assertEquals(start, changed.withTextOf(Appearance()))
+            assertEquals(preset.settings, Appearance().withTextOf(changed))
+        }
+    }
+
+    @Test fun boundedHistoryCanBranchRevertAndRestart() {
+        val first = AppearanceSession(Appearance())
+        val second = first.edit(first.start.aegeanPair())
+        val undone = second.undo()
+        assertEquals(first, first.undo())
+        assertEquals(second, second.redo())
+        assertEquals(first.start, undone.current)
+        assertEquals(undone, undone.edit(first.start))
+        assertEquals(second, undone.redo())
+        val third = undone.edit(TextPreset.SCAN.settings)
+        assertTrue(third.future.isEmpty())
+        assertEquals(third.current, third.edit(third.start).undo().current)
+        assertTrue(AppearanceSession(third.current).past.isEmpty())
+        var state = first
+        repeat(80) { state = state.edit(if (it % 2 == 0) second.current else first.current) }
+        assertEquals(32, state.past.size)
+        assertEquals(first.start, state.start)
+    }
 }

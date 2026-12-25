@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Headphones,
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
   Pause,
   Play,
   Square,
@@ -10,6 +13,7 @@ import {
 import type { Language, Story } from "./data";
 import { translate } from "./i18n";
 import { readerCopy } from "./readerCopy";
+import "./listen.css";
 import { narration, narrationSeconds } from "./speech";
 
 export function Listen({
@@ -172,22 +176,43 @@ export function Listen({
             {index + 1} / {items.length} ·{" "}
             <span lang={current.titleLang}>{current.title}</span>
           </span>
-          <button
-            aria-label={t("previousStory")}
-            title={t("previousStory")}
-            disabled={index <= 0}
-            onClick={() => play(index - 1, 0, paused && !error)}
-          >
-            <SkipBack size={15} />
-          </button>
-          <button
-            aria-label={t("nextAudio")}
-            title={t("nextAudio")}
-            disabled={index >= items.length - 1}
-            onClick={() => play(index + 1, 0, paused && !error)}
-          >
-            <SkipForward size={15} />
-          </button>
+          <div className="story-controls">
+            <button
+              aria-label={t("previousStory")}
+              title={t("previousStory")}
+              disabled={index <= 0}
+              onClick={() => play(index - 1, 0, paused && !error)}
+            >
+              <SkipBack size={15} />
+            </button>
+            <button
+              aria-label={t("nextAudio")}
+              title={t("nextAudio")}
+              disabled={index >= items.length - 1}
+              onClick={() => play(index + 1, 0, paused && !error)}
+            >
+              <SkipForward size={15} />
+            </button>
+          </div>
+          <div className="passage-controls" role="group" aria-label={r("passageLabel")}>
+            <button aria-label={r("replayStory")} title={r("replayStory")}
+              onClick={() => play(index)}>
+              <RotateCcw size={16} />
+            </button>
+            <button disabled={part === 0} title={r("prevPassage")} aria-label={r("prevPassage")}
+              onClick={() => play(index, part - 1, paused && !error)}>
+              <ChevronLeft size={17} />
+            </button>
+            <div>
+              <small>{r("passageLabel")} {part + 1} / {current.chunks.length}</small>
+              <progress aria-label={r("passageLabel")} value={part + 1} max={current.chunks.length} />
+            </div>
+            <button disabled={part + 1 >= current.chunks.length}
+              title={r("nextPassage")} aria-label={r("nextPassage")}
+              onClick={() => play(index, part + 1, paused && !error)}>
+              <ChevronRight size={17} />
+            </button>
+          </div>
           <button onClick={stop}>
             <Square size={15} />
             {t("stopAudio")}
@@ -256,23 +281,26 @@ export function Listen({
           />
           {r("extended")}
         </label>
-        <ol>
+        <ol className="voice-queue">
           {items.map((item, i) => (
-            <li key={item.id} lang={item.voice.lang}>
+            <li key={item.id} aria-current={index === i ? "step" : undefined}>
               <details open={i === index}>
-                <summary lang={item.titleLang}>{item.title}</summary>
-                <button type="button" lang={lang} onClick={() => play(i)}>
-                  {t("listen")}
+                <summary>
+                  <span lang={item.titleLang}>{item.title}</span>{" "}
+                  <small>{item.voice.lang.toUpperCase()}</small>
+                </summary>
+                <button type="button" onClick={() => play(i)}>
+                  <Headphones size={16} /> {t("listen")}
                 </button>
-                <p id={"audio-" + i}>
-                  {item.chunks.map((chunk, j) =>
-                    index === i && part === j ? (
-                      <mark key={j}>{chunk} </mark>
-                    ) : (
-                      <span key={j}>{chunk} </span>
-                    ),
-                  )}
-                </p>
+                {item.chunks.map((chunk, j) => (
+                  <button type="button" className="voice-passage" key={j}
+                    aria-current={index === i && part === j ? "step" : undefined}
+                    onClick={() => play(i, j)}>
+                    <Play size={14} aria-hidden />
+                    <span className="visually-hidden">{r("playPassage")} {j + 1} · </span>
+                    <span lang={item.voice.lang}>{chunk}</span>
+                  </button>
+                ))}
               </details>
             </li>
           ))}

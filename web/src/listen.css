@@ -1,0 +1,72 @@
+.listen .passage-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+  padding: .3rem;
+  border-block: 1px solid var(--rule);
+}
+.listen .passage-controls button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: .4rem;
+  border-color: transparent;
+  justify-content: center;
+}
+.listen progress {
+  display: block;
+  width: 100%;
+  max-width: 8rem;
+  height: .4rem;
+  accent-color: var(--green);
+}
+.listen > details, .listen > span { min-width: 0; overflow-wrap: anywhere; }
+.listen summary { cursor: pointer; min-height: 44px; }
+.listen .voice-queue {
+  padding-inline-start: 1.5rem;
+  list-style: decimal;
+  margin-block: .75rem;
+}
+.voice-queue li { border-top: 1px solid var(--rule); padding: .4rem 0; }
+.voice-queue li[aria-current] summary { font-weight: 700; color: var(--green); }
+.listen .voice-passage {
+  display: flex;
+  width: 100%;
+  gap: .6rem;
+  align-items: baseline;
+  text-align: start;
+  padding: .65rem;
+  border: 0;
+  border-inline-start: 3px solid transparent;
+  border-radius: 0;
+  font: inherit;
+  color: inherit;
+  min-height: 44px;
+}
+.voice-passage svg { flex: none; }
+.listen .voice-passage[aria-current] {
+  border-color: var(--green);
+  background: var(--mint);
+  font-weight: 600;
+}
+.listen .story-controls {
+  display: flex;
+  gap: .35rem;
+}
+.listen .story-controls button {
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+}
+.listen .voice-queue summary { padding-inline-start: .25rem; }
+@media (max-width: 520px) {
+  .listen > span[aria-live] {
+    flex-basis: 100%;
+    font-weight: 600;
+    order: -1;
+  }
+  .listen .passage-controls {
+    flex-basis: 100%;
+    justify-content: space-between;
+  }
+}

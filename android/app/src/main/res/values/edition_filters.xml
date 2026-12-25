@@ -1,0 +1,19 @@
+<resources>
+    <string name="refine_edition">Refine edition</string>
+    <string name="refine_results">Stories</string>
+    <string name="refine_active">Active filters</string>
+    <string name="refine_unread">Unread</string>
+    <string name="refine_read">Read</string>
+    <string name="refine_updated">Updated since reading</string>
+    <string name="refine_saved">Saved</string>
+    <string name="refine_followed">Followed</string>
+    <string name="refine_topic">Topic</string>
+    <string name="refine_language">Original language</string>
+    <string name="refine_all">All</string>
+    <string name="refine_sort">Sort by</string>
+    <string name="refine_default">Edition order</string>
+    <string name="refine_newest">Newest first</string>
+    <string name="refine_shortest">Shortest read</string>
+    <string name="refine_reset">Reset filters</string>
+    <string name="refine_empty">No stories match these filters.</string>
+</resources>

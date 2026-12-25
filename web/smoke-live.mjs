@@ -167,6 +167,8 @@ try {
           cancel: () => {},
           speak: (item) => {
             window.voiceUsed = item.voice.voiceURI;
+            window.lastUtterance = item;
+            window.played = (window.played || 0) + 1;
           },
         }),
       });
@@ -184,6 +186,29 @@ try {
         ),
         "layout overflow " + width,
       );
+    const refinements = page.locator(".edition-filters");
+    const refineToggle = refinements.locator("[aria-expanded]");
+    await refineToggle.press("Enter");
+    await refinements.locator("select").nth(2).selectOption("newest");
+    assert.equal(await page.locator(".card").last().getAttribute("data-story"), "0");
+    await refinements.locator("select").nth(0).selectOption("Politica");
+    await refinements.locator("select").nth(1).selectOption("es");
+    assert.equal(await page.locator(".card").count(), 1);
+    assert.equal(await page.locator(".card").getAttribute("data-story"), "0");
+    await page.locator(".card-status").waitFor();
+    await fits();
+    await refinements.locator("[aria-pressed]").nth(1).click();
+    assert.equal(await page.locator(".card").count(), 0);
+    await refineToggle.click();
+    assert.match(await refinements.locator("small").last().innerText(), /4/);
+    await fits();
+    await refinements.locator("button").last().click();
+    assert.equal(await page.locator(".card").count(), 7);
+    await page.locator(".find input").fill("Parlamento 0");
+    await fits();
+    await page.locator(".find label + button").click();
+    assert.equal(await page.locator(".find input").inputValue(), "");
+    assert.equal(await page.locator(".find input:focus").count(), 1);
     await page.locator(".social-desk > summary").click();
     const search=page.locator(".social-desk > input");
     await search.fill("missing");
@@ -241,7 +266,23 @@ try {
     await page.locator(".listen select").selectOption("1.5");
     await page.locator(".listen > button").first().click();
     assert.equal(await page.evaluate(() => window.voiceUsed), "local");
+    const player = page.locator(".listen");
+    const transport = player.locator(".passage-controls button");
+    assert.equal(await page.evaluate(() => window.lastUtterance.rate), 1.5);
+    assert.ok(await transport.nth(1).isDisabled());
+    await player.locator("> button").first().click();
+    await transport.last().click();
+    assert.equal(await player.locator("progress").getAttribute("value"), "2");
+    assert.equal(await page.evaluate(() => window.played), 1, "seek preserves pause");
+    await player.locator(" > details > summary").click();
+    await player.locator(".voice-passage[aria-current]").click();
+    assert.equal(await page.evaluate(() => window.played), 2);
+    await transport.first().click();
+    assert.equal(await player.locator("progress").getAttribute("value"), "1");
+    await fits();
     await page.locator(".listen > button").last().click();
+    await page.evaluate(() => window.lastUtterance.onend());
+    assert.equal(await player.locator("progress").count(), 0, "stale callback after stop");
     await page.evaluate(() => {
       const synth = window.speechSynthesis;
       const remote = synth.getVoices().filter((v) => !v.localService);
@@ -295,6 +336,21 @@ try {
     const compact = page.locator(".compact-report").first();
     assert.equal(await compact.locator("a").count(), 1);
     assert.ok(!(await compact.innerText()).includes("Una nuova legge"));
+    await compact.locator("summary").click();
+    assert.match(await compact.innerText(), /Una nuova legge/);
+    await compact.locator("summary").click();
+    const reports = page.locator(".report-tools");
+    await reports.locator("summary").click();
+    await reports.locator("select").selectOption("it");
+    assert.match(await reports.locator("summary").innerText(), /1 \/ 2/);
+    assert.match(await page.locator("#evidence").innerText(), /Límite al alquiler/);
+    await reports.locator("input[type=search]").fill("not-a-publisher");
+    assert.equal(await page.locator(".compact-report").count(), 0);
+    assert.equal(await page.locator("#evidence").count(), 1);
+    await fits();
+    await reports.locator("button").click();
+    assert.match(await reports.locator("summary").innerText(), /2 \/ 2/);
+    await reports.locator("summary").click();
     await page.locator(".other-papers summary").click();
     assert.equal(
       await page.locator('.other-papers a[rel~="noreferrer"]').count(),

@@ -1,0 +1,19 @@
+<resources>
+    <string name="refine_edition">Filtrar edición</string>
+    <string name="refine_results">Noticias</string>
+    <string name="refine_active">Filtros activos</string>
+    <string name="refine_unread">Sin leer</string>
+    <string name="refine_read">Leída</string>
+    <string name="refine_updated">Actualizada tras la lectura</string>
+    <string name="refine_saved">Guardada</string>
+    <string name="refine_followed">Seguida</string>
+    <string name="refine_topic">Tema</string>
+    <string name="refine_language">Idioma original</string>
+    <string name="refine_all">Todo</string>
+    <string name="refine_sort">Ordenar por</string>
+    <string name="refine_default">Orden de la edición</string>
+    <string name="refine_newest">Más recientes</string>
+    <string name="refine_shortest">Lectura más breve</string>
+    <string name="refine_reset">Restablecer filtros</string>
+    <string name="refine_empty">Ninguna noticia coincide con estos filtros.</string>
+</resources>

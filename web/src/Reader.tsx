@@ -1,4 +1,6 @@
 import { learnedChoice, rememberChoice, readingCopy, styles, durations, historyFor, type ReadingTurn } from "./reading";
+import { reportCopy } from "./reportCopy";
+import { reportTime } from "./ReportList";
 import { readerCopy } from "./readerCopy";
 import { indexReports, evidenceFor, paragraphs } from "./readerEvidence";
 import "./reader.css";
@@ -65,14 +67,35 @@ export function Evidence({
   const titleId = useId();
   const r = readerCopy(lang),
     blocks = paragraphs(s.text);
-  if (compact) return (
-    <div className="compact-report">
-      <strong lang={s.lang}>{s.title}</strong>
-      {url && <a className="outbound" href={url} target="_blank" rel="noopener noreferrer" onClick={onVisit}>
-        {new URL(url).hostname} ↗<span className="visually-hidden"> {s.title} · {t("newWindow")}</span>
-      </a>}
-    </div>
-  );
+  if (compact) {
+    const time = reportTime(s);
+    const credit = [
+      s.outlet, s.lang.toUpperCase(),
+      Number.isFinite(time) && date(new Date(time).toISOString(), lang),
+      s.primary && t("institution"),
+      s.local_only && reportCopy(lang)("excluded"),
+    ].filter(Boolean).join(" · ");
+    return (
+      <div className="compact-report">
+        <small className="report-credit"><b className="report-number">{index + 1}</b> {credit}</small>
+        <strong lang={s.lang}>{s.title}</strong>
+        {s.byline && <small>{s.byline}</small>}
+        {url ? (
+          <a className="outbound" href={url} target="_blank" rel="noopener noreferrer" onClick={onVisit}>
+            {new URL(url).hostname} ↗<span className="visually-hidden"> {s.title} · {t("newWindow")}</span>
+          </a>
+        ) : <small>{r(s.url ? "unsafe" : "noLink")}</small>}
+        {blocks.length ? (
+          <details>
+            <summary>{r("excerpt")}<span className="visually-hidden"> · {s.title}</span></summary>
+            <blockquote lang={s.lang}>
+              {blocks.map((text, i) => <p key={i}>{text}</p>)}
+            </blockquote>
+          </details>
+        ) : <small>{t("titleOnly")}</small>}
+      </div>
+    );
+  }
   const published = Date.parse(s.published_at ?? "");
   return (
     <section
@@ -124,6 +147,7 @@ export function Evidence({
           </small>
         )}
       {s.byline && <small>{s.byline}</small>}
+      {s.local_only && <small>{reportCopy(lang)("excluded")}</small>}
       {!s.social && (
         <small>
           {blocks.length ? t("publishedBy") : url ? t("headlineOnly") : null}

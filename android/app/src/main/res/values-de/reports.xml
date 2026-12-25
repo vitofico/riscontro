@@ -1,0 +1,14 @@
+<resources>
+    <string name="reports_filters">Berichte filtern</string>
+    <string name="reports_query">Medium oder Schlagzeile</string>
+    <string name="reports_all">Alle Sprachen</string>
+    <string name="reports_only">Nur mit Auszug</string>
+    <string name="reports_newest">Neueste zuerst</string>
+    <string name="reports_reset">Filter zurücksetzen</string>
+    <string name="reports_empty">Keine passenden Berichte</string>
+    <string name="reports_excerpt">Auszug aus dem Feed</string>
+    <string name="reports_headline">Nur Schlagzeile</string>
+    <string name="reports_unsafe">Unsicherer Link ausgeblendet</string>
+    <string name="reports_missing">Originallink nicht verfügbar</string>
+    <string name="reports_social">Unbestätigter Beitrag</string>
+</resources>

@@ -1,0 +1,14 @@
+<resources>
+    <string name="audio_passage_label">Passage</string>
+    <string name="audio_prev_passage">Passage précédent</string>
+    <string name="audio_next_passage">Passage suivant</string>
+    <string name="audio_replay_story">Réécouter l’article</string>
+    <string name="audio_play_passage">Écouter le passage</string>
+    <string name="audio_voice_speed">Vitesse</string>
+    <string name="audio_queue_title">File et transcription</string>
+    <string name="audio_end_story">Arrêter après cet article</string>
+    <string name="audio_local_only_voice">Voix locales uniquement</string>
+    <string name="audio_quiet_voice">Réduire les annonces</string>
+    <string name="audio_only_language">Langue de lecture uniquement</string>
+    <string name="audio_extended_voice">Inclure les corrections, désaccords et incertitudes</string>
+</resources>

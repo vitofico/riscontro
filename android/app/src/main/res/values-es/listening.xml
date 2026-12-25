@@ -1,0 +1,14 @@
+<resources>
+    <string name="audio_passage_label">Fragmento</string>
+    <string name="audio_prev_passage">Fragmento anterior</string>
+    <string name="audio_next_passage">Fragmento siguiente</string>
+    <string name="audio_replay_story">Repetir noticia</string>
+    <string name="audio_play_passage">Escuchar fragmento</string>
+    <string name="audio_voice_speed">Velocidad</string>
+    <string name="audio_queue_title">Cola y transcripción</string>
+    <string name="audio_end_story">Parar tras esta noticia</string>
+    <string name="audio_local_only_voice">Solo voces locales</string>
+    <string name="audio_quiet_voice">Reducir avisos</string>
+    <string name="audio_only_language">Solo idioma de lectura</string>
+    <string name="audio_extended_voice">Incluir correcciones, desacuerdos e incertidumbres</string>
+</resources>

@@ -1,6 +1,12 @@
 import type { Language } from "./data";
 
 const copy = {
+  passageLabel: ["Passaggio", "Passage", "Fragmento", "Passage", "Abschnitt"],
+  prevPassage: ["Passaggio precedente", "Previous passage", "Fragmento anterior", "Passage précédent", "Vorheriger Abschnitt"],
+  nextPassage: ["Passaggio successivo", "Next passage", "Fragmento siguiente", "Passage suivant", "Nächster Abschnitt"],
+  replayStory: ["Riascolta la notizia", "Replay story", "Repetir noticia", "Réécouter l’article", "Beitrag wiederholen"],
+  playPassage: ["Ascolta il passaggio", "Play passage", "Escuchar fragmento", "Écouter le passage", "Abschnitt abspielen"],
+
   privatePapers: [
     "Puoi confrontare qui i titoli e le anteprime dei feed personali. Il confronto IA esclude queste fonti.",
     "Compare personal feed headlines and previews here. AI comparisons exclude these sources.",

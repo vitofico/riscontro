@@ -61,6 +61,11 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     LaunchedEffect(story.id, story.version) {
         if (!profile.paused) reader.edit(Edit("read", story.id, cursor = story.cursor()))
     }
+    val sources = remember(story.sources) { story.sources.distinctBy { it.id } }
+    val reports = remember(sources) { sources.filterNot { it.social } }
+    val numbers = remember(sources) { sources.mapIndexed { i, source -> source.id to i + 1 }.toMap() }
+    var reportFilter by remember(story.id) { mutableStateOf(ReportFilter()) }
+    val matches = remember(sources, reportFilter) { reportFilter.matching(sources) }
     val list = rememberLazyListState()
     var allowance by remember(story.id, story.version) { mutableLongStateOf(if (story.headlineOnly) 10L else 90L) }
     val exposure = remember(story.id, story.version) { ReadingExposure() }
@@ -190,7 +195,12 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             }
         }
         item { Heading(R.string.sources) }
-        items(story.sources.distinctBy { it.id }, key = { "source:${it.id}" }, contentType = { "source" }) { Report(it, compact = true) }
+        if (reports.isNotEmpty()) item(key = "report-tools:${story.id}") {
+            ReportTools(reports, matches.size, reportFilter) { reportFilter = it }
+        }
+        items(matches + sources.filter { it.social }, key = { "source:${it.id}" }, contentType = { "source" }) {
+            Report(it, compact = true, number = numbers[it.id])
+        }
         if (edition.live) item(key = "other-newspapers") { OtherNewspapers(story.title) }
     }
 }
@@ -252,18 +262,19 @@ private fun SourceLabel(source: Source) {
 }
 
 @Composable
-internal fun Report(source: Source, compact: Boolean = false) {
+internal fun Report(source: Source, compact: Boolean = false, number: Int? = null) {
     val context = LocalContext.current
     val url = remember(source.url) { source.url.toHttpUrlOrNull()?.takeIf {
         it.username.isEmpty() && it.password.isEmpty()
     } }
     var failed by remember(url) { mutableStateOf(false) }
     Column {
-        if (!compact) SourceLabel(source)
-        if (!compact && source.byline.isNotBlank()) Text(source.byline)
+        if (number != null) ReportCredit(source, number)
+        else if (!compact) SourceLabel(source)
         SelectionContainer {
             Column {
                 Text(passage(source.title, source.lang), Modifier.semantics { heading() }, style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
+                if ((!compact || number != null) && source.byline.isNotBlank()) Text(source.byline, style = MaterialTheme.typography.bodySmall)
                 if (!compact && source.text.isNotBlank()) Text(passage(source.text, source.lang))
             }
         }
@@ -282,6 +293,19 @@ internal fun Report(source: Source, compact: Boolean = false) {
                 Text(tr(R.string.browser_error))
                 SelectionContainer { Text(url.toString()) }
             }
+        } else {
+            Text(tr(if (source.url.isBlank()) R.string.reports_missing else R.string.reports_unsafe),
+                style = MaterialTheme.typography.bodySmall)
+        }
+        if (number != null && !source.social && source.text.isNotBlank()) {
+            var expanded by rememberSaveable(source.id) { mutableStateOf(false) }
+            TextButton({ expanded = !expanded }, expandedState(expanded)) {
+                Text(tr(R.string.reports_excerpt))
+                DisclosureMark(expanded)
+            }
+            if (expanded) SelectionContainer { Text(passage(source.text, source.lang)) }
+        } else if (number != null && !source.social) {
+            Text(tr(R.string.reports_headline), style = MaterialTheme.typography.labelMedium)
         }
     }
 }

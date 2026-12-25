@@ -217,12 +217,97 @@ private fun ColorScheme.aegeanDetails(dark: Boolean): ColorScheme {
 }
 
 
+internal enum class TextPreset(val label: Int, val settings: Appearance) {
+    SCAN(R.string.look_scan, Appearance(size = 16, compact = true)),
+    LONG_READ(R.string.look_long_read, Appearance(serif = true)),
+    LARGE_PRINT(R.string.look_large_print, Appearance(size = 20, narrow = true))
+}
+
+internal fun Appearance.withTextOf(other: Appearance) =
+    copy(serif = other.serif, size = other.size, compact = other.compact, narrow = other.narrow)
+
+internal fun Appearance.preset() = TextPreset.entries.find { this == withTextOf(it.settings) }
+
+internal data class AppearanceSession(
+    val start: Appearance,
+    val current: Appearance = start,
+    val past: List<Appearance> = emptyList(),
+    val future: List<Appearance> = emptyList()
+) {
+    fun edit(next: Appearance) = if (next == current) this else
+        copy(current = next, past = past.takeLast(31) + current, future = emptyList())
+
+    fun undo() = past.lastOrNull()?.let {
+        copy(current = it, past = past.dropLast(1), future = listOf(current) + future)
+    } ?: this
+
+    fun redo() = future.firstOrNull()?.let {
+        copy(current = it, past = past + current, future = future.drop(1))
+    } ?: this
+}
+
+@Composable
+private fun Appearance.description(): String {
+    val dark = dark(isSystemInDarkTheme())
+    val palette = if (dark) night.label else day.label
+    val resolved = if (mode == Mode.SYSTEM) {
+        if (dark) Mode.DARK else Mode.LIGHT
+    } else mode
+    return tr(palette) + " · " + tr(resolved.label)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReadingSample(appearance: Appearance, start: Appearance) {
+    val system = isSystemInDarkTheme()
+    var opposite by remember(appearance) { mutableStateOf(false) }
+    var before by remember(appearance) { mutableStateOf(false) }
+    val base = if (before) start else appearance
+    val sample = if (!opposite) base else base.copy(mode = if (base.dark(system)) Mode.LIGHT else Mode.DARK)
+    Text(tr(R.string.look_sample), Modifier.semantics { heading() })
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(opposite, { opposite = !opposite }, { Text(tr(R.string.look_opposite)) })
+        FilterChip(before, { before = !before }, { Text(tr(R.string.look_before)) }, enabled = start != appearance)
+    }
+    val colors = sample.colors(system)
+    val typography = sample.typography()
+    Surface(Modifier.fillMaxWidth().border(1.dp, colors.outlineVariant, MaterialTheme.shapes.small),
+        shape = MaterialTheme.shapes.small, color = colors.surface, contentColor = colors.onSurface) {
+        Box(Modifier.padding(horizontal = 12.dp, vertical = if (sample.compact) 8.dp else 16.dp),
+            contentAlignment = androidx.compose.ui.Alignment.Center) {
+            Column(Modifier.fillMaxWidth(if (sample.narrow) .8f else 1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(tr(R.string.look_meta), color = colors.primary, style = typography.labelLarge)
+                Text(tr(R.string.look_headline), style = typography.headlineSmall)
+                Text(tr(R.string.look_paragraph), style = typography.bodyLarge)
+                Text(sample.description(), color = colors.onSurfaceVariant, style = typography.labelMedium)
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AppearanceControls() {
     val appearance = LocalAppearance.current
-    val change = LocalSetAppearance.current
-    Text(tr(R.string.tagline), style = MaterialTheme.typography.headlineSmall)
+    val apply = LocalSetAppearance.current
+    var history by remember { mutableStateOf(AppearanceSession(appearance)) }
+    fun commit(next: AppearanceSession) {
+        history = next
+        apply(next.current)
+    }
+    fun change(next: Appearance) = commit(history.edit(next))
+    val preset = appearance.preset()
+    Text(tr(R.string.look_presets) + " · " + tr(preset?.label ?: R.string.look_custom),
+        Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        TextPreset.entries.forEach { choice ->
+            FilterChip(choice == preset, { change(appearance.withTextOf(choice.settings)) },
+                { Text(tr(choice.label)) })
+        }
+    }
+    Text(appearance.description(), style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary)
     Text(tr(R.string.display_mode), Modifier.semantics { heading() })
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Mode.entries.forEach { mode ->
@@ -249,10 +334,20 @@ internal fun AppearanceControls() {
     TextButton(onClick = { change(appearance.aegeanPair()) }) {
         Text(tr(R.string.aegean_pair))
     }
-    val sizeLabel = tr(R.string.reading_size, appearance.size)
+    val originalColors = Appearance().withTextOf(appearance)
+    TextButton({ change(originalColors) }, enabled = appearance != originalColors) {
+        Text(tr(R.string.look_reset_colors))
+    }
+    var dragSize by remember { mutableStateOf<Int?>(null) }
+    val size = dragSize ?: appearance.size
+    val sizeLabel = tr(R.string.reading_size, size)
     Text(sizeLabel, Modifier.semantics { heading() })
-    Slider(appearance.size.toFloat(), { change(appearance.copy(size = it.toInt())) },
+    Slider(size.toFloat(), { dragSize = it.toInt() },
         modifier = Modifier.semantics { contentDescription = sizeLabel },
+        onValueChangeFinished = {
+            dragSize?.let { change(appearance.copy(size = it)) }
+            dragSize = null
+        },
         valueRange = 15f..23f, steps = 7)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         FilterChip(appearance.serif, { change(appearance.copy(serif = true)) },
@@ -263,6 +358,16 @@ internal fun AppearanceControls() {
             { Text(tr(R.string.compact)) })
         FilterChip(appearance.narrow, { change(appearance.copy(narrow = !appearance.narrow)) },
             { Text(tr(R.string.narrow)) })
+    }
+    val originalText = appearance.withTextOf(Appearance())
+    TextButton({ change(originalText) }, enabled = appearance != originalText) {
+        Text(tr(R.string.look_reset_type))
+    }
+    ReadingSample(appearance.copy(size = size), history.start)
+    FlowRow {
+        TextButton({ commit(history.undo()) }, enabled = history.past.isNotEmpty()) { Text(tr(R.string.look_undo)) }
+        TextButton({ commit(history.redo()) }, enabled = history.future.isNotEmpty()) { Text(tr(R.string.look_redo)) }
+        TextButton({ change(history.start) }, enabled = appearance != history.start) { Text(tr(R.string.look_revert)) }
     }
     TextButton({ change(Appearance()) }, enabled = appearance != Appearance()) { Text(tr(R.string.defaults)) }
 }
