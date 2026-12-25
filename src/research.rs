@@ -358,7 +358,7 @@ fn news_url(lang: &str, words: &[String]) -> Option<Url> {
     let mut url = Url::parse("https://news.google.com/rss/search").ok()?;
     url.query_pairs_mut()
         .append_pair("q", &words.join(" "))
-        .append_pair("hl", &format!("{lang}-{region}"))
+        .append_pair("hl", if lang == "en" { "en-US" } else { lang })
         .append_pair("gl", region)
         .append_pair("ceid", &format!("{region}:{lang}"));
     Some(url)
@@ -503,24 +503,40 @@ mod discovery_tests {
     #[tokio::test]
     #[ignore = "requires public news search"]
     async fn live_discovery() {
-        let words = ["solar".into(), "energy".into()];
-        let bytes = tokio::time::timeout(
-            Duration::from_secs(8),
-            download(news_url("en", &words).unwrap()),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        let sources = news(&bytes, "en", &words).unwrap();
-        assert!(!sources.is_empty());
-        crate::answers::preflight(
-            &Event {
-                sources,
-                ..Default::default()
-            },
-            &[],
-        )
-        .unwrap();
+        for (lang, one, two) in [
+            ("en", "solar", "energy"),
+            ("it", "energia", "solare"),
+            ("es", "energía", "solar"),
+            ("fr", "énergie", "solaire"),
+            ("de", "erneuerbare", "energien"),
+        ] {
+            let words = [one.into(), two.into()];
+            let bytes = tokio::time::timeout(
+                Duration::from_secs(8),
+                download(news_url(lang, &words).unwrap()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let sources = news(&bytes, lang, &words).unwrap();
+            assert!(!sources.is_empty(), "{lang}");
+            crate::answers::preflight(
+                &Event {
+                    sources,
+                    ..Default::default()
+                },
+                &[],
+            )
+            .unwrap();
+        }
+    }
+    #[test]
+    fn search_uses_canonical_locales_without_redirects() {
+        for lang in crate::LANGUAGES {
+            let url = news_url(lang, &["solar".into()]).unwrap();
+            let hl = url.query_pairs().find(|(k, _)| k == "hl").unwrap().1;
+            assert_eq!(hl, if lang == "en" { "en-US" } else { lang });
+        }
     }
 
     #[test]
