@@ -5,7 +5,7 @@
     <string name="export_exclude">Treffer entfernen</string>
     <string name="export_fresh">Nur neue oder aktualisierte Beiträge</string>
     <string name="export_notice">Jeder mit der HTML-Datei kann die Beiträge und zitierten Berichte lesen.</string>
-    <string name="export_count">%1$d von %2$d Beiträgen · %3$d aktuelle Berichte</string>
+    <string name="export_count">Beiträge · %1$d/%2$d   Aktuelle Berichte · %3$d</string>
     <string name="export_file">HTML exportieren</string>
     <string name="export_success">HTML-Datei gespeichert</string>
     <string name="export_failure">Export fehlgeschlagen. Prüfe die Auswahl und versuche es erneut.</string>

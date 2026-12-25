@@ -116,7 +116,7 @@ export function offlineEdition(
       summary:
         restricted ||
         (event.summary_kind === "related" &&
-          event.timeline.some((id) => byId.get(id)?.sources[0]?.local_only))
+          event.timeline.some((id) => !byId.has(id) || byId.get(id)?.sources[0]?.local_only))
           ? ""
           : event.summary,
       sources: event.sources.map((s) =>
@@ -166,7 +166,7 @@ export function offlineEdition(
               if (parent) include(redact(parent));
             }
           }
-          if (!ids.length || ids.some((id) => !available.has(id))) {
+          if (!ids.length || ids.some((id) => !available.has(id) || available.get(id)?.source.local_only)) {
             omitted++;
             return "";
           }

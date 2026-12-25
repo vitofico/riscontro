@@ -102,3 +102,12 @@ it("honors current-only exports, omits empty directories and escapes language me
     /<img|<script|example.org|Journal|Revised|Corrections and open issues|Noticia|Vote|08:09:10/i,
   );
 });
+
+it("excludes claims citing personal reports and unverifiable related summaries", () => {
+  const personal = { ...saved, sources: [{ ...report, local_only: true }] };
+  const hidden = offlineEdition([personal], [personal], "en", true, now);
+  expect(hidden).not.toContain("Disputed</p>");
+  expect(hidden).not.toContain('id="c0-');
+  const related = { ...saved, summary_kind: "related", summary: "Private summary" };
+  expect(offlineEdition([related], [related], "en", true, now)).not.toContain("Private summary");
+});

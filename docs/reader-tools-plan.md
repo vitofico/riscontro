@@ -1,6 +1,6 @@
 # Reader tools implementation plan
 
-Base 7d4d6bc. Focus on the web reader. Keep existing defaults, account sync and server APIs intact. No additional storage, remote calls or AI usage. Localize controls in Italian, Spanish, English, French and German. Use native keyboard controls and compact disclosures on small screens.
+Base 7d4d6bc. Focus on the web reader. Keep existing defaults, account sync and server APIs intact. Reuse existing local storage for export history. No additional remote calls or AI usage. Localize controls in Italian, Spanish, English, French and German. Use native keyboard controls and compact disclosures on small screens.
 
 ## A. Listening (audio agent, Listen.tsx and speech helpers)
 
@@ -48,4 +48,4 @@ Default to the full feed. Preserve feed order, guard empty selection, invalidate
 
 ## Integration and acceptance
 
-Implement A–C independently after this plan, D in parallel with them. Use separate files for tests, labels and styles. Review diffs and cross-feature interactions, run web tests and production build, then exercise browser flows at mobile and desktop widths and run repository CI where available. Keep test logs outside tracked files. Document discoverability and limitations in README. No deployment.
+Implement A–C independently after this plan, D in parallel with them. Use separate files for tests, labels and styles. Review diffs and cross-feature interactions, run web tests and production build, then exercise browser flows at mobile and desktop widths and run repository CI where available. Keep test logs outside tracked files. Document discoverability and limitations in README. The follow-up extends the same scope to native Android and includes release verification.
