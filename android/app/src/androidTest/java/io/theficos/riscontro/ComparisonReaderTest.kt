@@ -209,7 +209,9 @@ class ComparisonReaderTest {
             }))
             tap(park.title)
             awaitText("Sources · 1")
+            awaitGone(linked.title)
             swipe(true)
+            tap("Timeline")
             tap(linked.title)
             awaitText(linked.summary)
             scenario.onActivity { attached.value = false }
@@ -520,6 +522,28 @@ class ComparisonReaderTest {
             awaitText("RaiNews")
             tap("Estratto dal feed")
             awaitText("Anteprima riservata")
+        }
+    }
+
+    @Test fun unverifiedArticleShowsSearchResultsInline() {
+        val report = Source("r", "RaiNews", "it", "La tregua a Kherson", "2026-12-25")
+        val story = Story("s", 1, report.title, report.date, "Mondo", "IT", listOf(report))
+        val found = report.copy(id = "web", outlet = "DIRE", title = "Il contesto della tregua", url = "https://example.org/news")
+        val result = Answer("s", 1, "it", "Approfondisci", emptyList(), background = listOf(found), fallback = true)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
+                            Exploration(story, result, emptyMap(), true, false, "", {}, {}) { _, _, _ -> error("Retry") }
+                        }
+                    }
+                }
+            }
+            awaitText("La richiesta è stata conteggiata")
+            awaitText(found.title)
+            awaitGone("Verifica il tuo account")
+            capture("fallback")
         }
     }
 

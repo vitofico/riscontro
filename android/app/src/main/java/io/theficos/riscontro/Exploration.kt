@@ -14,7 +14,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.*
 
-internal class Turn(val question: String, val claims: List<Claim>, val background: List<Source>? = null)
+internal class Turn(val question: String, val claims: List<Claim>, val background: List<Source>? = null, val fallback: Boolean = false)
 internal class ArticleRequest(val style: String, val depth: String, val angle: String = "general", val sources: List<String>? = null)
 
 private fun String.excerpt(limit: Int) = substring(0, offsetByCodePoints(0, minOf(limit, codePointCount(0, length))))
@@ -39,10 +39,10 @@ internal fun readingOptions(article: ArticleRequest?, turns: List<Turn>, web: Bo
             if (article.angle != "general") put("angle", article.angle)
         }
     }
-    turns.isEmpty() -> null
+    turns.none { !it.fallback } -> null
     else -> buildJsonObject {
         putJsonArray("history") {
-            for (turn in turns.takeLast(3)) addJsonObject {
+            for (turn in turns.filterNot { it.fallback }.takeLast(3)) addJsonObject {
                 put("question", turn.question.trim().excerpt(200))
                 put("answer", turn.claims.joinToString(" ") { it.text }.excerpt(440))
             }
@@ -191,7 +191,8 @@ internal fun Exploration(
                     FilterChip(index == selected, { selected = index }, { Text(tr(R.string.answer) + " " + (index + 1)) })
                 }
             }
-            if (turn.claims.isEmpty()) Text(tr(R.string.insufficient))
+            if (turn.fallback) Text(tr(R.string.reading_unverified), style = MaterialTheme.typography.bodyMedium)
+            else if (turn.claims.isEmpty()) Text(tr(R.string.insufficient))
             val references = remember(turn, evidence) { evidence + turn.background.orEmpty().associateBy { it.id } }
             val actions = if (canQuote && story.canQuote && !busy) PassageActions(answer.language, ::suggest) else null
             key(turn) { StudioReading(turn.claims, references, actions) }
@@ -217,7 +218,7 @@ internal fun Exploration(
                 edit("")
                 clear()
             }
-            Text(tr(R.string.deep_memory), style = MaterialTheme.typography.bodySmall)
+            if (!turn.fallback) Text(tr(R.string.deep_memory), style = MaterialTheme.typography.bodySmall)
         }
         if (answer != null) questionButton()
         if (composing) {

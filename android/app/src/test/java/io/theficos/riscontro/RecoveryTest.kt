@@ -4,6 +4,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecoveryTest {
+    @Test fun onlyCredentialsSuggestAnAccountProblem() {
+        for ((failure, expected) in listOf(
+            Failure(400, "unsupported_response") to R.string.reading_unverified,
+            Failure(400, "invalid_evidence") to R.string.ai_evidence,
+            Failure(409, "stale") to R.string.story_changed,
+            Failure(409, "busy") to R.string.ai_busy,
+            Failure(401, "token") to R.string.ai_key,
+            Failure(503, "model_rate_limited") to R.string.ai_unavailable,
+            Failure(429, "exhausted") to R.string.limited,
+            Failure(400, null) to R.string.invalid,
+            Failure(401, "credentials") to R.string.rejected
+        )) {
+            assertEquals(expected, failure.messageId())
+            assertFalse(failure.invalidatesSession())
+        }
+    }
+
     private val session = Session("https://news.example.org", "cookie", "reader", "Reader", Long.MAX_VALUE)
 
     @Test fun aLateScrollNeverCreditsTheIdleGap() {

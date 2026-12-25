@@ -5,6 +5,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ExplorationTest {
+    @Test fun rejectedTextNeverBecomesConversationHistory() {
+        val fallback = Turn("Read", emptyList(), fallback = true)
+        assertNull(readingOptions(null, listOf(fallback)))
+        val valid = Turn("Who?", listOf(Claim("overview", "A source", listOf("r"))))
+        assertEquals(readingOptions(null, listOf(valid)), readingOptions(null, listOf(valid, fallback)))
+    }
+
     @Test fun onlyEntirelyPublicStoriesCanSupplyQuestionQuotes() {
         val report = Source("r", "Daily", "it", "Parco", "2026-03-01")
         val story = Story("id", 1, report.title, report.date, "Nature", "IT", listOf(report))

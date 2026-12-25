@@ -77,6 +77,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     val display = story.readingLanguage(snapshot.editionLanguage, edition.live)
     val archived = snapshot.archived.any { it.id == story.id }
     val followKey = story.followKey(profile)
+    var showTimeline by rememberSaveable(story.id) { mutableStateOf(false) }
     var originals by rememberSaveable(story.id) { mutableStateOf(false) }
     val research = remember(snapshot.session?.id, story.id, story.version, snapshot.editionLanguage) { StoryResearch() }
     val related = remember(edition, snapshot.archived, story) {
@@ -184,7 +185,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     token = ""
                 }
             }
-            if (edition.live && (!available || needsToken || screen.problem != null || answers?.claims?.isEmpty() == true)) {
+            if (edition.live && (!available || needsToken || screen.problem != null || (answers?.claims?.isEmpty() == true && answers.background.isNullOrEmpty()))) {
                 Discovery(reader, screen, story = story, state = research, secondary = available, scope = scope)
             }
         }
@@ -242,16 +243,24 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         items(sections, key = { "comparison:${story.id}:${it.kind}" }) { section ->
             ComparisonCard(section, evidence, actions)
         }
-        if (related.isNotEmpty()) item { Heading(R.string.timeline) }
-        items(related, key = { "related:${it.id}" }, contentType = { "related" }) { other ->
+        if (related.isNotEmpty()) item(key = "timeline:" + story.id) {
+            TextButton({ showTimeline = !showTimeline }, Modifier.expandedState(showTimeline)) {
+                Text(tr(R.string.timeline) + " · " + related.size)
+                DisclosureMark(showTimeline)
+            }
+        }
+        if (showTimeline) items(related, key = { "related:${it.id}" }, contentType = { "related" }) { other ->
             val relation = when (story.links.find { it.id == other.id }?.kind) {
                 "background" -> R.string.background_story
                 "follow-up" -> R.string.follow_story
                 "reaction" -> R.string.reaction_story
                 else -> R.string.timeline
             }
-            OutlinedButton({ open(other.id) }, Modifier.fillMaxWidth()) {
-                Text(tr(relation) + " · " + displayDay(other.localDay()) + " · " + other.title)
+            TextButton({ open(other.id) }, Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(displayDay(other.localDay()) + " · " + tr(relation), style = MaterialTheme.typography.labelMedium)
+                    Text(other.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                }
             }
         }
         item(key = "reading-end") {

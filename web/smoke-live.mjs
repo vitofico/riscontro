@@ -112,6 +112,7 @@ try {
     };
     const writes = [];
     let pendingReply;
+    let unverified = false;
     await page.route("**/auth/session", (route) =>
       route.fulfill({
         json: {
@@ -160,7 +161,10 @@ try {
       if (body?.reading?.web) {
         reply.background = [{...events[0].sources[0], id:"web-1", outlet:"Wikipedia",
           title:"Storia degli affitti", url:"https://it.wikipedia.org/?curid=12"}];
-        reply.claims[0].sources.push("web-1");
+        if (unverified && body.reading.article) {
+          reply.claims = [];
+          reply.reading_fallback = true;
+        } else reply.claims[0].sources.push("web-1");
       }
       await route.fulfill({
         json: path === "budget" ? budget : path === "ask" ? reply : edition,
@@ -735,6 +739,14 @@ try {
     assert.equal(await page.locator(".selected-claim, .citation-return").count(), 0);
     await page.locator("#evidence").waitFor();
     assert.equal(await question.inputValue(),"");
+    unverified = true;
+    const beforeFallback = writes.filter(w => w.path === "ask").length;
+    await page.locator(".read-article").click();
+    await page.locator(".ask [role=status]").filter({hasText:/conteggiata|counted toward|contabilizado/}).waitFor();
+    await page.locator(".ask details[open]").getByText("Storia degli affitti").first().waitFor();
+    assert.equal(writes.filter(w => w.path === "ask").length, beforeFallback + 1);
+    assert.equal(await page.locator(".ask .studio").count(),0);
+    unverified = false;
     await page.locator(".ask-question > summary").click();
     await question.fill("New conversation");
     budget.spent = budget.limit;

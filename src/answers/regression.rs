@@ -260,7 +260,7 @@ async fn skips_unquotable_prompts_and_limits_ids_to_eligible_evidence() {
     event.sources[1].social = true;
     let reports = passages(&event, &[]).unwrap();
     assert_eq!(
-        schema(&reports_for_model(&event.id, &reports))["properties"]["claims"]["items"]["properties"]
+        schema(&reports_for_model(&event.id, &reports), false)["properties"]["claims"]["items"]["properties"]
             ["evidence"]["items"]["properties"]["source"]["enum"],
         json!(["R1"])
     );
@@ -370,4 +370,18 @@ fn overview_repetition_is_removed_only_after_evidence_validation() {
     assert_eq!(run(&reply).unwrap().len(), 1);
     reply["claims"][1]["evidence"][0]["quote"] = json!("This was never said");
     assert!(run(&reply).is_err());
+}
+
+#[test]
+fn article_schema_uses_attribution_and_keeps_comparison_kinds_for_comparisons() {
+    for article in [false, true] {
+        let format = schema(&[], article);
+        let kinds = format["properties"]["claims"]["items"]["properties"]["kind"]["enum"]
+            .as_array()
+            .unwrap();
+        assert!(kinds.contains(&json!("emphasis")));
+        for kind in ["agreement", "disputed"] {
+            assert_eq!(kinds.contains(&json!(kind)), !article);
+        }
+    }
 }

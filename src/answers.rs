@@ -299,6 +299,12 @@ pub(super) async fn generate(
     let reports = reports_for_model(&event.id, &evidence);
     let mut input = json!({"question":question,"reports":reports});
     reading.configure(&mut system, &mut input);
+    if reading.is_article() {
+        system.push_str(" Use overview for the lead, emphasis for attributed details, uncertain for an open question and correction only for an explicit correction. Avoid consensus language. Cite a report only once per paragraph. For a headline without body text copy its original title exactly as the quote, including punctuation. Keep dates and figures as quoted. Omit unsupported details.");
+        if reports.iter().all(|r| r.passage.text.trim().is_empty()) {
+            system.push_str(" All reports are headlines. Override the length target with just 1–3 short paragraphs. Start with E1 and distinguish any other event explicitly.");
+        }
+    }
     if event.id.starts_with("research-") {
         system.push_str(" Search matches may concern different events. Separate them. Attribute headline-only information explicitly and explain limits. Never use agreement or disputed for search results. Never infer confirmation of a social post or independent corroboration from search rank or repeated titles.");
     }
@@ -308,7 +314,7 @@ pub(super) async fn generate(
     let body = json!({
         "model":route,"stream":false,"max_tokens":2500,
         "messages":[{"role":"system","content":system},{"role":"user","content":input.to_string()}],
-        "response_format":{"type":"json_schema","json_schema":{"name":"cited_answer","strict":true,"schema":schema(&reports)}}
+        "response_format":{"type":"json_schema","json_schema":{"name":"cited_answer","strict":true,"schema":schema(&reports, reading.is_article())}}
     });
     let reply = model::dispatch(base, token, body).await?;
     let aliases = reports
@@ -329,12 +335,16 @@ fn quotable(field: &str) -> bool {
     field.chars().nth(7).is_some() && field.chars().any(char::is_alphanumeric)
 }
 
-fn schema(evidence: &[Report<'_>]) -> Value {
+fn schema(evidence: &[Report<'_>], article: bool) -> Value {
+    let mut kinds = vec!["overview", "emphasis", "uncertain", "correction"];
+    if !article {
+        kinds.extend(["agreement", "disputed"]);
+    }
     let ids: Vec<_> = evidence.iter().map(|p| &p.id).collect();
     let reference = json!({"type":"object","additionalProperties":false,"required":["source","quote"],
         "properties":{"source":{"type":"string","enum":ids},"quote":{"type":"string"}}});
     let claim = json!({"type":"object","additionalProperties":false,"required":["kind","text","evidence"],
-        "properties":{"kind":{"type":"string","enum":["overview","emphasis","agreement","disputed","uncertain","correction"]},
+        "properties":{"kind":{"type":"string","enum":kinds},
         "text":{"type":"string"},"evidence":{"type":"array","items":reference}}});
     json!({"type":"object","additionalProperties":false,"required":["claims"],
         "properties":{"claims":{"type":"array","items":claim}}})

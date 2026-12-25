@@ -67,6 +67,10 @@ pub(crate) struct Reading {
 }
 
 impl Reading {
+    pub(crate) fn is_article(&self) -> bool {
+        self.article.is_some()
+    }
+
     pub(crate) fn selection(
         &self,
         event: &crate::types::Event,

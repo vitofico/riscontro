@@ -32,6 +32,18 @@ internal fun deliveredIds(previous: Set<String>, current: Set<String>, post: () 
     return previous.intersect(current)
 }
 
+internal fun Failure.messageId() = when {
+    status == 429 -> R.string.limited
+    code == "credentials" -> R.string.rejected
+    code == "stale" || code == "missing" -> R.string.story_changed
+    code == "busy" -> R.string.ai_busy
+    code == "unsupported_response" -> R.string.reading_unverified
+    code == "invalid_evidence" -> R.string.ai_evidence
+    code == "token" -> R.string.ai_key
+    code == "model" || code == "model_rate_limited" -> R.string.ai_unavailable
+    else -> R.string.invalid
+}
+
 internal fun Failure.invalidatesSession() =
     (status == 401 && code == "session") || (status == 409 && code == "identity_changed")
 

@@ -501,7 +501,7 @@ export function Ask({
     wait(true);fail(false);
     run(async () => {
       try {
-        const reply = await api<{ claims: Claim[]; budget: Budget; background?: Article[] }>(
+        const reply = await api<{ claims: Claim[]; budget: Budget; reading_fallback?: boolean; background?: Article[] }>(
           "events/" + encodeURIComponent(event.id) + "/ask",
           {
             lang, version: event.version, token: token || undefined, question: prompt,
@@ -515,7 +515,7 @@ export function Ask({
           rememberChoice(learnKey,topic,{style,depth});
           setLearned(learnedChoice(learnKey,topic));
         }
-        store([...previous, { claims: reply.claims, question: prompt, background:web ? reply.background ?? [] : undefined }]);
+        store([...previous, { claims: reply.claims, reading_fallback: reply.reading_fallback, question: prompt, background:web ? reply.background ?? [] : undefined }]);
         select(undefined);
         onBudget(reply.budget);
         if (!article) { setDraft(""); edit(""); }
@@ -590,7 +590,7 @@ export function Ask({
         {!eligible.length && <small role="alert">{l.one}</small>}
       </div>}
       <div role="status" className="visually-hidden">
-        {answer && (answer.claims.length ? t("answer") : t("unsupported"))}
+        {answer && !answer.reading_fallback && (answer.claims.length ? t("answer") : t("unsupported"))}
       </div>
       {failed && fallbackView && <details className="retry-reading"><summary>{ui.manual}</summary>{fallbackView}</details>}
       {waiting && <div role="status" className="studio-info"><progress/>{l.loading}</div>}
@@ -615,7 +615,7 @@ export function Ask({
               ))}
             </div>
           )}
-          <small>{r("answer")}</small>
+          {!answer.reading_fallback && <small>{r("answer")}</small>}
           {answer.claims.length ? (
             <Studio key={selected+"-"+answers.length+"-"+answer.question} claims={answer.claims}
               sources={[...refs.sources,...(answer.background??[])]} lang={lang} busy={busy}
@@ -639,11 +639,11 @@ export function Ask({
             />}
             </Studio>
           ) : (
-            <p>{r("insufficient")}</p>
+            <p role="status">{answer.reading_fallback ? copy.unverified : r("insufficient")}</p>
           )}
         </>
       )}
-      {answer?.background && <details key={selected} className="context-links result-list">
+      {answer?.background && <details key={selected} open={answer.reading_fallback && !!answer.background.length} className="context-links result-list">
         <summary>{answer.background.length ? ui.results+" · "+answer.background.length : copy.noWeb}</summary>
         {!!answer.background.length && <small>{ui.found}</small>}
         {answer.background.map((s,i) => (
@@ -657,7 +657,7 @@ export function Ask({
         <summary>{ui.ask}</summary>
         {answer && <>
           {consent}
-          <small>{copy.memory}</small>
+          {!answer.reading_fallback && <small>{copy.memory}</small>}
           {reset}
         </>}
         <form onSubmit={e=>{e.preventDefault();submit(false)}}>
