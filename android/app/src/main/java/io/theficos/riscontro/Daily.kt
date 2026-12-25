@@ -31,8 +31,9 @@ internal fun Story.seconds(): Int {
     return maxOf(25, 10 + ceil(count / 3.5).toInt())
 }
 
-internal fun Profile.lastReading(today: LocalDate, zone: ZoneId): LocalDate {
-    val last = read.values.maxOfOrNull { it.at } ?: return today.minusDays(6)
+internal fun Profile.briefingStart(today: LocalDate, zone: ZoneId): LocalDate? {
+    if (paused) return null
+    val last = read.values.maxOfOrNull { it.at } ?: return null
     return Instant.ofEpochMilli(last).atZone(zone).toLocalDate().coerceAtMost(today)
 }
 

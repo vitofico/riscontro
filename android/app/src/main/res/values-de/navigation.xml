@@ -1,5 +1,5 @@
 <resources>
-    <string name="sections">Rubriken</string>
+    <string name="more_sections">Mehr</string>
     <string name="clear_field">Löschen</string>
     <string name="last_sync">Zuletzt aktualisiert · %1$s</string>
     <string name="settings_failed">Android-Einstellungen konnten nicht geöffnet werden. Prüfe die Benachrichtigungen in den Geräteeinstellungen.</string>

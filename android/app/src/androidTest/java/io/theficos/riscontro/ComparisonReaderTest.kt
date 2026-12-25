@@ -60,7 +60,10 @@ class ComparisonReaderTest {
                 }
             }
             awaitText("Today")
-            scenario.onActivity { section.value = Section.SEARCH }
+            tap("More")
+            awaitText("Search offline")
+            awaitGone("Catch up")
+            tap("Search offline")
             awaitText("Search offline")
             scenario.onActivity { section.value = Section.UPDATES }
             awaitText("Updates")

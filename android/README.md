@@ -36,7 +36,7 @@ Some browsers show an extra confirmation when Android opens a link from another 
 
 ## Reading and storage
 
-- Use the section menu to reach sections beyond the visible chips. Reselect a section to return to its first story. The refresh button and pull gesture update the edition. Local search includes available archived saves.
+- Today, Briefing and Saved are shortcuts. More opens Updates, Topics, Seven days, offline search, questions and refresh. Reselect a section to return to its first story. The refresh button and pull gesture update the edition. Local search includes available archived saves.
 - In a story, jump to the reports to inspect original coverage. Search across titles and publications, including words with accents. The reader keeps the thread trail on rotation.
 
 - In **Saved**, choose stories, search by title or publication and include or exclude the matches. **Only new or updated stories** uses the last 500 saved versions recorded on this device. Choose **Export HTML** and a destination in the system file picker. Exports remain readable after sign-out. The app clears its encrypted export history on sign-out.
@@ -68,7 +68,7 @@ Some browsers show an extra confirmation when Android opens a link from another 
 
 Open Appearance from sign-in or Settings. The defaults are Edicola by day and Vespro by night. Choose Riviera, Fondale or either Aegean variant independently. Use Aegean day and night selects both variants and follows the device without changing type or spacing. System follows device appearance. OLED keeps the night accent and switches the canvas to black. Typeface, size, column width and list density are device settings that survive sign-out. Android font scaling remains active.
 
-Briefing picks unread and revised stories from your pinned regions, international coverage, followed topics and discovery. Choose a 5, 10 or 20 minute reading window. Estimates cover in-app text only. Catch up uses the date of the last recorded read, or seven calendar days on a first visit, and includes revisions to older stories. Both views work from the available edition without an AI request.
+Briefing picks unread and revised stories from your pinned regions, international coverage, followed topics and discovery. Choose a 5, 10 or 20 minute reading window. Estimates cover in-app text only. Briefing resumes from your last recorded reading day and includes revisions to older stories. On a first visit or with history paused it starts with today. The selection uses the available edition without an AI request.
 
 During device verification, exercise independent day and night choices, Aegean in both modes, OLED, large text, narrow columns and TalkBack. Open stories in a five-minute briefing and confirm that marking them read leaves the current selection stable.
 
@@ -76,7 +76,7 @@ During device verification, exercise independent day and night choices, Aegean i
 
 - Follow a person, institution, topic or phrase from Topics. Up to 30 terms sync through your profile. Matching ignores capitalization, accents and punctuation, but respects whole words and their order. Add translations separately. These alerts coexist with following individual story threads.
 - Updates can be grouped into a single optional notification. It opens the inbox and shows only a count. Local quiet hours default to 22:00–08:00 and can be changed or switched off in Settings. The next eligible WorkManager run collects pending updates. Delivery is approximate.
-- Seven days shows the last seven calendar dates present in the rolling edition, including already read stories. Briefing, Catch up and Seven days offer foreground audio. Riscontro asks the system TTS engine for installed voices that declare offline support. An AI overview uses your edition language. A translated headline uses the language indicated by the edition. For missing local voices, install them in Android settings or explicitly skip the affected articles. There is no cloud speech fallback. Choose a trusted system engine. Leaving the view, switching accounts or putting the app in the background stops playback.
+- Seven days shows the last seven calendar dates present in the rolling edition, including already read stories. Briefing and Seven days offer foreground audio. Riscontro asks the system TTS engine for installed voices that declare offline support. An AI overview uses your edition language. A translated headline uses the language indicated by the edition. For missing local voices, install them in Android settings or explicitly skip the affected articles. There is no cloud speech fallback. Choose a trusted system engine. Leaving the view, switching accounts or putting the app in the background stops playback.
 - Ask across stories uses the same server-side allowance and route as individual questions. Answers stay in memory and include expandable source references. Institutional releases carry their own label.
 - Conditional edition refreshes reuse the encrypted snapshot for a matching server validator, language and session. Changes to sources, budgets or local comparisons invalidate the validator.
 

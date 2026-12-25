@@ -1,5 +1,5 @@
 <resources>
-    <string name="sections">Sections</string>
+    <string name="more_sections">More</string>
     <string name="clear_field">Clear</string>
     <string name="last_sync">Last refresh · %1$s</string>
     <string name="settings_failed">Could not open Android settings. Check notifications in your device settings.</string>

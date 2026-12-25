@@ -14,7 +14,6 @@
     <string name="narrow">Colonne strette</string>
     <string name="defaults">Ripristina</string>
     <string name="briefing">Rassegna</string>
-    <string name="catchup">Recupera</string>
     <string name="digest_help">Notizie da leggere dai tuoi paesi e dal mondo. Scegli il tempo di lettura.</string>
     <string name="catchup_help">Notizie da leggere da %1$s e aggiornamenti alle storie già lette.</string>
     <string name="minutes">%1$d min</string>

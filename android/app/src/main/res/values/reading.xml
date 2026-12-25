@@ -19,7 +19,6 @@
     <string name="narrow">Narrow columns</string>
     <string name="defaults">Restore defaults</string>
     <string name="briefing">Briefing</string>
-    <string name="catchup">Catch up</string>
     <string name="digest_help">Unread picks from your regions and around the world. Choose a reading time.</string>
     <string name="catchup_help">Unread reports since %1$s and updates to stories you read.</string>
     <string name="minutes">%1$d min</string>

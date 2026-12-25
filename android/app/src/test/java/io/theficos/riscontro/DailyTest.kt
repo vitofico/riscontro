@@ -44,12 +44,13 @@ class DailyTest {
         assertEquals(setOf(revised, fresh), picks.toSet())
     }
 
-    @Test fun dateBoundaryIsLocalAndFirstVisitUsesOneWeek() {
+    @Test fun briefingResumesLocallyAndDefaultsToTodayWithoutActiveHistory() {
         val today = LocalDate.parse("2026-03-23")
         val zone = ZoneId.of("Europe/Madrid")
         val at = Instant.parse("2026-03-20T23:30:00Z").toEpochMilli()
         val p = Profile(read = mapOf("news" to story("news").cursor().copy(at = at)))
-        assertEquals(LocalDate.parse("2026-03-21"), p.lastReading(today, zone))
-        assertEquals(today.minusDays(6), Profile().lastReading(today, zone))
+        assertEquals(LocalDate.parse("2026-03-21"), p.briefingStart(today, zone))
+        assertNull(Profile().briefingStart(today, zone))
+        assertNull(p.copy(paused = true).briefingStart(today, zone))
     }
 }
