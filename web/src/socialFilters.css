@@ -1,0 +1,27 @@
+.social-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: .45rem;
+}
+.social-filters select {
+  min-width: 0;
+  color: inherit;
+  font: .9rem var(--body-face);
+  background: var(--raised);
+  padding: .5rem;
+  border: 1px solid var(--field);
+  border-radius: .6rem;
+  text-overflow: ellipsis;
+}
+.social-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: .25rem 0;
+}
+.social-count button {
+  color: var(--green);
+  font: 600 .9rem var(--body-face);
+  padding: .6rem .1rem;
+}

@@ -4,13 +4,29 @@ import { readerCopy } from "./readerCopy";
 import { evidenceFor, indexReports } from "./readerEvidence";
 
 type Voice = Pick<SpeechSynthesisVoice, "lang" | "localService">;
-export function localVoices<V extends Voice>(voices: V[]) {
-  const map = new Map<string, V>();
+export function voiceGroups<V extends Voice>(voices: V[]) {
+  const map = new Map<string, V[]>();
   for (const voice of voices) {
     const key = voice.lang.toLowerCase().split(/[-_]/)[0];
-    if (voice.localService === true && !map.has(key)) map.set(key, voice);
+    if (voice.localService !== true) continue;
+    const group = map.get(key);
+    if (group) group.push(voice);
+    else map.set(key, [voice]);
   }
   return map;
+}
+
+export function localVoices<V extends Voice>(voices: V[]) {
+  return new Map([...voiceGroups(voices)].map(([key, group]) => [key, group[0]]));
+}
+
+export function chosenVoices(
+  groups: Map<string, SpeechSynthesisVoice[]>,
+  preferences: Record<string, string>,
+) {
+  return [...groups].map(([key, group]) =>
+    group.find((voice) => voice.voiceURI === preferences[key]) ?? group[0]
+  );
 }
 
 export function passages(text: string) {
@@ -167,4 +183,21 @@ export function narrationSeconds(items: { text: string }[], rate: number) {
       60) /
       (150 * rate),
   );
+}
+
+export function remainingSeconds(
+  items: { text: string; chunks: string[] }[],
+  index: number,
+  part: number,
+  rate: number,
+  stopAfter: boolean,
+) {
+  // Pause resumes at the start of the active passage.
+  const text = items[index].chunks.slice(part).join(" ");
+  const rest = stopAfter ? [] : items.slice(index + 1);
+  return narrationSeconds([{ text }, ...rest], rate);
+}
+
+export function duration(seconds: number) {
+  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }

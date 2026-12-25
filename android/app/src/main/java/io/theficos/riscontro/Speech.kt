@@ -73,7 +73,17 @@ internal fun narration(stories: List<Story>, language: String, live: Boolean = t
             .map { Segment(lang, it, index) }
     }
 
+private fun TextToSpeech.localVoices() = voices.orEmpty().filter {
+    !it.isNetworkConnectionRequired &&
+        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+}.groupBy { it.locale.language }
+
+private fun Map<String, List<Voice>>.choices(): VoiceChoices = mapValues { (_, options) ->
+    options.map { AudioVoice(it.name, it.locale.toLanguageTag(), it.quality) }
+}
+
 private class Speaker(
+    private val found: (VoiceChoices) -> Unit,
     private val progress: (Int) -> Unit,
     private val missing: (Set<String>) -> Unit,
     private val complete: (Boolean) -> Unit
@@ -101,7 +111,27 @@ private class Speaker(
         release = null
     }
 
-    fun play(context: Context, items: List<Segment>, start: Int, partial: Boolean, rate: Float) {
+    // Enumerate on demand without acquiring audio focus or submitting text.
+    fun inspect(context: Context) {
+        stop()
+        val run = generation
+        handler.postDelayed({ if (run == generation) stop() }, 15_000)
+        try {
+            engine = TextToSpeech(context.applicationContext) { status ->
+                handler.post {
+                    if (run != generation) return@post
+                    if (status == TextToSpeech.SUCCESS) {
+                        runCatching { engine?.localVoices()?.choices() }.getOrNull()?.let(found)
+                    }
+                    stop()
+                }
+            }
+        } catch (_: RuntimeException) {
+            stop()
+        }
+    }
+
+    fun play(context: Context, items: List<Segment>, start: Int, partial: Boolean, rate: Float, preferredVoices: Map<String, String>) {
         stop()
         val run = generation
         fun finish(success: Boolean) {
@@ -141,11 +171,15 @@ private class Speaker(
                     }
                     guarded setup@{
                         tts.setAudioAttributes(attributes)
-                        if (tts.setSpeechRate(rate) != TextToSpeech.SUCCESS) return@setup finish(false)
-                        val voices = tts.voices.orEmpty().filter {
-                            !it.isNetworkConnectionRequired &&
-                                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
-                        }.groupBy { it.locale.language }.mapValues { (_, options) -> options.maxBy { it.quality } }
+                        if (tts.setSpeechRate(rate) != TextToSpeech.SUCCESS)
+                            return@setup finish(false)
+                        val available = tts.localVoices()
+                        val choices = available.choices()
+                        found(choices)
+                        val voices = available.mapValues { (lang, group) ->
+                            val preferred = choices.getValue(lang).choose(preferredVoices[lang])
+                            group.first { it.name == preferred.name }
+                        }
                         val absent = items.drop(start).map { it.language }.toSet() - voices.keys
                         if (absent.isNotEmpty() && (!partial || items.drop(start).none { it.language in voices })) {
                             stop()
@@ -164,6 +198,7 @@ private class Speaker(
                             handler.postDelayed(timeout, 20_000L + (item.text.length * 300L / rate).toLong())
                             if ((tts.voice?.name != voice.name && tts.setVoice(voice) != TextToSpeech.SUCCESS) ||
                                 tts.voice?.name != voice.name || tts.voice?.isNetworkConnectionRequired != false ||
+                                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED in tts.voice?.features.orEmpty() ||
                                 tts.speak(item.text, TextToSpeech.QUEUE_FLUSH, null, index.toString()) != TextToSpeech.SUCCESS)
                                 finish(false)
                         }
@@ -210,6 +245,7 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
     var queue by remember { mutableStateOf(false) }
     var single by remember { mutableStateOf(false) }
     var extended by remember { mutableStateOf(false) }
+    var preferred by remember { mutableStateOf(emptyMap<String, String>()) }
     var quiet by remember { mutableStateOf(false) }
     val labels = if (extended) mapOf("correction" to tr(R.string.correction),
         "disputed" to tr(R.string.disputed), "uncertain" to tr(R.string.uncertain)) else emptyMap()
@@ -224,13 +260,23 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
         var failed by remember { mutableStateOf(false) }
         var index by remember { mutableIntStateOf(-1) }
         var missing by remember { mutableStateOf(emptySet<String>()) }
-        val speaker = remember { Speaker({ index = it }, { playing = false; missing = it }) { success ->
+        var voices by remember { mutableStateOf<VoiceChoices>(emptyMap()) }
+        var skipping by remember { mutableStateOf(false) }
+        val speaker = remember { Speaker({ voices = it }, { index = it }, { playing = false; missing = it }) { success ->
             playing = false
             failed = !success
             if (success) index = -1
         } }
         LifecycleResumeEffect(Unit) {
             onPauseOrDispose { speaker.stop(); playing = false }
+        }
+        if (queue && !playing) {
+            LifecycleResumeEffect(Unit) {
+                voices = emptyMap()
+                val probe = Speaker({ voices = it }, {}, {}, {})
+                probe.inspect(context)
+                onPauseOrDispose { probe.stop() }
+            }
         }
         fun stop() {
             speaker.stop()
@@ -243,13 +289,18 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
             if (position !in segments.indices) return
             stop()
             index = position
+            skipping = partial
             if (hold) return
             playing = true
-            speaker.play(context, playbackQueue(segments, index, stopAfter), index, partial, rate)
+            speaker.play(context, playbackQueue(segments, index, stopAfter), index, partial, rate, preferred)
         }
-        fun step(position: Int) = play(position, hold = !playing && !failed && missing.isEmpty())
+        fun step(position: Int) = play(position, skipping, hold = !playing && !failed && missing.isEmpty())
         val story = segments.getOrNull(index)?.story
         val minutes = remember(segments, rate) { listeningMinutes(segments, rate) }
+        val remainingTime = remember(segments, index, stopAfter, skipping, rate, voices) {
+            if (index < 0) null else audioTime(playbackQueue(segments, index, stopAfter).drop(index)
+                .filter { !skipping || it.language in voices }, rate)
+        }
         Column(Modifier.padding(horizontal = 16.dp).heightIn(max = 220.dp)
             .verticalScroll(rememberScrollState())) {
             if (story != null) {
@@ -275,7 +326,7 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
             }
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 OutlinedButton({
-                    if (playing) { speaker.stop(); playing = false } else play(index.coerceAtLeast(0))
+                    if (playing) { speaker.stop(); playing = false } else play(index.coerceAtLeast(0), index >= 0 && skipping)
                 }, enabled = segments.isNotEmpty()) { Text(tr(when {
                     playing -> R.string.voice_pause
                     index >= 0 -> R.string.voice_resume
@@ -306,7 +357,8 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
                 }
             }
             TextButton({ queue = true }) {
-                Text(tr(R.string.audio_queue_title) + " · ${groups.size}/${stories.size} · ≈ $minutes min · $rate×")
+                val duration = remainingTime?.let { tr(R.string.audio_remaining, it) } ?: "≈ $minutes min"
+                Text(tr(R.string.audio_queue_title) + " · ${groups.size}/${stories.size} · $duration · $rate×")
             }
         }
         if (queue) AlertDialog(
@@ -317,6 +369,14 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
                 LazyColumn {
                     item {
                         Text(tr(R.string.audio_local_only_voice) + " · ≈ $minutes min")
+                        for (lang in segments.map { it.language }.distinct()) {
+                            val group = voices[lang].orEmpty()
+                            if (group.size > 1) key(lang) {
+                                VoicePicker(lang, group, preferred[lang], !playing) {
+                                    preferred = preferred + (lang to it)
+                                }
+                            }
+                        }
                         Text(tr(R.string.audio_voice_speed), style = MaterialTheme.typography.labelLarge)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             for (speed in listOf(.75f, 1f, 1.25f, 1.5f, 2f))
@@ -334,7 +394,8 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
                         HorizontalDivider()
                         TextButton({ expanded = !expanded }, expandedState(expanded).fillMaxWidth().semantics { selected = story == id }) {
                             if (story == id) Text("▶  ")
-                            Text(segments[parts.first()].language.uppercase() + " · " + stories[id].title,
+                            val duration = remember(parts, rate) { audioTime(parts.map { segments[it] }, rate) }
+                            Text(segments[parts.first()].language.uppercase() + " · ≈ $duration · " + stories[id].title,
                                 Modifier.weight(1f), color = if (story == id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                             DisclosureMark(expanded)
                         }

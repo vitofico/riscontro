@@ -1,0 +1,12 @@
+<resources>
+    <string name="export_choose">Choose saved stories</string>
+    <string name="export_search">Title or publication</string>
+    <string name="export_include">Include matches</string>
+    <string name="export_exclude">Exclude matches</string>
+    <string name="export_fresh">Only new or updated stories</string>
+    <string name="export_notice">Anyone with the HTML file can read the stories and cited reports.</string>
+    <string name="export_count">Stories · %1$d/%2$d   Current reports · %3$d</string>
+    <string name="export_file">Export HTML</string>
+    <string name="export_success">HTML file saved</string>
+    <string name="export_failure">Could not export. Check your selection and try again.</string>
+</resources>

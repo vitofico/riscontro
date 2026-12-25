@@ -36,6 +36,12 @@ Some browsers show an extra confirmation when Android opens a link from another 
 
 ## Reading and storage
 
+- In **Saved**, choose stories, search by title or publication and include or exclude the matches. **Only new or updated stories** uses the last 500 saved versions recorded on this device. Choose **Export HTML** and a destination in the system file picker. Exports remain readable after sign-out. The app clears its encrypted export history on sign-out.
+- Open the HTML file in a browser to jump to a day, publication, source language, correction, dispute or open question. The file counts distinct reports, including cited history. The selection preview counts current reports only.
+- Open the listening queue to choose an installed local voice for each language with multiple voices. Estimated time left updates between passages. Select a transcript passage to play from there.
+- Filter Bluesky leads by account, feed language or available story links. Sorting by date and resetting the filters leave your edition preferences unchanged.
+
+
 - In **Today**, turn on **Only 2+ reporting sources** to hide stories with fewer than two distinct reporting origins. Turn it off to see all stories again. Under **Settings → Coverage and order**, **Multiple sources first** prioritizes these stories on this device while keeping today’s live coverage ahead of older articles. In chronological mode, the preference breaks ties within a day. Reprints of one agency report count once. Institutional statements, social posts and unknown sources do not count.
 
 - On first launch and for accounts without a language preference, Riscontro chooses the first supported Android language, falling back to English. Under **Settings → Reading language**, choose English, French, German, Italian or Spanish to sync a preference with the account. **Use device language** follows Android on this device only. Updating the downloaded edition requires a connection.

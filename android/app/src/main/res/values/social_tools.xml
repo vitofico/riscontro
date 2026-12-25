@@ -1,0 +1,13 @@
+<resources>
+    <string name="lead_account">All accounts</string>
+    <string name="lead_language">All feed languages</string>
+    <string name="lead_related">All posts</string>
+    <string name="lead_linked">With related stories</string>
+    <string name="lead_unlinked">Without related stories</string>
+    <string name="lead_order">Feed order</string>
+    <string name="lead_newest">Newest first</string>
+    <string name="lead_oldest">Oldest first</string>
+    <string name="lead_reset">Reset filters</string>
+    <string name="lead_filters">Filters</string>
+    <string name="lead_count">Matches · %1$d / %2$d</string>
+</resources>

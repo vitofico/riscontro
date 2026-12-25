@@ -47,6 +47,34 @@ class ComparisonReaderTest {
         assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
+    @Test fun savedSelectionCanBeClearedAndRestrictedToChanges() {
+        val report = Source("r", "Daily", "en", "Park reopens", "2026-12-24")
+        val story = Story("s", 1, report.title, report.date, "Nature", "IT", listOf(report))
+        val snapshot = Snapshot(session = Session("https://example.test", "mock", "id", "user", Long.MAX_VALUE),
+            exportedVersions = mapOf("s" to 1))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        Column(Modifier.safeDrawingPadding()) {
+                            SavedExport(listOf(story, story.copy(id = "new", title = "Other story")),
+                                snapshot, reader, false)
+                        }
+                    }
+                }
+            }
+            tap("Choose saved stories")
+            awaitText("Stories · 2/2")
+            tap("Exclude matches")
+            awaitText("Stories · 0/2")
+            tap("Include matches")
+            awaitText("Stories · 2/2")
+            tap("Only new or updated stories")
+            awaitText("Stories · 1/2")
+        }
+    }
+
     @Test fun appearancePresetAndUndoUpdateThePreview() {
         val bottom = mutableStateOf(false)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

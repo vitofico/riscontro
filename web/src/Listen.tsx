@@ -13,8 +13,18 @@ import {
 import type { Language, Story } from "./data";
 import { translate } from "./i18n";
 import { readerCopy } from "./readerCopy";
+import {
+  narration, narrationSeconds, remainingSeconds, duration, chosenVoices, voiceGroups,
+} from "./speech";
 import "./listen.css";
-import { narration, narrationSeconds } from "./speech";
+
+const controls = {
+  it: ["Voce locale", "Tempo rimasto", "Seleziona un passaggio per ascoltare da lì."],
+  en: ["Local voice", "Time left", "Select a passage to listen from there."],
+  es: ["Voz local", "Tiempo restante", "Selecciona un pasaje para escuchar desde ahí."],
+  fr: ["Voix locale", "Temps restant", "Sélectionnez un passage pour commencer l’écoute à cet endroit."],
+  de: ["Lokale Stimme", "Verbleibende Zeit", "Wähle einen Abschnitt, um dort mit dem Hören zu beginnen."],
+};
 
 export function Listen({
   stories,
@@ -25,6 +35,7 @@ export function Listen({
 }) {
   const t = translate(lang),
     r = readerCopy(lang);
+  const [voiceLabel, remaining, hint] = controls[lang];
   const [voices, updateVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [waiting, wait] = useState(true);
   const [single, only] = useState(false);
@@ -41,9 +52,12 @@ export function Listen({
   const active = useRef<SpeechSynthesisUtterance | null>(null);
   const synth = window.speechSynthesis;
   const supported = !!synth && !!window.SpeechSynthesisUtterance;
+  const [preferences, prefer] = useState<Record<string, string>>({});
+  const groups = useMemo(() => voiceGroups(voices), [voices]);
+  const selected = useMemo(() => chosenVoices(groups, preferences), [groups, preferences]);
   const items = useMemo(
-    () => narration(stories, lang, voices, single, extended),
-    [stories, lang, voices, single, extended],
+    () => narration(stories, lang, selected, single, extended),
+    [stories, lang, selected, single, extended],
   );
   const content = useMemo(
     () => JSON.stringify(items.map((i) => [i.id, i.text, i.voice.voiceURI])),
@@ -232,8 +246,10 @@ export function Listen({
         ))}
       </select>
       <small>
-        {t("audioLength")} · ≈ {Math.ceil(narrationSeconds(items, rate) / 60)}{" "}
-        min
+        {current ? remaining : t("audioLength")} · ≈{" "}
+        {duration(current
+          ? remainingSeconds(items, index, part, rate, stopAfter)
+          : narrationSeconds(items, rate))}
       </small>
       {error ? (
         <small role="alert">{t("voiceError")}</small>
@@ -281,17 +297,38 @@ export function Listen({
           />
           {r("extended")}
         </label>
+        {[...groups].map(([key, group]) => {
+          const item = items.find((item) => group.includes(item.voice));
+          if (group.length < 2 || !item) return null;
+          return (
+            <label key={key} className="voice-choice">
+              {voiceLabel} · {key.toUpperCase()}
+              <select
+                disabled={!!current}
+                value={item.voice.voiceURI}
+                onChange={(e) => prefer({ ...preferences, [key]: e.target.value })}
+              >
+                {group.map((voice) => (
+                  <option key={voice.voiceURI} value={voice.voiceURI}>
+                    {voice.name} ({voice.lang})
+                  </option>
+                ))}
+              </select>
+            </label>
+          );
+        })}
         <ol className="voice-queue">
           {items.map((item, i) => (
             <li key={item.id} aria-current={index === i ? "step" : undefined}>
               <details open={i === index}>
                 <summary>
                   <span lang={item.titleLang}>{item.title}</span>{" "}
-                  <small>{item.voice.lang.toUpperCase()}</small>
+                  <small>{item.voice.lang.toUpperCase()} · ≈ {duration(narrationSeconds([item], rate))}</small>
                 </summary>
                 <button type="button" onClick={() => play(i)}>
                   <Headphones size={16} /> {t("listen")}
                 </button>
+                <small>{hint}</small>
                 {item.chunks.map((chunk, j) => (
                   <button type="button" className="voice-passage" key={j}
                     aria-current={index === i && part === j ? "step" : undefined}

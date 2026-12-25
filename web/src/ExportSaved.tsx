@@ -3,20 +3,34 @@ import { Download } from "lucide-react";
 import { downloadSaved, type ExportOptions } from "./offline";
 import { readerCopy } from "./readerCopy";
 import { translate } from "./i18n";
-import type { Language, Story } from "./data";
+import { sensitive, type Language, type Story } from "./data";
+import { changeSelection, currentReports, matchesExport, needsExport } from "./exportSelection";
+import "./exportSelection.css";
+
+const labels = {
+  en: ["Choose stories", "Title or publication", "Include matches", "Exclude matches", "Only new or updated stories", "Current reports"],
+  it: ["Scegli le notizie", "Titolo o testata", "Includi risultati", "Escludi risultati", "Solo notizie nuove o aggiornate", "Articoli attuali"],
+  es: ["Elegir noticias", "Título o medio", "Incluir resultados", "Excluir resultados", "Solo noticias nuevas o actualizadas", "Artículos actuales"],
+  fr: ["Choisir les sujets", "Titre ou média", "Inclure les résultats", "Exclure les résultats", "Seulement les sujets nouveaux ou actualisés", "Articles actuels"],
+  de: ["Beiträge auswählen", "Titel oder Medium", "Treffer hinzufügen", "Treffer entfernen", "Nur neue oder aktualisierte Beiträge", "Aktuelle Berichte"],
+};
 
 export function ExportSaved({
   stories,
   events,
   lang,
   live,
+  history,
+  soften,
   onDownload,
 }: {
   stories: Story[];
   events: Story[];
   lang: Language;
   live: boolean;
-  onDownload: () => void;
+  history?: Record<string, number>;
+  soften: boolean;
+  onDownload: (downloaded: Story[]) => void;
 }) {
   const r = readerCopy(lang),
     t = translate(lang);
@@ -35,11 +49,24 @@ export function ExportSaved({
       URL.revokeObjectURL(file.url);
     };
   }, [file]);
+  // The parent keys this component by the ordered story IDs and versions.
+  const [ids, setIds] = useState(() => new Set(stories.map(s => s.id)));
+  const [query, search] = useState("");
+  const [choose, placeholder, include, exclude, fresh, reports] = labels[lang];
+  const selected = stories.filter(s => ids.has(s.id));
+  const title = (s: Story) => soften && sensitive(s) ? t("clipWatch") : s.title;
+  const matches = stories.filter(s => matchesExport(title(s), s, query));
+  function select(next: Set<string>) {
+    setIds(next);
+    setFile(undefined);
+    setFailed(false);
+  }
   function start() {
+    if (!selected.length) return;
     const { typeface, measure } = document.documentElement.dataset;
     try {
       setFile(
-        downloadSaved(stories, events, lang, live, {
+        downloadSaved(selected, events, lang, live, {
           ...options,
           sans: appearance && typeface === "sans",
           narrow: appearance && measure === "narrow",
@@ -51,18 +78,40 @@ export function ExportSaved({
       setFailed(true);
       return;
     }
-    onDownload();
+    onDownload(selected);
   }
   return (
     <div className="export-saved">
       <button
+        disabled={!selected.length}
         className="download-saved"
         aria-describedby="offline-note"
         onClick={start}
       >
-        <Download size={16} /> {t("offline")} · {stories.length}
+        <Download size={16} /> {t("offline")} · {selected.length}
       </button>
       <small id="offline-note">{t("fileNote")}</small>
+      <details className="export-picker">
+        <summary>{choose} · {selected.length}/{stories.length}</summary>
+        <input type="search" aria-label={placeholder} placeholder={placeholder}
+          value={query} onChange={e => search(e.target.value)} />
+        <div className="bulk">
+          <button disabled={!matches.length} onClick={() => select(changeSelection(ids, matches, true))}>{include}</button>
+          <button disabled={!matches.length} onClick={() => select(changeSelection(ids, matches, false))}>{exclude}</button>
+          <button onClick={() => select(new Set(stories.filter(s => needsExport(s, history)).map(s => s.id)))}>{fresh}</button>
+        </div>
+        <div className="choices">
+          {!matches.length && <small>{t("emptyFeed")}</small>}
+          {matches.map(s => (
+            <label key={s.id}>
+              <input type="checkbox" checked={ids.has(s.id)}
+                onChange={e => select(changeSelection(ids, [s], e.target.checked))} />
+              <span lang={soften && sensitive(s) ? lang : s.display_lang || s.sources[0]?.lang}>{title(s)}</span>
+            </label>
+          ))}
+        </div>
+        <small aria-live="polite">{t("saved")} · {selected.length}/{stories.length} · {reports} · {currentReports(selected)}</small>
+      </details>
       <details>
         <summary>{r("options")}</summary>
         {(["current", "noUrls", "noTime", "neutral", "revisit"] as const).map(

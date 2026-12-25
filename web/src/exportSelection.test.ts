@@ -1,0 +1,43 @@
+import { expect, it } from "vitest";
+import { empty } from "./profile";
+import type { Story, Article } from "./data";
+import {
+  changeSelection, currentReports, matchesExport, needsExport, recordExport,
+} from "./exportSelection";
+
+const source: Article = {
+  id: "report", outlet: "El País", origin: "Agency", social: false,
+  lang: "es", title: "Noticia", date: "2026-01-01", url: "", text: "",
+};
+const story: Story = {
+  id: "one", aliases: ["before"], version: 2, date: source.date,
+  country: "ES", topic: "Housing", title: "Más casas", summary: "",
+  sources: [source, { ...source, id: "social", social: true, outlet: "Bluesky" }],
+  timeline: [], claims: [],
+};
+
+it("matches across visible titles and publications without leaking masked text", () => {
+  expect(matchesExport(story.title, story, "pais MAS")).toBe(true);
+  expect(matchesExport("Hidden", story, "casas")).toBe(false);
+  expect(matchesExport(story.title, story, "bluesky")).toBe(false);
+  expect(matchesExport(story.title, story, "")).toBe(true);
+});
+
+it("changes only matches and counts distinct current reports", () => {
+  const prior = new Set(["two"]);
+  const both = changeSelection(prior, [story], true);
+  expect(both).toEqual(new Set(["one", "two"]));
+  expect(changeSelection(both, [story], false)).toEqual(prior);
+  expect(changeSelection(prior, [], true)).toEqual(prior);
+  expect(currentReports([story, { ...story, id: "two" }])).toBe(1);
+  expect(currentReports([])).toBe(0);
+});
+
+it("records downloads against saved aliases and preserves excluded versions", () => {
+  const profile = { ...empty, saved: ["before", "two"], exports: { before: 1, two: 3, removed: 1 } };
+  expect(needsExport(story, undefined)).toBe(true);
+  expect(needsExport(story, profile.exports)).toBe(true);
+  const versions = recordExport(profile, [story]);
+  expect(versions).toEqual({ before: 2, two: 3 });
+  expect(needsExport(story, versions)).toBe(false);
+});

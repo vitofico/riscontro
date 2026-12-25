@@ -61,6 +61,13 @@ Search for `affitti Roma` in either order. Use straight or curly double quotes f
 
 The browser stores public interface files for reconnecting. Opening a story without a network connection shows a retry link that keeps your address. Export your saved stories before disconnecting to read them offline. Anyone with the exported file can read it.
 
+## Web reader tools
+
+- **Saved** opens with every visible story selected for download. Expand **Choose stories** to search titles and publications, then include or exclude the matches. **Only new or updated stories** replaces the selection across the full list using export history on this device. The browser records versions when a download starts. Check the selection again after changing the edition or filters.
+- **Offline editions** group stories by date and reports by publication and language. Follow the links under **Corrections and open issues** to jump to cited passages. The preview counts distinct current reports. The downloaded edition also counts any earlier reports needed for citations unless you exclude history.
+- **Briefing** lets you choose between installed local voices for each language in the transcript. Select a passage to start there, or use the arrows to move one passage at a time. Estimated time remaining updates at passage boundaries. Voice choices last until you leave the briefing.
+- **Bluesky leads** can be filtered by account, feed language and links to available stories. Sort by date or reset to the original order. Feed language can differ from the language of an individual post.
+
 ## Reading preferences
 
 Open **Settings** to search for reading, privacy, source and budget controls. Reading choices take effect immediately. Review and save your budget and schedule together. On Android, a new reader follows the system language until a language is selected.

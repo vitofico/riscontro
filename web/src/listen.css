@@ -70,3 +70,10 @@
     justify-content: space-between;
   }
 }
+.listen .voice-choice {
+  flex-wrap: wrap;
+}
+.listen .voice-choice select {
+  max-width: 100%;
+  border-bottom: 1px solid var(--rule-strong);
+}

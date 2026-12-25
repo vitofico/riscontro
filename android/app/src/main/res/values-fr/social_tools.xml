@@ -1,0 +1,13 @@
+<resources>
+    <string name="lead_account">Tous les comptes</string>
+    <string name="lead_language">Toutes les langues des flux</string>
+    <string name="lead_related">Toutes les publications</string>
+    <string name="lead_linked">Avec articles associés</string>
+    <string name="lead_unlinked">Sans articles associés</string>
+    <string name="lead_order">Ordre du flux</string>
+    <string name="lead_newest">Plus récentes d’abord</string>
+    <string name="lead_oldest">Plus anciennes d’abord</string>
+    <string name="lead_reset">Effacer les filtres</string>
+    <string name="lead_filters">Filtres</string>
+    <string name="lead_count">Résultats · %1$d / %2$d</string>
+</resources>

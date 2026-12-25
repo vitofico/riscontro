@@ -1,0 +1,4 @@
+<resources>
+    <string name="audio_voice">Voix locale · %1$s</string>
+    <string name="audio_remaining">Temps restant · ≈ %1$s</string>
+</resources>

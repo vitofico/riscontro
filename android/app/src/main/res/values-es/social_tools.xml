@@ -1,0 +1,13 @@
+<resources>
+    <string name="lead_account">Todas las cuentas</string>
+    <string name="lead_language">Todos los idiomas del canal</string>
+    <string name="lead_related">Todas las publicaciones</string>
+    <string name="lead_linked">Con noticias relacionadas</string>
+    <string name="lead_unlinked">Sin noticias relacionadas</string>
+    <string name="lead_order">Orden del canal</string>
+    <string name="lead_newest">Más recientes primero</string>
+    <string name="lead_oldest">Más antiguas primero</string>
+    <string name="lead_reset">Borrar filtros</string>
+    <string name="lead_filters">Filtros</string>
+    <string name="lead_count">Resultados · %1$d / %2$d</string>
+</resources>
