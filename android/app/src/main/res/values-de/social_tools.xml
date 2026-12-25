@@ -1,0 +1,13 @@
+<resources>
+    <string name="lead_account">Alle Konten</string>
+    <string name="lead_language">Alle Feed-Sprachen</string>
+    <string name="lead_related">Alle Beiträge</string>
+    <string name="lead_linked">Mit passenden Artikeln</string>
+    <string name="lead_unlinked">Ohne passende Artikel</string>
+    <string name="lead_order">Feed-Reihenfolge</string>
+    <string name="lead_newest">Neueste zuerst</string>
+    <string name="lead_oldest">Älteste zuerst</string>
+    <string name="lead_reset">Filter zurücksetzen</string>
+    <string name="lead_filters">Filter</string>
+    <string name="lead_count">Treffer · %1$d / %2$d</string>
+</resources>

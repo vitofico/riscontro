@@ -363,6 +363,8 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                     }
                     if ((tab in 1..2 || tab == 5) && current == null && !account)
                         key(tab) { Listen(stories, snapshot.editionLanguage, snapshot.edition.live) }
+                    if (tab == 4 && stories.isNotEmpty())
+                        SavedExport(stories, snapshot, reader, screen.busy)
                     val sectionTitle = tr(sections[tab])
                     EditionList(list, sectionTitle, screen.busy, reader::refresh) {
                         if (tab == 3 && stories.isNotEmpty()) item {

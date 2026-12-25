@@ -260,6 +260,27 @@ internal class Reader(private val app: Application) {
         synchronize()
     }
 
+    fun exportSaved(request: ExportRequest, uri: android.net.Uri, done: (Boolean) -> Unit) = scope.launch {
+        var written = false
+        guarded {
+            val current = data
+            val edition = current.edition ?: return@guarded
+            val stories = current.resolveExport(request) ?: return@guarded
+            try {
+                val html = offlineEdition(stories, edition.events + current.archived, request.language, edition.live)
+                val output = app.contentResolver.openOutputStream(uri, "wt") ?: return@guarded
+                output.bufferedWriter(Charsets.UTF_8).use { it.write(html) }
+            } catch (_: IOException) {
+                return@guarded
+            } catch (_: SecurityException) {
+                return@guarded
+            }
+            written = true
+            persist(current.copy(exportedVersions = current.recordExport(stories)))
+        }
+        withContext(Dispatchers.Main) { done(written) }
+    }
+
     fun refresh() = action { synchronize() }
     fun edit(vararg edits: Edit) = action {
         if (data.session == null) return@action

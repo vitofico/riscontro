@@ -1,0 +1,13 @@
+<resources>
+    <string name="lead_account">Tutti gli account</string>
+    <string name="lead_language">Tutte le lingue dei feed</string>
+    <string name="lead_related">Tutti i post</string>
+    <string name="lead_linked">Con notizie collegate</string>
+    <string name="lead_unlinked">Senza notizie collegate</string>
+    <string name="lead_order">Ordine del feed</string>
+    <string name="lead_newest">Prima i più recenti</string>
+    <string name="lead_oldest">Prima i meno recenti</string>
+    <string name="lead_reset">Azzera filtri</string>
+    <string name="lead_filters">Filtri</string>
+    <string name="lead_count">Risultati · %1$d / %2$d</string>
+</resources>

@@ -7,6 +7,8 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -32,7 +35,8 @@ internal fun spokenChunks(text: String, language: String, limit: Int = 3500): Li
         var end = minOf(start + limit, text.length)
         if (end < text.length) {
             val boundary = sentences.preceding(end + 1)
-            if (boundary > start) end = boundary
+            val word = if (boundary <= start) text.lastIndexOf(' ', end - 1) + 1 else boundary
+            if (word > start) end = word
             if (text[end].isLowSurrogate()) end--
         }
         add(text.substring(start, end))
@@ -41,15 +45,24 @@ internal fun spokenChunks(text: String, language: String, limit: Int = 3500): Li
 }
 
 // Only public material from the visible briefing, never questions or personal details.
-internal fun narration(stories: List<Story>, language: String, live: Boolean = true): List<Segment> =
+internal fun narration(stories: List<Story>, language: String, live: Boolean = true, extraLabels: Map<String, String> = emptyMap()): List<Segment> =
     stories.flatMapIndexed { index, story ->
-        val overview = story.claims.firstOrNull {
-            it.kind == "overview" && it.text.isNotBlank() && it.sources.isNotEmpty()
+        val reports = story.sources.filterNot { it.social }
+        val cited = story.claims.filter { claim ->
+            claim.text.isNotBlank() && claim.sources.isNotEmpty() &&
+                claim.sources.all { id -> reports.any { it.id == id } }
         }
-        val source = story.sources.firstOrNull()
+        val overview = cited.firstOrNull { it.kind == "overview" }
+        val source = reports.firstOrNull() ?: return@flatMapIndexed emptyList()
         val lang = if (overview == null) story.readingLanguage(language, live) else language
-        val body = overview?.text ?: listOf(story.title, story.summary).filter { it.isNotBlank() }.distinct().joinToString(". ")
-        val intro = if (overview == null) source?.outlet.orEmpty() else when (language) {
+        val body = if (overview != null) {
+            val extras = cited.mapNotNull { claim ->
+                extraLabels[claim.kind]?.takeIf { claim.kind in setOf("correction", "disputed", "uncertain") }
+                    ?.let { "$it. ${claim.text}" }
+            }
+            (extras + overview.text).joinToString(". ")
+        } else listOf(story.title, story.summary).filter { it.isNotBlank() }.distinct().joinToString(". ")
+        val intro = if (overview == null) source.outlet else when (language) {
             "fr" -> if (live) "Résumé généré par intelligence artificielle" else "Exemple de résumé"
             "de" -> if (live) "KI-generierte Zusammenfassung" else "Beispielzusammenfassung"
             "es" -> if (live) "Resumen generado por IA" else "Resumen de ejemplo"
@@ -60,7 +73,17 @@ internal fun narration(stories: List<Story>, language: String, live: Boolean = t
             .map { Segment(lang, it, index) }
     }
 
+private fun TextToSpeech.localVoices() = voices.orEmpty().filter {
+    !it.isNetworkConnectionRequired &&
+        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+}.groupBy { it.locale.language }
+
+private fun Map<String, List<Voice>>.choices(): VoiceChoices = mapValues { (_, options) ->
+    options.map { AudioVoice(it.name, it.locale.toLanguageTag(), it.quality) }
+}
+
 private class Speaker(
+    private val found: (VoiceChoices) -> Unit,
     private val progress: (Int) -> Unit,
     private val missing: (Set<String>) -> Unit,
     private val complete: (Boolean) -> Unit
@@ -88,7 +111,27 @@ private class Speaker(
         release = null
     }
 
-    fun play(context: Context, items: List<Segment>, start: Int, partial: Boolean) {
+    // Enumerate on demand without acquiring audio focus or submitting text.
+    fun inspect(context: Context) {
+        stop()
+        val run = generation
+        handler.postDelayed({ if (run == generation) stop() }, 15_000)
+        try {
+            engine = TextToSpeech(context.applicationContext) { status ->
+                handler.post {
+                    if (run != generation) return@post
+                    if (status == TextToSpeech.SUCCESS) {
+                        runCatching { engine?.localVoices()?.choices() }.getOrNull()?.let(found)
+                    }
+                    stop()
+                }
+            }
+        } catch (_: RuntimeException) {
+            stop()
+        }
+    }
+
+    fun play(context: Context, items: List<Segment>, start: Int, partial: Boolean, rate: Float, preferredVoices: Map<String, String>) {
         stop()
         val run = generation
         fun finish(success: Boolean) {
@@ -128,10 +171,15 @@ private class Speaker(
                     }
                     guarded setup@{
                         tts.setAudioAttributes(attributes)
-                        val voices = tts.voices.orEmpty().filter {
-                            !it.isNetworkConnectionRequired &&
-                                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
-                        }.groupBy { it.locale.language }.mapValues { (_, options) -> options.maxBy { it.quality } }
+                        if (tts.setSpeechRate(rate) != TextToSpeech.SUCCESS)
+                            return@setup finish(false)
+                        val available = tts.localVoices()
+                        val choices = available.choices()
+                        found(choices)
+                        val voices = available.mapValues { (lang, group) ->
+                            val preferred = choices.getValue(lang).choose(preferredVoices[lang])
+                            group.first { it.name == preferred.name }
+                        }
                         val absent = items.drop(start).map { it.language }.toSet() - voices.keys
                         if (absent.isNotEmpty() && (!partial || items.drop(start).none { it.language in voices })) {
                             stop()
@@ -147,9 +195,10 @@ private class Speaker(
                             val item = items[index]
                             val voice: Voice = voices.getValue(item.language)
                             handler.removeCallbacks(timeout)
-                            handler.postDelayed(timeout, 20_000L + item.text.length * 300L)
+                            handler.postDelayed(timeout, 20_000L + (item.text.length * 300L / rate).toLong())
                             if ((tts.voice?.name != voice.name && tts.setVoice(voice) != TextToSpeech.SUCCESS) ||
                                 tts.voice?.name != voice.name || tts.voice?.isNetworkConnectionRequired != false ||
+                                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED in tts.voice?.features.orEmpty() ||
                                 tts.speak(item.text, TextToSpeech.QUEUE_FLUSH, null, index.toString()) != TextToSpeech.SUCCESS)
                                 finish(false)
                         }
@@ -169,17 +218,51 @@ private class Speaker(
     }
 }
 
+internal fun listeningPassages(segments: List<Segment>): List<Segment> = segments.flatMap { segment ->
+    segment.text.split(Regex("(?<=[.!?…])\\s+")).filter(String::isNotBlank).flatMap { sentence ->
+        spokenChunks(sentence, segment.language, 180).filter(String::isNotBlank).map { segment.copy(text = it) }
+    }
+}
+
+internal fun listeningMinutes(segments: List<Segment>, rate: Float): Int {
+    val space = Regex("\\s+")
+    val words = segments.sumOf { it.text.trim().split(space).size }
+    return kotlin.math.ceil(words / (150.0 * rate)).toInt()
+}
+
+// Keep original segment indices so TTS callbacks map directly to transcript rows.
+internal fun playbackQueue(items: List<Segment>, start: Int, stopAfter: Boolean): List<Segment> {
+    if (!stopAfter) return items
+    val end = (start until items.size).firstOrNull { items[it].story != items[start].story } ?: items.size
+    return items.subList(0, end)
+}
+
 @Composable
 internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
     val context = LocalContext.current
-    val segments = remember(stories, language, live) { narration(stories, language, live) }
-    if (segments.isEmpty()) return
+    var rate by remember { mutableFloatStateOf(1f) }
+    var stopAfter by remember { mutableStateOf(false) }
+    var queue by remember { mutableStateOf(false) }
+    var single by remember { mutableStateOf(false) }
+    var extended by remember { mutableStateOf(false) }
+    var preferred by remember { mutableStateOf(emptyMap<String, String>()) }
+    var quiet by remember { mutableStateOf(false) }
+    val labels = if (extended) mapOf("correction" to tr(R.string.correction),
+        "disputed" to tr(R.string.disputed), "uncertain" to tr(R.string.uncertain)) else emptyMap()
+    val all = remember(stories, language, live, labels) {
+        listeningPassages(narration(stories, language, live, labels))
+    }
+    if (all.isEmpty()) return
+    val segments = remember(all, single, language) { if (single) all.filter { it.language == language } else all }
     key(segments) {
+        val groups = remember(segments) { segments.indices.groupBy { segments[it].story } }
         var playing by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
         var index by remember { mutableIntStateOf(-1) }
         var missing by remember { mutableStateOf(emptySet<String>()) }
-        val speaker = remember { Speaker({ index = it }, { playing = false; missing = it }) { success ->
+        var voices by remember { mutableStateOf<VoiceChoices>(emptyMap()) }
+        var skipping by remember { mutableStateOf(false) }
+        val speaker = remember { Speaker({ voices = it }, { index = it }, { playing = false; missing = it }) { success ->
             playing = false
             failed = !success
             if (success) index = -1
@@ -187,47 +270,85 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
         LifecycleResumeEffect(Unit) {
             onPauseOrDispose { speaker.stop(); playing = false }
         }
-        fun play(position: Int, partial: Boolean = false) {
+        if (queue && !playing) {
+            LifecycleResumeEffect(Unit) {
+                voices = emptyMap()
+                val probe = Speaker({ voices = it }, {}, {}, {})
+                probe.inspect(context)
+                onPauseOrDispose { probe.stop() }
+            }
+        }
+        fun stop() {
+            speaker.stop()
+            playing = false
             failed = false
             missing = emptySet()
-            playing = true
+            index = -1
+        }
+        fun play(position: Int, partial: Boolean = false, hold: Boolean = false) {
+            if (position !in segments.indices) return
+            stop()
             index = position
-            speaker.play(context, segments, position, partial)
+            skipping = partial
+            if (hold) return
+            playing = true
+            speaker.play(context, playbackQueue(segments, index, stopAfter), index, partial, rate, preferred)
+        }
+        fun step(position: Int) = play(position, skipping, hold = !playing && !failed && missing.isEmpty())
+        val story = segments.getOrNull(index)?.story
+        val minutes = remember(segments, rate) { listeningMinutes(segments, rate) }
+        val remainingTime = remember(segments, index, stopAfter, skipping, rate, voices) {
+            if (index < 0) null else audioTime(playbackQueue(segments, index, stopAfter).drop(index)
+                .filter { !skipping || it.language in voices }, rate)
         }
         Column(Modifier.padding(horizontal = 16.dp).heightIn(max = 220.dp)
             .verticalScroll(rememberScrollState())) {
-            val story = segments.getOrNull(index)?.story
-            if (story != null) Text(tr(R.string.voice_status, story + 1, stories.size, stories[story].title),
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 2)
+            if (story != null) {
+                val parts = groups.getValue(story)
+                val position = index - parts.first() + 1
+                Text(tr(R.string.voice_status, groups.keys.indexOf(story) + 1, groups.size, stories[story].title),
+                    Modifier.semantics { if (!quiet) liveRegion = LiveRegionMode.Polite }, maxLines = 2)
+                LinearProgressIndicator(progress = { position.toFloat() / parts.size }, modifier = Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val previousLabel = tr(R.string.audio_prev_passage)
+                    val nextLabel = tr(R.string.audio_next_passage)
+                    val replayLabel = tr(R.string.audio_replay_story)
+                    IconButton({ play(parts.first()) }, Modifier.semantics { contentDescription = replayLabel }) {
+                        Text("↺", style = MaterialTheme.typography.titleLarge)
+                    }
+                    IconButton({ step(index - 1) }, Modifier.semantics { contentDescription = previousLabel },
+                        enabled = position > 1) { Text("‹", style = MaterialTheme.typography.headlineSmall) }
+                    Text(tr(R.string.audio_passage_label) + " $position / ${parts.size}", Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    IconButton({ step(index + 1) }, Modifier.semantics { contentDescription = nextLabel },
+                        enabled = index < parts.last()) { Text("›", style = MaterialTheme.typography.headlineSmall) }
+                }
+            }
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 OutlinedButton({
-                    if (playing) { speaker.stop(); playing = false } else play(index.coerceAtLeast(0))
-                }) { Text(tr(when {
+                    if (playing) { speaker.stop(); playing = false } else play(index.coerceAtLeast(0), index >= 0 && skipping)
+                }, enabled = segments.isNotEmpty()) { Text(tr(when {
                     playing -> R.string.voice_pause
                     index >= 0 -> R.string.voice_resume
                     else -> R.string.listen
                 })) }
                 if (story != null) {
-                    val previous = segments.lastOrNull { it.story < story }?.story
-                    val next = segments.indexOfFirst { it.story > story }
-                    TextButton({ play(segments.indexOfFirst { it.story == previous }) }, enabled = previous != null) {
+                    TextButton(::stop) { Text(tr(R.string.stop_voice)) }
+                    val previous = groups.keys.lastOrNull { it < story }
+                    val next = groups.keys.firstOrNull { it > story }
+                    TextButton({ previous?.let { step(groups.getValue(it).first()) } }, enabled = previous != null) {
                         Text(tr(R.string.voice_previous))
                     }
-                    TextButton({ play(next) }, enabled = next >= 0) { Text(tr(R.string.voice_next)) }
-                    TextButton({
-                        speaker.stop()
-                        playing = false
-                        failed = false
-                        missing = emptySet()
-                        index = -1
-                    }) { Text(tr(R.string.stop_voice)) }
+                    TextButton({ next?.let { step(groups.getValue(it).first()) } }, enabled = next != null) {
+                        Text(tr(R.string.voice_next))
+                    }
                 }
             }
             if (failed || missing.isNotEmpty()) {
                 Text(if (failed) tr(R.string.voice_failed) else tr(R.string.voice_missing, missing.joinToString()),
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
                 if (missing.isNotEmpty()) {
-                    val remaining = segments.drop(index).distinctBy { it.story }
+                    val remaining = playbackQueue(segments, index, stopAfter).drop(index).distinctBy { it.story }
                     val skipped = remaining.count { it.language in missing }
                     if (skipped < remaining.size) TextButton({ play(index, true) }) { Text(tr(R.string.voice_partial, skipped)) }
                 }
@@ -235,6 +356,66 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
                     Text(tr(R.string.voice_setup))
                 }
             }
+            TextButton({ queue = true }) {
+                val duration = remainingTime?.let { tr(R.string.audio_remaining, it) } ?: "≈ $minutes min"
+                Text(tr(R.string.audio_queue_title) + " · ${groups.size}/${stories.size} · $duration · $rate×")
+            }
         }
+        if (queue) AlertDialog(
+            onDismissRequest = { queue = false },
+            title = { Text(tr(R.string.audio_queue_title)) },
+            confirmButton = { TextButton({ queue = false }) { Text(tr(R.string.close)) } },
+            text = {
+                LazyColumn {
+                    item {
+                        Text(tr(R.string.audio_local_only_voice) + " · ≈ $minutes min")
+                        for (lang in segments.map { it.language }.distinct()) {
+                            val group = voices[lang].orEmpty()
+                            if (group.size > 1) key(lang) {
+                                VoicePicker(lang, group, preferred[lang], !playing) {
+                                    preferred = preferred + (lang to it)
+                                }
+                            }
+                        }
+                        Text(tr(R.string.audio_voice_speed), style = MaterialTheme.typography.labelLarge)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (speed in listOf(.75f, 1f, 1.25f, 1.5f, 2f))
+                                FilterChip(rate == speed, { rate = speed }, { Text("$speed×") }, enabled = index < 0)
+                        }
+                        SettingSwitch(tr(R.string.audio_end_story), stopAfter, index < 0) { stopAfter = it }
+                        SettingSwitch(tr(R.string.audio_only_language) + " · " + language.uppercase(), single, index < 0) { single = it }
+                        SettingSwitch(tr(R.string.audio_extended_voice), extended, index < 0) { extended = it }
+                        SettingSwitch(tr(R.string.audio_quiet_voice), quiet) { quiet = it }
+                        if (groups.isEmpty()) Text(tr(R.string.empty))
+                    }
+                    items(groups.keys.toList(), key = { stories[it].id }) { id ->
+                        val parts = groups.getValue(id)
+                        var expanded by remember { mutableStateOf(false) }
+                        HorizontalDivider()
+                        TextButton({ expanded = !expanded }, expandedState(expanded).fillMaxWidth().semantics { selected = story == id }) {
+                            if (story == id) Text("▶  ")
+                            val duration = remember(parts, rate) { audioTime(parts.map { segments[it] }, rate) }
+                            Text(segments[parts.first()].language.uppercase() + " · ≈ $duration · " + stories[id].title,
+                                Modifier.weight(1f), color = if (story == id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                            DisclosureMark(expanded)
+                        }
+                        if (expanded) {
+                            OutlinedButton({ play(parts.first()); queue = false }) { Text(tr(R.string.listen)) }
+                            parts.forEachIndexed { n, part ->
+                                val action = tr(R.string.audio_play_passage) + " ${n + 1}"
+                                Surface(onClick = { play(part); queue = false },
+                                    modifier = Modifier.fillMaxWidth().semantics { selected = index == part },
+                                    color = if (index == part) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent) {
+                                    Column(Modifier.padding(10.dp)) {
+                                        Text(action, style = MaterialTheme.typography.labelMedium)
+                                        Text(passage(segments[part].text, segments[part].language))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        )
     }
 }

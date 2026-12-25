@@ -1,0 +1,12 @@
+<resources>
+    <string name="export_choose">Scegli le notizie salvate</string>
+    <string name="export_search">Titolo o testata</string>
+    <string name="export_include">Includi risultati</string>
+    <string name="export_exclude">Escludi risultati</string>
+    <string name="export_fresh">Solo notizie nuove o aggiornate</string>
+    <string name="export_notice">Chiunque abbia il file HTML può leggere le notizie e gli articoli citati.</string>
+    <string name="export_count">%1$d notizie su %2$d · %3$d articoli attuali</string>
+    <string name="export_file">Esporta HTML</string>
+    <string name="export_success">File HTML salvato</string>
+    <string name="export_failure">Esportazione non riuscita. Controlla la selezione e riprova.</string>
+</resources>

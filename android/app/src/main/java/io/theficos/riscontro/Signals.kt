@@ -6,6 +6,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 
 internal fun Story.signal(): Int = when {
     claims.any { it.kind == "disputed" } -> R.string.signal_conflict
@@ -55,33 +59,47 @@ internal fun SocialDesk(posts: List<Source>, stories: Map<String,Story>, explore
     if (!visible) return
     var searching by remember { mutableStateOf("") }
     var lookup by remember { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
-    val results = remember(query,posts) {
-        val terms = words(query).split(" ")
-        posts.filter { post ->
-            val text = words(post.outlet + " " + post.title)
-            terms.all { it in text }
-        }
+    var filters by remember { mutableStateOf(LeadFilters()) }
+    var expanded by remember { mutableStateOf(false) }
+    fun update(next: LeadFilters) {
+        filters = next
+        searching = ""
+        lookup = ""
     }
+    val results = remember(filters, posts, stories) { filters.results(posts, stories) }
     val list = rememberLazyListState()
-    LaunchedEffect(query) { list.scrollToItem(0) }
+    LaunchedEffect(filters) { list.scrollToItem(0) }
     ModalBottomSheet(onDismissRequest={ visible=false }, sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
             Text(tr(R.string.signal_leads),style=MaterialTheme.typography.titleLarge)
-            OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,
-                label={Text(tr(R.string.signal_search))})
             LazyColumn(Modifier.weight(1f, fill=false),state=list,contentPadding=PaddingValues(vertical=12.dp),
                 verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                item {
+                    OutlinedTextField(filters.query, { update(filters.copy(query = it)) },
+                        Modifier.fillMaxWidth(), singleLine = true, label = { Text(tr(R.string.signal_search)) })
+                    Row(Modifier.fillMaxWidth()) {
+                        TextButton({ expanded = !expanded }, Modifier.weight(1f).then(expandedState(expanded))) {
+                            Text(tr(R.string.lead_filters))
+                            DisclosureMark(expanded)
+                        }
+                        TextButton({ update(LeadFilters()) }, Modifier.weight(1f), enabled = filters != LeadFilters()) {
+                            Text(tr(R.string.lead_reset))
+                        }
+                    }
+                    Text(tr(R.string.lead_count, results.size, posts.size),
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.labelLarge)
+                }
+                if (expanded) item { LeadOptions(posts, filters, ::update) }
                 item { Text(tr(R.string.signal_notice),style=MaterialTheme.typography.bodySmall) }
                 if (results.isEmpty()) item { Text(tr(R.string.signal_empty)) }
-                items(results,key={it.id}) { post ->
+                items(results, key = { it.post.id }) { (post, links) ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp)) {
                             Text(post.outlet+" · "+displayDay(post.date),style=MaterialTheme.typography.labelLarge,
                                 color=MaterialTheme.colorScheme.primary)
                             Report(post,compact=true)
                             explore(post)
-                            val links=post.related.mapNotNull(stories::get)
                             Text(tr(if (links.isEmpty()) R.string.signal_none else R.string.signal_related),
                                 style=MaterialTheme.typography.labelMedium)
                             links.forEach { story ->
@@ -112,6 +130,50 @@ internal fun SocialDesk(posts: List<Source>, stories: Map<String,Story>, explore
                 }
             }
             TextButton({ visible=false }) { Text(tr(R.string.close)) }
+        }
+    }
+}
+
+@Composable
+private fun LeadOptions(posts: List<Source>, filters: LeadFilters, update: (LeadFilters) -> Unit) {
+    val accounts = remember(posts) { posts.map { it.outlet }.filter { it.isNotBlank() }.distinct().sorted() }
+    val feeds = remember(posts) { posts.map { it.lang }.filter { it.isNotBlank() }.distinct().sorted() }
+    Column(Modifier.fillMaxWidth()) {
+        LeadMenu(filters.account, listOf("" to tr(R.string.lead_account)) + accounts.map { it to it }) {
+            update(filters.copy(account = it))
+        }
+        LeadMenu(filters.language, listOf("" to tr(R.string.lead_language)) + feeds.map { it to it.uppercase() }) {
+            update(filters.copy(language = it))
+        }
+        LeadMenu(filters.links, listOf(
+            LeadLinks.Any to tr(R.string.lead_related),
+            LeadLinks.Linked to tr(R.string.lead_linked),
+            LeadLinks.Unlinked to tr(R.string.lead_unlinked)
+        )) { update(filters.copy(links = it)) }
+        LeadMenu(filters.order, listOf(
+            LeadOrder.Feed to tr(R.string.lead_order),
+            LeadOrder.Newest to tr(R.string.lead_newest),
+            LeadOrder.Oldest to tr(R.string.lead_oldest)
+        )) { update(filters.copy(order = it)) }
+    }
+}
+
+@Composable
+private fun <T> LeadMenu(current: T, options: List<Pair<T, String>>, change: (T) -> Unit) {
+    var show by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton({ show = true }, Modifier.fillMaxWidth().then(expandedState(show))) {
+            // A refresh may remove the last matching account or feed language.
+            Text(options.find { it.first == current }?.second ?: current.toString(), Modifier.weight(1f))
+            DisclosureMark(show)
+        }
+        DropdownMenu(show, { show = false }) {
+            options.forEach { (value, label) ->
+                DropdownMenuItem({ Text(label) }, onClick = {
+                    show = false
+                    change(value)
+                }, modifier = Modifier.semantics { selected = current == value })
+            }
         }
     }
 }

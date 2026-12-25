@@ -34,7 +34,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val tags: List<String> = emptyList(), val places: List<String> = emptyList(),
     val aliases: List<String> = emptyList(), val topic_key: String = "", val regions: List<String> = emptyList(),
     val confidence: String = "", val genre: String = "", val links: List<StoryLink> = emptyList(),
-    val tag_keys: List<String> = emptyList(), val display_lang: String? = null
+    val tag_keys: List<String> = emptyList(), val display_lang: String? = null, val summary_kind: String = ""
 ) {
     // Keep this conservative count aligned with web/src/data.ts. Multiple
     // outlets syndicating a wire report are still a single reporting origin.
@@ -114,7 +114,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val archived: List<Story> = emptyList(),
     val quiet: QuietHours = QuietHours(), val editionTag: String? = null,
     val announced: Set<String> = emptySet(), val lastRefresh: Long = 0,
-    val followSystem: Boolean? = null, val multipleFirst: Boolean = false
+    val followSystem: Boolean? = null, val multipleFirst: Boolean = false,
+    val exportedVersions: Map<String, Int> = emptyMap()
 ) {
     init { require(session == null || pending == null) }
 
