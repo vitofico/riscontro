@@ -11,7 +11,6 @@
     <string name="pending_count">Ungelesene Meldungen · %1$d</string>
     <string name="listen">Überblick anhören</string>
     <string name="stop_voice">Vorlesen beenden</string>
-    <string name="no_voice">Eine Offline-Stimme fehlt. Prüfen Sie die installierten Stimmen für die Sprachen im Überblick.</string>
     <string name="institution">Offizielle Mitteilung</string>
     <string name="ask_all">Mehrere Artikel befragen</string>
     <string name="ask_all_help">Stellen Sie eine Frage zur verfügbaren Ausgabe. Prüfen Sie die zitierten Stellen. Neue Antworten zählen zum täglichen KI-Kontingent.</string>

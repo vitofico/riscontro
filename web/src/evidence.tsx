@@ -14,13 +14,14 @@ import { translate, type Label } from "./i18n";
 
 export function CardFacts({ story, lang }: { story: Story; lang: Language }) {
   const t = translate(lang);
+  const lead = leadSource(story);
   return (
     <>
+      {lead && !lead.social && <>{lead.outlet} · </>}
       <Signal story={story} lang={lang}/>
-      {" · "}
-      {[...new Set(story.sources.map((s) => s.lang.toUpperCase()))].join(" / ")}
+      {lead && lead.lang !== lang && " · " + lead.lang.toUpperCase()}
       {headlineOnly(story) && " · " + t("titleOnly")}
-      {leadSource(story)?.format === "video" && " · " + t("clip")}
+      {lead?.format === "video" && " · " + t("clip")}
     </>
   );
 }

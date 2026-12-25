@@ -26,7 +26,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import androidx.compose.ui.platform.LocalContext
@@ -45,7 +44,7 @@ import kotlinx.coroutines.launch
 
 // Keep the Activity as LocalContext so permission launchers and browser
 // intents remain available. Dialogs also inherit this reader-specific locale.
-internal val ReaderResources = staticCompositionLocalOf<Resources> { error("Missing ReaderLanguage") }
+internal val LocalReaderResources = staticCompositionLocalOf<Resources> { error("Missing ReaderLanguage") }
 
 @Composable
 internal fun ReaderLanguage(language: String, content: @Composable () -> Unit) {
@@ -58,12 +57,12 @@ internal fun ReaderLanguage(language: String, content: @Composable () -> Unit) {
             Configuration(configuration).apply { setLocale(Locale.forLanguageTag(chosen)) }
         ).resources
     }
-    CompositionLocalProvider(ReaderResources provides resources, content = content)
+    CompositionLocalProvider(LocalReaderResources provides resources, content = content)
 }
 
 @Composable
 internal fun tr(@StringRes id: Int, vararg args: Any): String {
-    val resources = ReaderResources.current
+    val resources = LocalReaderResources.current
     return if (args.isEmpty()) resources.getString(id) else resources.getString(id, *args)
 }
 
@@ -220,25 +219,29 @@ internal enum class Section(val label: Int) {
 }
 
 @Composable
-private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () -> Unit) {
+internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () -> Unit) {
     var account by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var tabIndex by rememberSaveable { mutableIntStateOf(Section.TODAY.ordinal) }
     val tab = Section.entries[tabIndex]
     var acrossDraft by remember { mutableStateOf("") }
     var refinements by rememberSaveable(stateSaver = Refinements.saver) { mutableStateOf(Refinements()) }
-    var multipleOnly by rememberSaveable { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
+    val multipleOnly = refinements.multiple
+    var leads by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     var interruptedTab by rememberSaveable { mutableIntStateOf(-1) }
     var interruptedStory by rememberSaveable { mutableStateOf<String?>(null) }
+    var interruptedTrail by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var trail by rememberSaveable { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(inbox) {
         if (inbox > 0) {
             if (tab != Section.UPDATES || (selected != null && interruptedTab < 0)) {
                 interruptedTab = tabIndex
                 interruptedStory = selected
+                interruptedTrail = trail
             }
             account = false
+            leads = false
             trail = emptyList()
             selected = null
             tabIndex = Section.UPDATES.ordinal
@@ -249,7 +252,6 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
     val snapshot = screen.snapshot
     val today = LocalDate.now()
     val zone = ZoneId.systemDefault()
-    val day = if (snapshot.lastRefresh > 0) Instant.ofEpochMilli(snapshot.lastRefresh).atZone(zone).toLocalDate() else today
     val since = remember(today, snapshot.edition != null, snapshot.profile.paused) {
         snapshot.profile.briefingStart(today, zone)
     }
@@ -278,6 +280,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
         selected = null
         interruptedTab = -1
         interruptedStory = null
+        interruptedTrail = emptyList()
         trail = emptyList()
     }
     val exposures = remember(revisions, refinements) { Exposure() }
@@ -290,7 +293,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
             previousCoverage = coverage
         }
     }
-    if (tab == Section.TODAY && current == null && !account && !snapshot.profile.paused &&
+    if (tab == Section.TODAY && current == null && !account && !leads && !snapshot.profile.paused &&
         !snapshot.profile.chronological && !screen.busy) {
         ObserveEdition(list, exposures)
     }
@@ -320,16 +323,21 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
             else -> {
                 tabIndex = interruptedTab
                 selected = interruptedStory
+                trail = interruptedTrail
+                interruptedTrail = emptyList()
                 interruptedTab = -1
                 interruptedStory = null
             }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) {
-            if (current == null) Masthead() else TextButton({ selected = null; trail = emptyList() }) { Text("← " + tr(tab.label)) }
+    var navigation by remember(current?.id, current?.version) { mutableStateOf(true) }
+    androidx.compose.animation.AnimatedVisibility(visible = navigation) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                if (current == null) Masthead() else TextButton({ selected = null; trail = emptyList() }) { Text("← " + tr(tab.label)) }
+            }
+            TextButton({ account = true }) { Text(tr(R.string.settings)) }
         }
-        TextButton({ account = true }) { Text(tr(R.string.settings)) }
     }
     ReaderSettings(reader, screen, account, close = { account = false }) {
         Text(tr(R.string.notification_cadence), style = MaterialTheme.typography.bodySmall)
@@ -358,34 +366,50 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
         if (!screen.busy) Button({ reader.refresh() }, Modifier.padding(16.dp)) { Text(tr(R.string.retry_download)) }
         return
     }
+    val social = snapshot.edition.social
+    if (leads) {
+        SocialDesk(social, byId, { Discovery(reader, screen, it) }, { leads = false }) { story ->
+            trail = emptyList()
+            selected = story.id
+        }
+    }
+    val base = remember(snapshot.edition, snapshot.profile, snapshot.interest, snapshot.archived, tab, digestIds, today, query, snapshot.multipleFirst) {
+        val now = System.currentTimeMillis()
+        when (tab) {
+            Section.BRIEFING -> {
+                digestIds.mapNotNull { byId[it] }
+            }
+            Section.UPDATES -> snapshot.ranked(now).filter { it.update(snapshot.profile) }
+            Section.SAVED -> (snapshot.ranked(now) + snapshot.archived).filter { it.saved(snapshot.profile) }.distinctBy { it.id }
+            Section.WEEK -> snapshot.week(today)
+            Section.WATCH -> snapshot.ranked(now).filter { it.match(snapshot.profile) != null || it.threadFollowed(snapshot.profile) }
+            Section.ASK -> emptyList()
+            Section.SEARCH -> snapshot.searchLocal(query)
+            Section.TODAY -> snapshot.todayStories(now)
+        }
+    }
+    val stories = remember(base, tab, snapshot.profile, refinements) {
+        if (tab == Section.TODAY) refineEdition(base, snapshot.profile, refinements) else base
+    }
+    // Reading can remove a story from Unread or Updates. Keep the current
+    // order while in the article, but skip items removed by a source change.
+    var order by remember(tab, query, refinements, snapshot.multipleFirst) {
+        mutableStateOf<List<String>>(if (current == null) emptyList() else stories.map { it.id })
+    }
+    val next = if (current == null || trail.isNotEmpty()) null else
+        order.asSequence().dropWhile { it != current.id }.drop(1)
+            .mapNotNull { id -> byId[id] ?: snapshot.archived.find { it.id == id } }.firstOrNull()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 820.dp
         Row {
             if (wide || current == null) {
                 Column(Modifier.weight(1f)) {
-                    SectionBar(tab, ::navigate, screen.busy) { reader.refresh() }
+                    SectionBar(tab, ::navigate, screen.busy,
+                        leads = { leads = true }.takeIf { social.isNotEmpty() }) { reader.refresh() }
                     val acrossSources = remember(screen.across) {
                         screen.across?.events.orEmpty().flatMap { it.sources }.distinctBy { it.id }.associateBy { it.id }
                     }
-                    val base = remember(snapshot.edition, snapshot.profile, snapshot.interest, snapshot.archived, tab, digestIds, today, query, snapshot.multipleFirst, multipleOnly) {
-                        val now = System.currentTimeMillis()
-                        when (tab) {
-                            Section.BRIEFING -> {
-                                digestIds.mapNotNull { byId[it] }
-                            }
-                            Section.UPDATES -> snapshot.ranked(now).filter { it.update(snapshot.profile) }
-                            Section.SAVED -> (snapshot.ranked(now) + snapshot.archived).filter { it.saved(snapshot.profile) }.distinctBy { it.id }
-                            Section.WEEK -> snapshot.week(today)
-                            Section.WATCH -> snapshot.ranked(now).filter { it.match(snapshot.profile) != null || it.threadFollowed(snapshot.profile) }
-                            Section.ASK -> emptyList()
-                            Section.SEARCH -> snapshot.searchLocal(query)
-                            Section.TODAY -> snapshot.todayStories(now, multipleOnly)
-                        }
-                    }
-                    val stories = remember(base, tab, snapshot.profile, refinements) {
-                        if (tab == Section.TODAY) refineEdition(base, snapshot.profile, refinements) else base
-                    }
-                    if ((tab == Section.BRIEFING || tab == Section.WEEK) && current == null && !account)
+                    if ((tab == Section.BRIEFING || tab == Section.WEEK) && current == null && !account && !leads)
                         key(tab) { Listen(stories, snapshot.editionLanguage, snapshot.edition.live) }
                     if (tab == Section.SAVED && stories.isNotEmpty())
                         SavedExport(stories, snapshot, reader, screen.busy)
@@ -435,30 +459,23 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                                 }
                             }
                         }
-                        if (tab == Section.TODAY || tab == Section.BRIEFING) item {
-                            EditionHeading(if (tab == Section.BRIEFING) today else day, since, minutes.takeIf { tab == Section.BRIEFING }) { minutes = it }
-                            if (tab == Section.TODAY) EditionStatus(snapshot.lastRefresh, snapshot.edition.live)
-                        }
-                        if (tab == Section.TODAY && !multipleOnly && snapshot.edition.social.isNotEmpty()) item {
-                            SocialDesk(snapshot.edition.social, byId, { Discovery(reader, screen, it) }) { story ->
-                                trail = emptyList()
-                                selected = story.id
-                            }
+                        if (tab == Section.BRIEFING) item {
+                            EditionHeading(today, since, minutes) { minutes = it }
                         }
                         if (tab == Section.TODAY) item {
                             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                                FilterChip(multipleOnly, {
-                                    multipleOnly = !multipleOnly
-                                    selected = null
-                                }, { Text(tr(R.string.multi_only)) })
-                                EditionFilters(base, stories.size, refinements) { refinements = it }
-                                if (multipleOnly && base.isEmpty() && !screen.busy) {
-                                    Text(tr(R.string.multi_none), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                                    TextButton({ multipleOnly = false }) { Text(tr(R.string.all_stories)) }
+                                EditionFilters(base, stories.size, refinements, status = { expanded ->
+                                    if (expanded || !snapshot.edition.live || screen.problem != null ||
+                                        !snapshot.canReuseEdition(snapshot.profile, System.currentTimeMillis())) {
+                                        EditionStatus(snapshot.lastRefresh, snapshot.edition.live)
+                                    }
+                                }) {
+                                    if (it.multiple != multipleOnly) selected = null
+                                    refinements = it
                                 }
                             }
                         }
-                        if (tab != Section.ASK && tab != Section.SEARCH && !(tab == Section.TODAY && multipleOnly) && base.isEmpty() && !screen.busy) item {
+                        if (tab != Section.ASK && tab != Section.SEARCH && base.isEmpty() && !screen.busy) item {
                             Column(Modifier.padding(20.dp)) {
                                 val message = when (tab) {
                                     Section.BRIEFING -> R.string.digest_empty
@@ -478,6 +495,7 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                             Column(Modifier.fillMaxWidth().semantics { this.selected = current?.id == story.id }.clickable(role = Role.Button) {
                                 val skipped = exposures.opened(story.id)
                                 if (skipped.isNotEmpty()) reader.skipped(snapshot.session?.id, skipped)
+                                order = stories.map { it.id }
                                 trail = emptyList()
                                 selected = story.id
                             }.padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 16.dp),
@@ -499,10 +517,6 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                                     })
                                 StoryExtract(story, display, if (lead) 4 else if (compact) 2 else 3)
                                 CardStatus(story, snapshot.profile)
-                                EvidenceLabel(story)
-                                val outlets = story.sources.map { it.outlet }.filter(String::isNotBlank).distinct()
-                                if (outlets.isNotEmpty()) Text(outlets.joinToString(" · "),
-                                    color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelMedium)
                             }
                             HorizontalDivider()
                         }
@@ -510,10 +524,14 @@ private fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () 
                 }
             }
             if (current != null) Box(Modifier.weight(if (wide) 1.35f else 1f), contentAlignment = Alignment.TopCenter) {
-                key(current.id, current.version) { Detail(reader, screen, current, account) {
-                    trail = (trail + current.id).takeLast(10)
-                    selected = it
-                } }
+                key(current.id, current.version) {
+                    Detail(reader, screen, current, account || leads, next,
+                        showNavigation = { navigation = wide || it },
+                        advance = { id -> selected = id }) { id ->
+                        trail = (trail + current.id).takeLast(10)
+                        selected = id
+                    }
+                }
             }
         }
     }
@@ -541,7 +559,7 @@ internal fun SearchField(value: String, label: Int, update: (String) -> Unit) {
 }
 
 @Composable
-internal fun SectionBar(section: Section, navigate: (Section) -> Unit, busy: Boolean, refresh: () -> Unit) {
+internal fun SectionBar(section: Section, navigate: (Section) -> Unit, busy: Boolean, leads: (() -> Unit)? = null, refresh: () -> Unit) {
     val sections = if (section in Section.primary) Section.primary else listOf(section) + Section.primary
     val tab = sections.indexOf(section)
     var menu by remember { mutableStateOf(false) }
@@ -559,7 +577,7 @@ internal fun SectionBar(section: Section, navigate: (Section) -> Unit, busy: Boo
             }
         }
         Box {
-            TextButton({ menu = true }, expandedState(menu)) {
+            TextButton({ menu = true }, Modifier.expandedState(menu)) {
                 Text(tr(R.string.more_sections))
                 Text(" ▾", Modifier.clearAndSetSemantics {})
             }
@@ -570,6 +588,7 @@ internal fun SectionBar(section: Section, navigate: (Section) -> Unit, busy: Boo
                         modifier = Modifier.semantics { selected = section == destination },
                         trailingIcon = { if (section == destination) Text("✓", Modifier.clearAndSetSemantics {}) })
                 }
+                if (leads != null) DropdownMenuItem({ Text(tr(R.string.signal_leads)) }, { menu = false; leads() })
                 DropdownMenuItem({ Text(tr(R.string.refresh)) }, { menu = false; refresh() }, enabled = !busy)
             }
         }
@@ -593,7 +612,7 @@ internal fun ConfirmAction(message: Int, confirm: Int, cancel: () -> Unit, accep
 }
 
 @Composable
-internal fun expandedState(expanded: Boolean): Modifier {
+internal fun Modifier.expandedState(expanded: Boolean): Modifier {
     val label = tr(if (expanded) R.string.settings_expanded else R.string.settings_collapsed)
-    return Modifier.semantics { stateDescription = label }
+    return semantics { stateDescription = label }
 }

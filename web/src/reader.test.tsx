@@ -1,3 +1,4 @@
+import { passageDraft } from "./PassageActions";
 import { expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { calendarDay, type Article, type Story, type Claim } from "./data";
@@ -46,7 +47,7 @@ it("keeps labels and citation IDs local when two research panels share a story",
     {["one-", "two-"].map(prefix => (
       <div key={prefix}>
         <Ask prefix={prefix} lang="en" t={translate("en")} event={story} sources={[source]}
-          before={false} after={false} jump={() => {}} {...idle} />
+          jump={() => {}} {...idle} />
         <Claims group="answer-ref" prefix={prefix} lang="en" t={translate("en")}
           claims={[claim]} sources={[source]} jump={() => {}} />
       </div>
@@ -136,7 +137,7 @@ it("groups claims, preserves citation anchors and suppresses unresolved text in 
   const html = renderToStaticMarkup(
     <Evidence lang="en" index={0} s={{ ...source, url: "javascript:bad()" }} />,
   );
-  expect(html).toContain("<p>Uno</p><p>Dos</p>");
+  expect(html).toContain('<p data-passage="original">Uno</p><p data-passage="original">Dos</p>');
   expect(html).toContain("Invalid or blocked link");
   expect(html).not.toContain("javascript:");
 });
@@ -338,4 +339,37 @@ it("groups interleaved outlet details without moving citation IDs", () => {
   expect(html).toContain("Cosa aggiunge ogni fonte");
   expect(html).toContain('id="claim-ref-2-0"');
   expect(html).toContain("<summary>Actualidad</summary>");
+});
+
+it("limits selected text to the request size without breaking emoji", () => {
+  for (const lang of ["it", "en", "es", "de", "fr"] as const) {
+    const draft = passageDraft("🌅".repeat(1200), lang, 1);
+    expect([...draft].length).toBeLessThanOrEqual(1000);
+    expect(draft).toMatch(/«🌅+…» $/u);
+    expect(passageDraft("news", lang, 2)).toBe("«news» ");
+  }
+});
+
+it("does not offer passage actions on private or social originals", () => {
+  for (const flags of [{ local_only: true }, { social: true }]) {
+    for (const compact of [false, true]) {
+      const html = renderToStaticMarkup(
+        <Evidence lang="en" index={0} compact={compact} s={{ ...source, ...flags }} />,
+      );
+      expect(html).toContain("Uno");
+      expect(html).not.toContain("data-passage");
+    }
+  }
+});
+
+it("keeps claims with a private citation readable without passage tools", () => {
+  for (const local_only of [false, true]) {
+    const html = renderToStaticMarkup(
+      <Claims t={translate("en")} lang="en" group="answer-ref"
+        claims={[{ ...claim, sources: ["ref", "other"] }]}
+        sources={[source, { ...source, id: "other", local_only }]} jump={() => {}} />,
+    );
+    expect(html).toContain(claim.text);
+    expect(html.includes('data-passage="cited"')).toBe(!local_only);
+  }
 });

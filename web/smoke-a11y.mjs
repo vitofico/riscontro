@@ -163,6 +163,8 @@ try {
     assert.deepEqual(snapshot.profile.watch, ["trains"]);
     assert.equal(snapshot.profile.rules["0"].confirm, true);
     await page.keyboard.press("Escape");
+    await page.keyboard.press("Alt+Slash");
+    await focused(".find input");
     await q(".find input").fill("noresult");
     await page.waitForFunction(() =>
       document.querySelector("[role=status]").textContent.endsWith(" 0"),
@@ -198,6 +200,9 @@ try {
     await page.goBack();
     await focused(".card");
     assert.equal(await q(".find input").inputValue(), "City");
+    await q(".find input").press("Escape");
+    await focused(".find input");
+    assert.equal(await q(".find input").inputValue(),"");
     assert.deepEqual(errors, []);
     console.log("passed accessibility", width, lang);
     await page.close();

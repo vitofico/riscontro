@@ -11,7 +11,6 @@
     <string name="pending_count">Novedades sin leer · %1$d</string>
     <string name="listen">Escuchar el resumen</string>
     <string name="stop_voice">Detener la lectura</string>
-    <string name="no_voice">Falta una voz sin conexión. Comprueba las voces instaladas para los idiomas del resumen.</string>
     <string name="institution">Comunicado institucional</string>
     <string name="ask_all">Preguntar sobre las noticias</string>
     <string name="ask_all_help">Pregunta sobre las noticias disponibles. Verifica las citas. Las respuestas nuevas consumen tu cuota diaria de IA.</string>

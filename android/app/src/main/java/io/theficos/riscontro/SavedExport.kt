@@ -50,7 +50,7 @@ internal fun exportMatches(stories: List<Story>, query: String): List<Story> {
 @Composable
 internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reader, busy: Boolean) {
     val session = snapshot.session ?: return
-    val language = ReaderResources.current.configuration.locales[0].language
+    val language = LocalReaderResources.current.configuration.locales[0].language
     var visible by remember(session) { mutableStateOf(false) }
     var pending by remember(session) { mutableStateOf<ExportRequest?>(null) }
     var status by remember(session) { mutableIntStateOf(0) }

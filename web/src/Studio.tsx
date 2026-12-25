@@ -4,9 +4,7 @@ import {readingCopy} from "./reading";
 import {studio} from "./studioCopy";
 import {BookOpen, Check, Copy, Bookmark, ChevronRight, ChevronLeft} from "lucide-react";
 
-export const angles = ["general","timeline","people","numbers","impact","causes","evidence","voices","next","glossary","geography","costs","method","rules","updates"] as const;
-export const library = ["qdates","qpeople","qdata","qcompare","qorigin","qclaim","qcontext","qmissing","qlimits","qchange","qterms","qcorrect"] as const;
-const filters = ["all","figures","single","multi","marked"] as const;
+export const filters = ["all","figures","single","multi","marked"] as const;
 
 export function citedText(claims:Claim[], sources:Article[]) {
   const ids = [...new Set(claims.flatMap(c=>c.sources))];
@@ -23,8 +21,8 @@ export function matchText(c:Claim, query:string, source:string, filter:typeof fi
 }
 
 export function Studio({claims,sources,lang,busy,explain,children}:{
-  claims:Claim[]; sources:Article[]; lang:Language; busy:boolean; explain:(text:string)=>void;
-  children:(claims:Claim[],actions:(claim:Claim)=>ReactNode)=>ReactNode;
+  claims:Claim[]; sources:Article[]; lang:Language; busy:boolean; explain?:(text:string)=>void;
+  children:(claims:Claim[],actions?: (claim:Claim)=>ReactNode)=>ReactNode;
 }) {
   const l=studio[lang];
   const [query,find]=useState("");
@@ -45,8 +43,25 @@ export function Studio({claims,sources,lang,busy,explain,children}:{
   const text=citedText(shown,sources);
   const count=claims.map(c=>c.text).join(" ").match(/\S+/gu)?.length??0;
   return <div className={"studio"+(large?" large":"")+(space?" spacious":"")}>
+    {(source||query||filter!=="all") && <button className="prep" onClick={()=>{limit("");find("");pick("all");go(0)}}>
+      {l.clear} · {matches.length}/{claims.length}</button>}
+    {!shown.length && <p role="status">{l.empty}</p>}
+    {focus && matches.length>0 && <>
+      <progress value={pos+1} max={matches.length} aria-label={l.paragraph}/>
+      <div className="studio-row">
+        <button disabled={pos===0} onClick={()=>go(pos-1)} aria-label={l.prev}><ChevronLeft/></button>
+        <button onClick={()=>guide(false)}>{l.all} · {pos+1}/{matches.length}</button>
+        <button disabled={pos===matches.length-1} onClick={()=>go(pos+1)} aria-label={l.nextpage}><ChevronRight/></button>
+      </div>
+    </>}
+    {children(shown,open||focus ? c=><div className="studio-row">
+      <button aria-pressed={marks.has(c)} onClick={()=>{
+        const next=new Set(marks); if(next.has(c)) next.delete(c); else next.add(c);mark(next);
+      }}><Bookmark size={15}/>{marks.has(c)?l.unmark:l.mark} · {claims.indexOf(c)+1}</button>
+      {explain && <button disabled={busy} onClick={()=>explain(c.text)}>{readingCopy[lang].explain}</button>}
+    </div> : undefined)}
     <details onToggle={e=>expand(e.currentTarget.open)}>
-      <summary><BookOpen size={16}/> {l.tools} · {count} {l.words}</summary>
+      <summary><BookOpen size={16}/> {l.tools}{count > 1 && " · " + count + " " + l.words}</summary>
       <input type="search" value={query} placeholder={l.find} aria-label={l.find}
         onChange={e=>{find(e.target.value);go(0)}}/>
       <div className="studio-row">{filters.map(id=><button key={id} aria-pressed={id===filter}
@@ -67,22 +82,5 @@ export function Studio({claims,sources,lang,busy,explain,children}:{
       </div>
       {text && manual===text && <textarea readOnly aria-label={l.copy} value={text} onFocus={e=>e.target.select()}/>}
     </details>
-    {(source||query||filter!=="all") && <button className="prep" onClick={()=>{limit("");find("");pick("all");go(0)}}>
-      {l.clear} · {matches.length}/{claims.length}</button>}
-    {!shown.length && <p role="status">{l.empty}</p>}
-    {focus && matches.length>0 && <>
-      <progress value={pos+1} max={matches.length} aria-label={l.paragraph}/>
-      <div className="studio-row">
-        <button disabled={pos===0} onClick={()=>go(pos-1)} aria-label={l.prev}><ChevronLeft/></button>
-        <button onClick={()=>guide(false)}>{l.all} · {pos+1}/{matches.length}</button>
-        <button disabled={pos===matches.length-1} onClick={()=>go(pos+1)} aria-label={l.nextpage}><ChevronRight/></button>
-      </div>
-    </>}
-    {children(shown,c=>(open||focus) && <div className="studio-row">
-      <button aria-pressed={marks.has(c)} onClick={()=>{
-        const next=new Set(marks); if(next.has(c)) next.delete(c); else next.add(c);mark(next);
-      }}><Bookmark size={15}/>{marks.has(c)?l.unmark:l.mark} · {claims.indexOf(c)+1}</button>
-      <button disabled={busy} onClick={()=>explain(c.text)}>{readingCopy[lang].explain}</button>
-    </div>)}
   </div>
 }

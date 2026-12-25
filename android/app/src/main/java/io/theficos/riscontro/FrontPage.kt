@@ -15,35 +15,33 @@ import java.time.format.FormatStyle
 
 @Composable
 internal fun EditionStatus(refreshed: Long, live: Boolean) {
-    val locale = ReaderResources.current.configuration.locales[0]
+    val locale = LocalReaderResources.current.configuration.locales[0]
     val status = when {
         !live -> EditionLabels(locale.language)("demo")
-        refreshed <= 0L -> return
+        refreshed <= 0L -> tr(R.string.cache_hint)
         else -> {
             val stamp = Instant.ofEpochMilli(refreshed).atZone(ZoneId.systemDefault())
             tr(R.string.last_sync, stamp.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withLocale(locale)))
         }
     }
-    Text(status, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    Text(status, Modifier.padding(vertical = 4.dp),
         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun EditionHeading(day: LocalDate, since: LocalDate?, minutes: Int?, onMinutes: (Int) -> Unit) {
-    val locale = ReaderResources.current.configuration.locales[0]
+internal fun EditionHeading(day: LocalDate, since: LocalDate?, minutes: Int, onMinutes: (Int) -> Unit) {
+    val locale = LocalReaderResources.current.configuration.locales[0]
     val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
         HorizontalDivider(thickness = 2.dp, color = MaterialTheme.colorScheme.onSurface)
         Text(day.format(date), Modifier.padding(vertical = 8.dp).semantics { heading() },
             style = MaterialTheme.typography.titleLarge)
-        if (minutes != null) {
-            Text(if (since == null) tr(R.string.digest_help) else tr(R.string.catchup_help, since.format(date)),
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (choice in listOf(5, 10, 20)) {
-                    FilterChip(minutes == choice, { onMinutes(choice) }, { Text(tr(R.string.minutes, choice)) })
-                }
+        Text(if (since == null) tr(R.string.digest_help) else tr(R.string.catchup_help, since.format(date)),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (choice in listOf(5, 10, 20)) {
+                FilterChip(minutes == choice, { onMinutes(choice) }, { Text(tr(R.string.minutes, choice)) })
             }
         }
         HorizontalDivider()

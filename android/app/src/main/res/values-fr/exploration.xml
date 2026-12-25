@@ -1,27 +1,16 @@
 <resources>
     <string name="deep_explore">Approfondir</string>
-    <string name="deep_style">Style</string>
-    <string name="deep_duration">Durée maximale</string>
     <string name="deep_news">Journalistique</string>
     <string name="deep_plain">Vulgarisé</string>
     <string name="deep_technical">Technique</string>
     <string name="deep_narrative">Narratif</string>
     <string name="deep_brief">Essentiel</string>
     <string name="deep_analysis">Analytique</string>
-    <string name="deep_read">Lire l’article</string>
-    <string name="deep_length">La longueur dépend des sources disponibles. Une requête IA.</string>
     <string name="deep_reset">Nouvelle conversation</string>
     <string name="deep_memory">Les trois derniers échanges abrégés sont transmis à l’IA pour le contexte.</string>
-    <string name="deep_outlet">Que rapporte %s ?</string>
     <string name="deep_impact">Quelles conséquences sont documentées ?</string>
-    <string name="deep_changes">Qu’est-ce qui a changé depuis les premières informations ?</string>
     <string name="deep_gaps">Que reste-t-il à éclaircir ?</string>
     <string name="deep_explain">Peux-tu détailler ce passage ?</string>
-    <string name="deep_search">Chercher sur le Web</string>
-    <string name="deep_disclosure">Seuls les mots clés d’un titre public, parfois traduits, sont envoyés aux moteurs de recherche. Votre question reste exclue.</string>
-    <string name="deep_background">Sources de contexte</string>
     <string name="deep_noweb">Aucun résultat web utilisable. Seules les sources disponibles ont été utilisées.</string>
-    <string name="deep_learned">Préférences apprises pour ce sujet</string>
     <string name="deep_forgetstyle">Réinitialiser style et durée</string>
-    <string name="deep_providers">Sources consultées</string>
 </resources>

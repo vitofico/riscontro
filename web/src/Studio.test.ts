@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {angles,library,citedText,matchText} from "./Studio";
+import {filters,citedText,matchText} from "./Studio";
 import {studio} from "./studioCopy";
 import type {Article,Claim} from "./data";
 
@@ -22,10 +22,9 @@ describe("reading tools",()=>{
     expect(matchText(claims[1],"PARCO","a","marked",true)).toBe(true);
     expect(matchText(claims[1],"PARCO","b","marked",true)).toBe(false);
   });
-  it("provides distinct editorial options and questions in every language",()=>{
+  it("provides distinct reading filters in every language",()=>{
     for(const l of Object.values(studio)){
-      expect(new Set(angles.map(k=>l[k])).size).toBe(15);
-      expect(new Set(library.map(k=>l[k])).size).toBe(12);
+      expect(new Set(filters.map(k=>l[k])).size).toBe(filters.length);
     }
   });
 });

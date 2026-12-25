@@ -36,7 +36,7 @@ internal fun WatchControls(reader: Reader, screen: Screen) {
             reader.edit(Edit("watch", name, true))
             phrase = ""
         }, enabled = !screen.busy && name.isNotEmpty() && reason == null) { Text(tr(R.string.follow)) }
-        if (profile.watch.isNotEmpty()) TextButton({ expanded = !expanded }, expandedState(expanded)) {
+        if (profile.watch.isNotEmpty()) TextButton({ expanded = !expanded }, Modifier.expandedState(expanded)) {
             Text(tr(R.string.watch) + " · " + profile.watch.size + "/30")
         }
         if (expanded) profile.watch.forEach { item ->
@@ -78,7 +78,7 @@ private fun PickHour(label: Int, hour: Int, unavailable: Int, change: (Int) -> U
         set(Calendar.HOUR_OF_DAY, value)
         set(Calendar.MINUTE, 0)
     }.time)
-    TextButton({ show = true }, expandedState(show)) { Text(tr(label, display(hour))) }
+    TextButton({ show = true }, Modifier.expandedState(show)) { Text(tr(label, display(hour))) }
     DropdownMenu(show, { show = false }) {
         for (h in 0..23) DropdownMenuItem({ Text(display(h)) },
             modifier = Modifier.semantics { selected = h == hour },

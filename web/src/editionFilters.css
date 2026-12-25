@@ -3,7 +3,7 @@
   padding: 3px 8px;
   font-size: 0.875rem;
 }
-.edition-filters > div, .card-status {
+.edition-filters > div {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -14,9 +14,6 @@
   color: var(--green);
   font-weight: 650;
   gap: 4px;
-}
-.edition-filters button[aria-expanded=true] svg {
-  transform: rotate(180deg);
 }
 .edition-filters button[aria-pressed] {
   border: 1px solid var(--rule);
@@ -46,10 +43,6 @@
   min-height: 44px;
 }
 .card-status {
-  gap: 4px;
-  margin-top: 5px;
-}
-.card-status span {
   margin-inline-start: 5px;
   color: var(--green);
   font-weight: 650;

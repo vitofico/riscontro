@@ -1,17 +1,19 @@
+import { ReadingBar } from "./ReadingBar";
 import { focusRegion, moveFocus } from "./navigation";
 import { EditionFilters, CardStatus } from "./EditionFilters";
 import { editionCopy } from "./editionCopy";
 import { initialRefinements, refineEdition, refinementCount } from "./editionFilter";
 import { SocialDesk, Signal } from "./SocialDesk";
-import {styleKey} from "./reading";
+import {styleKey, type ReadingTurn} from "./reading";
 import { Newspapers } from "./Newspapers";
 import { Settings, languages } from "./Settings";
 import { settingsText } from "./settingsCopy";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowLeft,
   X,
+  Ellipsis,
+  ArrowUp,
   ListFilter,
   BookOpen,
   Bookmark,
@@ -72,7 +74,7 @@ import {
   useReading,
   type Scope,
 } from "./profile";
-import { Artwork, Print } from "./Artwork";
+import { Artwork } from "./Artwork";
 import {
   date,
   calendarDay,
@@ -81,6 +83,8 @@ import {
   storyDay,
   sensitive,
   filterStories,
+  originLink,
+  leadSource,
   originCount,
   coverageSelection,
   timeline,
@@ -205,10 +209,17 @@ function App({ access }: { access: Access }) {
   const [checked, refreshed] = useState<Date>();
   const [refreshing, setRefreshing] = useState(false);
   const [limit, setLimit] = useState(40);
+  const [panel, setPanel] = useState<"search" | "filters" | "more" | null>(null);
+  const filtersButton = useRef<HTMLButtonElement>(null);
+  const [resetCount, resetConversations] = useState(0);
+  const sessionKey = JSON.stringify([account?.id, lang, profile.paused, edition?.sources?.muted, resetCount]);
+  const conversations = useMemo(() => new Map<string, ReadingTurn[]>(), [sessionKey]);
+  const [moreStory, setMoreStory] = useState("");
   const [tips, showTips] = useState(false);
   function setLang(next: Language) {
     if (next === lang) return;
     markUnsupported("");
+    setMoreStory("");
     setEdition(undefined);
     // A translated label is not portable across editions without its canonical key.
     refine(f => f.topic && !events.some(e => e.topic_key === f.topic) ? {...f, topic: ""} : f);
@@ -220,7 +231,8 @@ function App({ access }: { access: Access }) {
           e.defaultPrevented || document.querySelector("dialog[open], [aria-modal=true]") ||
           (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable=true]"))) return;
       e.preventDefault();
-      queryInput.current?.focus();
+      setPanel("search");
+      requestAnimationFrame(() => queryInput.current?.focus());
     }
     document.addEventListener("keydown", keyboard);
     return () => document.removeEventListener("keydown", keyboard);
@@ -318,7 +330,7 @@ function App({ access }: { access: Access }) {
   const match =
     !watchHidden && story && matchWatches(profile.watch, story).join(" · ");
   const missing = detail && edition && !story;
-  const listLabel = t(scope === "all" ? "edition" : scope);
+  const listLabel = t(scope === "all" ? edition?.live && profile.chronological ? "latest" : "edition" : scope);
   useEffect(() => {
     document.title =
       (detail && story ? story.title : listLabel) + " · Riscontro";
@@ -353,10 +365,11 @@ function App({ access }: { access: Access }) {
   const live = !!edition?.live;
   const needsToken = !!edition?.route && !edition.managed;
   const noAI = live && !edition?.route;
+  const thread = story ? timeline(events, story) : [];
   const refs = story
     ? [
         ...story.sources,
-        ...timeline(events, story)
+        ...thread
           .filter((e) => e.id !== story.id)
           .flatMap((e) => e.sources),
       ]
@@ -403,7 +416,17 @@ function App({ access }: { access: Access }) {
   }
   const subduedPreview =
     live && !detail && profile.soften && story && sensitive(story);
-  const thread = story ? timeline(events, story) : [];
+  const lead = story && leadSource(story);
+  const summary = story && story.summary?.trim() !== story.title.trim() ? story.summary?.trim() : "";
+  const extract = live && lead && !lead.social && lead.text?.trim() !== lead.title.trim() ? lead.text?.trim() : "";
+  const singleReport = live && story?.sources.length === 1 && !story.claims.length;
+  function storyPassage(text: string) {
+    if (!live || !story?.sources.length || story.sources.some(s => s.local_only || s.social))
+      return undefined;
+    return !story.display_lang || story.sources.some(s => s.title === text || s.text?.trim() === text)
+      ? "original" : "translated";
+  }
+  const originalUrl = lead && !lead.social && originLink(lead.url);
   const before =
     story &&
     thread
@@ -432,7 +455,15 @@ function App({ access }: { access: Access }) {
     );
   useEffect(() => setLimit(40), [lang, country, scope, query, multiOnly, refinements]);
   const cards = feed.slice(0, limit);
-  const position = story ? feed.findIndex(item => item.id === story.id) : -1;
+  // Marking an item read can reorder Recent or remove it from Unread.
+  // Keep the entry sequence until the reader returns to the live list.
+  const [sequence, setSequence] = useState<string[]>([]);
+  const readingOrder = useMemo(() => {
+    const ids = new Set(events.map(e => e.id));
+    return sequence.filter(id => ids.has(id));
+  }, [sequence, events]);
+  const order = readingOrder.length ? readingOrder : feed.map(item => item.id);
+  const position = story ? order.indexOf(story.id) : -1;
   useImpressions(daily ? feed : cards, pass, daily && !detail ? "front" : "list");
   useReading(detail && !missing && !profile.paused ? story : undefined, engage);
   function allowed() {
@@ -445,8 +476,10 @@ function App({ access }: { access: Access }) {
   }
   function clear() {
     setSelectedClaim(undefined);
-    if (linkId()) history.replaceState(null, "", "/");
+    if (linkId() || history.state?.tools) history.replaceState(null, "", "/");
     rerank();
+    setMoreStory("");
+    setSequence([]);
     select("");
     setTab("compare");
     cite("");
@@ -467,7 +500,8 @@ function App({ access }: { access: Access }) {
       const card = document.querySelector<HTMLElement>(
         '[data-story="' + CSS.escape(returnAnchor.current) + '"]',
       );
-      const target = card || document.getElementById("collection-title");
+      const target = (history.state?.tools && document.querySelector<HTMLElement>("#edition-tools .edition-answer h2")) ||
+        card || document.getElementById("collection-title");
       target?.focus({ preventScroll: true });
       target?.scrollIntoView({ block: "center" });
     });
@@ -496,6 +530,7 @@ function App({ access }: { access: Access }) {
   useEffect(() => {
     function back() {
       setSelectedClaim(undefined);
+      setMoreStory("");
       select(linkId());
       const state = history.state;
       const view = state?.view;
@@ -505,6 +540,7 @@ function App({ access }: { access: Access }) {
       markCopied("");
       const restored = events.find(e => storyIds(e).includes(linkId()));
       setPrevious(restored ? lastRead(profile, restored) : undefined);
+      setPanel(state?.tools ? "more" : null);
       if (linkId()) {
         focusArticle();
         if (state?.citation)
@@ -613,14 +649,19 @@ function App({ access }: { access: Access }) {
       return;
     }
     setSelectedClaim(undefined);
-    if (!detail) returnAnchor.current = id;
+    if (!detail) {
+      returnAnchor.current = id;
+      setSequence(feed.map(item => item.id));
+    }
+    setPanel(null);
+    setMoreStory("");
     setPrevious(lastRead(profile, item));
     open(item);
     markCopied("");
     if (linkId() !== id) {
       const depth = detail ? history.state?.listDepth : 0;
       history.replaceState(
-        { ...history.state, view: tab, citation, anchor: anchor.startsWith("claim-ref-") ? anchor : "" },
+        { ...history.state, tools: !detail && panel === "more", view: tab, citation, anchor: anchor.startsWith("claim-ref-") ? anchor : "" },
         "",
       );
       history.pushState(
@@ -639,6 +680,7 @@ function App({ access }: { access: Access }) {
   async function saveSources(muted: string[]) {
     setPrior(new Map());
     await api("me/sources", { muted });
+    resetConversations(n => n + 1);
     clear();
     setPrepared(undefined);
     setError(undefined);
@@ -697,8 +739,13 @@ function App({ access }: { access: Access }) {
   const updates = useMemo(() =>
     search(filterStories(events, country), "updates", query, profile, discoveries).length,
     [events, country, query, profile, discoveries]);
+  function filterOrigins(only: boolean) {
+    if (detail) clear();
+    onlyMultiple(only);
+  }
   function switchScope(next: Scope) {
     clear();
+    setPanel(null);
     setScope(next);
   }
   const constrained = !!(country !== "all" || query || (scope === "all" && (multiOnly || refinementCount(refinements))));
@@ -762,7 +809,7 @@ function App({ access }: { access: Access }) {
     </div>
   );
   const discover = (post?: import("./data").Article, fallback?:string) =>
-    <Discovery key={JSON.stringify([account?.id,lang,post?.id ?? story?.id])}
+    <Discovery key={JSON.stringify([sessionKey,post?.id ?? story?.id,story?.version])}
       post={post} fallback={fallback} privateOnly={!!localOnly && !!fallback} lang={lang} api={api} t={t} available={!!edition?.route} exhausted={!!budget && budget.spent>=budget.limit}
       allowed={allowed} busy={busy} run={run} token={needsToken ? token : ""}
       onBudget={budget=>setEdition(old=>old && {...old,budget})}/>;
@@ -823,20 +870,11 @@ function App({ access }: { access: Access }) {
               aria-haspopup="dialog"
               title={settingsText(lang)("title")}
               aria-label={settingsText(lang)("title")}
-              aria-describedby={budget ? "budget-count" : undefined}
               disabled={busy || !budget}
               onClick={() => showSettings(true)}
             >
               <SlidersHorizontal size={17} />
               <span>{settingsText(lang)("title")}</span>
-              {budget && (
-                <b id="budget-count">
-                  {budget.spent}/{budget.limit}
-                  <span className="visually-hidden">
-                    {budget.limit ? t("limit") : t("noAllowance")}
-                  </span>
-                </b>
-              )}
             </button>
             {account && (
               <AccountButton
@@ -850,27 +888,6 @@ function App({ access }: { access: Access }) {
             )}
           </div>
         </div>
-        <nav className="wrap" onKeyDown={moveFocus} aria-label={t("areas")}>
-          {countries.map((c) => (
-            <button
-              key={c}
-              aria-pressed={country === c}
-              onClick={() => {
-                clear();
-                setCountry(c);
-              }}
-            >
-              {t(c)}
-            </button>
-          ))}
-          <small className="edition-state" role="status" id="refresh-time">
-            {edition && t(live ? "live" : "demo")}
-            {live && (refreshing ? " · " + t("loading") : checked && <>
-              <span className="visually-hidden"> · {ux("checked")}</span>
-              {" · "}{checked.toLocaleTimeString(lang, {hour:"2-digit", minute:"2-digit"})}
-            </>)}
-          </small>
-        </nav>
       </header>
       <main id="reading" className="wrap" tabIndex={-1}>
         {settingsNotice !== undefined && (
@@ -885,14 +902,6 @@ function App({ access }: { access: Access }) {
         )}
         {edition && (
           <div className="filter">
-            <div className="scopes" role="group" aria-label={t("collections")} onKeyDown={moveFocus}>
-              {areas.map(s => (
-                <button key={s} data-scope={s} aria-pressed={scope === s} onClick={() => switchScope(s)}>
-                  {t(s === "all" ? "edition" : s)}
-                  {s === "updates" && updates > 0 && <b>{updates}</b>}
-                </button>
-              ))}
-            </div>
             <label className="scope-picker">
               <span aria-hidden="true">{detail ? t("collections") : listLabel}{!detail && scope === "updates" && updates > 0 ? " · " + updates : ""}</span>
               <select aria-label={t("collections")} value={detail ? "" : scope} onChange={e => switchScope(e.target.value as Scope)}>
@@ -902,49 +911,33 @@ function App({ access }: { access: Access }) {
                 </option>)}
               </select>
             </label>
-              {live && (
-                <div className="feed-tools">
-                  {edition.sources && (
-                    <button
-                      className="source-settings"
-                      title={t("manageOutlets")}
-                      aria-label={t("manageOutlets")}
-                      disabled={busy}
-                      onClick={() => setManage(true)}
-                    >
-                      <ListFilter size={17} />
-                    </button>
-                  )}
-                  <button
-                    title={scope === "all" && refinements.sort !== "default" ? ux("default") : t("order")}
-                    aria-label={scope === "all" && refinements.sort !== "default" ? ux("default") : t("order")}
-                    aria-pressed={scope === "all" && refinements.sort !== "default" ? refinements.sort === "newest" : profile.chronological}
-                    onClick={() => {
-                      if (scope === "all" && refinements.sort !== "default")
-                        refine({...refinements, sort: "default"});
-                      else patch({ chronological: !profile.chronological });
-                    }}
-                  >
-                    <Clock3 size={17} />
-                  </button>
-                  <button
-                    title={checked ? ux("checked") + " · " + checked.toLocaleString(lang) : t("refresh")}
-                    aria-label={t("refresh")}
-                    aria-describedby="refresh-time"
-                    disabled={busy}
-                    onClick={load}
-                  >
-                    <RotateCw className={refreshing ? "spin" : ""} size={17} />
-                  </button>
-                </div>
-              )}
-            <div className={"find" + (query ? " has-query" : "")} role="search" aria-label={t("search")}>
+            <button className="open-search" aria-expanded={panel === "search" || !!query}
+              aria-label={t("search")} aria-controls="story-search"
+              onClick={() => {
+                if (panel === "search" && !query) setPanel(null);
+                else {
+                  setPanel("search");
+                  requestAnimationFrame(() => queryInput.current?.focus());
+                }
+              }}><Search size={19}/></button>
+            <button ref={filtersButton} aria-expanded={panel === "filters"} aria-controls="filter-panel"
+              title={ux("refine")} aria-label={ux("refine")}
+              onClick={() => setPanel(panel === "filters" ? null : "filters")}>
+              <ListFilter size={20}/><span>{ux("refine")}</span>
+            </button>
+            <button className="open-more" aria-label={ux("tools")} title={ux("tools")}
+              aria-expanded={panel === "more"} aria-controls="edition-tools"
+              onClick={() => setPanel(panel === "more" ? null : "more")}>
+              <Ellipsis size={21}/><span>{ux("tools")}</span>
+            </button>
+            <div id="story-search" data-active={panel === "search" || !!query} className={"find" + (query ? " has-query" : "")} role="search" aria-label={t("search")}>
               <label>
                 <Search size={16} aria-hidden />
                 <input
                   type="search"
                   ref={queryInput}
                   aria-keyshortcuts="Alt+/"
+                  onFocus={() => setPanel("search")}
                   onKeyDown={e => {
                     if (e.nativeEvent.isComposing) return;
                     if (e.key === "Escape" && query) {
@@ -978,9 +971,9 @@ function App({ access }: { access: Access }) {
                 </button>
               )}
               <button type="button" className="search-tips" aria-label={ux("help")} title={ux("help")}
-                aria-expanded={tips} aria-controls="query-tips" onClick={() => showTips(!tips)}>?</button>
+                aria-expanded={tips && (panel === "search" || !!query)} aria-controls="query-tips" onClick={() => { setPanel("search"); showTips(!tips); }}>?</button>
             </div>
-            <div className="search-help" hidden={!tips} id="query-tips">
+            <div className="search-help" hidden={!tips || (panel !== "search" && !query)} id="query-tips">
               <p>{readerCopy(lang)("tipsSearch")}</p>
               <div>{['"Roma centro"', 'Roma OR Milano', '-calcio', 'host:example.org', 'origin:ANSA'].map(value =>
                 <button key={value} onClick={() => {
@@ -993,6 +986,136 @@ function App({ access }: { access: Access }) {
             </div>
           </div>
         )}
+        {edition && <>
+          <div id="filter-panel">
+            <div hidden={panel !== "filters"}>
+              <nav className="regions" onKeyDown={moveFocus} aria-label={t("areas")}>
+                {countries.map((c) => (
+                  <button
+                    key={c}
+                    aria-pressed={country === c}
+                    onClick={() => {
+                      clear();
+                      setCountry(c);
+                    }}
+                  >
+                    {t(c)}
+                  </button>
+                ))}
+              </nav>
+            </div>
+            {country !== "all" && panel !== "filters" &&
+              <button className="clear-region" onClick={() => { clear(); setCountry("all"); filtersButton.current?.focus(); }}>
+                {t(country)} <X size={15}/><span className="visually-hidden">{ux("reset")}</span>
+              </button>}
+            {scope === "all" && (
+              <EditionFilters open={panel === "filters"} close={() => {
+                  if (detail) clear();
+                  setPanel(null);
+                  filtersButton.current?.focus();
+                }} lang={lang} topics={topics} stories={filtered} count={feed.length}
+                value={refinements} change={next => {
+                  if (detail) clear();
+                  refine(next);
+                }} multiple={multiOnly ? settingsText(lang)("multiple") : ""}
+                clearMultiple={() => filterOrigins(false)}
+                failures={failedFeeds(edition).length}>
+                {live && <>
+                  <div className="origin-filter">
+                    <button
+                      aria-pressed={!multiOnly}
+                      onClick={() => filterOrigins(false)}
+                    >
+                      {t("all")} · {matches.length}
+                    </button>
+                    <button
+                      aria-pressed={multiOnly}
+                      onClick={() => filterOrigins(true)}
+                      aria-describedby="origin-help"
+                    >
+                      <Scale size={16} />
+                      {settingsText(lang)("multiple")} · {coverage.count}
+                    </button>
+                    <small id="origin-help">
+                      {settingsText(lang)("coverageHelp")}
+                    </small>
+                  </div>
+                  <CoverageNote edition={edition} lang={lang} day={day} />
+                </>}
+              </EditionFilters>
+            )}
+          </div>
+          <div id="edition-tools" hidden={panel !== "more"}>
+            <div className="tool-row">
+              <small className="edition-state" role="status" id="refresh-time">
+                {edition && t(live ? "live" : "demo")}
+                {live && (refreshing ? " · " + t("loading") : checked && <>
+                  <span className="visually-hidden"> · {ux("checked")}</span>
+                  {" · "}{checked.toLocaleTimeString(lang, {hour:"2-digit", minute:"2-digit"})}
+                </>)}
+              </small>
+              {live && (
+                <div className="feed-tools">
+                  {edition.sources && (
+                    <button
+                      className="source-settings"
+                      title={t("manageOutlets")}
+                      aria-label={t("manageOutlets")}
+                      disabled={busy}
+                      onClick={() => setManage(true)}
+                    >
+                      <ListFilter size={17} />
+                    </button>
+                  )}
+                  <button
+                    title={scope === "all" && refinements.sort !== "default" ? ux("default") : t("order")}
+                    aria-label={scope === "all" && refinements.sort !== "default" ? ux("default") : t("order")}
+                    aria-pressed={scope === "all" && refinements.sort !== "default" ? refinements.sort === "newest" : profile.chronological}
+                    onClick={() => {
+                      if (detail) clear();
+                      if (scope === "all" && refinements.sort !== "default")
+                        refine({...refinements, sort: "default"});
+                      else patch({ chronological: !profile.chronological });
+                    }}
+                  >
+                    <Clock3 size={17} />
+                  </button>
+                  <button
+                    title={checked ? ux("checked") + " · " + checked.toLocaleString(lang) : t("refresh")}
+                    aria-label={t("refresh")}
+                    aria-describedby="refresh-time"
+                    disabled={busy}
+                    onClick={load}
+                  >
+                    <RotateCw className={refreshing ? "spin" : ""} size={17} />
+                  </button>
+                </div>
+              )}
+            </div>
+            {prepareAction}
+            {edition?.route && (
+              <AskEdition
+                soften={live && !!profile.soften}
+                hidden={detail}
+                events={events}
+                choose={choose}
+                key={lang + "-" + scope + "-" + country}
+                lang={lang}
+                api={api}
+                feed={feed}
+                scope={listLabel}
+                query={query}
+                token={needsToken ? token : ""}
+                allowed={allowed}
+                busy={busy}
+                run={run}
+                onBudget={(b) => setEdition((old) => old && { ...old, budget: b })}
+              />
+            )}
+            {live && !multiOnly && scope === "all" && country === "all" && !query &&
+              !!edition.social?.length && <SocialDesk soften={live && !!profile.soften} explore={discover} posts={edition.social} events={events} lang={lang} choose={choose}/>}
+          </div>
+        </>}
         {edition && !detail && scope === "following" && (
           <WatchSettings
             soften={live && !!profile.soften}
@@ -1004,25 +1127,6 @@ function App({ access }: { access: Access }) {
             unseen={(s) => updated(profile, s)}
             lang={lang}
             change={(watch) => patch({ watch })}
-          />
-        )}
-        {edition?.route && (
-          <AskEdition
-            soften={live && !!profile.soften}
-            hidden={detail}
-            events={events}
-            choose={choose}
-            key={lang + "-" + scope + "-" + country}
-            lang={lang}
-            api={api}
-            feed={feed}
-            scope={listLabel}
-            query={query}
-            token={needsToken ? token : ""}
-            allowed={allowed}
-            busy={busy}
-            run={run}
-            onBudget={(b) => setEdition((old) => old && { ...old, budget: b })}
           />
         )}
         {missing && (
@@ -1060,7 +1164,6 @@ function App({ access }: { access: Access }) {
                 <Newspaper size={20} />
                 {t("briefing")}
               </h1>
-              {prepareAction}
             </div>
             {alert}
             <FrontPage
@@ -1086,47 +1189,9 @@ function App({ access }: { access: Access }) {
                   tabIndex={-1}
                 >
                   <Newspaper size={20} />
-                  {t(
-                    scope === "all"
-                      ? profile.chronological && live
-                        ? "latest"
-                        : "edition"
-                      : scope,
-                  )}
+                  {listLabel}
                 </CollectionHeading>
-                {prepareAction}
               </div>
-              {scope === "all" && (
-                <EditionFilters lang={lang} topics={topics} stories={filtered} count={feed.length}
-                  value={refinements} change={refine} multiple={multiOnly ? settingsText(lang)("multiple") : ""}
-                  clearMultiple={() => onlyMultiple(false)}
-                  failures={failedFeeds(edition).length}>
-                  {live && <>
-            <div className="origin-filter">
-              <button
-                aria-pressed={!multiOnly}
-                onClick={() => onlyMultiple(false)}
-              >
-                {t("all")} · {matches.length}
-              </button>
-              <button
-                aria-pressed={multiOnly}
-                onClick={() => onlyMultiple(true)}
-                aria-describedby="origin-help"
-              >
-                <Scale size={16} />
-                {settingsText(lang)("multiple")} · {coverage.count}
-              </button>
-              <small id="origin-help">
-                {settingsText(lang)("coverageHelp")}
-              </small>
-            </div>
-            <CoverageNote edition={edition} lang={lang} day={day} />
-                  </>}
-                </EditionFilters>
-              )}
-              {live && !multiOnly && scope === "all" && country === "all" && !query &&
-                !!edition.social?.length && <SocialDesk soften={live && !!profile.soften} explore={discover} posts={edition.social} events={events} lang={lang} choose={choose}/>}
               {scope === "updates" && feed.length > 0 && (
                 <div className="brief-note">
                   <small>
@@ -1164,12 +1229,12 @@ function App({ access }: { access: Access }) {
                       id={"card-" + index}
                       data-story={e.id}
                       aria-labelledby={"card-title-" + index}
-                      aria-describedby={"card-meta-" + index}
+                      aria-describedby={"card-info-" + index + " card-meta-" + index}
                       aria-current={e.id === story?.id}
                       onClick={() => choose(e.id)}
                     >
                       <div>
-                        <div className="kicker">
+                        <div className="kicker" id={"card-info-" + index}>
                           {live &&
                             scope === "all" &&
                             storyDay(e) !== day &&
@@ -1179,6 +1244,7 @@ function App({ access }: { access: Access }) {
                               </span>
                             )}
                           {countryName(e, lang)} <i /> {e.topic}
+                          <time dateTime={storyDay(e)}>{date(storyDay(e), lang)}</time>
                         </div>
                         {scope === "saved" && needsExport(e, profile.exports) &&
                           storyIds(e).some(
@@ -1215,7 +1281,6 @@ function App({ access }: { access: Access }) {
                             </span>
                           )}
                         <small id={"card-meta-" + index}>
-                          {date(storyDay(e), lang)} <i />{" "}
                           {live ? (
                             <CardFacts story={e} lang={lang} />
                           ) : (
@@ -1224,7 +1289,7 @@ function App({ access }: { access: Access }) {
                           <CardStatus story={e} lang={lang} profile={profile} />
                         </small>
                       </div>
-                      {live ? <Print id={e.id} /> : <Artwork id={e.id} small />}
+                      {!live && <Artwork id={e.id} small />}
                     </button>
                   </li>
                 ))}
@@ -1245,21 +1310,15 @@ function App({ access }: { access: Access }) {
             )}
             {story && !subduedPreview && (
               <article ref={pane} aria-labelledby="story-title">
-                <button
-                  className={detail ? "back back-brief" : "back"}
-                  onClick={() => {
+                {detail && <ReadingBar key={story.id} label={t("back")} position={position} total={order.length}
+                  back={() => {
                     const depth = history.state?.listDepth;
-                    if (depth && returnAnchor.current) {
-                      history.go(-depth);
-                    } else {
+                    if (depth && returnAnchor.current) history.go(-depth);
+                    else {
                       clear();
                       focusCard();
                     }
-                  }}
-                >
-                  <ArrowLeft size={17} />
-                  {t("back")}
-                </button>
+                  }} />}
                 {detail && alert}
                 <div className="kicker">
                   {countryName(story, lang)} <i /> {story.topic}{" "}
@@ -1272,6 +1331,7 @@ function App({ access }: { access: Access }) {
                 )}
                 <h1
                   id="story-title"
+                  data-passage={storyPassage(story.title)}
                   tabIndex={-1}
                   lang={
                     live ? story.display_lang || story.sources[0]?.lang : lang
@@ -1279,27 +1339,18 @@ function App({ access }: { access: Access }) {
                 >
                   {story.title}
                 </h1>
-                {live &&
-                (story.genre || story.tags?.length || story.places?.length) ? (
-                  <small>
-                    {[
-                      ...new Set([
-                        story.genre,
-                        ...(story.tags ?? []),
-                        ...(story.places ?? []),
-                        ...(story.regions ?? []),
-                      ]),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </small>
-                ) : null}
                 {live && (
-                  <small>
-                    {story.sources[0]?.outlet} ·{" "}
-                    {story.sources[0]?.lang.toUpperCase()}{" "}
-                    {story.sources[0]?.primary && " · " + t("institution")}
-                    {originCount(story) === 1 ? " · " + t("oneOrigin") : ""}
+                  <small className="byline">
+                    {originalUrl ? (
+                      <a href={originalUrl} target="_blank" rel="noopener noreferrer"
+                        onClick={() => original(story)}>
+                        {lead.outlet} ↗<span className="visually-hidden"> {t("original")} · {t("newWindow")}</span>
+                      </a>
+                    ) : lead?.outlet} ·{" "}
+                    {lead?.lang.toUpperCase()}{" "}
+                    {lead?.primary && " · " + t("institution")}
+                    {singleReport ? <> · <Signal story={story} lang={lang}/></>
+                      : originCount(story) === 1 ? " · " + t("oneOrigin") : ""}
                   </small>
                 )}
                 {live &&
@@ -1309,46 +1360,20 @@ function App({ access }: { access: Access }) {
                       {settingsText(lang)("translated")} · {languages[lang]}
                     </small>
                   )}
-                {live && !story.summary && (
+                {live && !summary && !extract && (
                   <small>{settingsText(lang)("noExcerpt")}</small>
                 )}
-                {story.summary && (
+                {(summary || extract) && (
                   <p
                     className="dek"
+                    data-passage={storyPassage(summary || extract || "")}
                     lang={
-                      live ? story.display_lang || story.sources[0]?.lang : lang
+                      live ? (summary && story.display_lang) || lead?.lang : lang
                     }
                   >
-                    {preview(story.summary)}
+                    {preview(summary || extract || "")}
                   </p>
                 )}
-                  {live && (localOnly || !edition.route) && discover(undefined,story.id)}
-                  {edition.route && !localOnly && (
-                    <div>
-                      <Ask
-                        api={api}
-                        key={JSON.stringify([story.id,lang,story.version,profile.paused,account?.id])}
-                        learnKey={profile.paused ? undefined : styleKey(account?.id)}
-                        last={earlier?.at}
-                        event={story}
-                        exhausted={live && !!budget && budget.spent>=budget.limit}
-                        fallbackView={live ? discover(undefined,story.id) : undefined}
-                        before={!!before}
-                        after={!!after}
-                        lang={lang}
-                        token={needsToken ? token : ""}
-                        allowed={allowed}
-                        busy={busy}
-                        run={run}
-                        onBudget={(b) =>
-                          setEdition((old) => old && { ...old, budget: b })
-                        }
-                        sources={refs}
-                        t={t}
-                        jump={jump}
-                      />
-                    </div>
-                  )}
                 {!live && <Artwork id={story.id} />}
                 <div className="actions">
                   <button
@@ -1384,6 +1409,13 @@ function App({ access }: { access: Access }) {
                     <Bell size={16} />
                     {t("follow")}
                   </button>
+                  <button className="story-more" aria-label={ux("storyTools")} title={ux("storyTools")}
+                    aria-expanded={moreStory === story.id} aria-controls="story-tools"
+                    onClick={() => setMoreStory(moreStory === story.id ? "" : story.id)}>
+                    <Ellipsis size={19}/>
+                  </button>
+                </div>
+                <div id="story-tools" hidden={moreStory !== story.id}>
                   <button
                     onClick={async () => {
                       const url =
@@ -1402,57 +1434,119 @@ function App({ access }: { access: Access }) {
                     <Link2 size={16} />
                     {t(copied === story.id ? "copied" : "copy")}
                   </button>
-                </div>
-                {live && followedId && (
-                  <details className="lens">
-                    <summary>{t("followOptions")}</summary>
-                    <div className="follow-controls">
-                      <label>
-                        {t("followUntil")}
-                        <input
-                          type="date"
-                          min={day}
-                          value={rule?.until ?? ""}
-                          onChange={(e) =>
-                            changeRule({ until: e.target.value })
-                          }
-                        />
-                      </label>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={!!rule?.confirm}
-                          onChange={(e) =>
-                            changeRule({ confirm: e.target.checked })
-                          }
-                        />
-                        {t("checkOrigin")}
-                      </label>
+                  {live && followedId && (
+                    <details className="lens">
+                      <summary>{t("followOptions")}</summary>
+                      <div className="follow-controls">
+                        <label>
+                          {t("followUntil")}
+                          <input
+                            type="date"
+                            min={day}
+                            value={rule?.until ?? ""}
+                            onChange={(e) =>
+                              changeRule({ until: e.target.value })
+                            }
+                          />
+                        </label>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={!!rule?.confirm}
+                            onChange={(e) =>
+                              changeRule({ confirm: e.target.checked })
+                            }
+                          />
+                          {t("checkOrigin")}
+                        </label>
+                      </div>
+                    </details>
+                  )}
+                  {live && (
+                    <ReasonPanel
+                      key={story.id}
+                      t={t}
+                      reason={
+                        (daily?.reasons ?? reasons).get(story.id) ?? "edition"
+                      }
+                      paused={profile.paused}
+                      adjust={(n) => engage(story, n)}
+                      correction={profile.corrections?.[story.id]}
+                      correct={(choice) => {
+                        const corrections = { ...profile.corrections };
+                        if (choice) corrections[story.id] = choice;
+                        else delete corrections[story.id];
+                        patch({
+                          corrections: Object.fromEntries(
+                            Object.entries(corrections).slice(-500),
+                          ),
+                        });
+                      }}
+                      video={story.sources[0]?.format === "video"}
+                    />
+                  )}
+                  {(before || after) && (
+                    <div className="related-stories">
+                      <b>{ux("related")}</b>
+                      <div className="thread-links">
+                        {before && (
+                          <button
+                            title={before.title}
+                            onClick={() => choose(before.id)}
+                          >
+                            ← {t("previousStory")} · {date(storyDay(before), lang)}{" "}
+                            · {before.sources[0]?.outlet}
+                            <span lang={live ? before.sources[0]?.lang : lang}>
+                              {before.title}
+                            </span>
+                          </button>
+                        )}
+                        {after && (
+                          <button
+                            title={after.title}
+                            onClick={() => choose(after.id)}
+                          >
+                            {t("nextStory")} · {date(storyDay(after), lang)} ·{" "}
+                            {after.sources[0]?.outlet} →
+                            <span lang={live ? after.sources[0]?.lang : lang}>
+                              {after.title}
+                            </span>
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </details>
-                )}
-                {live && (
-                  <ReasonPanel
-                    key={story.id}
-                    t={t}
-                    reason={
-                      (daily?.reasons ?? reasons).get(story.id) ?? "edition"
-                    }
-                    paused={profile.paused}
-                    adjust={(n) => engage(story, n)}
-                    correction={profile.corrections?.[story.id]}
-                    correct={(choice) => {
-                      const corrections = { ...profile.corrections };
-                      if (choice) corrections[story.id] = choice;
-                      else delete corrections[story.id];
-                      patch({
-                        corrections: Object.fromEntries(
-                          Object.entries(corrections).slice(-500),
-                        ),
-                      });
-                    }}
-                    video={story.sources[0]?.format === "video"}
-                  />
+                  )}
+                </div>
+                {live && (localOnly || !edition.route) && discover(undefined,story.id)}
+                {edition.route && !localOnly && (
+                  <div>
+                    <Ask
+                      api={api}
+                      key={JSON.stringify([story.id,story.version,sessionKey])}
+                      learnKey={profile.paused ? undefined : styleKey(account?.id)}
+                      conversations={conversations}
+                      onClearAnswer={() => {
+                        if (anchor.startsWith("answer-ref-")) {
+                          setSelectedClaim(undefined);
+                          setAnchor("");
+                        }
+                      }}
+                      event={story}
+                      exhausted={live && !!budget && budget.spent>=budget.limit}
+                      fallbackView={live ? discover(undefined,story.id) : undefined}
+                      lang={lang}
+                      token={needsToken ? token : ""}
+                      allowed={allowed}
+                      busy={busy}
+                      run={run}
+                      onBudget={(b) =>
+                        setEdition((old) => old && { ...old, budget: b })
+                      }
+                      sources={refs}
+                      t={t}
+                      jump={jump}
+                    />
+                  </div>
                 )}
                 {prior.has(story.id) && (
                   <EvidenceChange
@@ -1476,42 +1570,19 @@ function App({ access }: { access: Access }) {
                   </button>
                 )}
 
-                {(before || after) && (
-                  <div className="thread-links">
-                    {before && (
-                      <button
-                        title={before.title}
-                        onClick={() => choose(before.id)}
-                      >
-                        ← {t("previousStory")} · {date(storyDay(before), lang)}{" "}
-                        · {before.sources[0]?.outlet}
-                        <span lang={live ? before.sources[0]?.lang : lang}>
-                          {before.title}
-                        </span>
-                      </button>
-                    )}
-                    {after && (
-                      <button
-                        title={after.title}
-                        onClick={() => choose(after.id)}
-                      >
-                        {t("nextStory")} · {date(storyDay(after), lang)} ·{" "}
-                        {after.sources[0]?.outlet} →
-                        <span lang={live ? after.sources[0]?.lang : lang}>
-                          {after.title}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                )}
                 <div className="tabs" onKeyDown={moveFocus} role="group" aria-label={t("readerView")}>
-                  {Object.entries(tabs).map(([id, Icon]) => (
+                  {Object.entries(tabs).filter(([id]) =>
+                    (id !== "compare" || !singleReport) &&
+                    (id !== "history" || thread.length > 1 || tab === "history")).map(([id, Icon]) => (
                     <button
                       key={id}
                       aria-pressed={id === tab}
                       aria-controls="story-panel"
                       onClick={() => {
-                        if (id === tab) return;
+                        if (id === tab) {
+                          if (singleReport && !citation) setTab("compare");
+                          return;
+                        }
                         engage(story, 0.2);
                         setTab(id as typeof tab);
                         cite("");
@@ -1525,13 +1596,15 @@ function App({ access }: { access: Access }) {
                 </div>
                 <div
                   id="story-panel"
+                  hidden={singleReport && tab === "compare"}
                   role="region"
                   aria-labelledby="panel-title"
                 >
                   <h2 className="visually-hidden" id="panel-title">
                     {t(tab)}
                   </h2>
-                  {tab === "compare" && (
+                  {singleReport && tab === "sources" && <Signal story={story} lang={lang} detail/>}
+                  {tab === "compare" && !singleReport && (
                     <>
                       {live && <Signal story={story} lang={lang} detail/>}
                       {story.sources.some((s) => s.local_only) && (
@@ -1539,9 +1612,7 @@ function App({ access }: { access: Access }) {
                           {readerCopy(lang)("privatePapers")}
                         </p>
                       )}
-                      {live && originCount(story) === 1 && (
-                        <p className="notice">{t("coverageGap")}</p>
-                      )}
+
                       {live &&
                         textSource &&
                         story.sources[0].format === "video" && (
@@ -1719,11 +1790,13 @@ function App({ access }: { access: Access }) {
                     ))}
                 </div>
                 {detail && <div className="story-footer">
-                  <button onClick={() => focusRegion("story-title")}>{ux("top")}</button>
-                  {position >= 0 && feed.length > 1 && <>
-                    <button disabled={!position} onClick={() => choose(feed[position - 1].id)}>← {t("previousStory")}</button>
-                    <small>{position + 1} / {feed.length}</small>
-                    <button disabled={position + 1 >= feed.length} onClick={() => choose(feed[position + 1].id)}>{t("nextStory")} →</button>
+                  <button className="back-top" aria-label={ux("top")} title={ux("top")}
+                    onClick={() => focusRegion("story-title")}><ArrowUp size={18}/></button>
+                  {position >= 0 && order.length > 1 && <>
+                    <button disabled={!position} onClick={() => choose(order[position - 1])}>← {t("previousStory")}</button>
+                    <small>{position + 1} / {order.length}</small>
+                    <button className="next-story" disabled={position + 1 >= order.length}
+                      onClick={() => choose(order[position + 1])}>{t("nextStory")} →</button>
                   </>}
                 </div>}
               </article>
@@ -1768,6 +1841,7 @@ function App({ access }: { access: Access }) {
           sync={sync}
           forget={() => {
             forget();
+            resetConversations(n => n + 1);
             try { localStorage.removeItem(styleKey(account?.id)); } catch { /* Storage unavailable */ }
             setPrevious(undefined);
             clear();

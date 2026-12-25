@@ -211,28 +211,3 @@ export function Artwork({
     </svg>
   );
 }
-
-export function Print({ id }: { id: string }) {
-  const n = [...id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 0);
-  const colors = ["#dceae0", "#f4e4bc", "#fed6bc", "#d5e0e7"];
-  return (
-    <svg className="thumb" aria-hidden="true" viewBox="0 0 110 86">
-      <path d="M0 0H110V86H0Z" fill={colors[n % 4]} />
-      <circle
-        cx={28 + (n % 55)}
-        cy={20 + (n % 25)}
-        r={13 + (n % 17)}
-        fill="#e36141"
-      />
-      {series(18).map((i) => (
-        <path
-          key={i}
-          d={`M-8 ${(n % 32) + i * 4} Q${n % 100} ${90 + i * 2} 123 ${(n % 55) + i * 4}`}
-          stroke={ink}
-          strokeWidth="2"
-          fill="none"
-        />
-      ))}
-    </svg>
-  );
-}

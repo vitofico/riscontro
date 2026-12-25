@@ -24,16 +24,17 @@ internal data class Refinements(
     val followed: Boolean = false,
     val topic: String = "",
     val language: String = "",
-    val sort: EditionSort = EditionSort.DEFAULT
+    val sort: EditionSort = EditionSort.DEFAULT,
+    val multiple: Boolean = false
 ) {
-    val count get() = listOf(unread, saved, followed, topic.isNotEmpty(),
+    val count get() = listOf(multiple, unread, saved, followed, topic.isNotEmpty(),
         language.isNotEmpty(), sort != EditionSort.DEFAULT).count { it }
 
     companion object {
         val saver = listSaver<Refinements, Any>(
-            save = { listOf(it.unread, it.saved, it.followed, it.topic, it.language, it.sort.name) },
+            save = { listOf(it.unread, it.saved, it.followed, it.topic, it.language, it.sort.name, it.multiple) },
             restore = { Refinements(it[0] as Boolean, it[1] as Boolean, it[2] as Boolean,
-                it[3] as String, it[4] as String, EditionSort.valueOf(it[5] as String)) }
+                it[3] as String, it[4] as String, EditionSort.valueOf(it[5] as String), it.getOrNull(6) == true) }
         )
     }
 }
@@ -48,7 +49,8 @@ private fun Story.publicationMillis() =
 internal fun refineEdition(base: List<Story>, profile: Profile, filters: Refinements): List<Story> {
     if (filters.count == 0) return base
     val matches = base.filter { story ->
-        (!filters.unread || story.lastCursor(profile)?.version != story.version) &&
+        (!filters.multiple || story.originCount >= 2) &&
+            (!filters.unread || story.lastCursor(profile)?.version != story.version) &&
             (!filters.saved || story.saved(profile)) &&
             (!filters.followed || story.threadFollowed(profile)) &&
             (filters.topic.isEmpty() || story.readingTopic() == filters.topic) &&
@@ -67,7 +69,7 @@ private fun EditionPicker(label: String, choices: List<String>, current: String,
     var open by remember { mutableStateOf(false) }
     val all = tr(R.string.refine_all)
     Box {
-        OutlinedButton({ open = true }, expandedState(open)) {
+        OutlinedButton({ open = true }, Modifier.expandedState(open)) {
             Text(label + " · " + display(current).ifEmpty { all })
             DisclosureMark(open)
         }
@@ -83,12 +85,14 @@ private fun EditionPicker(label: String, choices: List<String>, current: String,
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements, change: (Refinements) -> Unit) {
+internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
+    status: @Composable (Boolean) -> Unit = {}, change: (Refinements) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     val active = filters.count
     val topics = remember(base) { base.associate { it.readingTopic() to it.topic } }
     fun label(key: String) = topics[key] ?: key
-    TextButton({ open = !open }, expandedState(open).fillMaxWidth()) {
+    status(open)
+    TextButton({ open = !open }, Modifier.expandedState(open).fillMaxWidth()) {
         Text(tr(R.string.refine_edition), Modifier.weight(1f))
         Text(tr(R.string.refine_results) + " · " + count, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         DisclosureMark(open)
@@ -96,6 +100,7 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
     if (active > 0) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val summary = if (open) active.toString() else listOfNotNull(
+                tr(R.string.multi_only).takeIf { filters.multiple },
                 tr(R.string.refine_unread).takeIf { filters.unread },
                 tr(R.string.refine_saved).takeIf { filters.saved },
                 tr(R.string.refine_followed).takeIf { filters.followed },
@@ -104,10 +109,12 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
                 tr(filters.sort.label).takeIf { filters.sort != EditionSort.DEFAULT }
             ).joinToString(" · ")
             Text(tr(R.string.refine_active) + " · " + summary, Modifier.padding(vertical = 12.dp))
-            TextButton({ change(Refinements()) }) { Text(tr(R.string.refine_reset)) }
+            TextButton({ change(Refinements()) }) {
+                Text(tr(if (active == 1 && filters.multiple) R.string.all_stories else R.string.refine_reset))
+            }
         }
         if (count == 0 && base.isNotEmpty()) {
-            Text(tr(R.string.refine_empty), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            Text(tr(if (filters.multiple && base.none { it.originCount >= 2 }) R.string.multi_none else R.string.refine_empty), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
     }
     if (!open) return
@@ -116,6 +123,8 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
     }
     val orders = EditionSort.entries.map { tr(it.label) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(filters.multiple, { change(filters.copy(multiple = !filters.multiple)) },
+            { Text(tr(R.string.multi_only)) })
         FilterChip(filters.unread, { change(filters.copy(unread = !filters.unread)) },
             { Text(tr(R.string.refine_unread)) })
         FilterChip(filters.saved, { change(filters.copy(saved = !filters.saved)) },
@@ -139,12 +148,18 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
 internal fun CardStatus(story: Story, profile: Profile) {
     val read = story.lastCursor(profile)
     val minutes = remember(story) { (story.cardSeconds() + 59) / 60 }
+    val signal = remember(story) { story.signal() }
     val labels = listOfNotNull(
-        tr(R.string.read_estimate, minutes),
+        story.sources.firstOrNull()?.outlet?.takeIf(String::isNotBlank),
+        tr(signal),
+        if (story.headlineOnly && story.summary.isBlank()) tr(R.string.headline_only) else tr(R.string.read_estimate, minutes),
         if (story.saved(profile)) tr(R.string.refine_saved) else null,
         if (story.threadFollowed(profile)) tr(R.string.refine_followed) else null,
         if (read == null) null else tr(if (read.version == story.version) R.string.refine_read else R.string.refine_updated)
     )
     Text(labels.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
-        color = if (labels.size > 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        color = when (signal) {
+            R.string.signal_conflict, R.string.signal_correction -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        })
 }

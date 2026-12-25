@@ -15,7 +15,7 @@
     <string name="defaults">Standardwerte wiederherstellen</string>
     <string name="briefing">Überblick</string>
     <string name="digest_help">Ungelesene Artikel aus Ihren Regionen und aller Welt. Wählen Sie eine Lesezeit.</string>
-    <string name="catchup_help">Ungelesene Artikel seit dem %1$s und Neues zu bereits gelesenen Artikeln.</string>
+    <string name="catchup_help">Ungelesene Artikel seit %1$s und Neues zu bereits gelesenen Artikeln.</string>
     <string name="minutes">%1$d Min.</string>
     <string name="read_estimate">Etwa %1$d Min.</string>
     <string name="expanded">Belege eingeblendet</string>

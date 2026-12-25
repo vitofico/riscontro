@@ -1,0 +1,9 @@
+<resources>
+    <string name="passage_explain">Spiega</string>
+    <string name="passage_translate">Traduci</string>
+    <string name="passage_ask">Chiedi</string>
+    <string name="translate_prompt">Traduci questo passaggio in %1$s.</string>
+    <string name="ask_prompt">La mia domanda su questo passaggio</string>
+    <string name="next_story">Prossima notizia</string>
+    <string name="story_top">Torna in alto</string>
+</resources>

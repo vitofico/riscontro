@@ -10,7 +10,7 @@ import { signal, signalCopy, normalize } from "./signals";
 export function Signal({story,lang,detail=false}:{story:Story;lang:Language;detail?:boolean}) {
   const copy=signalCopy[lang];
   const level=signal(story);
-  const badge=<span className={"signal "+level}>{copy.level} · {copy[level]}</span>;
+  const badge=<span className={"signal "+level}>{detail && copy.level+" · "}{copy[level]}</span>;
   return detail ? <details className="signal-note">
     <summary>{badge}</summary>
     <p>{copy.help}</p>

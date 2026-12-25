@@ -48,14 +48,12 @@
     <string name="overview">Vue d’ensemble</string>
     <string name="archive">Copie enregistrée · absente de cette édition</string>
     <string name="cache_hits">Résultats en cache · %1$d</string>
-    <string name="adjust">Modifier le quota quotidien</string>
     <string name="limit">Requêtes par jour</string>
     <string name="automatic">Part automatique (%)</string>
     <string name="publishers">Médias</string>
     <string name="pause_learning">Suspendre l’apprentissage</string>
     <string name="headline_only">Titre uniquement</string>
     <string name="news_origins">Sources d’information distinctes · %1$d</string>
-    <string name="read_source">Lire avec l’IA</string>
     <string name="background_story">Contexte</string>
     <string name="follow_story">Suite</string>
     <string name="reaction_story">Réaction</string>

@@ -5,6 +5,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ExplorationTest {
+    @Test fun onlyEntirelyPublicStoriesCanSupplyQuestionQuotes() {
+        val report = Source("r", "Daily", "it", "Parco", "2026-03-01")
+        val story = Story("id", 1, report.title, report.date, "Nature", "IT", listOf(report))
+        assertTrue(story.canQuote)
+        assertFalse(story.copy(sources = emptyList()).canQuote)
+        for (excluded in listOf(report.copy(local_only = true), report.copy(social = true))) {
+            assertFalse(story.copy(sources = listOf(excluded)).canQuote)
+            assertFalse(story.copy(sources = listOf(report, excluded)).canQuote)
+        }
+    }
+
     @Test fun anglesFiltersAndCitationOrder() {
         val a = Source("a", "One", "it", "First", "2026-12-24", url = "https://example.org/a")
         val b = a.copy(id = "b", outlet = "Two", url = "javascript:alert(1)")
@@ -18,7 +29,9 @@ class ExplorationTest {
         assertFalse(export.contains("javascript"))
         val selected = readingOptions(ArticleRequest("news","flash",sources=listOf("b")), emptyList())!!
         assertEquals("b",selected.getValue("article").jsonObject.getValue("sources").jsonArray.single().jsonPrimitive.content)
-        for (angle in angles.keys) {
+        val angles = listOf("general", "timeline", "people", "numbers", "impact", "causes", "evidence",
+            "voices", "next", "glossary", "geography", "costs", "method", "rules", "updates")
+        for (angle in angles) {
             val payload = readingOptions(ArticleRequest("news","short",angle), emptyList())!!
             assertEquals(angle.takeUnless { it == "general" }, payload.getValue("article").jsonObject["angle"]?.jsonPrimitive?.content)
         }
