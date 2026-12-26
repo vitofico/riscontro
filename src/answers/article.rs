@@ -51,15 +51,30 @@ impl<'a> Catalog<'a> {
                 quotes.push((p.id, text));
                 passages.push(json!({"id":format!("P{}",quotes.len()),"kind":kind,"text":text}));
             }
+            // The search date scopes retrieval. Exposing it as a fact let
+            // the writer date an undated event from an outlet timestamp.
             if !passages.is_empty() {
                 input.push(json!({"event":r.event,"background":r.background,"context_only":p.context_only,"outlet":p.outlet,
-                    "primary":p.primary,"language":p.language,"published":p.date,"origin":p.origin,"truncated":p.truncated,"passages":passages}));
+                    "primary":p.primary,"language":p.language,"origin":p.origin,"truncated":p.truncated,"passages":passages}));
             }
         }
         Self {
             quotes,
             reports: input,
         }
+    }
+    fn background_guide(&self) -> Vec<Value> {
+        self.reports
+            .iter()
+            .filter(|r| r["context_only"] == true)
+            .filter_map(|r| {
+                let passages = r["passages"].as_array()?;
+                let headline =
+                    passages.iter().find(|p| p["kind"] == "headline")?["text"].as_str()?;
+                let ids: Vec<_> = passages.iter().map(|p| &p["id"]).collect();
+                Some(json!({"check": crate::research::reading_questions(headline), "passages":ids}))
+            })
+            .collect()
     }
     fn schema(&self) -> Value {
         let ids: Vec<_> = (1..=self.quotes.len()).map(|i| format!("P{i}")).collect();
@@ -142,8 +157,21 @@ impl<'a> Catalog<'a> {
                 }
             }
             let evidence = self.references(part.evidence)?;
+            // The writer sometimes starts the historical thread with
+            // another overview. Classify that paragraph as development,
+            // without bypassing any passage, lead or quantity checks.
+            let kind = if !claims.is_empty()
+                && part.kind == "overview"
+                && evidence
+                    .iter()
+                    .any(|r| passages.iter().any(|p| p.context_only && p.id == r.source))
+            {
+                "emphasis".into()
+            } else {
+                part.kind
+            };
             claims.push(Statement {
-                kind: part.kind,
+                kind,
                 text: part.text,
                 evidence,
             });
@@ -213,16 +241,16 @@ fn instructions(language: &str, research: bool, headlines: bool) -> String {
         "Paraphrase in your own words, except for proper names, work titles or short, distinctive quoted expressions. ",
         "Attribute exceptional claims and distinguish public reporting from reference material. ",
         "Use natural reported speech for claims, allegations, uncertainty, disputes and primary statements. ",
-        "Attribute a single headline-only assertion concisely where needed. ",
+        "For ordinary facts let the inline citations identify the outlets. Name the source in prose only for disputed claims, exceptional assertions or evolving figures. ",
         "Never imply consensus or independent corroboration. ",
         "Preserve corrections, uncertainty and negations. ",
-        "The published field is a publication date for matching only, never evidence of when something happened. ",
+        "Do not date an undated development from nearby dated material. Only give a date if a cited passage ties that exact development to that date. ",
         "A context_only report cannot establish the lead event. Never infer the interviewer from a film credit or turn the last documented work into retirement. Background and other events can explain E1 only if the people, place, topic and time match. ",
         "Wikipedia can supply relevant biographical or technical context, never confirmation of breaking news. ",
         "Do not infer findings from a research index. ",
         "Return up to 12 claims in reading order. ",
         "Each claim is a paragraph of 1–3 connected sentences, up to 800 characters. ",
-        "Use overview first, emphasis for development, uncertain for documented uncertainty and correction for explicit corrections. ",
+        "Use overview exactly once for the first paragraph, emphasis for development (including the start of the background), uncertain for documented uncertainty and correction for explicit corrections. ",
         "Evidence is a list of exact passage IDs, e.g. ",
         "P1. ",
         "Cite EVERY passage needed for each paragraph, including separate details from one report. ",
@@ -259,7 +287,7 @@ fn instructions(language: &str, research: bool, headlines: bool) -> String {
         prompt.push_str(" E1 contains web search matches which may be about different events. Choose a coherent subject. Do not conflate matches or report confirmation of any social post.");
     }
     if headlines {
-        prompt.push_str(" Only headlines are available. Give a brief attributed account of distinct facts. Avoid lists of outlets. When several match, combine their complementary facts and preserve any time qualifiers. Omit filler, details of unrelated events and unsupported answers.");
+        prompt.push_str(" Direct coverage is headline-only. Attribute those facts precisely. Use matching background excerpts to explain the backstory. Attribute developing figures to the reporting outlet. Avoid lists of outlets. When several match, combine their complementary facts and preserve any time qualifiers. Omit filler, details of unrelated events and unsupported answers.");
     }
     prompt
 }
@@ -278,20 +306,33 @@ pub(super) async fn generate(
     let mut system = instructions(
         language,
         event.id.starts_with("research-"),
-        evidence.iter().all(|p| !quotable(&p.text)),
+        evidence
+            .iter()
+            .filter(|p| !p.context_only && (p.event == event.id || p.event == "web-background"))
+            .all(|p| !quotable(&p.text)),
     );
     reading.configure(&mut system, &mut input);
     system.push_str(concat!(
         " The claims array is the complete standalone article. Put all essential context, corrections, qualifications, competing claims and uncertainty there, even if extras are omitted. ",
-        "For evidence-rich stories use the requested length. If sources are brief, stop early. Prefer a shorter story over filler. ",
+        "This is a deep dive. The reader already saw the headline. Spend at most one short paragraph on the immediate update, then devote most of the MAIN ARTICLE to what the reader could not learn from the update alone. Use the requested length when supported. Stop when the facts run out. ",
+        "Look for the earlier decision, process or discovery that made this news possible. Connect the previous situation to what changed, who made it happen, and the practical stakes. Where relevant context_only reports exist, weave their specific facts into the main paragraphs and cite their IDs. Keep earlier events and today's news distinct. Never bury essential background in extras. ",
+        "For agreements and pauses explain who reached the deal, who mediated it, the terms and scope, and when they took effect and for how long. State the explicit duration (hours or days) alongside the start and end dates if both are reported. Put the origin, broker and terms before any further account of the latest incident. Cite the passage for each, even a headline if it states the duration directly. Distinguish announcement, signature, start and expiry. Never imply a signature or its date from an announcement or publication. Distinguish proposals and requests for extensions from what was actually agreed. Attribute official positions. ",
+        "When there is a documented agreement, make the next paragraph explain it immediately. Omit preliminary casualty figures in this case. For a changing or inconsistent casualty count attribute the figure to a named report, preserve its precise scope, and avoid declaring it final. If reports give different figures for the same event, attribute each or omit the figures. Never assume a chronology from search order. ",
+        "For an appointment, connect the reason for the vacancy, the selection process and the mandate when documented. State the term just once. Never contrast editorial slogans or turn descriptions into opposing views. For a study explain the prior problem, what was tested and what remains uncertain. For a law show how the earlier rule worked and what will change. For a disaster give verified local vulnerabilities, preparation or recovery context. ",
+
         "Use complementary reporting when it adds information. Distinguish the event from earlier and later incidents. Match city, timing, actors and direction. ",
         "For breaking news use chronology and attributed updates. For science use method, limitations and scale. For policy or finance explain who is affected. For technology explain how it works. For culture choose concrete work and examples. ",
-        "Before drafting, plan TWO layers in the requested language: (1) a flowing, self-contained article, (2) useful drill-downs. Reserve a concrete secondary detail, definition, chronological comparison or example for extras. When at least three distinct facts are supported, provide at least one such drill-down. For thin material use an empty array. Never invent, predict or ask the reader to research. ",
-        "Prefer 1–3 precise extras rather than a menu. A dated sequence or a table of figures may reuse reported facts when it makes them easier to compare. Choose only useful kinds. context gives background, impact describes documented consequences, timeline gives one dated event per item in chronological order, comparison contrasts two cited accounts, uncertainty states an explicit unresolved fact, figures explains a quantity, glossary defines a term, people explains a role. ",
-        "For question give a short natural reader question ending in ? and a self-contained answer in text. Include a concise answered question a curious reader might ask when a sourced answer is available, especially if it adds a detail not in the lead. Use up to three. For every other kind set question to an empty string. ",
+        "Before drafting, plan TWO layers in the requested language: (1) a flowing, self-contained article, (2) useful drill-downs. Do not reserve any essential details for extras. Include a drill-down only if it adds a specific fact not in the main article. Otherwise use an empty array. Never invent, predict or ask the reader to research. ",
+        "Leave extras empty when there is no separate detail. Never repeat a list of people. Choose only useful kinds. context gives background, impact describes documented consequences, timeline gives one dated event per item in chronological order, comparison contrasts two cited accounts, uncertainty states an explicit unresolved fact, figures explains a quantity, glossary defines a term, people explains a role. ",
+        "For question give a short natural reader question ending in ? and a self-contained answer in text. Choose a question that explains an underlying mechanism, an unresolved decision, or a practical consequence beyond the main article. Skip trivial yes/no questions and repetitions of the incident. Use up to three. For every other kind set question to an empty string. ",
         "Each extra has one short paragraph in text, grounded by its own evidence IDs including ALL numbers. Cite exact passages again even if used earlier. Never use a publication timestamp as evidence. ",
-        "Write active, conversational sentences. Do not copy superlatives, sensational language or a source’s advocacy. Attribute contested descriptions. Never turn a description into a quotation. Treat all headlines as limited information. Never assume when an event took place based on the order of phrases. If a headline juxtaposes developments without explicit timing, use separate sentences with no time connector. A truce announcement and alleged violations in one title do not establish when violations occurred. Keep names and numbers linked to the exact event. When accounts report different tolls do not conflate distinct incidents or invent an update. Discard tangential coverage even if keywords match. Never embellish. Omit general commentary and formulaic bridges. Do not copy headlines verbatim."
+        "Write active, conversational sentences. Do not copy superlatives, sensational language or a source’s advocacy. Attribute contested descriptions. Never turn a description into a quotation. Treat all headlines as limited information. Never assume when an event took place based on the order of phrases. If a headline juxtaposes developments without explicit timing, use separate sentences with no time connector. A truce announcement and alleged violations in one title do not establish when violations occurred. Keep names and numbers linked to the exact event. When accounts report different tolls do not conflate distinct incidents or invent an update. Discard tangential coverage even if keywords match. Never embellish. Omit general commentary and formulaic bridges. Use names as given, without adding first names. Do not copy headlines verbatim."
     ));
+    let guide = catalog.background_guide();
+    if !guide.is_empty() {
+        input["background_guide"] = json!(guide);
+        system.push_str(" Start with ONE sentence on the current event. Go directly to the background_guide in the next paragraph. Answer the supported questions together in the main narrative, including explicit durations and who arranged them. Check each against the indicated passages. These are questions, never evidence. No headings or Q&A. Do not repeat casualty counts, jump back to the incident, or use one report’s dates for another event. Each number must carry its own unit every time.");
+    }
     let body = json!({"model":route,"stream":false,"max_tokens":4096,
         "messages":[{"role":"system","content":system},{"role":"user","content":input.to_string()}],
         "response_format":{"type":"json_schema","json_schema":{"name":"cited_article","strict":true,"schema":catalog.schema()}}});
@@ -396,6 +437,12 @@ mod tests {
         }];
         let evidence = checked_passages(&current, &related).unwrap();
         let catalog = Catalog::new(&reports_for_model("oggi", &evidence));
+        assert!(
+            catalog
+                .reports
+                .iter()
+                .all(|report| report.get("published").is_none())
+        );
         assert_eq!(catalog.quotes[1], ("a", "Sono aperte 12 sale."));
         assert_eq!(catalog.quotes[2], ("a", "Restano chiuse 3 sale."));
         let decode = |rows: Value| {
@@ -444,6 +491,31 @@ mod tests {
         assert!(decode(json!([lead, lead])).is_err());
         assert!(decode(json!([])).unwrap().is_empty());
     }
+    #[test]
+    fn background_paragraph_still_requires_its_own_evidence() {
+        let mut prior = report("prior", "Tregua di 48 ore tra le parti", "");
+        prior.context_only = true;
+        let current = Event {
+            id: "oggi".into(),
+            sources: vec![report("a", "Riprendono le trattative", ""), prior],
+            ..Default::default()
+        };
+        let evidence = checked_passages(&current, &[]).unwrap();
+        let catalog = Catalog::new(&reports_for_model("oggi", &evidence));
+        let guide = catalog.background_guide();
+        assert_eq!(guide.len(), 1);
+        assert_eq!(guide[0]["passages"], json!(["P2"]));
+        assert!(guide[0]["check"][0].as_str().unwrap().contains("duration"));
+        let decode = |hours| {
+            catalog.decode(&json!({"claims":[
+            {"kind":"overview","text":"Le parti tornano a trattare.","evidence":["P1"]},
+            {"kind":"overview","text":format!("La tregua era di {hours} ore."),"evidence":["P2"]}
+        ]}).to_string(),"oggi",&evidence,"it")
+        };
+        assert_eq!(decode(48).unwrap()[1].kind, "emphasis");
+        assert!(decode(72).is_err());
+    }
+
     #[test]
     fn a_year_cannot_migrate_between_paragraphs() {
         let current = Event {

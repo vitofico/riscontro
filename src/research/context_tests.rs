@@ -446,3 +446,124 @@ fn institutional_keywords_and_recurring_natural_disasters_need_local_evidence() 
         "2026-12-25"
     ));
 }
+
+#[test]
+fn current_reporting_and_agreement_terms_have_different_roles() {
+    let seed = fixture(
+        "Seed",
+        "Russian missiles strike Kyiv after Christmas truce",
+        "2026-12-26",
+    );
+    let e = Event {
+        date: seed.date.clone(),
+        sources: vec![seed.clone()],
+        ..Default::default()
+    };
+    let hits = [
+        ("Other", "Gaza announces a 48-hour Christmas truce"),
+        (
+            "Mixed",
+            "Gaza announces a 48-hour ceasefire as Ukraine talks stall",
+        ),
+        ("Stale", "Ukraine announces Easter ceasefire"),
+        (
+            "Proposal",
+            "Ukraine and allies call for extending two-day truce",
+        ),
+        (
+            "Broker",
+            "Russia and Ukraine dispute US-brokered Christmas ceasefire",
+        ),
+        (
+            "Terms",
+            "Ucraina, in vigore tregua di 48 ore tra Kiev e Mosca",
+        ),
+        ("Old", "Russian missiles strike Kyiv after Christmas truce"),
+    ]
+    .into_iter()
+    .map(|(outlet, title)| Source {
+        context_only: true,
+        ..fixture(outlet, title, "2026-12-24")
+    })
+    .collect();
+    let reports = expansion::balanced_news(&e, &seed, &[], hits, vec![]);
+    assert_eq!(
+        reports
+            .iter()
+            .map(|r| r.outlet.as_str())
+            .collect::<Vec<_>>(),
+        ["Broker", "Terms", "Proposal"]
+    );
+    assert!(
+        reports
+            .iter()
+            .all(|r| r.context_only && expansion::related(&e, &[], r))
+    );
+}
+
+#[test]
+fn earlier_research_and_decisions_explain_but_never_confirm_the_update() {
+    for (topic, earlier) in [
+        (
+            "Europa telescope maps lunar ice deposits",
+            "Europa telescope study reveals buried lunar ice layers",
+        ),
+        (
+            "Oslo council introduces electric delivery rules",
+            "Oslo council approves electric delivery ban after consultations",
+        ),
+    ] {
+        let main = fixture("Main", topic, "2026-10-10");
+        let event = Event {
+            id: "current".into(),
+            date: main.date.clone(),
+            sources: vec![main.clone()],
+            ..Default::default()
+        };
+        let mut prior = fixture("Prior", earlier, "2026-10-07");
+        let old = |source: Source| Event {
+            id: "prior".into(),
+            sources: vec![source],
+            ..Default::default()
+        };
+        let matches =
+            |source| public_matches(&event, &[old(source)], &headlines_for_matching(&event));
+        let found = matches(prior.clone());
+        assert_eq!(found.len(), 1, "{topic}");
+        assert!(found[0].context_only);
+        assert!(matches(fixture("Other", "Oslo agrees to new tax ban", "2026-10-08")).is_empty());
+        prior.local_only = true;
+        assert!(matches(prior).is_empty());
+    }
+}
+
+#[test]
+fn same_step_across_midnight_can_still_bridge_a_personal_headline() {
+    let source = Source {
+        local_only: true,
+        ..fixture(
+            "Private",
+            "Oslo council introduces electric delivery rules",
+            "2026-10-10",
+        )
+    };
+    let event = Event {
+        id: "current".into(),
+        date: source.date.clone(),
+        sources: vec![source],
+        ..Default::default()
+    };
+    let prior = fixture(
+        "Public",
+        "Oslo council introduces electric delivery rules following public consultations",
+        "2026-10-09",
+    );
+    let other = Event {
+        id: "prior".into(),
+        sources: vec![prior],
+        ..Default::default()
+    };
+    let found = public_matches(&event, &[other], &headlines_for_matching(&event));
+    assert_eq!(found.len(), 1);
+    assert!(!found[0].context_only);
+}

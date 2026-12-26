@@ -101,7 +101,7 @@ impl Reading {
 
     pub fn task(&self) -> &'static str {
         if self.is_article() {
-            "article-v3"
+            "article-v4"
         } else if self.web || !self.history.is_empty() {
             "reading-v1"
         } else {

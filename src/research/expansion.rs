@@ -132,7 +132,7 @@ pub(super) fn restricted_outlet(outlet: &str) -> bool {
         || normalized == "open"
 }
 
-fn attack(terms: &TitleTerms) -> bool {
+pub(super) fn attack(terms: &TitleTerms) -> bool {
     [
         "attack",
         "missile",
@@ -205,47 +205,136 @@ pub(super) fn same_episode(event: &Event, report: &Source) -> bool {
         && phase(&seed.title).is_none_or(|expected| phase(&report.title) == Some(expected))
 }
 
-// Earlier reporting on the pause can explain its duration or negotiations.
-// Never count those headlines as descriptions of the attack itself.
-fn background(event: &Event, report: &Source) -> Option<usize> {
-    let seed = episode(event)?;
-    if !matches!(days_ago(event, report), Some(1..=4)) {
+// Prefer complementary angles over repeated accounts of the same detail.
+const STATEMENT: u8 = 32;
+const MEDIATION: u8 = 16;
+const DURATION: u8 = 8;
+const AGREEMENT: u8 = 4;
+const EXTENSION: u8 = 2;
+const START: u8 = 1;
+// Non-truce stories use separate, mutually exclusive stages.
+const DECISION: u8 = 4;
+const RESEARCH: u8 = 2;
+const PROPOSAL: u8 = 1;
+
+pub(super) fn background(event: &Event, report: &Source) -> Option<u8> {
+    let seed = lead(event)?;
+    if !matches!(days_ago(event, report), Some(1..=7)) || report.social || report.local_only() {
         return None;
     }
     let terms = coverage_terms(&report.title);
-    let violence = coverage_terms(
+    if !coverage_terms(&seed.title).contains("ceasefire") {
+        if !history::earlier_step(seed, report) {
+            return None;
+        }
+        // Preserve distinct stages, e.g. an earlier proposal and its approval.
+        let decision = coverage_terms(
+            "approves signed agreed agreement firmato accordo intesa sentenza ruling regulation ban divieto approvato autorizza",
+        );
+        let science = coverage_terms(
+            "study researchers trial results investigation studio ricerca scoperta estudio etude studie",
+        );
+        let stage = if !terms.is_disjoint(&decision) {
+            DECISION
+        } else if !terms.is_disjoint(&science) {
+            RESEARCH
+        } else {
+            PROPOSAL
+        };
+        return Some(stage);
+    }
+    let casualties = coverage_terms(
         "killed kills deadly dead injured pounds pummels strikes onslaught morti uccisi sangue bombe bombardano vittime",
     );
-    if !terms.contains("ceasefire")
+    if !history::same_pause(seed, report)
         || attack(&terms)
-        || !shared_subject(seed, &terms)
-        || !terms.is_disjoint(&violence)
+        || report.title.contains('?')
+        || !terms.is_disjoint(&casualties)
     {
         return None;
     }
-    let duration = report
-        .title
-        .split(|c: char| !c.is_alphanumeric())
-        .any(|term| term.parse::<u16>().is_ok())
-        && report
-            .title
-            .to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|w| {
-                matches!(
-                    w,
-                    "hour" | "hours" | "ore" | "giorni" | "days" | "horas" | "heures" | "stunden"
-                )
-            });
+    if report.primary && report.outlet == "GOV.UK" && !report.text.is_empty() {
+        return Some(STATEMENT);
+    }
+    let flags = pause_details(&report.title);
+    (flags > 0).then_some(flags)
+}
 
-    let talks = !terms.is_disjoint(&coverage_terms(
-        "extending extension extend proroga estensione talks negotiations",
-    ));
-    let begins = !terms.is_disjoint(&coverage_terms(
-        "begin begins holds holding iniziata scatta vigore regge",
-    ));
-    (duration || talks || begins)
-        .then_some(usize::from(duration) * 3 + usize::from(talks) * 2 + usize::from(begins))
+fn pause_details(title: &str) -> u8 {
+    let lower = title.to_lowercase();
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut flags = 0;
+    if words.windows(2).any(|p| {
+        (p[0].parse::<u16>().is_ok() || matches!(p[0], "two" | "due" | "dos" | "deux" | "zwei"))
+            && matches!(
+                p[1],
+                "hour"
+                    | "hours"
+                    | "ore"
+                    | "giorni"
+                    | "day"
+                    | "days"
+                    | "horas"
+                    | "heures"
+                    | "stunden"
+                    | "días"
+                    | "tage"
+            )
+    }) {
+        flags |= DURATION;
+    }
+    for (flag, labels) in [
+        (
+            MEDIATION,
+            "brokered mediated mediata mediazione mediato mediación vermittlung",
+        ),
+        (
+            AGREEMENT,
+            "signed agreed agreement announces announced accordo intesa firmata annunciata firmato acuerdo pactan",
+        ),
+        (
+            EXTENSION,
+            "extending extension extend proroga estensione talks negotiations prorogare",
+        ),
+        (
+            START,
+            "begin begins holds holding iniziata scatta vigore regge starts started entra",
+        ),
+    ] {
+        if labels.split_whitespace().any(|w| words.contains(&w)) {
+            flags |= flag;
+        }
+    }
+    flags
+}
+
+// Questions point the writer to candidate passages without asserting
+// that a proposal took effect, or that a reported duration was observed.
+pub(crate) fn reading_questions(title: &str) -> Vec<&'static str> {
+    if !coverage_terms(title).contains("ceasefire") {
+        return vec!["What earlier step helps explain the change?"];
+    }
+    let flags = pause_details(title);
+    let mut hints = vec![];
+    if flags & MEDIATION != 0 {
+        hints.push("Who mediated the pause?");
+    }
+    if flags & DURATION != 0 {
+        hints.push("What exact duration is reported, in hours or days?");
+    }
+    if flags & (AGREEMENT | START) != 0 {
+        hints.push("What was announced or took effect?");
+    }
+    if flags & EXTENSION != 0 {
+        hints.push("Was an extension requested or agreed?");
+    }
+    if hints.is_empty() {
+        hints.push("Which terms and dates were announced, and what was only proposed?");
+    }
+    hints
 }
 
 pub(super) fn related(event: &Event, seeds: &[Headline], report: &Source) -> bool {
@@ -327,25 +416,44 @@ pub(super) fn balanced_news(
             (multiple, std::cmp::Reverse(detail))
         });
     }
-    let mut selected = select_news(source, references, hits);
-    context.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-    if !selected.is_empty() && !context.is_empty() {
-        let mut durations = false;
-        let mut outlets: std::collections::HashSet<_> =
-            selected.iter().map(|r| r.outlet.to_lowercase()).collect();
-        selected.extend(
-            context
-                .into_iter()
-                .filter(|(score, r)| {
-                    if (*score >= 4 && durations) || !outlets.insert(r.outlet.to_lowercase()) {
-                        return false;
-                    }
-                    durations |= *score >= 4;
-                    true
-                })
-                .map(|(_, r)| r)
-                .take(2),
-        );
+    let selected = select_news(source, references, hits);
+    with_background(selected, context)
+}
+
+pub(super) fn with_background(
+    mut selected: Vec<Source>,
+    mut context: Vec<(u8, Source)>,
+) -> Vec<Source> {
+    let mut outlets: std::collections::HashSet<_> =
+        selected.iter().map(|r| r.outlet.to_lowercase()).collect();
+    let mut covered = 0u8;
+    for _ in 0..4 {
+        let Some((index, _)) = context
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, r))| !outlets.contains(&r.outlet.to_lowercase()))
+            .max_by_key(|(_, (flags, r))| {
+                (
+                    flags & !covered & (STATEMENT | MEDIATION | DURATION),
+                    flags & !covered & DURATION != 0
+                        && r.title
+                            .split(|c: char| !c.is_alphanumeric())
+                            .any(|w| w.parse::<u16>().is_ok()),
+                    flags & !covered,
+                    !r.text.is_empty(),
+                    std::cmp::Reverse(r.title.len()),
+                )
+            })
+        else {
+            break;
+        };
+        let (flags, report) = context.remove(index);
+        if flags & !covered == 0 {
+            break;
+        }
+        covered |= flags;
+        outlets.insert(report.outlet.to_lowercase());
+        selected.push(report);
     }
     selected
 }
