@@ -13,6 +13,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 
+// Older servers return previews without a sufficiency decision. Their
+// missing boolean must never authorize the second, paid step.
+internal fun decodeResearch(body: String): Story? {
+    val result = json.parseToJsonElement(body)
+    if (result == JsonNull) return null
+    return json.decodeFromJsonElement<Story>(result).copy(
+        researchChecked = result.jsonObject["insufficient"] == JsonPrimitive(false))
+}
+
 internal fun origin(input: String): String {
     val raw = input.trim()
     val uri = URI(raw)
@@ -151,7 +160,7 @@ internal class Api(
                 put("language", sourceLanguage)
             }
         }
-        return json.decodeFromString(send("/api/v1/research", payload.toString()).first)
+        return decodeResearch(send("/api/v1/research", payload.toString()).first)
     }
 
     fun generate(story: Story, language: String, question: String?, token: String, reading: JsonObject? = null): Synthesis {

@@ -39,7 +39,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val aliases: List<String> = emptyList(), val topic_key: String = "", val regions: List<String> = emptyList(),
     val confidence: String = "", val genre: String = "", val links: List<StoryLink> = emptyList(),
     val tag_keys: List<String> = emptyList(), val display_lang: String? = null, val summary_kind: String = "",
-    val source_reading: List<ReadingItem> = emptyList(), val insufficient: Boolean = false, val coverage: String = ""
+    val source_reading: List<ReadingItem> = emptyList(), val insufficient: Boolean = false, val coverage: String = "",
+    @kotlinx.serialization.Transient val researchChecked: Boolean = false
 ) {
     // Keep this conservative count aligned with web/src/data.ts. Multiple
     // outlets syndicating a wire report are still a single reporting origin.

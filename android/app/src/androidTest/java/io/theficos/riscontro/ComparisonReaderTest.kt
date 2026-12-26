@@ -318,6 +318,7 @@ class ComparisonReaderTest {
             assertNull(find("Google News"))
             tap("ⓘ")
             awaitText("Personal feed text stays private")
+            awaitText("Find sources only · Free")
             awaitText("Google News · Wikipedia · GOV.UK · Europe PMC")
             tap("ⓘ")
             kotlinx.coroutines.runBlocking { lookup.load(true) { null } }
@@ -356,7 +357,7 @@ class ComparisonReaderTest {
             }
             tap(park.title)
             awaitText(park.summary)
-            awaitText("Explore further")
+            awaitText("Explore further · 1 AI request")
             awaitText("Sources · 2")
             assertNull(find("Personal feed text"))
             assertNull(find("Filter reports"))
@@ -558,6 +559,7 @@ class ComparisonReaderTest {
             }
             awaitText("Una lettura già addebitata.")
             awaitText("Chiedi su questa storia")
+            assertNull(find("Cerca sul web"))
             tap("Torna alla notizia")
             awaitText("Altre fonti trovate · 1")
             awaitGone("Una lettura già addebitata.")
