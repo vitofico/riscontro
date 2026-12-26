@@ -15,6 +15,8 @@ fn eligible(event: &Event) -> Option<&Source> {
         !s.social
             && !s.context_only
             && !s.local_only()
+            && !s.original_only()
+            && s.private_preview.is_empty()
             && crate::LANGUAGES.contains(&s.lang.as_str())
             && !s.title.trim().is_empty()
     })
@@ -248,13 +250,15 @@ static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 mod expansion;
 pub(crate) use expansion::reading_questions;
 mod history;
+mod reference;
+mod space;
 
 type TitleTerms = std::collections::BTreeSet<String>;
 
 // Comparisons use the original edition graph. Search candidates are only background.
 // These aliases are for finding related coverage only. They must not
 // change clustering or turn two stories on the same topic into one event.
-fn coverage_terms(title: &str) -> TitleTerms {
+pub(crate) fn coverage_terms(title: &str) -> TitleTerms {
     let mut matched: TitleTerms = live::terms(title)
         .into_iter()
         .filter_map(|word| match word.as_str() {
@@ -519,7 +523,7 @@ fn distinct(event: &Event, candidates: Vec<Source>) -> Vec<Source> {
                 || ids.contains(&r.id)
                 || urls.contains(&r.url)
                 || titles.contains(&terms)
-                || outlets.contains(&outlet)
+                || (outlets.contains(&outlet) && !(r.primary && r.outlet == "NASA"))
             {
                 continue;
             }
@@ -567,7 +571,7 @@ pub async fn search(event: &Event, edition: &[Event]) -> Vec<Source> {
     extra.retain(|report| {
         let require_match = event.id.starts_with("research-")
             || report.url.starts_with("https://news.google.com/")
-            || report.outlet == "Wikipedia";
+            || matches!(report.outlet.as_str(), "Wikipedia" | "NASA");
         !require_match || expansion::related(event, &seeds, report)
     });
     reports.extend(extra);
@@ -594,8 +598,8 @@ async fn external(event: &Event) -> Vec<Source> {
         return vec![];
     };
     let key = live::digest(format!(
-        "{}:{}:{}:{}",
-        source.lang, event.date, source.outlet, source.title
+        "{}:{}:{}:{}:{}",
+        source.lang, event.date, source.date, source.outlet, source.title
     ));
     if let Some((_, _, results)) = CACHE
         .lock()
@@ -624,16 +628,19 @@ async fn external(event: &Event) -> Vec<Source> {
             .unwrap_or_default()
     };
     let (native, alternate) = expansion::queries(source, &words, &english);
-    let subject = history::subject_words(&source.title);
-    let (a, b, c, news, additional, earlier) = tokio::join!(
-        Provider::Wiki(&source.lang).lookup(&subject),
-        Provider::Government.lookup(&english),
+    let (a, b, c, news, additional, earlier, primary) = tokio::join!(
+        reference::search(source),
+        history::government(source, &english),
         Provider::Science.lookup(&english),
         headlines(&source.lang, &native, Some(&event.date)),
         headlines("en", &alternate, Some(&event.date)),
-        history::search(source)
+        history::search(source),
+        space::search(source)
     );
-    let mut found: Vec<_> = [a, b, c].into_iter().flatten().collect();
+    let mut found: Vec<_> = primary
+        .into_iter()
+        .chain([a, b, c].into_iter().flatten())
+        .collect();
     // Two provider keywords are insufficient. Compare the whole headline
     // before using any reference extract to promote other headlines.
     let mut seeds = vec![(source.lang.clone(), coverage_terms(&source.title))];

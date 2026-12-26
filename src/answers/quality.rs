@@ -1,0 +1,196 @@
+//! Paid articles need facts beyond the headline, even when many outlets
+//! carry the same story. A free preview remains available below this bar.
+use super::{Passage, Reporting, quotable, terms};
+use crate::research::coverage_terms;
+use std::collections::BTreeSet;
+
+type Words = BTreeSet<String>;
+
+#[derive(Default)]
+struct Detail {
+    words: Words,
+    body: Words,
+    characters: usize,
+    statements: usize,
+}
+
+impl Detail {
+    fn from(p: &Passage<'_>) -> Self {
+        let title = terms(p.title);
+        let mut detail = Self::default();
+        // RSS descriptions often end mid-sentence or with a subscription
+        // prompt. Never count that tail, even when repeated on other sites.
+        let text = p.text.split("...").next().unwrap_or_default();
+        let text = text.split('…').next().unwrap_or_default();
+        let clipped = text.len() != p.text.len();
+        for sentence in text.split_inclusive(['.', '!', '?', ';', '\n']) {
+            let sentence = sentence.trim();
+            if clipped && !sentence.ends_with(['.', '!', '?', ';']) {
+                continue;
+            }
+            if !quotable(sentence) || teaser(sentence) {
+                continue;
+            }
+            let mut fresh = terms(sentence);
+            detail.body.extend(fresh.iter().cloned());
+            fresh.retain(|w| !title.contains(w) && !detail.words.contains(w));
+            if fresh.len() >= 3 {
+                detail.words.extend(fresh);
+                detail.characters += sentence.chars().count();
+                detail.statements += 1;
+            }
+        }
+        detail
+    }
+
+    fn substantial(&self) -> bool {
+        // A developed report or a single dense, complete paragraph.
+        self.characters >= 180
+            && self.words.len() >= 14
+            && (self.statements >= 2 || self.words.len() >= 22)
+    }
+
+    fn complements(&self, other: &Self) -> bool {
+        let a = &self.words;
+        let b = &other.words;
+        self.characters.min(other.characters) >= 90
+            && self.characters + other.characters >= 210
+            && a.len().min(b.len()) >= 6
+            && self.body.intersection(&other.body).count() * 4
+                < self.body.len().min(other.body.len()) * 3
+            && a.union(b).count() >= 15
+            && a.difference(b).count() >= 3
+            && b.difference(a).count() >= 3
+    }
+}
+
+fn teaser(sentence: &str) -> bool {
+    let lower = sentence.to_lowercase().replace('’', "'");
+    [
+        "read more",
+        "find out more",
+        "everything you need to know",
+        "full article",
+        "click here",
+        "subscribe",
+        "sign up",
+        "watch the video",
+        "leggi anche",
+        "leggi tutto",
+        "leggi l'articolo",
+        "tutti i dettagli",
+        "continua a leggere",
+        "scopri di più",
+        "abbonati",
+        "iscriviti",
+        "guarda il video",
+        "leer más",
+        "sigue leyendo",
+        "suscríbete",
+        "descubre más",
+        "lire la suite",
+        "abonnez",
+        "en savoir plus",
+        "weiterlesen",
+        "mehr erfahren",
+        "abonnieren",
+        "newsletter",
+        "originally published",
+        "image courtesy",
+        "used with permission",
+        "this article was published",
+        "joint investigation by",
+        "content partnership",
+        "originalmente publicado",
+        "imagen cortesía",
+        "usada con autorización",
+        "este artículo se publicó",
+        "investigación conjunta de",
+        "acuerdo para compartir contenido",
+        "pubblicato originariamente",
+        "immagine per gentile concessione",
+        "inchiesta congiunta di",
+        "publié initialement",
+        "image reproduite avec",
+        "enquête conjointe de",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+}
+
+fn reference(p: &Passage<'_>) -> bool {
+    p.context_only || matches!(p.outlet, "Wikipedia" | "Europe PMC" | "GOV.UK")
+}
+
+fn independent(a: &Passage<'_>, b: &Passage<'_>) -> bool {
+    let mut origins = Reporting::default();
+    for p in [a, b] {
+        if !p.primary {
+            origins.add(p.outlet, p.origin);
+        }
+    }
+    origins.count() == 2
+}
+
+pub(super) fn enough(items: &[Passage<'_>], current: &str) -> bool {
+    // Ignore timeline neighbours. Only the current story and matched
+    // public search results are eligible for article admission.
+    let mut direct = Vec::new();
+    let mut context = Vec::new();
+    for p in items
+        .iter()
+        .filter(|p| p.event == current || p.event == "web-background")
+    {
+        let detail = Detail::from(p);
+        if reference(p) {
+            if detail.substantial() {
+                let subject = (p.outlet == "Wikipedia").then(|| coverage_terms(p.title));
+                context.push((coverage_terms(&format!("{} {}", p.title, p.text)), subject));
+            }
+        } else if p.usable() {
+            direct.push((p, coverage_terms(p.title), detail));
+        }
+    }
+    for (a, title, detail) in &direct {
+        if a.event != current {
+            continue;
+        }
+        if detail.substantial() {
+            return true;
+        }
+        for (b, other, more) in &direct {
+            // The station feed is already matched to a specific incident by
+            // research::space across languages, including translated titles.
+            let station =
+                b.event != current && b.primary && b.outlet == "NASA" && b.origin == "NASA";
+            if !station && title.intersection(other).count() < 2 {
+                continue;
+            }
+            if more.substantial() {
+                return true;
+            }
+            if !independent(a, b) {
+                continue;
+            }
+            if detail.complements(more) {
+                return true;
+            }
+            // Reference material can explain an event, never establish it.
+            // Two independent reports must add distinct direct information.
+            if title.symmetric_difference(other).count() < 3 {
+                continue;
+            }
+            if context.iter().any(|(topic, subject)| {
+                // A shared name alone can link unrelated headlines to the same biography.
+                subject
+                    .as_ref()
+                    .is_none_or(|name| title.intersection(other).any(|w| !name.contains(w)))
+                    && (title.intersection(topic).count() >= 2
+                        || other.intersection(topic).count() >= 2)
+            }) {
+                return true;
+            }
+        }
+    }
+    false
+}

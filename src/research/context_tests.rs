@@ -567,3 +567,37 @@ fn same_step_across_midnight_can_still_bridge_a_personal_headline() {
     assert_eq!(found.len(), 1);
     assert!(!found[0].context_only);
 }
+
+#[test]
+fn earlier_release_must_explain_the_specific_subject() {
+    let news = fixture(
+        "News",
+        "Scotland launches offshore wind training programme",
+        "2026-01-21",
+    );
+    let mut matched = fixture(
+        "GOV.UK",
+        "Scotland announces offshore wind training programme",
+        "2026-01-19",
+    );
+    assert!(history::same_release(&news, &matched));
+    matched.title = "England announces offshore wind training programme".into();
+    assert!(!history::same_release(&news, &matched));
+    assert!(!history::same_release(
+        &fixture(
+            "News",
+            "Electric vehicle subsidies cut in California",
+            "2026-01-21"
+        ),
+        &fixture(
+            "GOV.UK",
+            "Electric vehicle subsidies expanded in England",
+            "2026-01-19"
+        ),
+    ));
+    matched.title = "Scotland announces offshore fishing rules".into();
+    assert!(!history::same_release(&news, &matched));
+    matched.title = news.title.clone();
+    matched.date = "2025-01-19".into();
+    assert!(!history::same_release(&news, &matched));
+}

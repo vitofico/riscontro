@@ -138,6 +138,82 @@ fn statement_url(path: &str) -> Option<Url> {
     Url::parse(&format!("https://www.gov.uk/api/content{path}")).ok()
 }
 
+// Shared policy words alone are weak evidence. Require a common named
+// anchor and reject competing named places or organisations on either side.
+fn shared_anchor(a: &str, b: &str) -> bool {
+    let names = |s: &str| -> TitleTerms {
+        s.split(|c: char| !c.is_alphabetic())
+            .filter(|w| w.starts_with(char::is_uppercase) && w.chars().count() > 1)
+            .map(str::to_lowercase)
+            .filter(|w| {
+                !matches!(
+                    w.as_str(),
+                    "new" | "the" | "how" | "why" | "government" | "minister"
+                )
+            })
+            .collect()
+    };
+    let (a, b) = (names(a), names(b));
+    !a.is_disjoint(&b) && (a.is_subset(&b) || b.is_subset(&a))
+}
+
+// An announcement can supply the preceding decision in any field. For
+// fast-moving crises, retain the tighter checks for place and episode.
+pub(super) fn same_release(seed: &Source, report: &Source) -> bool {
+    if !near_event(&seed.date, &report.date) || report.date >= seed.date {
+        return false;
+    }
+    if topic(&seed.title).contains("ceasefire") {
+        return same_pause(seed, report);
+    }
+    let a = topic(&seed.title);
+    let b = topic(&report.title);
+    let overlap = a.intersection(&b).count();
+    overlap >= 3
+        && shared_anchor(&seed.title, &report.title)
+        && overlap * 2 >= a.len().min(b.len())
+        && !expansion::subject_only(&a, &b, &report.title, overlap)
+        && !expansion::attack(&a)
+        && !expansion::attack(&b)
+        && !has(&a, "dead injured landslide floods earthquake")
+        && a.contains("negation") == b.contains("negation")
+}
+
+pub(super) async fn government(source: &Source, words: &[String]) -> Option<Source> {
+    if words.len() < 2
+        || source.local_only()
+        || !source.private_preview.is_empty()
+        || source.social
+        || source.context_only
+    {
+        return None;
+    }
+    let search = async {
+        let data = get(Provider::Government.request(words)?).await?;
+        for row in data["results"].as_array()? {
+            let Some(report) = Provider::Government.result(row, words) else {
+                continue;
+            };
+            if !near_event(&source.date, &report.date) || report.date > source.date {
+                continue;
+            }
+            if same_release(source, &report)
+                && let Some(path) = row["link"].as_str()
+                && let Some(url) = statement_url(path)
+            {
+                return get(url)
+                    .await
+                    .and_then(|data| statement(path, &data, source))
+                    .or(Some(report));
+            }
+        }
+        None
+    };
+    tokio::time::timeout(Duration::from_secs(5), search)
+        .await
+        .ok()?
+}
+
 fn statement(path: &str, data: &Value, source: &Source) -> Option<Source> {
     statement_url(path)?;
     if data["base_path"] != path || data["document_type"] != "press_release" {
@@ -160,10 +236,7 @@ fn statement(path: &str, data: &Value, source: &Source) -> Option<Source> {
         url: format!("https://www.gov.uk{path}"),
         ..Default::default()
     };
-    if !same_pause(source, &report)
-        || !near_event(&source.date, date)
-        || date >= source.date.as_str()
-    {
+    if !same_release(source, &report) {
         return None;
     }
     let html = scraper::Html::parse_fragment(data["details"]["body"].as_str()?);
