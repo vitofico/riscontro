@@ -15,6 +15,8 @@ Debug builds have a different signature. Preserve any local data before uninstal
 
 Android source changes on main trigger testing and publication. Workflow-only changes test both variants without releasing a duplicate APK. Manual runs on main can still publish. Release names use `YYYY.MM.DD.N`. The first release for each UTC commit date starts at 1. Later releases use the highest suffix for that date plus one, and retries reuse the existing tag. The first-parent commit count remains the Android version code. Keep main history append-only to keep updates increasing.
 
+Release builds use R8 and resource shrinking. CI limits the unsigned universal APK to 3,900,000 bytes, below half the 7,943,483-byte baseline at c66de03. Release workflows retain the matching R8 mapping as the `android-mapping` artifact for 30 days to decode stack traces.
+
 After tests, lint and assembly, a separate runner signs the universal APK using the repository secrets `RISCONTRO_KEYSTORE_B64` and `RISCONTRO_STORE_PASSWORD` with the PKCS12 alias `riscontro`. It checks the pinned certificate, package, version, release flags and alignment before publishing. Pull requests only build and test. Keep an encrypted backup of the original keystore for future updates.
 
 ## Development
@@ -30,7 +32,7 @@ The second command requires an emulator or device. Use a disposable device profi
 
 ## Sign in
 
-Enter the HTTPS origin of a trusted server running the mobile authentication routes. Authenticate with an existing local account or open Authentik in your system browser. If you already have a local profile, link your provider in the web account settings first unless the operator has migrated your identity. Public development guests are unsupported.
+Enter the HTTPS origin of a trusted server running the mobile authentication routes. Choose **Continue with Authentik** to open your browser or **Sign in with password** to reveal the local account fields. If you already have a local profile, link your provider in the web account settings first unless the operator has migrated your identity. Public development guests are unsupported.
 
 Some browsers show an extra confirmation when Android opens a link from another app. Continue with Authentik only if you just started sign-in on this device. The browser receives only the challenge. A random verifier remains encrypted in the app. A successful authorization returns a one-use code through `riscontro://auth/callback`. The app redeems it with the original verifier at the original HTTPS server. API calls refuse redirects. An expired session or a server revocation detected on refresh clears the local account.
 

@@ -10,6 +10,7 @@
     <string name="updates">Updates</string>
     <string name="tagline">One story, many perspectives.</string>
     <string name="server">Server (HTTPS)</string>
+    <string name="use_authentik">Use Authentik instead</string>
     <string name="oidc">Continue with Authentik</string>
     <string name="link_hint">Already have a local account? Link Authentik on the web first to keep the same profile.</string>
     <string name="username">Username</string>

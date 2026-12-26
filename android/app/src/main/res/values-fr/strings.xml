@@ -10,6 +10,7 @@
     <string name="updates">Nouveautés</string>
     <string name="tagline">Une actualité, plusieurs regards.</string>
     <string name="server">Serveur (HTTPS)</string>
+    <string name="use_authentik">Utiliser Authentik</string>
     <string name="oidc">Continuer avec Authentik</string>
     <string name="link_hint">Vous avez déjà un compte local ? Associez d’abord Authentik sur le Web pour conserver votre profil.</string>
     <string name="username">Nom d’utilisateur</string>

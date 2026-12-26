@@ -138,6 +138,7 @@ private fun SignIn(reader: Reader, screen: Screen) {
     var savedOrigin by rememberSaveable { mutableStateOf(screen.snapshot.pending?.origin.orEmpty()) }
     var server by remember { mutableStateOf(savedOrigin) }
     var name by rememberSaveable { mutableStateOf("") }
+    var localLogin by rememberSaveable { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     val destination = remember(server) { runCatching { origin(server) }.getOrNull() }
     val valid = destination != null
@@ -161,8 +162,10 @@ private fun SignIn(reader: Reader, screen: Screen) {
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 440.dp).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Masthead()
-            Text(tr(R.string.tagline), style = MaterialTheme.typography.headlineLarge)
-            Text(tr(R.string.server_help))
+            HorizontalDivider(thickness = 2.dp, color = MaterialTheme.colorScheme.primary)
+            Text(tr(R.string.tagline), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
+            Text(tr(R.string.server_help), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedTextField(server, ::changeServer, Modifier.fillMaxWidth(), singleLine = true,
                 enabled = !screen.busy, isError = server.isNotEmpty() && !valid,
                 trailingIcon = {
@@ -173,19 +176,30 @@ private fun SignIn(reader: Reader, screen: Screen) {
                     destination?.let { Text(tr(R.string.signing_into, it)) }
                 },
                 label = { Text(tr(R.string.server)) }, placeholder = { Text("https://news.example.org") },
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
-            Button({ reader.browser(server) }, Modifier.fillMaxWidth(), enabled = valid && !screen.busy) {
-                Text(tr(R.string.oidc))
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri,
+                    imeAction = if (localLogin) ImeAction.Next else ImeAction.Done))
+            if (localLogin) {
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !screen.busy,
+                    label = { Text(tr(R.string.username)) },
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next))
+                Secret(password, { password = it }, R.string.password, ::login, enabled = !screen.busy)
+                Button(::login, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = canLogin) {
+                    Text(tr(R.string.login))
+                }
+            } else {
+                Button({ reader.browser(server) }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    enabled = valid && !screen.busy) { Text(tr(R.string.oidc)) }
+                Text(tr(R.string.link_hint), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text(tr(R.string.link_hint), style = MaterialTheme.typography.bodySmall)
+            OutlinedButton({
+                focus.clearFocus()
+                password = ""
+                localLogin = !localLogin
+            }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !screen.busy) {
+                Text(tr(if (localLogin) R.string.use_authentik else R.string.login))
+            }
             HorizontalDivider()
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !screen.busy,
-                label = { Text(tr(R.string.username)) },
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next))
-            Secret(password, { password = it }, R.string.password, ::login, enabled = !screen.busy)
-            OutlinedButton(::login, Modifier.fillMaxWidth(), enabled = canLogin) {
-                Text(tr(R.string.login))
-            }
             AppearanceButton()
         }
     }
@@ -494,7 +508,11 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                         }
                         itemsIndexed(stories, key = { _, story -> story.id }) { index, story ->
                             val lead = index == 0 && (tab == Section.TODAY || tab == Section.BRIEFING || tab == Section.WEEK) && !compact
-                            Column(Modifier.fillMaxWidth().semantics { this.selected = current?.id == story.id }.clickable(role = Role.Button) {
+                            val active = current?.id == story.id
+                            val colors = MaterialTheme.colorScheme
+                            Column(Modifier.fillMaxWidth()
+                                .background(if (active) colors.primaryContainer else colors.surface)
+                                .semantics { this.selected = active }.clickable(role = Role.Button) {
                                 val skipped = exposures.opened(story.id)
                                 if (skipped.isNotEmpty()) reader.skipped(snapshot.session?.id, skipped)
                                 order = stories.map { it.id }
@@ -520,7 +538,9 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                                 StoryExtract(story, display, if (lead) 4 else if (compact) 2 else 3)
                                 CardStatus(story, snapshot.profile)
                             }
-                            HorizontalDivider()
+                            HorizontalDivider(Modifier.padding(horizontal = 16.dp),
+                                thickness = if (lead) 2.dp else 1.dp,
+                                color = if (lead) colors.primary else colors.outlineVariant)
                         }
                     }
                 }

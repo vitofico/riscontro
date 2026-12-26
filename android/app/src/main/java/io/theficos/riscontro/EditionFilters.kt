@@ -7,6 +7,9 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.LocalDate
@@ -149,17 +152,22 @@ internal fun CardStatus(story: Story, profile: Profile) {
     val read = story.lastCursor(profile)
     val minutes = remember(story) { (story.cardSeconds() + 59) / 60 }
     val signal = remember(story) { story.signal() }
-    val labels = listOfNotNull(
-        story.sources.firstOrNull()?.outlet?.takeIf(String::isNotBlank),
-        tr(signal),
-        if (story.headlineOnly && story.summary.isBlank()) tr(R.string.headline_only) else tr(R.string.read_estimate, minutes),
+    val colors = MaterialTheme.colorScheme
+    val evidence = tr(signal)
+    val warning = signal == R.string.signal_conflict || signal == R.string.signal_correction
+    val estimate = if (story.headlineOnly && story.summary.isBlank()) tr(R.string.headline_only)
+        else tr(R.string.read_estimate, minutes)
+    val status = listOfNotNull(
         if (story.saved(profile)) tr(R.string.refine_saved) else null,
         if (story.threadFollowed(profile)) tr(R.string.refine_followed) else null,
         if (read == null) null else tr(if (read.version == story.version) R.string.refine_read else R.string.refine_updated)
     )
-    Text(labels.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
-        color = when (signal) {
-            R.string.signal_conflict, R.string.signal_correction -> MaterialTheme.colorScheme.error
-            else -> MaterialTheme.colorScheme.onSurfaceVariant
-        })
+    Text(buildAnnotatedString {
+        story.sources.firstOrNull()?.outlet?.takeIf(String::isNotBlank)?.let { append("$it · ") }
+        withStyle(SpanStyle(color = if (warning) colors.error else colors.onSurfaceVariant)) { append(evidence) }
+        append(" · $estimate")
+        if (status.isNotEmpty()) {
+            withStyle(SpanStyle(color = colors.primary)) { append(" · " + status.joinToString(" · ")) }
+        }
+    }, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
 }
