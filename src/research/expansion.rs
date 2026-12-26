@@ -206,6 +206,7 @@ pub(super) fn same_episode(event: &Event, report: &Source) -> bool {
 }
 
 // Prefer complementary angles over repeated accounts of the same detail.
+const REFERENCE: u8 = 64;
 const STATEMENT: u8 = 32;
 const MEDIATION: u8 = 16;
 const DURATION: u8 = 8;
@@ -219,7 +220,20 @@ const PROPOSAL: u8 = 1;
 
 pub(super) fn background(event: &Event, report: &Source) -> Option<u8> {
     let seed = lead(event)?;
-    if !matches!(days_ago(event, report), Some(1..=7)) || report.social || report.local_only() {
+    if report.social || report.local_only() {
+        return None;
+    }
+    if report.context_only && report.primary && report.outlet == "GOV.UK" && !report.text.is_empty()
+    {
+        return history::same_release(seed, report).then_some(STATEMENT);
+    }
+    if report.context_only && report.outlet == "Wikipedia" {
+        return reference::matches(seed, report).then_some(REFERENCE);
+    }
+    if report.outlet == "NASA" && report.primary {
+        return (report.context_only && space::matches(seed, report)).then_some(STATEMENT);
+    }
+    if !matches!(days_ago(event, report), Some(1..=7)) {
         return None;
     }
     let terms = coverage_terms(&report.title);
@@ -252,9 +266,6 @@ pub(super) fn background(event: &Event, report: &Source) -> Option<u8> {
         || !terms.is_disjoint(&casualties)
     {
         return None;
-    }
-    if report.primary && report.outlet == "GOV.UK" && !report.text.is_empty() {
-        return Some(STATEMENT);
     }
     let flags = pause_details(&report.title);
     (flags > 0).then_some(flags)
@@ -338,6 +349,9 @@ pub(crate) fn reading_questions(title: &str) -> Vec<&'static str> {
 }
 
 pub(super) fn related(event: &Event, seeds: &[Headline], report: &Source) -> bool {
+    if report.outlet == "NASA" && report.primary {
+        return lead(event).is_some_and(|s| space::matches(s, report));
+    }
     if report.context_only {
         background(event, report).is_some()
     } else {

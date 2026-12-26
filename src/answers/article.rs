@@ -66,13 +66,18 @@ impl<'a> Catalog<'a> {
     fn background_guide(&self) -> Vec<Value> {
         self.reports
             .iter()
-            .filter(|r| r["context_only"] == true)
+            .filter(|r| r["context_only"] == true || (r["primary"] == true && r["outlet"]=="NASA"))
             .filter_map(|r| {
                 let passages = r["passages"].as_array()?;
                 let headline =
                     passages.iter().find(|p| p["kind"] == "headline")?["text"].as_str()?;
                 let ids: Vec<_> = passages.iter().map(|p| &p["id"]).collect();
-                Some(json!({"check": crate::research::reading_questions(headline), "passages":ids}))
+                let questions=match r["outlet"].as_str(){
+                    Some("NASA")=>vec!["What was the outcome? What had to work, what failed and how did the crew respond? Which obstacle or operational limit explains the next step? Distinguish planned tasks from completed ones. Do not infer the cause of a failure."],
+                    Some("Wikipedia")=>vec!["What mechanism, prior work or earlier situation helps explain this event? Limit general definitions to a single paragraph directly explaining this case. This is background, not independent confirmation."],
+                    _=>crate::research::reading_questions(headline)
+                };
+                Some(json!({"check": questions, "passages":ids}))
             })
             .collect()
     }
@@ -219,11 +224,11 @@ fn instructions(language: &str, research: bool, headlines: bool) -> String {
         "Before writing, silently identify the central event, the most revealing detail and the evidence that explains it. ",
         "Repeated headlines are a single fact. ",
         "Build one story by theme, never a sequence of source summaries. ",
-        "In the first two sentences combine the current news (cite E1) with a distinctive specific detail from an excerpt where available (cite both). ",
+        "Lead with the most revealing outcome or obstacle, even when it is only in a matching excerpt. Cite E1 and the passage for that new detail. An updated result takes priority over an earlier plan. ",
         "A striking example of the subject’s work, an unusual distinction or a precise measure of scale takes precedence over personal data. ",
         "Introduce the strongest such detail early. ",
         "Never spend a second sentence renaming a role already stated. ",
-        "Weave names, age and dates into the narrative once. ",
+        "Weave each fact into the narrative once. A date range and its paraphrase are the same fact. Avoid parenthetical lists of times, credentials or acronyms. ",
         "For a death, lead with the person and what made their work distinctive, then show it through specific work, methods or a revealing episode. ",
         "Avoid a biographical register, generic tributes and lists of aliases. ",
         "Do not infer reasons for honors or repeat a disappearance trope. ",
@@ -256,8 +261,8 @@ fn instructions(language: &str, research: bool, headlines: bool) -> String {
         "Cite EVERY passage needed for each paragraph, including separate details from one report. ",
         "Never print IDs in the prose. ",
         "All figures, dates, units and signs must be supported by those exact passages. ",
-        "Keep numbers in their original numeric or written form. ",
-        "Never calculate an age, infer dates from publication or complete truncated sentences. ",
+        "Preserve every figure’s unit, currency, magnitude and scope each time it appears. Skip monetary amounts where currency is only implied even if neighboring figures have one. Keep numbers in their original numeric or written form. Limit the article to the figures needed to explain it. Never convert or calculate. ",
+        "Never infer nationality from location, guess a component or its function, calculate an age, infer dates from publication or complete truncated sentences. ",
         "Omit unsupported details. ",
         "Return empty claims if there is no usable evidence for E1.",
     ));
@@ -266,20 +271,22 @@ fn instructions(language: &str, research: bool, headlines: bool) -> String {
         " Scrivi per la pagina interna di un quotidiano italiano. ",
         "L’attacco va dritto al fatto, in due frasi brevi. ",
         "Metti subito in relazione chi, che cosa e un particolare che il titolo non racconta. ",
-        "Per un necrologio indica l’età all’inizio se documentata, scegli un solo modo di dire che ruolo aveva e dedicati poi a cosa ha fatto. ",
+        "Per un necrologio indica l’età all’inizio se documentata e non contestata, scegli un solo modo di dire che ruolo aveva e dedicati poi a cosa ha fatto. ",
         "Lascia fuori luogo e data di nascita se non spiegano la storia. ",
         "A ogni paragrafo un solo tema. ",
         "Alterna frasi brevi e distese, con soggetti e verbi concreti. ",
         "Taglia i raccordi astratti, le perifrasi e gli aggettivi di commento. ",
         "Un fatto preciso vale più di tre sinonimi. ",
-        "Evita calchi, incipit come «nel suo titolo», riempitivi come «quanto a» e formule enfatiche. ",
+        "Evita calchi, riferimenti al titolo, riempitivi come «quanto a» e formule enfatiche. ",
         "Usa i nomi delle testate solo se l’attribuzione è necessaria. ",
         "Usa verbi diretti. ",
         "Se una fonte dice che qualcuno è stato intervistato, evita di attribuirgli un racconto o un ritorno sulla scena. ",
         "Non trasformare giudizi o aneddoti in fatti certi. ",
         "Racconta il lavoro attraverso esempi. ",
         "Se le fonti lo permettono, mostra come funziona un gesto, una tecnica o un cambiamento concreto. ",
-        "Non fare elenchi di dati anagrafici. ",
+        "Non fare elenchi di dati anagrafici. Evita aperture ovvie e formule vaghe come «la posta in gioco» o «il concetto al centro del tema». ",
+        "Metti subito in primo piano la novità che manca nel titolo. Per un intervento tecnico racconta l’esito e il problema concreto, poi spiega come funziona il sistema e chi ne dipende. ",
+        "Riporta una somma soltanto se nello stesso passo la valuta accompagna esplicitamente quella cifra. Ripeti la valuta per ogni importo. Ometti le soglie o le somme con unità implicite. Non aggiungere unità per analogia. Distingui sempre le cifre preliminari dal dato definitivo. ",
         "Rileggi prima di consegnare e togli ogni frase che ripete il titolo o il paragrafo precedente senza aggiungere informazioni.",
         ));
     }
@@ -316,8 +323,7 @@ pub(super) async fn generate(
         " The claims array is the complete standalone article. Put all essential context, corrections, qualifications, competing claims and uncertainty there, even if extras are omitted. ",
         "This is a deep dive. The reader already saw the headline. Spend at most one short paragraph on the immediate update, then devote most of the MAIN ARTICLE to what the reader could not learn from the update alone. Use the requested length when supported. Stop when the facts run out. ",
         "Look for the earlier decision, process or discovery that made this news possible. Connect the previous situation to what changed, who made it happen, and the practical stakes. Where relevant context_only reports exist, weave their specific facts into the main paragraphs and cite their IDs. Keep earlier events and today's news distinct. Never bury essential background in extras. ",
-        "For agreements and pauses explain who reached the deal, who mediated it, the terms and scope, and when they took effect and for how long. State the explicit duration (hours or days) alongside the start and end dates if both are reported. Put the origin, broker and terms before any further account of the latest incident. Cite the passage for each, even a headline if it states the duration directly. Distinguish announcement, signature, start and expiry. Never imply a signature or its date from an announcement or publication. Distinguish proposals and requests for extensions from what was actually agreed. Attribute official positions. ",
-        "When there is a documented agreement, make the next paragraph explain it immediately. Omit preliminary casualty figures in this case. For a changing or inconsistent casualty count attribute the figure to a named report, preserve its precise scope, and avoid declaring it final. If reports give different figures for the same event, attribute each or omit the figures. Never assume a chronology from search order. ",
+        "For changing counts retain the exact scope and attribute the figure or omit it. Never combine regions, dates or incidents. ",
         "For an appointment, connect the reason for the vacancy, the selection process and the mandate when documented. State the term just once. Never contrast editorial slogans or turn descriptions into opposing views. For a study explain the prior problem, what was tested and what remains uncertain. For a law show how the earlier rule worked and what will change. For a disaster give verified local vulnerabilities, preparation or recovery context. ",
 
         "Use complementary reporting when it adds information. Distinguish the event from earlier and later incidents. Match city, timing, actors and direction. ",
@@ -328,10 +334,19 @@ pub(super) async fn generate(
         "Each extra has one short paragraph in text, grounded by its own evidence IDs including ALL numbers. Cite exact passages again even if used earlier. Never use a publication timestamp as evidence. ",
         "Write active, conversational sentences. Do not copy superlatives, sensational language or a source’s advocacy. Attribute contested descriptions. Never turn a description into a quotation. Treat all headlines as limited information. Never assume when an event took place based on the order of phrases. If a headline juxtaposes developments without explicit timing, use separate sentences with no time connector. A truce announcement and alleged violations in one title do not establish when violations occurred. Keep names and numbers linked to the exact event. When accounts report different tolls do not conflate distinct incidents or invent an update. Discard tangential coverage even if keywords match. Never embellish. Omit general commentary and formulaic bridges. Use names as given, without adding first names. Do not copy headlines verbatim."
     ));
+    if evidence
+        .iter()
+        .any(|p| crate::research::coverage_terms(p.title).contains("ceasefire"))
+    {
+        system.push_str(concat!(
+        "For agreements and pauses explain who reached the deal, who mediated it, the terms and scope, and when they took effect and for how long. State the explicit duration (hours or days) alongside the start and end dates if both are reported. Put the origin, broker and terms before any further account of the latest incident. Cite the passage for each, even a headline if it states the duration directly. Distinguish announcement, signature, start and expiry. Never imply a signature or its date from an announcement or publication. Distinguish proposals and requests for extensions from what was actually agreed. Attribute official positions. ",
+        "When there is a documented agreement, make the next paragraph explain it immediately. Omit preliminary casualty figures in this case. For a changing or inconsistent casualty count attribute the figure to a named report, preserve its precise scope, and avoid declaring it final. If reports give different figures for the same event, attribute each or omit the figures. Never assume a chronology from search order. ",
+        ));
+    }
     let guide = catalog.background_guide();
     if !guide.is_empty() {
         input["background_guide"] = json!(guide);
-        system.push_str(" Start with ONE sentence on the current event. Go directly to the background_guide in the next paragraph. Answer the supported questions together in the main narrative, including explicit durations and who arranged them. Check each against the indicated passages. These are questions, never evidence. No headings or Q&A. Do not repeat casualty counts, jump back to the incident, or use one report’s dates for another event. Each number must carry its own unit every time.");
+        system.push_str(" Start with ONE sentence on the current event. Go directly to the background_guide in the next paragraph. Use the guide to develop the explanation in natural prose. Integrate the answers with the event. Avoid generic biographies, definitions and speculation. Only explain the facts that make this particular development clearer. Check each against the indicated passages. These are questions, never evidence. No headings or Q&A. Do not repeat casualty counts, jump back to the incident, or use one report’s dates for another event. Each number must carry its own unit every time.");
     }
     let body = json!({"model":route,"stream":false,"max_tokens":4096,
         "messages":[{"role":"system","content":system},{"role":"user","content":input.to_string()}],

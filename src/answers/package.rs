@@ -37,52 +37,15 @@ pub(super) fn article_numbers<'a>(
     numbers(&prose, lang)
 }
 
+#[path = "quality.rs"]
+mod quality;
+
 pub(crate) fn insufficient(event: &Event, related: &[Event]) -> bool {
+    // Score only evidence that survives privacy, ID, excerpt and input limits.
     let Ok(items) = checked_passages(event, related) else {
         return true;
     };
-    // A timeline cannot turn a solitary headline about today's event into
-    // sufficient current reporting. Count only direct/public search results.
-    let mut titles: Vec<(_, &str, &str, &str)> = Vec::new();
-    let mut brief = false;
-    for p in items
-        .iter()
-        .filter(|p| !p.context_only && (p.event == event.id || p.event == "web-background"))
-    {
-        let title = terms(p.title);
-        let body = terms(&p.text);
-        if p.text.chars().count() >= 160 && body.difference(&title).count() >= 10 {
-            if matches!(p.outlet, "GOV.UK" | "Europe PMC") && p.event != event.id {
-                continue;
-            }
-            return false;
-        }
-        if p.text.chars().count() >= 65 && body.difference(&title).count() >= 5 {
-            if brief {
-                return false;
-            }
-            brief = true;
-        }
-        if !quotable(p.title) || title.len() < 3 {
-            continue;
-        }
-        for (old, lang, origin, outlet) in &titles {
-            if p.origin.eq_ignore_ascii_case(origin) || p.outlet.eq_ignore_ascii_case(outlet) {
-                continue;
-            }
-            // Translations of the same headline alone add no information.
-            if *lang != p.language && !brief {
-                continue;
-            }
-            if title.symmetric_difference(old).count() >= 4
-                && title.intersection(old).count() * 4 < 3 * title.len().max(old.len())
-            {
-                return false;
-            }
-        }
-        titles.push((title, p.language, p.origin, p.outlet));
-    }
-    true
+    !quality::enough(&items, &event.id)
 }
 
 #[derive(Serialize)]
@@ -440,7 +403,7 @@ mod tests {
             "Kiev sotto attacco, undici feriti e case senz’acqua",
         );
         let thin = |s: Source| insufficient(&event(vec![lead.clone(), s]), &[]);
-        assert!(!thin(more.clone()));
+        assert!(thin(more.clone()));
         more.context_only = true;
         assert!(thin(more.clone()));
         more.context_only = false;
@@ -464,6 +427,187 @@ mod tests {
                 ..Default::default()
             }]
         ));
+    }
+
+    fn rich_report(id: &str) -> Source {
+        let mut s = source(id, "Riapre il ponte di Ravenna");
+        s.text = "Durante i sei mesi di lavori i tecnici hanno sostituito tre pilastri lesionati dalla piena del fiume. Da lunedì i camion potranno attraversare il ponte soltanto nelle ore notturne, mentre per le biciclette rimarrà aperta una corsia separata.".into();
+        s
+    }
+
+    #[test]
+    fn credits_and_unrelated_appearances_do_not_unlock_a_reading() {
+        let mut item = source("one", "Food groups challenge policy");
+        item.text = "Originally published on the website with an image courtesy of the photographer. This article was published in October in several languages. It was written through a joint investigation by numerous independent reporters and international media organisations. Food groups challenged the policy in court.".into();
+        assert!(insufficient(&event(vec![item]), &[]));
+        let mut wiki = rich_report("Wikipedia");
+        wiki.title = "Jean Dupont".into();
+        wiki.context_only = true;
+        let mut search = event(vec![
+            source("one", "Jean Dupont announces tax policy"),
+            source("two", "Jean Dupont attends family wedding"),
+            wiki,
+        ]);
+        search.id = "research-sample".into();
+        assert!(insufficient(&search, &[]));
+    }
+
+    #[test]
+    fn only_developed_excerpts_unlock_a_single_report() {
+        let mut s = rich_report("locale");
+        assert!(!insufficient(&event(vec![s.clone()]), &[]));
+        for text in [
+            "Riapre il ponte di Ravenna. A Ravenna riapre il ponte.",
+            "A Ravenna il ponte sarà riaperto al traffico. "
+                .repeat(9)
+                .as_str(),
+            "Abbonati per avere accesso agli approfondimenti e alle inchieste della nostra redazione. Iscriviti alla newsletter per ricevere ogni giorno tutti gli aggiornamenti sulle notizie della tua città.",
+            "Read more about the background to this important decision in our full article. Sign up now for daily updates and exclusive interviews from our journalists and correspondents covering this developing story.",
+            "Il ponte riapre. La ricostruzione delle arcate danneggiate durante il maltempo dello scorso gennaio ha richiesto la collaborazione tra i tecnici comunali e numerosi professionisti del settore, che hanno deciso di…",
+        ] {
+            s.text = text.into();
+            assert!(insufficient(&event(vec![s.clone()]), &[]), "{text}");
+        }
+    }
+
+    #[test]
+    fn complementary_reports_count_once_per_origin_and_text() {
+        let mut a = source("a", "Ravenna, riapre il ponte stradale dopo i lavori");
+        a.text = "I tecnici hanno sostituito quattro travi in acciaio e rinforzato gli argini del canale lungo il lato orientale.".into();
+        let mut b = source(
+            "b",
+            "Ravenna, il ponte è di nuovo percorribile in bicicletta",
+        );
+        b.text = "Il comune ha riservato ai ciclisti la corsia verso il porto per evitare altri incidenti durante le ore di punta.".into();
+        let thin = |b| insufficient(&event(vec![a.clone(), b]), &[]);
+        assert!(!thin(b.clone()));
+        b.origin = "A".into();
+        assert!(thin(b.clone()));
+        b.origin = "b".into();
+        b.text = format!("{} Le ultime notizie dalla redazione locale.", a.text);
+        assert!(thin(b));
+        // The same server fixture is used in scripts/ask-smoke.mjs.
+        let mut rent = crate::ingest::events("en")
+            .into_iter()
+            .find(|e| e.id == "rent-proposal")
+            .unwrap();
+        assert!(!insufficient(&rent, &[]));
+        rent.sources.retain(|s| s.id == "es6");
+        assert!(insufficient(&rent, &[]));
+    }
+
+    #[test]
+    fn direct_and_research_paths_require_substantial_matched_context() {
+        let a = source("a", "Ravenna, riapre il ponte stradale");
+        let b = source("b", "Ravenna, traffico limitato sul ponte per i camion");
+        let mut background = rich_report("storia");
+        background.context_only = true;
+        let thin = |b: Source, c: Source| {
+            let main = event(vec![a.clone()]);
+            let web = Event {
+                id: "web-background".into(),
+                sources: vec![b.clone(), c.clone()],
+                ..Default::default()
+            };
+            let mut research = event(vec![a.clone(), b, c]);
+            research.id = "research-sample".into();
+            let free = insufficient(&main, &[web]);
+            assert_eq!(free, insufficient(&research, &[]));
+            free
+        };
+        assert!(!thin(b.clone(), background.clone()));
+        assert!(thin(source("copy", &a.title), background.clone()));
+        assert!(thin(
+            source("unrelated", "Nuove regole per i voli internazionali"),
+            background.clone()
+        ));
+        assert!(thin(
+            Source {
+                origin: "a".into(),
+                ..b.clone()
+            },
+            background.clone()
+        ));
+        assert!(thin(
+            b.clone(),
+            Source {
+                social: true,
+                ..background.clone()
+            }
+        ));
+        assert!(thin(
+            b.clone(),
+            Source {
+                local_only: true,
+                ..background.clone()
+            }
+        ));
+        assert!(thin(
+            b.clone(),
+            Source {
+                text: String::new(),
+                ..background.clone()
+            }
+        ));
+        assert!(thin(
+            b,
+            Source {
+                title: "Lancio della sonda".into(),
+                text: background.text.replace("ponte", "razzo"),
+                ..background
+            }
+        ));
+    }
+
+    #[test]
+    fn reference_material_alone_cannot_substitute_for_current_reporting() {
+        let lead = event(vec![source("news", "Ravenna, riapre il ponte")]);
+        let free = |s| {
+            insufficient(
+                &lead,
+                &[Event {
+                    id: "web-background".into(),
+                    sources: vec![s],
+                    ..Default::default()
+                }],
+            )
+        };
+        for outlet in ["Wikipedia", "Europe PMC", "GOV.UK"] {
+            let mut item = rich_report(outlet);
+            item.primary = true;
+            assert!(free(item));
+        }
+        let mut agency = rich_report("Comune");
+        agency.primary = true;
+        assert!(!free(agency));
+    }
+
+    #[test]
+    fn multilingual_coverage_needs_the_actual_background_text() {
+        let lead = event(vec![source(
+            "news",
+            "Offensiva russa dopo la tregua, colpita Kiev da un missile",
+        )]);
+        let mut other = source(
+            "second",
+            "Ukraine says Russian ballistic missiles hit Kyiv hour after Christmas truce",
+        );
+        other.lang = "en".into();
+        let mut statement = source(
+            "GOV.UK",
+            "Joint statement on the holiday ceasefires in Ukraine",
+        );
+        statement.context_only = true;
+        statement.primary = true;
+        statement.lang = "en".into();
+        let mut background = Event {
+            id: "web-background".into(),
+            sources: vec![other, statement],
+            ..Default::default()
+        };
+        assert!(insufficient(&lead, std::slice::from_ref(&background)));
+        background.sources[1].text = "The parties announced an initial ceasefire between Ukraine and Russia from December 24th through December 26th. The statement proposed extending that pause continuously through January 8th across land, sea and air.".into();
+        assert!(!insufficient(&lead, &[background]));
     }
 
     #[test]
