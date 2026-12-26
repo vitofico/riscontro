@@ -792,9 +792,11 @@ try {
     const freshReply = page.waitForRequest(req => req.url().endsWith("/ask"));
     await page.locator(".ask .primary").click();
     assert.deepEqual((await freshReply).postDataJSON().reading.history,[]);
-    await page.locator("#story-answer").waitFor();
-    await page.locator("article .sources-drawer > summary").press("Enter");
-    await page.locator(".studio-tools > summary").press("Enter");
+    // The fallback heading survives while the new answer is in flight.
+    // Wait for its replacement before opening the newly mounted controls.
+    await page.locator(".studio [data-claim]").first().waitFor();
+    await page.locator("article .sources-drawer > summary").click();
+    await page.locator(".sources-drawer[open] .studio-tools > summary").click();
     await page.locator(".studio [data-claim] .studio-row button").waitFor();
     assert.equal(await page.locator(".ask-question").count(),0);
     assert.equal(await page.locator(".studio [data-claim] .studio-row button").count(),1);
