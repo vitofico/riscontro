@@ -250,6 +250,8 @@ static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 mod expansion;
 pub(crate) use expansion::reading_questions;
 mod history;
+mod incident;
+pub(crate) use incident::opening_year;
 mod reference;
 mod space;
 
