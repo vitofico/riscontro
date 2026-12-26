@@ -131,7 +131,7 @@ try {
       if (path === "research" && body.event) {
         assert.deepEqual(body,{lang,event:"restricted"});
         if (++publicLookups === 1) return route.fulfill({contentType:"application/json",body:"null"});
-        return route.fulfill({json:{...events[0],id:"research-public",summary_kind:"excerpt"}});
+        return route.fulfill({json:{...events[0],id:"research-public",summary_kind:"excerpt",insufficient:publicLookups===2}});
       }
       if (path === "research") {
         if (body.terms === "no match") return route.fulfill({contentType:"application/json",body:"null"});
@@ -163,6 +163,12 @@ try {
       if (body?.reading?.web) {
         reply.background = [{...events[0].sources[0], id:"web-1", outlet:"Wikipedia",
           title:"Storia degli affitti", url:"https://it.wikipedia.org/?curid=12"}];
+        if (body.reading.article && !unverified) {
+          reply.coverage = "multiple";
+          reply.sections = [{kind:"impact", title:"Cosa cambia", claims:[
+            {kind:"answer", text:"Il contesto", sources:["web-1"],
+             passages:[{source:"web-1",text:reply.background[0].title,translation:"Rental history"}]}]}];
+        }
         if (unverified && body.reading.article) {
           reply.claims = [];
           reply.reading_fallback = true;
@@ -272,7 +278,7 @@ try {
     await panel.locator(".source-reading p").waitFor();
     assert.equal(writes.length,0);
     assert.equal(await panel.locator(".context-links .compact-report").count(),9);
-    assert.equal(await panel.locator(".context-links[open]").count(),0);
+    assert.equal(await panel.locator(".sources-drawer[open]").count(),0);
     assert.ok(await panel.locator(".research-switch input").isChecked());
     assert.equal(await panel.locator(".studio-angle").count(),0);
     unverified = true;
@@ -425,6 +431,7 @@ try {
     await page.locator(".follow-controls input[type=date]").fill("2099-12-24");
     await fits();
     await page.locator(".follow-controls input[type=checkbox]").uncheck();
+    await page.locator("article .sources-drawer > summary").click();
     await page.locator(".signal-note summary").click();
     await page.locator(".signal-note p").waitFor();
     await page.locator(".headlines summary").click();
@@ -491,37 +498,55 @@ try {
     await page.locator(".read-article").press("Enter");
     await page.locator("#story-answer:focus").waitFor();
     assert.equal(await page.locator("#story-answer").getAttribute("data-article"), "true");
-    assert.doesNotMatch(await page.locator("#story-answer").innerText(), /\d+ min/);
+    assert.doesNotMatch(await page.locator("#story-answer").innerText(), /\d/);
     assert.equal(await page.locator("article > .dek:visible").count(),0);
-    const tools=page.locator(".studio");
-    await selectText(tools.locator('[data-passage="cited"]').first());
+    if (process.env.READING_CAPTURE) await page.locator(".ask").screenshot({path:process.env.READING_CAPTURE+"/article"+width+".png"});
+    const tools=page.locator(".studio-tools");
+    const articleBody=page.locator(".studio");
+    await selectText(articleBody.locator('[data-passage="cited"]').first());
     assert.equal(await actions.locator("button").count(),3);
     await page.keyboard.press("Alt+Enter");
     await actions.locator("button:focus").press("Enter");
     assert.match(await selectionDraft.inputValue(),/«Approvato»/);
     await selectionDraft.fill("");
     await page.locator(".ask-question > summary").click();
-    assert.equal(await tools.locator(".claim-preview").count(),0);
-    await tools.locator("> details > summary").click();
-    await tools.locator(".claim-preview").waitFor();
+    assert.equal(await articleBody.locator(".claim-preview").count(),0);
+    await page.locator("article .sources-drawer > summary").press("Enter");
+    await tools.locator("> summary").press("Enter");
+    await articleBody.locator(".claim-preview").waitFor();
     await tools.locator('input[type="search"]').fill("absent");
-    assert.equal(await tools.locator("[data-claim]").count(),0);
+    assert.equal(await articleBody.locator("> [data-claim]").count(),0);
     await tools.locator('input[type="search"]').fill("approvato");
-    await tools.locator("[data-claim] .studio-row button").first().click();
-    await tools.locator("details .studio-row").first().locator("button").last().click();
-    await tools.locator("details .studio-row").nth(1).locator("button").nth(2).click();
-    assert.equal(await tools.locator("progress").count(),1);
+    await articleBody.locator("[data-claim] .studio-row button").first().click();
+    await tools.locator(".studio-row").first().locator("button").last().click();
+    await tools.locator(".studio-row").nth(1).locator("button").nth(2).click();
+    assert.equal(await articleBody.locator("progress").count(),1);
     await fits();
-    await tools.locator("> details > summary").click();
+    await page.locator("article .sources-drawer > summary").press("Enter");
     assert.deepEqual(writes.filter(w => w.path === "ask").at(-1).body.reading, {
       article: {style: "news", depth: "medium"}, web:true,
     });
     await fits();
-    await page.locator(".ask .ref").last().click();
-    assert.equal((await page.locator(".ask .ref").last().innerText()).trim().split(/\s/)[0],
-      await page.locator(".context-links .report-number").last().innerText());
-    assert.equal(await page.locator(".context-links a").getAttribute("href"),"https://it.wikipedia.org/?curid=12");
-    assert.equal(await page.locator("#context-web-1:focus").count(),1);
+    const section = page.locator(".reading-section");
+    assert.equal(await section.locator(".ref").isVisible(), false);
+    await section.locator("summary").press("Enter");
+    await section.locator(".ref").press("Enter");
+    await page.locator("#context-web-1:focus").waitFor();
+    const quote = page.locator("#context-web-1 .cited-passage");
+    assert.equal(await quote.locator("blockquote:visible").innerText(), "Rental history");
+    await quote.locator("summary").press("Enter");
+    assert.equal(await quote.locator("details blockquote").innerText(), "Storia degli affitti");
+    await fits();
+    if (process.env.READING_CAPTURE) await page.locator("#context-web-1").screenshot({path:process.env.READING_CAPTURE+"/citation"+width+".png"});
+    await page.locator("#context-web-1 .return-reading").press("Enter");
+    await section.locator(".ref:focus").waitFor();
+    await section.locator("summary").press("Enter");
+    assert.equal(await section.locator(".ref").isVisible(), false);
+    await articleBody.locator("> section .ref").last().click();
+    assert.equal((await articleBody.locator("> section .ref").last().innerText()).trim().split(/\s/)[0],
+      await page.locator("#context-web-1 .report-number").last().innerText());
+    assert.equal(await page.locator("#context-web-1 a").getAttribute("href"),"https://it.wikipedia.org/?curid=12");
+    await page.locator("#context-web-1:focus").waitFor();
     await page.locator(".ask-question > summary").click();
     await page.locator(".research-switch input").uncheck();
     await page.locator(".question-shortcuts button").first().click();
@@ -768,7 +793,8 @@ try {
     await page.locator(".ask .primary").click();
     assert.deepEqual((await freshReply).postDataJSON().reading.history,[]);
     await page.locator("#story-answer").waitFor();
-    await page.locator(".studio > details > summary").click();
+    await page.locator("article .sources-drawer > summary").press("Enter");
+    await page.locator(".studio-tools > summary").press("Enter");
     await page.locator(".studio [data-claim] .studio-row button").waitFor();
     assert.equal(await page.locator(".ask-question").count(),0);
     assert.equal(await page.locator(".studio [data-claim] .studio-row button").count(),1);
@@ -793,26 +819,42 @@ try {
     await info.locator("summary").click();
     assert.match(await info.innerText(),/Google News.*Europe PMC/);
     await info.locator("summary").click();
+    await page.locator("article .sources-drawer > summary").click();
+    await page.locator("article .tabs").waitFor();
+    await page.locator("article .sources-drawer > summary").click();
     assert.equal(publicLookups,0);
     await page.locator(".one-fallback > summary").click();
     await page.locator(".one-fallback > button.prep").waitFor();
-    assert.equal(await page.locator(".one-fallback input").isVisible(),false);
-    await page.locator(".one-fallback .refine-reading > summary").click();
-    await page.locator(".one-fallback input").waitFor();
+    assert.equal(await page.locator(".story-lookup .refine-reading input").isVisible(),false);
+    await page.locator(".story-lookup .refine-reading > summary").click();
+    await page.locator(".story-lookup .refine-reading input").waitFor();
     await page.locator(".one-fallback > button.prep").click();
-    await page.locator(".one-fallback .compact-report").first().waitFor();
+    await page.locator(".coverage-preview").waitFor();
+    await page.locator("article .sources-drawer > summary").click();
+    await page.locator(".story-lookup .compact-report").first().waitFor();
     assert.equal(await page.locator(".coverage-preview p").innerText(),events[0].summary);
-    assert.equal(await page.locator(".one-fallback input").isVisible(),false);
+    assert.equal(await page.locator(".story-lookup .refine-reading input").isVisible(),false);
     assert.equal(publicLookups,2);
-    await page.locator(".one-fallback .refine-reading > summary").click();
-    await page.locator(".one-fallback input").fill("no match");
-    await page.locator(".one-fallback form button").click();
-    await page.locator(".one-fallback > button.prep").waitFor();
-    assert.equal(await page.locator(".coverage-preview, .one-fallback .compact-report").count(),0);
+    await page.locator(".story-lookup .refine-reading > summary").click();
+    await page.locator(".story-lookup .refine-reading input").fill("no match");
+    await page.locator(".story-lookup .refine-reading form button").click();
+    await page.locator(".story-lookup .refine-reading input:enabled").waitFor();
+    assert.equal(await page.locator(".coverage-preview, .story-lookup .compact-report").count(),0);
     assert.equal(await page.locator(".read-article").count(),0);
     await fits();
     await page.locator(".back").click();
     edition.route = route;
+    await page.reload();
+    await page.locator(".card").first().click();
+    await page.locator(".one-fallback > summary").click();
+    await page.locator(".coverage-preview").waitFor();
+    await page.locator(".read-article").click();
+    await page.locator(".submitted-question[data-article=true]").waitFor();
+    assert.equal(await page.locator(".dek:visible, .coverage-preview").count(),0);
+    assert.equal(await page.locator("article .sources-drawer").count(),1);
+    assert.equal(await page.locator("article .ask-question").count(),1);
+    await fits();
+    await page.locator(".back").click();
     // Large editions keep the full query scope, even when only a batch is mounted.
     edition.events = Array.from({length: 95}, (_, i) => ({
       ...events[2], id: "batch" + i, title: "Batch edition " + i,

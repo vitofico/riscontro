@@ -158,9 +158,43 @@ fn format_hint(url: &str, title: &str) -> &'static str {
 
 // Use only material provided in a permitted feed. Never combine fragments
 // into a fabricated quotation or fetch the linked article.
+pub(crate) fn card_excerpt(text: &str) -> String {
+    let mut result: String = text.chars().take(239).collect();
+    if let Some(i) = result.rfind(". ") {
+        result.truncate(i + 1)
+    } else {
+        if let Some(i) = result.rfind(' ') {
+            result.truncate(i)
+        }
+        result.push('…');
+    }
+    result
+}
 fn excerpt(title: &str, summary: Option<&str>, body: Option<&str>) -> String {
+    bounded_excerpt(title, summary, body, 240)
+}
+
+// Only the bundled, excerpt-enabled feeds can supply a longer passage.
+// Keep short previews for cards and never retain the entire article body.
+fn public_excerpt(title: &str, summary: Option<&str>, body: Option<&str>) -> String {
+    let brief = excerpt(title, summary, body);
+    let Some(body) = body else { return brief };
+    let size = visible(body, 2000).chars().count();
+    let limit = (size / 2).min(960);
+    if limit <= 240 {
+        return brief;
+    }
+    let extended = bounded_excerpt(title, None, Some(body), limit);
+    if extended.chars().count() > brief.chars().count() {
+        extended
+    } else {
+        brief
+    }
+}
+
+fn bounded_excerpt(title: &str, summary: Option<&str>, body: Option<&str>, limit: usize) -> String {
     let candidate = |raw: &str| {
-        let cleaned = visible(raw, 500);
+        let cleaned = visible(raw, limit + 260);
         let text = cleaned
             .strip_prefix(title)
             .filter(|tail| !tail.starts_with(char::is_alphanumeric))
@@ -171,7 +205,7 @@ fn excerpt(title: &str, summary: Option<&str>, body: Option<&str>) -> String {
         {
             return String::new();
         }
-        let mut result: String = text.chars().take(240).collect();
+        let mut result: String = text.chars().take(limit).collect();
         if result.len() < text.len() {
             result.pop();
             if let Some(i) = result.rfind(' ') {
@@ -200,6 +234,17 @@ fn excerpt(title: &str, summary: Option<&str>, body: Option<&str>) -> String {
     } else {
         summary
     }
+}
+
+#[test]
+fn public_context_extends_only_a_permitted_partial_body() {
+    let body = "La documentazione ricostruisce le tappe della decisione e i criteri del bando. "
+        .repeat(35);
+    let text = public_excerpt("Una notizia", Some("Breve."), Some(&body));
+    assert!((650..=960).contains(&text.chars().count()));
+    assert!(text.ends_with('.'));
+    assert!(excerpt("Una notizia", Some(&body), None).chars().count() <= 240);
+    assert_eq!(public_excerpt("Titolo", Some("Somma."), None), "Somma.");
 }
 
 #[test]
@@ -247,7 +292,7 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
     let mut text = String::new();
     let mut byline = String::new();
     if feed.excerpt {
-        text = excerpt(
+        text = public_excerpt(
             &title,
             e.summary.as_ref().map(|s| s.content.as_str()),
             e.content.as_ref().and_then(|c| c.body.as_deref()),
@@ -271,6 +316,7 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
         .or_else(|| agency(&byline, ""))
         .map_or_else(|| feed.outlet.clone(), str::to_owned);
     Some(Source {
+        context_only: false,
         country_hint: if feed.outlet == "elDiario.es"
             && [
                 "/politica/",

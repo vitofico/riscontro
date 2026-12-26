@@ -55,15 +55,24 @@ internal fun ReadingText(
     )
     // Read-only fields support text selection but do not dispatch inline links.
     // Intercept only taps on a reference. Leave scrolling and long presses to Compose.
-    val link = if (citation == null) modifier else modifier.pointerInput(marked) {
+    val link = if (citation == null) modifier else modifier.pointerInput(marked, citation) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val result = layout ?: return@awaitEachGesture
-            if ((text.length + 1 until marked.length).none { result.getBoundingBox(it).contains(down.position) })
+            val radius = 24.dp.toPx()
+            if ((text.length + 1 until marked.length).none {
+                // Keep the entire 48 dp target inside the paragraph at line edges.
+                val center = result.getBoundingBox(it).center
+                val x = center.x.coerceIn(radius, maxOf(radius, size.width - radius))
+                val y = center.y.coerceIn(radius, maxOf(radius, size.height - radius))
+                kotlin.math.abs(x - down.position.x) <= radius && kotlin.math.abs(y - down.position.y) <= radius
+            })
                 return@awaitEachGesture
-            if (waitForUpOrCancellation(PointerEventPass.Initial) != null) citation.open()
+            val up = waitForUpOrCancellation(PointerEventPass.Initial)
+            if (up != null && up.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis &&
+                (up.position - down.position).getDistance() <= viewConfiguration.touchSlop) citation.open()
         }
-    }
+    }.fillMaxWidth().heightIn(min = 48.dp)
     if (actions == null) {
         SelectionContainer {
             Text(marked, link.semantics { customActions = references }, style = style, onTextLayout = { layout = it })

@@ -1,0 +1,11 @@
+<resources>
+    <string name="read_single">Una fuente</string>
+    <string name="read_multiple">Varias fuentes</string>
+    <string name="read_headlines">Solo titulares</string>
+    <string name="read_limited">Cobertura limitada</string>
+    <string name="read_free">Falta material para una lectura con IA. No se ha cobrado ninguna solicitud de IA.</string>
+    <string name="read_excerpt">Fragmento de la fuente</string>
+    <string name="read_context">Para saber más</string>
+    <string name="read_originals">Otros artículos</string>
+    <string name="read_return">Volver a la noticia</string>
+</resources>

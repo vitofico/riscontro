@@ -829,7 +829,7 @@ section[data-claim="disputed"] {
 
 .discovery { margin-block: 1rem; overflow-wrap: anywhere; }
 .discovery > summary { cursor: pointer; font-weight: 650; }
-.discovery > p { line-height: 1.55; }
-.discovery > p > * { display: block; margin-block: .35rem; }
-.discovery > form { display: flex; gap: .5rem; flex-wrap: wrap; }
-.discovery > form input { min-width: 0; width: 100%; flex: 1 1 13rem; }
+.refine-reading > p { line-height: 1.55; }
+.refine-reading > p > * { display: block; margin-block: .35rem; }
+.refine-reading > form { display: flex; gap: .5rem; flex-wrap: wrap; }
+.refine-reading > form input { min-width: 0; width: 100%; flex: 1 1 13rem; }

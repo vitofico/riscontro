@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 mod article;
+mod package;
+pub(crate) use package::{Section, assemble, insufficient};
 mod reading;
 pub(crate) use reading::Reading;
 mod quantities;
@@ -62,6 +64,7 @@ pub async fn ask(
 
 #[derive(Serialize, PartialEq)]
 struct Passage<'a> {
+    context_only: bool,
     #[serde(skip)]
     event: &'a str,
     #[serde(skip)]
@@ -103,6 +106,7 @@ impl<'a> Passage<'a> {
             text = "";
         }
         Self {
+            context_only: s.context_only,
             event: &event.id,
             id: &s.id,
             outlet: &s.outlet,
@@ -439,6 +443,7 @@ fn validate(
             return Err(INVALID);
         }
         let mut sources = Vec::new();
+        let mut spans = Vec::new();
         let mut origins = crate::types::Reporting::default();
         let mut supported = HashSet::new();
         let mut witnesses: HashMap<String, crate::types::Reporting> = HashMap::new();
@@ -451,6 +456,13 @@ fn validate(
             let quote = reference.quote.trim();
             if !quotable(quote) || (!article && sources.iter().any(|id| id == source)) {
                 return Err(INVALID);
+            }
+            if article {
+                spans.push(crate::types::CitedPassage {
+                    translation: None,
+                    source: source.into(),
+                    text: quote.into(),
+                });
             }
             events.insert(report.event);
             correction |= explicit_correction(quote);
@@ -496,7 +508,15 @@ fn validate(
                 sources.push(source.to_owned());
             }
         }
-        let quantities = numbers(text, lang);
+        let quantities = if article {
+            package::article_numbers(
+                text,
+                lang,
+                sources.iter().map(|id| by_id[id.as_str()].outlet),
+            )
+        } else {
+            numbers(text, lang)
+        };
         if sources.is_empty()
             || (kind == "correction" && !correction)
             || approval(text)
@@ -530,6 +550,11 @@ fn validate(
                         .all(|id| events.contains(by_id[id.as_str()].event))
             })
         {
+            for span in spans {
+                if !previous.passages.contains(&span) {
+                    previous.passages.push(span);
+                }
+            }
             for source in sources {
                 if !previous.sources.contains(&source) {
                     previous.sources.push(source);
@@ -538,6 +563,8 @@ fn validate(
             continue;
         }
         out.push(Claim {
+            section: None,
+            passages: spans,
             kind,
             text,
             sources,

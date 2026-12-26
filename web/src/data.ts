@@ -7,7 +7,18 @@ export type Budget = {
   prepared: number;
   reset: string;
 };
+export type ReadingSection = {
+  kind: "context" | "impact" | "timeline" | "comparison" | "uncertainty" | "figures" | "glossary" | "question" | "people";
+  title: string;
+  claims: Claim[];
+};
+export type ReadingDetails = {
+  insufficient?: boolean;
+  coverage?: "single" | "multiple" | "headlines" | "limited";
+  sections?: ReadingSection[];
+};
 export type Claim = {
+  passages?: { source: string; text: string; translation?: string }[];
   kind:
     | "agreement"
     | "emphasis"
@@ -40,7 +51,7 @@ export type Article = {
   date: string;
 };
 export type ReadingItem = { id: string; text: string; headline: boolean; translated: boolean };
-export type Story = {
+export type Story = ReadingDetails & {
   source_reading?: ReadingItem[];
   display_lang?: string;
   summary_kind?: string;

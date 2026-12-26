@@ -105,7 +105,7 @@ fn reading_request_keeps_selection_and_legacy_question_keys() {
     body["reading"] = json!({"article":{"style":"analysis","depth":"flash"}});
     let article: Question = serde_json::from_value(body).unwrap();
     assert_eq!(article.selection.version, 2);
-    assert_eq!(article.reading.task(), "article-v2");
+    assert_eq!(article.reading.task(), "article-v3");
 }
 
 fn normalized_question(question: &str) -> Result<&str> {
@@ -161,6 +161,12 @@ fn explicit_payer_and_question_policy() {
 
 #[derive(Serialize)]
 struct InferenceResponse {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sections: Vec<answers::Section>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coverage: Option<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    insufficient: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     source_reading: Vec<translation::ReadingItem>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -334,6 +340,9 @@ impl App {
             self.check_revision(owner, lang, event, related).await?;
         }
         Ok(Json(InferenceResponse {
+            sections: vec![],
+            coverage: None,
+            insufficient: false,
             source_reading: vec![],
             reading_fallback: false,
             background: vec![],
@@ -604,6 +613,18 @@ async fn ask(
         );
     }
     answers::preflight(event, &context)?;
+    // A weak result is a free source preview, never a ledger reservation.
+    if input.reading.is_article() && answers::insufficient(event, &context) {
+        let mut response = app
+            .deliver(&owner, &req.lang, event, Some(&related), vec![])
+            .await?;
+        response.0.insufficient = true;
+        response.0.coverage = Some("limited");
+        response.0.source_reading =
+            translation::source_reading(event.sources.iter().chain(&background), &req.lang).await;
+        response.0.background = background;
+        return Ok(response);
+    }
     // Cache identity includes the exact retrieved evidence, never just the search terms.
     let key = answers::question_key(input.reading.task(), &req.lang, &identity, &context)?;
     let claims = app
@@ -619,7 +640,10 @@ async fn ask(
             .await
         })
         .await;
-    let (claims, fallback) = reading_result(input.reading.is_article(), claims)?;
+    let (mut claims, fallback) = reading_result(input.reading.is_article(), claims)?;
+    if input.reading.is_article() && !claims.is_empty() {
+        translation::citations(&mut claims, event, &context, &req.lang).await;
+    }
     let source_reading = if input.reading.is_article() && claims.is_empty() {
         translation::source_reading(event.sources.iter().chain(&background), &req.lang).await
     } else {
@@ -628,6 +652,11 @@ async fn ask(
     let mut response = app
         .deliver(&owner, &req.lang, event, Some(&related), claims)
         .await?;
+    if input.reading.is_article() {
+        let (sections, coverage) = answers::assemble(&mut response.0.claims, event, &context);
+        response.0.sections = sections;
+        response.0.coverage = Some(coverage);
+    }
     response.0.source_reading = source_reading;
     response.0.reading_fallback = fallback;
     response.0.background = background;

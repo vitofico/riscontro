@@ -14,7 +14,17 @@ pub(super) struct Snapshot {
 
 pub(super) fn key(feed: &Feed) -> String {
     // Change the revision on parser changes to force a fresh representation.
-    digest(serde_json::to_vec(&("rss-v2", feed)).expect("serializable feed"))
+    digest(
+        serde_json::to_vec(&(
+            if feed.excerpt {
+                "rss-excerpt-v3"
+            } else {
+                "rss-v2"
+            },
+            feed,
+        ))
+        .expect("serializable feed"),
+    )
 }
 
 fn etag(value: &str) -> bool {

@@ -1,0 +1,11 @@
+<resources>
+    <string name="read_single">Eine Quelle</string>
+    <string name="read_multiple">Mehrere Quellen</string>
+    <string name="read_headlines">Nur Schlagzeilen</string>
+    <string name="read_limited">Begrenzte Berichterstattung</string>
+    <string name="read_free">Zu wenig Material für einen KI-Artikel. Keine KI-Anfrage berechnet.</string>
+    <string name="read_excerpt">Quellenauszug</string>
+    <string name="read_context">Mehr zum Thema</string>
+    <string name="read_originals">Weitere Berichte</string>
+    <string name="read_return">Zurück zur Meldung</string>
+</resources>

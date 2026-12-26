@@ -181,3 +181,268 @@ fn later_context_beats_repeated_headlines_without_changing_manual_search() {
     assert_eq!(selected[1].outlet, "Cinema");
     assert!(selected[1].url.ends_with("/a8"));
 }
+
+fn fixture(outlet: &str, title: &str, date: &str) -> Source {
+    Source {
+        id: outlet.into(),
+        url: format!("https://news.google.com/rss/articles/{outlet}"),
+        lang: "en".into(),
+        outlet: outlet.into(),
+        title: title.into(),
+        date: date.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn public_topics_expand_and_user_terms_remain_literal() {
+    let mut source = fixture(
+        "Public",
+        "Offensiva russa dopo la tregua, colpita Kiev da un missile",
+        "2026-12-26",
+    );
+    source.lang = "it".into();
+    let (native, english) = expansion::queries(&source, &keywords(&source.title), &[]);
+    assert_eq!(native, ["kiev", "tregua"]);
+    assert_eq!(english, ["kyiv", "truce"]);
+    assert!(expansion::matches_query(&english, "kyiv ceasefire", true));
+    assert!(!expansion::matches_query(&english, "kyiv ceasefire", false));
+    source.title = "Terremoto a Santiago, decine di feriti".into();
+    assert_eq!(
+        expansion::queries(&source, &keywords(&source.title), &[]).1,
+        ["santiago", "earthquake"]
+    );
+    for name in [
+        "Le Monde.fr",
+        "THE STRAITS TIMES",
+        "el pais",
+        "Open.online",
+        "SPIEGEL.de",
+    ] {
+        assert!(expansion::restricted_outlet(name), "{name}");
+    }
+}
+
+#[test]
+fn attacks_stay_separate_from_previous_events_and_truce_context() {
+    let seed = fixture(
+        "Seed",
+        "Russian missiles strike Kyiv after Christmas truce",
+        "2026-12-26",
+    );
+    let event = Event {
+        date: seed.date.clone(),
+        sources: vec![seed.clone()],
+        ..Default::default()
+    };
+    let hits = vec![
+        fixture(
+            "Prior",
+            "Russian missiles strike Kyiv before Christmas truce",
+            "2026-12-25",
+        ),
+        fixture(
+            "Other",
+            "Russian missiles strike Odesa after Christmas truce",
+            "2026-12-26",
+        ),
+        fixture(
+            "Old",
+            "Russian missiles strike Kyiv after Christmas truce",
+            "2026-12-23",
+        ),
+        fixture(
+            "During",
+            "Russian missiles strike Kyiv during Christmas truce",
+            "2026-12-25",
+        ),
+        fixture(
+            "Fresh",
+            "Kyiv mayor reports missile attack as Christmas truce ends",
+            "2026-12-25",
+        ),
+        fixture(
+            "Talks",
+            "Kyiv allies urge extension of Christmas truce",
+            "2026-12-24",
+        ),
+        fixture(
+            "Duration",
+            "Kyiv and Moscow begin a 48-hour Christmas truce",
+            "2026-12-24",
+        ),
+        fixture(
+            "OldAttack",
+            "Russian missile attack in Kyiv before 48-hour Christmas truce",
+            "2026-12-24",
+        ),
+    ];
+    let selected = expansion::balanced_news(&event, &seed, &[], hits, vec![]);
+    assert_eq!(
+        selected
+            .iter()
+            .map(|r| (r.outlet.as_str(), r.context_only))
+            .collect::<Vec<_>>(),
+        [("Fresh", false), ("Duration", true), ("Talks", true)]
+    );
+    let background = Event {
+        sources: selected[1..].to_vec(),
+        ..Default::default()
+    };
+    assert!(eligible(&background).is_none());
+    assert!(headlines_for_matching(&background).is_empty());
+}
+
+#[test]
+fn polysemy_and_publisher_suffixes_do_not_create_corroboration() {
+    let title = "El burro de Gaza: una historia de Navidad";
+    let seed = fixture("Pressenza", title, "2026-12-24");
+    let event = Event {
+        date: seed.date.clone(),
+        sources: vec![seed],
+        ..Default::default()
+    };
+    for other in [
+        "Navidad en Gaza con tres curas argentinos",
+        "Fin de Navidad en Can Gazà",
+    ] {
+        assert!(
+            relevance(
+                &headlines_for_matching(&event),
+                &fixture("Report", other, &event.date)
+            )
+            .is_none()
+        );
+    }
+    let syndicated = fixture(
+        "International Press Agency",
+        &format!("{title} - Pressenza"),
+        &event.date,
+    );
+    assert!(distinct(&event, vec![syndicated]).is_empty());
+    let seed = "Guasto al sistema di raffreddamento nella stazione spaziale internazionale";
+    assert!(
+        relevance(
+            &[("it".into(), coverage_terms(seed))],
+            &fixture(
+                "Report",
+                "Collegamento dalla Stazione Spaziale Internazionale con astronauti italiani",
+                ""
+            )
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn only_public_excerpts_supply_missing_disambiguation() {
+    let seeds = [(
+        "en".into(),
+        coverage_terms("Seattle museum displays lunar mission artifacts"),
+    )];
+    let mut report = fixture("Public", "Seattle museum reopens today", "2026-12-25");
+    report.private_preview = "Lunar mission artifacts".into();
+    assert!(relevance(&seeds, &report).is_none());
+    report.text = "The exhibit includes artifacts from a lunar mission.".into();
+    assert!(relevance(&seeds, &report).is_some());
+    report.local_only = true;
+    assert!(relevance(&seeds, &report).is_none());
+}
+
+#[test]
+fn precise_timing_and_effects_beat_repeated_or_mixed_attack_reports() {
+    let seed = fixture(
+        "Seed",
+        "Russian missiles strike Kyiv after Christmas truce",
+        "2026-12-26",
+    );
+    let event = Event {
+        date: seed.date.clone(),
+        sources: vec![seed.clone()],
+        ..Default::default()
+    };
+    let hits = [
+        (
+            "Mixed",
+            "Russian missiles strike Kyiv after truce while Finland reports airspace violation",
+        ),
+        (
+            "Early",
+            "Russian missiles strike Kyiv amid truce violations",
+        ),
+        ("Ordinary", "Russian missiles strike Kyiv after the truce"),
+        (
+            "Timing",
+            "Ukraine says Russian ballistic missiles hit Kyiv one hour after Christmas truce",
+        ),
+        (
+            "Warning",
+            "Kyiv mayor warns of ballistic missile attack as Christmas truce ends",
+        ),
+        (
+            "Effects",
+            "Missiles strike Kyiv after Christmas truce, 11 injured and water supply disrupted",
+        ),
+    ]
+    .into_iter()
+    .map(|(outlet, title)| fixture(outlet, title, &seed.date))
+    .collect();
+    let selected = expansion::balanced_news(&event, &seed, &[], hits, vec![]);
+    let first: TitleTerms = selected.iter().take(3).map(|r| r.outlet.clone()).collect();
+    assert_eq!(
+        first,
+        ["Timing", "Warning", "Effects"]
+            .into_iter()
+            .map(String::from)
+            .collect()
+    );
+    assert!(!selected.iter().any(|r| r.outlet == "Early"));
+}
+
+#[test]
+fn institutional_keywords_and_recurring_natural_disasters_need_local_evidence() {
+    let title = "How Can Africa Design A New Paradigm for Development";
+    assert_eq!(keywords(title), ["africa", "design"]);
+    let mut event = Event {
+        date: "2026-12-25".into(),
+        sources: vec![fixture("Public", title, "2026-12-25")],
+        ..Default::default()
+    };
+    for (outlet, other) in [
+        (
+            "GOV.UK",
+            "Milk exports can include non bovine meat to South Africa",
+        ),
+        (
+            "Europe PMC",
+            "What hypertension care in Africa can learn from tuberculosis and HIV",
+        ),
+    ] {
+        assert!(!expansion::related(
+            &event,
+            &headlines_for_matching(&event),
+            &fixture(outlet, other, "2018-11-29")
+        ));
+    }
+    event.sources[0].title =
+        "Perù: 73 le vittime della frana causata da El Nino, dispersi decine di residenti".into();
+    let relevant = |title: &str, date: &str| {
+        expansion::related(
+            &event,
+            &headlines_for_matching(&event),
+            &fixture("Public", title, date),
+        )
+    };
+    assert!(!relevant(
+        "Perù: frana causata da El Niño, 23 morti",
+        "2026-12-22"
+    ));
+    assert!(!relevant(
+        "Frane in Perù: San Gabán, il bilancio e El Niño",
+        "2026-12-24"
+    ));
+    assert!(relevant(
+        "Frana causata da El Niño in Perù: 73 vittime e decine di dispersi",
+        "2026-12-25"
+    ));
+}

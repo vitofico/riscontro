@@ -284,11 +284,13 @@ mod tests {
                     kind: "agreement".into(),
                     text: "Aperte 4 scuole.".into(),
                     sources: vec!["it".into(), "es".into()],
+                    ..Default::default()
                 },
                 Claim {
                     kind: "correction".into(),
                     text: "Rettifica. Le scuole sono quattro, non cinque.".into(),
                     sources: vec!["en".into()],
+                    ..Default::default()
                 },
             ],
             ..Default::default()

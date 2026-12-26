@@ -217,7 +217,7 @@
   min-height: 44px;
 }
 .ask .research-switch input { width: 1.2rem; height: 1.2rem; }
-.context-links > div:focus { outline: 2px solid var(--green); outline-offset: 3px; }
+
 
 .signal {
   font: 650 .85rem/1.45 var(--body-face);
@@ -262,7 +262,7 @@
   color:var(--green);
 }
 
-.ask .explore, .studio > details {
+.ask .explore, .studio-tools {
   background: var(--raised);
   border: 1px solid var(--rule);
   border-radius: 1rem;
@@ -271,7 +271,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.ask .explore summary, .studio > details > summary {
+.ask .explore summary, .studio-tools > summary {
   cursor: pointer;
   min-height: 44px;
   padding-block: .72rem;
@@ -314,8 +314,8 @@
   overflow-wrap: anywhere;
 }
 .studio-row button[aria-pressed=true], .studio-row button:hover { background: var(--mint); border-color: var(--green); }
-.studio label { display: grid; gap: .4rem; font-weight: 600; font-size: .95rem; }
-.studio select, .discovery select, .ask .studio input {
+.studio-tools label { display: grid; gap: .4rem; font-weight: 600; font-size: .95rem; }
+.studio-tools select, .refine-reading select, .ask .studio-tools input {
   width: 100%; min-width: 0; max-width: 100%; min-height: 44px;
   border-radius: .65rem; padding: .6rem; border: 1px solid var(--field);
   color: inherit; background: var(--raised); font: inherit;
@@ -343,19 +343,17 @@ article .ask, .discovery .ask {
   background:var(--green); color:var(--on-accent); font:700 1.08rem/1.4 var(--body-face);
   margin: .7rem 0 .25rem;
 }
-article:has(#story-answer[data-article="true"]) > .dek { display:none; }
+article:has(.submitted-question[data-article="true"]) > .dek { display:none; }
 .one-line { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.25rem; }
 .one-line .research-switch { font:600 .94rem var(--body-face); cursor:pointer; }
 .one-line input { accent-color:var(--green); }
 .one-reading .explore { border:none; margin:0; padding:0; }
-.one-reading .explore summary, .ask-question summary, .result-list > summary, .refine-reading > summary {
+.one-reading .explore summary, .ask-question summary, .refine-reading > summary {
   min-height:44px; padding-block:.7rem; font:600 .94rem/1.4 var(--body-face);
   color:var(--green); border-top:1px solid var(--rule);
 }
 .one-reading .explore > .studio-row { display:flex; }
 .one-reading .studio-row button { flex:1; }
-.ask .result-list > div { padding-block:.6rem; }
-.ask .result-list > div:focus { outline:2px solid var(--green); }
 .ask .submitted-question { scroll-margin-block:6rem; }
 
 .story-lookup { position:relative; margin-block:1rem; }
@@ -423,8 +421,8 @@ article .byline { margin-block:.3rem; }
 .start-reading > .one-reading > * { grid-column:1 / -1; }
 .start-reading > .one-reading > .explore:not([open]) { grid-column:1; }
 .start-reading > .ask-question:not([open]) { grid-column:2; }
-.start-reading:has(details[open]) > .one-reading > .explore,
-.start-reading:has(details[open]) > .ask-question { grid-column:1 / -1; }
+.start-reading:has(.ask-question[open]) > .one-reading > .explore,
+.start-reading:has(.explore[open]) > .ask-question { grid-column:1 / -1; }
 .layout .start-reading > .one-reading > .explore > summary,
 .layout .start-reading > .ask-question > summary {
   border-top:0; font-size:.875rem; overflow-wrap:anywhere;
@@ -441,3 +439,21 @@ article .byline { margin-block:.3rem; }
 .source-reading p { margin: 0 0 .25rem; line-height: 1.65; }
 .source-reading small { display: block; line-height: 1.6; }
 .source-reading a { font-weight: 600; color: var(--green); }
+
+.reader-sources, .reading-section, .sources-drawer { min-width: 0; overflow-wrap: anywhere; }
+.sources-drawer > summary, .reading-section > summary {
+  border-top: 1px solid var(--rule); padding-block: .85rem;
+  color: var(--green); font: 650 1rem/1.45 var(--body-face); cursor: pointer;
+}
+.reading-section > summary { color: var(--ink); font-size: 1.08rem; }
+.source-group > div { padding-block: .55rem; scroll-margin-block: 6rem; }
+.source-group > div:focus { outline: 2px solid var(--green); outline-offset: 3px; }
+.cited-passage { margin: .7rem 0; padding-inline-start: 1rem; border-inline-start: 3px solid var(--green); }
+.cited-passage figcaption { font-size: .86rem; font-weight: 650; color: var(--green); }
+.cited-passage blockquote { margin: .35rem 0; line-height: 1.6; }
+
+.cited-passage summary { min-height: 44px; padding-block: .7rem; }
+.layout article .studio-tools:not([open]) {
+  margin: 0; padding: 0; border: 0; border-top: 1px solid var(--rule);
+  border-radius: 0; background: transparent;
+}

@@ -43,7 +43,7 @@ import {
 } from "./evidence";
 import { ReferenceDirectory } from "./ReferenceDirectory";
 import { ReportList } from "./ReportList";
-import { Claims, Ask, Discovery, Evidence } from "./Reader";
+import { Claims, Discovery, Evidence } from "./Reader";
 import { AppearanceControl } from "./AppearanceControl";
 import { EvidenceLens, Evolution, FrontPage } from "./FrontPage";
 import {
@@ -516,6 +516,12 @@ function App({ access }: { access: Access }) {
       )?.focus(),
     );
   }
+  function showEvidence() {
+    const report = document.getElementById("evidence");
+    const drawer = report?.closest("details.sources-drawer");
+    if (drawer instanceof HTMLDetailsElement) drawer.open = true;
+    report?.focus();
+  }
   function jump(id: string, from = "", claim?: Claim) {
     setSelectedClaim(
       claim && story ? { story, claim, anchor: from } : undefined,
@@ -525,7 +531,7 @@ function App({ access }: { access: Access }) {
     cite(id);
     setTab("sources");
     if (story) engage(story, 0.25);
-    requestAnimationFrame(() => document.getElementById("evidence")?.focus());
+    requestAnimationFrame(showEvidence);
   }
   useEffect(() => {
     function back() {
@@ -543,10 +549,11 @@ function App({ access }: { access: Access }) {
       setPanel(state?.tools ? "more" : null);
       if (linkId()) {
         focusArticle();
-        if (state?.citation)
-          requestAnimationFrame(() =>
-            document.getElementById("evidence")?.focus(),
-          );
+        if (state?.citation) requestAnimationFrame(showEvidence);
+        else if (view === "history" || view === "sources") requestAnimationFrame(() => {
+          const drawer = pane.current?.querySelector<HTMLDetailsElement>(".sources-drawer");
+          if (drawer) drawer.open = true;
+        });
       } else {
         rerank();
         focusCard();
@@ -808,9 +815,9 @@ function App({ access }: { access: Access }) {
       </details>
     </div>
   );
-  const discover = (post?: import("./data").Article, fallback?:string) =>
-    <Discovery key={JSON.stringify([sessionKey,post?.id ?? story?.id,story?.version])}
-      post={post} originals={fallback ? story?.sources : undefined} fallback={fallback} privateOnly={!!localOnly && !!fallback} lang={lang} api={api} t={t} available={!!edition?.route} exhausted={!!budget && budget.spent>=budget.limit}
+  const discover = (post: import("./data").Article) =>
+    <Discovery key={JSON.stringify([sessionKey, post.id])}
+      post={post} lang={lang} api={api} t={t} available={!!edition?.route} exhausted={!!budget && budget.spent>=budget.limit}
       allowed={allowed} busy={busy} run={run} token={needsToken ? token : ""}
       onBudget={budget=>setEdition(old=>old && {...old,budget})}/>;
   return (
@@ -1517,278 +1524,263 @@ function App({ access }: { access: Access }) {
                     </div>
                   )}
                 </div>
-                {live && (localOnly || !edition.route) && discover(undefined,story.id)}
-                {edition.route && !localOnly && (
-                  <div>
-                    <Ask
-                      api={api}
-                      key={JSON.stringify([story.id,story.version,sessionKey])}
-                      learnKey={profile.paused ? undefined : styleKey(account?.id)}
-                      conversations={conversations}
-                      onClearAnswer={() => {
-                        if (anchor.startsWith("answer-ref-")) {
-                          setSelectedClaim(undefined);
-                          setAnchor("");
-                        }
-                      }}
-                      event={story}
-                      exhausted={live && !!budget && budget.spent>=budget.limit}
-                      fallbackView={live ? discover(undefined,story.id) : undefined}
-                      lang={lang}
-                      token={needsToken ? token : ""}
-                      allowed={allowed}
-                      busy={busy}
-                      run={run}
-                      onBudget={(b) =>
-                        setEdition((old) => old && { ...old, budget: b })
+                <Discovery
+                  key={JSON.stringify([story.id, story.version, sessionKey])}
+                  api={api} lang={lang} t={t} token={needsToken ? token : ""}
+                  available={!!edition.route} exhausted={live && !!budget && budget.spent>=budget.limit}
+                  allowed={allowed} busy={busy} run={run}
+                  onBudget={budget => setEdition(old => old && { ...old, budget })}
+                  fallback={live ? story.id : undefined} privateOnly={!!localOnly}
+                  primary={{ event: story, sources: refs, jump, conversations,
+                    learnKey: profile.paused ? undefined : styleKey(account?.id),
+                    onClearAnswer: () => {
+                      if (anchor.startsWith("answer-ref-")) {
+                        setSelectedClaim(undefined);
+                        setAnchor("");
                       }
-                      sources={refs}
-                      t={t}
-                      jump={jump}
+                    }
+                  }}
+                >
+                  {prior.has(story.id) && (
+                    <EvidenceChange
+                      story={story}
+                      old={prior.get(story.id)!}
+                      lang={lang}
                     />
-                  </div>
-                )}
-                {prior.has(story.id) && (
-                  <EvidenceChange
-                    story={story}
-                    old={prior.get(story.id)!}
-                    lang={lang}
-                  />
-                )}
-                {earlier && earlier.version !== story.version && (
-                  <button
-                    className="notice"
-                    onClick={() => {
-                      if (newer?.length) jump(newer[0].id);
-                      else setTab("history");
-                    }}
-                  >
-                    {t("since")} ·{" "}
-                    {newer?.length
-                      ? t("newSource") + " " + newer.length
-                      : t("changed")}
-                  </button>
-                )}
-
-                <div className="tabs" onKeyDown={moveFocus} role="group" aria-label={t("readerView")}>
-                  {Object.entries(tabs).filter(([id]) =>
-                    (id !== "compare" || !singleReport) &&
-                    (id !== "history" || thread.length > 1 || tab === "history")).map(([id, Icon]) => (
+                  )}
+                  {earlier && earlier.version !== story.version && (
                     <button
-                      key={id}
-                      aria-pressed={id === tab}
-                      aria-controls="story-panel"
+                      className="notice"
                       onClick={() => {
-                        if (id === tab) {
-                          if (singleReport && !citation) setTab("compare");
-                          return;
-                        }
-                        engage(story, 0.2);
-                        setTab(id as typeof tab);
-                        cite("");
+                        if (newer?.length) jump(newer[0].id);
+                        else setTab("history");
                       }}
                     >
-                      <Icon size={17} />
-                      {t(id as typeof tab)}
-                      {id === "sources" && <b>{story.sources.length}</b>}
+                      {t("since")} ·{" "}
+                      {newer?.length
+                        ? t("newSource") + " " + newer.length
+                        : t("changed")}
                     </button>
-                  ))}
-                </div>
-                <div
-                  id="story-panel"
-                  hidden={singleReport && tab === "compare"}
-                  role="region"
-                  aria-labelledby="panel-title"
-                >
-                  <h2 className="visually-hidden" id="panel-title">
-                    {t(tab)}
-                  </h2>
-                  {singleReport && tab === "sources" && <Signal story={story} lang={lang} detail/>}
-                  {tab === "compare" && !singleReport && (
-                    <>
-                      {live && <Signal story={story} lang={lang} detail/>}
+                  )}
+
+                  <div className="tabs" onKeyDown={moveFocus} role="group" aria-label={t("readerView")}>
+                    {Object.entries(tabs).filter(([id]) =>
+                      (id !== "compare" || !singleReport) &&
+                      (id !== "history" || thread.length > 1 || tab === "history")).map(([id, Icon]) => (
+                      <button
+                        key={id}
+                        aria-pressed={id === tab}
+                        aria-controls="story-panel"
+                        onClick={() => {
+                          if (id === tab) {
+                            if (singleReport && !citation) setTab("compare");
+                            return;
+                          }
+                          engage(story, 0.2);
+                          setTab(id as typeof tab);
+                          cite("");
+                        }}
+                      >
+                        <Icon size={17} />
+                        {t(id as typeof tab)}
+                        {id === "sources" && <b>{story.sources.length}</b>}
+                      </button>
+                    ))}
+                  </div>
+                  <div
+                    id="story-panel"
+                    hidden={singleReport && tab === "compare"}
+                    role="region"
+                    aria-labelledby="panel-title"
+                  >
+                    <h2 className="visually-hidden" id="panel-title">
+                      {t(tab)}
+                    </h2>
+                    {singleReport && tab === "sources" && <Signal story={story} lang={lang} detail/>}
+                    {tab === "compare" && !singleReport && (
+                      <>
+                        {live && <Signal story={story} lang={lang} detail/>}
 
 
-                      {live &&
-                        textSource &&
-                        story.sources[0].format === "video" && (
-                          <button
-                            className="prep"
-                            onClick={() => jump(textSource.id)}
-                          >
-                            {t("textFirst")} →
-                          </button>
+                        {live &&
+                          textSource &&
+                          story.sources[0].format === "video" && (
+                            <button
+                              className="prep"
+                              onClick={() => jump(textSource.id)}
+                            >
+                              {t("textFirst")} →
+                            </button>
+                          )}
+                        {story.claims.length > 0 && originCount(story) > 1 && (
+                          <EvidenceMap
+                            story={story}
+                            lang={lang}
+                            sources={refs}
+                            jump={jump}
+                          />
                         )}
-                      {story.claims.length > 0 && originCount(story) > 1 && (
-                        <EvidenceMap
+                        <Headlines
+                          key={story.id}
+                          story={story}
+                          jump={jump}
+                          t={t}
+                        />
+                        <EvidenceLens
+                          key={"figures-" + story.id}
                           story={story}
                           lang={lang}
-                          sources={refs}
-                          jump={jump}
-                        />
-                      )}
-                      <Headlines
-                        key={story.id}
-                        story={story}
-                        jump={jump}
-                        t={t}
-                      />
-                      <EvidenceLens
-                        key={"figures-" + story.id}
-                        story={story}
-                        lang={lang}
-                        jump={jump}
-                      />
-                    </>
-                  )}
-                  {tab === "compare" &&
-                    !localOnly && (!live || story.claims.length>0 || originCount({sources:modelSources(story)})>=2) &&
-                    (story.claims.length ? (
-                      <>
-                        <div className="meta">
-                          <span>{edition.route ?? t("trial")}</span>
-                          <span>
-                            {originCount(story) === 0
-                              ? t("institutionsOnly")
-                              : originCount(story) === 1
-                                ? t("oneOrigin")
-                                : originCount(story) + " " + t("origins")}{" "}
-                            <i />{" "}
-                            {[...new Set(story.sources.map((s) => s.lang))]
-                              .join(" · ")
-                              .toUpperCase()}
-                          </span>
-                        </div>
-                        {live && <small>{t("aiNote")}</small>}
-                        <Claims
-                          group="claim-ref"
-                          lang={lang}
-                          claims={story.claims}
-                          sources={refs}
-                          t={t}
                           jump={jump}
                         />
                       </>
-                    ) : (
-                      <section>
-                        <p>
-                          {t(
-                            unsupported === story.id
-                              ? "unsupported"
-                              : noAI
-                                ? "noAi"
-                                : live && !story.sources.some((s) => s.text)
-                                  ? "headlineOnly"
-                                  : "unavailable",
-                          )}
-                        </p>
-                        {!noAI && (
-                          <button
-                            className="primary"
-                            disabled={busy}
-                            onClick={() => generate(story)}
-                          >
-                            <Sparkles size={16} />
-                            {busy ? t("loading") : t("generate")}
-                          </button>
-                        )}
-                      </section>
-                    ))}
-
-                  {tab === "sources" && citation && anchor && (
-                    <button
-                      className="prep citation-return"
-                      onClick={() => returnToClaim(anchor)}
-                    >
-                      ← {t("returnClaim")}
-                    </button>
-                  )}
-                  {tab === "sources" && story.sources.some(s=>s.local_only) &&
-                    <small>{readerCopy(lang)("privatePapers")}</small>}
-                  {tab === "sources" && live && (
-                    <ReferenceDirectory story={story} lang={lang} />
-                  )}
-                  {tab === "sources" && (
-                    <ReportList key={story.id} refs={refs} count={story.sources.length} citation={citation} lang={lang}>
-                      {(s, i) => (
-                        <Evidence
-                          key={s.id}
-                          s={s}
-                          lang={lang}
-                          index={i}
-                          compact={s.id !== citation && !s.social}
-                          active={s.id === citation}
-                          opened={opened.has(s.id)}
-                          selected={
-                            s.id === citation &&
-                            selectedClaim?.story === story &&
-                            selectedClaim.anchor === anchor
-                              ? selectedClaim.claim
-                              : undefined
-                          }
-                          cited={citedBy.get(s.id)}
-                          returnTo={returnToClaim}
-                          onVisit={() => original(story)}
-                        />
-                      )}
-                    </ReportList>
-                  )}
-                  {tab === "sources" && story.sources.some(s=>s.local_only) &&
-                    <small>{readerCopy(lang)("privatePapers")}</small>}
-                  {tab === "sources" && live && (
-                    <Newspapers
-                      key={story.id + lang + story.title}
-                      lang={lang}
-                      title={story.title}
-                    />
-                  )}
-                  {tab === "history" &&
-                    (thread.length > 1 ? (
-                      <ol className="reader-list" role="list">
-                        {thread.map((e) => (
-                          <li key={e.id}>
+                    )}
+                    {tab === "compare" &&
+                      !localOnly && (!live || story.claims.length>0 || originCount({sources:modelSources(story)})>=2) &&
+                      (story.claims.length ? (
+                        <>
+                          <div className="meta">
+                            <span>{edition.route ?? t("trial")}</span>
+                            <span>
+                              {originCount(story) === 0
+                                ? t("institutionsOnly")
+                                : originCount(story) === 1
+                                  ? t("oneOrigin")
+                                  : originCount(story) + " " + t("origins")}{" "}
+                              <i />{" "}
+                              {[...new Set(story.sources.map((s) => s.lang))]
+                                .join(" · ")
+                                .toUpperCase()}
+                            </span>
+                          </div>
+                          {live && <small>{t("aiNote")}</small>}
+                          <Claims
+                            group="claim-ref"
+                            lang={lang}
+                            claims={story.claims}
+                            sources={refs}
+                            t={t}
+                            jump={jump}
+                          />
+                        </>
+                      ) : (
+                        <section>
+                          <p>
+                            {t(
+                              unsupported === story.id
+                                ? "unsupported"
+                                : noAI
+                                  ? "noAi"
+                                  : live && !story.sources.some((s) => s.text)
+                                    ? "headlineOnly"
+                                    : "unavailable",
+                            )}
+                          </p>
+                          {!noAI && (
                             <button
-                              className="event"
-                              key={e.id}
-                              aria-current={
-                                e.id === story.id ? "step" : undefined
-                              }
-                              disabled={e.id === story.id}
-                              onClick={() => choose(e.id)}
+                              className="primary"
+                              disabled={busy}
+                              onClick={() => generate(story)}
                             >
-                              <time>
-                                <b>
-                                  {t(
-                                    e.id === story.id
-                                      ? "here"
-                                      : e.date === story.date
-                                        ? "sameDay"
-                                        : e.date < story.date
-                                          ? "previousStory"
-                                          : "nextStory",
-                                  )}
-                                </b>
-                                {date(storyDay(e), lang)}
-                              </time>
-                              <strong>
-                                {linkLabel(story, e.id, lang) && (
-                                  <small>
-                                    {linkLabel(story, e.id, lang)} ·{" "}
-                                  </small>
-                                )}
-                                <span lang={live ? e.sources[0]?.lang : lang}>
-                                  {e.title}
-                                </span>
-                                <Evolution story={e} lang={lang} />
-                              </strong>
+                              <Sparkles size={16} />
+                              {busy ? t("loading") : t("generate")}
                             </button>
-                          </li>
-                        ))}
-                      </ol>
-                    ) : (
-                      <section>{t("empty")}</section>
-                    ))}
-                </div>
+                          )}
+                        </section>
+                      ))}
+
+                    {tab === "sources" && citation && anchor && (
+                      <button
+                        className="prep citation-return"
+                        onClick={() => returnToClaim(anchor)}
+                      >
+                        ← {t("returnClaim")}
+                      </button>
+                    )}
+                    {tab === "sources" && story.sources.some(s=>s.local_only) &&
+                      <small>{readerCopy(lang)("privatePapers")}</small>}
+                    {tab === "sources" && live && (
+                      <ReferenceDirectory story={story} lang={lang} />
+                    )}
+                    {tab === "sources" && (
+                      <ReportList key={story.id} refs={refs} count={story.sources.length} citation={citation} lang={lang}>
+                        {(s, i) => (
+                          <Evidence
+                            key={s.id}
+                            s={s}
+                            lang={lang}
+                            index={i}
+                            compact={s.id !== citation && !s.social}
+                            active={s.id === citation}
+                            opened={opened.has(s.id)}
+                            selected={
+                              s.id === citation &&
+                              selectedClaim?.story === story &&
+                              selectedClaim.anchor === anchor
+                                ? selectedClaim.claim
+                                : undefined
+                            }
+                            cited={citedBy.get(s.id)}
+                            returnTo={returnToClaim}
+                            onVisit={() => original(story)}
+                          />
+                        )}
+                      </ReportList>
+                    )}
+                    {tab === "sources" && live && (
+                      <Newspapers
+                        key={story.id + lang + story.title}
+                        lang={lang}
+                        title={story.title}
+                      />
+                    )}
+                    {tab === "history" &&
+                      (thread.length > 1 ? (
+                        <ol className="reader-list" role="list">
+                          {thread.map((e) => (
+                            <li key={e.id}>
+                              <button
+                                className="event"
+                                key={e.id}
+                                aria-current={
+                                  e.id === story.id ? "step" : undefined
+                                }
+                                disabled={e.id === story.id}
+                                onClick={() => choose(e.id)}
+                              >
+                                <time>
+                                  <b>
+                                    {t(
+                                      e.id === story.id
+                                        ? "here"
+                                        : e.date === story.date
+                                          ? "sameDay"
+                                          : e.date < story.date
+                                            ? "previousStory"
+                                            : "nextStory",
+                                    )}
+                                  </b>
+                                  {date(storyDay(e), lang)}
+                                </time>
+                                <strong>
+                                  {linkLabel(story, e.id, lang) && (
+                                    <small>
+                                      {linkLabel(story, e.id, lang)} ·{" "}
+                                    </small>
+                                  )}
+                                  <span lang={live ? e.sources[0]?.lang : lang}>
+                                    {e.title}
+                                  </span>
+                                  <Evolution story={e} lang={lang} />
+                                </strong>
+                              </button>
+                            </li>
+                          ))}
+                        </ol>
+                      ) : (
+                        <section>{t("empty")}</section>
+                      ))}
+                  </div>
+                </Discovery>
                 {detail && <div className="story-footer">
                   <button className="back-top" aria-label={ux("top")} title={ux("top")}
                     onClick={() => focusRegion("story-title")}><ArrowUp size={18}/></button>

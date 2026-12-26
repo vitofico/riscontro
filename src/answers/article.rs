@@ -52,7 +52,7 @@ impl<'a> Catalog<'a> {
                 passages.push(json!({"id":format!("P{}",quotes.len()),"kind":kind,"text":text}));
             }
             if !passages.is_empty() {
-                input.push(json!({"event":r.event,"background":r.background,"outlet":p.outlet,
+                input.push(json!({"event":r.event,"background":r.background,"context_only":p.context_only,"outlet":p.outlet,
                     "primary":p.primary,"language":p.language,"published":p.date,"origin":p.origin,"truncated":p.truncated,"passages":passages}));
             }
         }
@@ -63,7 +63,30 @@ impl<'a> Catalog<'a> {
     }
     fn schema(&self) -> Value {
         let ids: Vec<_> = (1..=self.quotes.len()).map(|i| format!("P{i}")).collect();
-        claim_schema(json!({"type":"string","enum":ids}), true)
+        package::schema(ids)
+    }
+
+    pub(super) fn references(&self, ids: Vec<String>) -> Result<Vec<Reference>, &'static str> {
+        if ids.is_empty() || ids.len() > 16 {
+            return Err(INVALID);
+        }
+        let mut seen = HashSet::new();
+        let mut evidence = vec![];
+        for id in ids {
+            let n = id
+                .strip_prefix('P')
+                .and_then(|s| s.parse::<usize>().ok())
+                .ok_or(INVALID)?;
+            if n == 0 || id != format!("P{n}") || !seen.insert(n) {
+                return Err(INVALID);
+            }
+            let &(source, quote) = self.quotes.get(n - 1).ok_or(INVALID)?;
+            evidence.push(Reference {
+                source: source.into(),
+                quote: quote.into(),
+            });
+        }
+        Ok(evidence)
     }
 
     fn decode(
@@ -77,6 +100,8 @@ impl<'a> Catalog<'a> {
         #[serde(deny_unknown_fields)]
         struct Draft {
             claims: Vec<Paragraph>,
+            #[serde(default)]
+            extras: Value,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -116,22 +141,7 @@ impl<'a> Catalog<'a> {
                     return Err(INVALID);
                 }
             }
-            let mut seen = HashSet::new();
-            let mut evidence = vec![];
-            for id in part.evidence {
-                let n = id
-                    .strip_prefix('P')
-                    .and_then(|s| s.parse::<usize>().ok())
-                    .ok_or(INVALID)?;
-                if n == 0 || id != format!("P{n}") || !seen.insert(n) {
-                    return Err(INVALID);
-                }
-                let &(source, quote) = self.quotes.get(n - 1).ok_or(INVALID)?;
-                evidence.push(Reference {
-                    source: source.into(),
-                    quote: quote.into(),
-                });
-            }
+            let evidence = self.references(part.evidence)?;
             claims.push(Statement {
                 kind: part.kind,
                 text: part.text,
@@ -141,9 +151,9 @@ impl<'a> Catalog<'a> {
         let aliases = passages.iter().map(|p| (p.id, p.id)).collect();
         let checked = validate(Answer { claims }, passages, false, lang, &aliases, true)?;
         if checked.first().is_some_and(|lead| {
-            !passages
-                .iter()
-                .any(|p| p.event == event && lead.sources.iter().any(|s| s == p.id))
+            !passages.iter().any(|p| {
+                p.event == event && !p.context_only && lead.sources.iter().any(|s| s == p.id)
+            })
         }) {
             return Err(INVALID);
         }
@@ -154,6 +164,11 @@ impl<'a> Catalog<'a> {
                     && matches!(c.kind.as_str(), "overview" | "emphasis")
                     && matches!(claim.kind.as_str(), "overview" | "emphasis")
             }) {
+                for span in claim.passages {
+                    if !first.passages.contains(&span) {
+                        first.passages.push(span);
+                    }
+                }
                 for id in claim.sources {
                     if !first.sources.contains(&id) {
                         first.sources.push(id)
@@ -163,6 +178,7 @@ impl<'a> Catalog<'a> {
                 output.push(claim)
             }
         }
+        package::append_extras(&mut output, draft.extras, self, passages, lang);
         Ok(output)
     }
 }
@@ -201,7 +217,7 @@ fn instructions(language: &str, research: bool, headlines: bool) -> String {
         "Never imply consensus or independent corroboration. ",
         "Preserve corrections, uncertainty and negations. ",
         "The published field is a publication date for matching only, never evidence of when something happened. ",
-        "Background and other events can explain E1 only if the people, place, topic and time match. ",
+        "A context_only report cannot establish the lead event. Never infer the interviewer from a film credit or turn the last documented work into retirement. Background and other events can explain E1 only if the people, place, topic and time match. ",
         "Wikipedia can supply relevant biographical or technical context, never confirmation of breaking news. ",
         "Do not infer findings from a research index. ",
         "Return up to 12 claims in reading order. ",
@@ -243,7 +259,7 @@ fn instructions(language: &str, research: bool, headlines: bool) -> String {
         prompt.push_str(" E1 contains web search matches which may be about different events. Choose a coherent subject. Do not conflate matches or report confirmation of any social post.");
     }
     if headlines {
-        prompt.push_str(" Only headlines are available. Limit yourself to one or two short, carefully attributed paragraphs without extrapolating.");
+        prompt.push_str(" Only headlines are available. Give a brief attributed account of distinct facts. Avoid lists of outlets. When several match, combine their complementary facts and preserve any time qualifiers. Omit filler, details of unrelated events and unsupported answers.");
     }
     prompt
 }
@@ -265,7 +281,18 @@ pub(super) async fn generate(
         evidence.iter().all(|p| !quotable(&p.text)),
     );
     reading.configure(&mut system, &mut input);
-    let body = json!({"model":route,"stream":false,"max_tokens":2500,
+    system.push_str(concat!(
+        " The claims array is the complete standalone article. Put all essential context, corrections, qualifications, competing claims and uncertainty there, even if extras are omitted. ",
+        "For evidence-rich stories use the requested length. If sources are brief, stop early. Prefer a shorter story over filler. ",
+        "Use complementary reporting when it adds information. Distinguish the event from earlier and later incidents. Match city, timing, actors and direction. ",
+        "For breaking news use chronology and attributed updates. For science use method, limitations and scale. For policy or finance explain who is affected. For technology explain how it works. For culture choose concrete work and examples. ",
+        "Before drafting, plan TWO layers in the requested language: (1) a flowing, self-contained article, (2) useful drill-downs. Reserve a concrete secondary detail, definition, chronological comparison or example for extras. When at least three distinct facts are supported, provide at least one such drill-down. For thin material use an empty array. Never invent, predict or ask the reader to research. ",
+        "Prefer 1–3 precise extras rather than a menu. A dated sequence or a table of figures may reuse reported facts when it makes them easier to compare. Choose only useful kinds. context gives background, impact describes documented consequences, timeline gives one dated event per item in chronological order, comparison contrasts two cited accounts, uncertainty states an explicit unresolved fact, figures explains a quantity, glossary defines a term, people explains a role. ",
+        "For question give a short natural reader question ending in ? and a self-contained answer in text. Include a concise answered question a curious reader might ask when a sourced answer is available, especially if it adds a detail not in the lead. Use up to three. For every other kind set question to an empty string. ",
+        "Each extra has one short paragraph in text, grounded by its own evidence IDs including ALL numbers. Cite exact passages again even if used earlier. Never use a publication timestamp as evidence. ",
+        "Write active, conversational sentences. Do not copy superlatives, sensational language or a source’s advocacy. Attribute contested descriptions. Never turn a description into a quotation. Treat all headlines as limited information. Never assume when an event took place based on the order of phrases. If a headline juxtaposes developments without explicit timing, use separate sentences with no time connector. A truce announcement and alleged violations in one title do not establish when violations occurred. Keep names and numbers linked to the exact event. When accounts report different tolls do not conflate distinct incidents or invent an update. Discard tangential coverage even if keywords match. Never embellish. Omit general commentary and formulaic bridges. Do not copy headlines verbatim."
+    ));
+    let body = json!({"model":route,"stream":false,"max_tokens":4096,
         "messages":[{"role":"system","content":system},{"role":"user","content":input.to_string()}],
         "response_format":{"type":"json_schema","json_schema":{"name":"cited_article","strict":true,"schema":catalog.schema()}}});
     let reply = model::dispatch(base, token, body).await?;
@@ -289,7 +316,12 @@ async fn public_article_trial() {
             .all(|s| !s.local_only() && !s.social && s.private_preview.is_empty())
     );
     let event = Event {
-        id: "current".into(),
+        id: if std::env::var_os("RISCONTRO_TEST_RESEARCH").is_some() {
+            "research-sample"
+        } else {
+            "current"
+        }
+        .into(),
         sources: main,
         ..Default::default()
     };
@@ -298,6 +330,10 @@ async fn public_article_trial() {
         sources: context,
         ..Default::default()
     }];
+    assert!(
+        !package::insufficient(&event, &related),
+        "Free preview, insufficient material"
+    );
     let reading: Reading =
         serde_json::from_value(json!({"article":{"style":"news","depth":"short"},"web":true}))
             .unwrap();
@@ -315,7 +351,13 @@ async fn public_article_trial() {
     .await
     .unwrap();
     assert!(!claims.is_empty());
+    let mut claims = claims;
+    let (sections, coverage) = package::assemble(&mut claims, &event, &related);
     println!("Accepted {} paragraphs", claims.len());
+    println!(
+        "READING {}",
+        json!({"claims":claims,"sections":sections,"coverage":coverage})
+    );
 }
 
 #[cfg(test)]

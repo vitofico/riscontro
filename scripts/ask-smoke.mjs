@@ -34,6 +34,22 @@ const model = createServer(async (req, res) => {
     assert.ok(!text.includes(token));
     const input = JSON.parse(JSON.parse(text).messages[1].content);
     if (input.article) {
+      const schema = JSON.parse(text).response_format.json_schema.schema;
+      assert.deepEqual(schema.required, ["claims","extras"]);
+      assert.ok(schema.properties.extras);
+      if (calls === 3) {
+        const paragraphs=input.reports[0].passages;
+        const id=paragraphs.find(p=>p.text.includes("porcentaje")).id;
+        const claims=[{kind:"overview",text:"Spain proposes rent controls.", evidence:[paragraphs[0].id]}];
+        const extras=[
+          {kind:"question",question:"Has a percentage been set?",text:"The percentage is undecided.",evidence:[id]},
+          {kind:"figures",question:"",text:"Unsupported cost 800.",evidence:[id]},
+          {kind:"context",question:"",text:"Fabricated reference.",evidence:["P999999"]},
+        ];
+        res.setHeader("Content-Type","application/json");
+        res.end(JSON.stringify({choices:[{finish_reason:"stop",message:{content:JSON.stringify({claims,extras})}}]}));
+        return;
+      }
       // Well-formed model output with a fabricated passage ID must never reach the reader.
       const claims = [{
         kind: "overview", text: "Rejected model prose",
@@ -195,6 +211,14 @@ try {
     lang: "en", version: story.version, token, question: "Read the story",
     reading: { article: { style: "news", depth: "short" }, web: true },
   };
+  const thin=structuredClone(article);
+  thin.reading.article.sources=["es6"];
+  const preview=await (await send(path,c,thin,200)).json();
+  assert.equal(preview.insufficient,true);
+  assert.equal(preview.budget.spent,0);
+  assert.equal(preview.coverage,"limited");
+  assert.deepEqual(preview.claims,[]);
+  assert.equal(calls,1);
   const fallback = await (await send(path, c, article, 200)).json();
   assert.equal(fallback.reading_fallback, true);
   assert.ok(fallback.source_reading.length > 0);
@@ -210,6 +234,18 @@ try {
   await send(path, c, article, 429);
   assert.equal(calls, 2);
   console.log("Rejected article discarded with one charged attempt and no retry");
+  const d=await reader(1);
+  const bundle=await (await send(path,d,article,200)).json();
+  assert.equal(bundle.budget.spent,1);
+  assert.equal(bundle.sections.length,1);
+  assert.equal(bundle.sections[0].title,"Has a percentage been set?");
+  assert.equal(bundle.claims.length,1);
+  assert.equal(bundle.claims[0].passages[0].source,"es6");
+  assert.match(bundle.sections[0].claims[0].passages[0].text,/porcentaje/);
+  assert.doesNotMatch(JSON.stringify(bundle),/Unsupported cost|Fabricated reference/);
+  assert.deepEqual(await (await send(path,d,article,200)).json(),bundle);
+  assert.equal(calls,3);
+  console.log("Insufficient preview free, article + validated sections served from one cached call");
   console.log(
     "Cross-story citations, reader isolation, budget and cache passed",
   );

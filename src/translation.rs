@@ -427,7 +427,61 @@ fn show_previews(events: &mut [Event]) {
     }
 }
 
+// Translate only the already verified public evidence. Keep originals for
+// inspection, and retry local translation on cache hits without regenerating.
+pub(crate) async fn citations(
+    claims: &mut [crate::types::Claim],
+    event: &Event,
+    context: &[Event],
+    lang: &str,
+) {
+    if !supported(lang) || std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() != Ok("true") {
+        return;
+    }
+    let langs: HashMap<_, _> = std::iter::once(event)
+        .chain(context)
+        .flat_map(|e| &e.sources)
+        .filter(|s| {
+            !s.social
+                && !s.local_only()
+                && !s.original_only()
+                && s.lang != lang
+                && supported(&s.lang)
+        })
+        .map(|s| (&s.id, s.lang.as_str()))
+        .collect();
+    let entries = claims
+        .iter()
+        .flat_map(|c| &c.passages)
+        .filter(|p| p.text.chars().count() <= 1024)
+        .filter_map(|p| Some((*langs.get(&p.source)?, lang, p.text.as_str())))
+        .take(48)
+        .collect();
+    let Some(translations) = lookup(entries).await else {
+        return;
+    };
+    for passage in claims.iter_mut().flat_map(|c| &mut c.passages) {
+        if let Some(from) = langs.get(&passage.source) {
+            passage.translation = translations
+                .get(&(from.to_string(), passage.text.clone()))
+                .filter(|t| t.trim() != passage.text.trim())
+                .cloned();
+        }
+    }
+}
+
+fn compact_previews(events: &mut [Event]) {
+    for source in events.iter_mut().flat_map(|e| &mut e.sources) {
+        if matches!(source.outlet.as_str(), "Pressenza" | "Global Voices")
+            && source.text.chars().nth(240).is_some()
+        {
+            source.text = crate::live::card_excerpt(&source.text);
+        }
+    }
+}
+
 pub async fn present(events: &mut [Event], lang: &str) {
+    compact_previews(events);
     let texts = translations(events, lang).await.unwrap_or_default();
     apply(events, lang, &texts);
     // The Italian edition must not fill a missing translated excerpt with
@@ -517,9 +571,10 @@ mod italian_edition {
 // rendering still reconstructs context solely from the visible source set.
 pub async fn warm(db: crate::store::Database) {
     loop {
-        if let Ok(events) = db.events("en").await
+        if let Ok(mut events) = db.events("en").await
             && !events.is_empty()
         {
+            compact_previews(&mut events);
             for target in crate::LANGUAGES {
                 let _ = translations(&events, target).await;
             }

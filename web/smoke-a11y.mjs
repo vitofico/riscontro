@@ -173,6 +173,7 @@ try {
     await q(".card").first().press("Enter");
     await focused("#story-title");
     assert.ok((await page.title()).includes("City trains 0"));
+    await q("article .sources-drawer > summary").press("Enter");
     const ref = page.getByRole("button", { name: /^2.*Gazette.*Report 1/ });
     const box = await ref.boundingBox();
     assert.ok(box.width >= 24 && box.height >= 24);

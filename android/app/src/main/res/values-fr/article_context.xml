@@ -1,0 +1,11 @@
+<resources>
+    <string name="read_single">Une source</string>
+    <string name="read_multiple">Plusieurs sources</string>
+    <string name="read_headlines">Titres uniquement</string>
+    <string name="read_limited">Couverture limitée</string>
+    <string name="read_free">Pas assez de contenu pour un article IA. Aucune requête IA facturée.</string>
+    <string name="read_excerpt">Extrait de la source</string>
+    <string name="read_context">Pour aller plus loin</string>
+    <string name="read_originals">Autres articles</string>
+    <string name="read_return">Revenir à l’article</string>
+</resources>
