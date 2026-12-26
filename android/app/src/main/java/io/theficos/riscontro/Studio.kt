@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -111,7 +112,11 @@ internal fun ReadingSources(
     val cited = remember(claims, references) { claims.citationOrder(references) }
     val order = remember(cited, references) { (cited + references.keys).distinct() }
     var open by remember { mutableStateOf(false) }
-    TextButton({ open = true }) { Text(tr(R.string.sources) + " · " + order.size) }
+    FilledTonalButton({ open = true }, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+        Icon(painterResource(R.drawable.reports), null)
+        Spacer(Modifier.width(8.dp))
+        Text(tr(R.string.sources) + " · " + order.size)
+    }
     if (!open && focus == null) return
     fun dismiss() { open = false; clear() }
     val quotation = actions?.let { PassageActions(it.language) { text -> dismiss(); it.draft(text) } }

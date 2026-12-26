@@ -181,17 +181,14 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     LazyColumn(Modifier.widthIn(max = measure).fillMaxWidth().semantics {
         paneTitle = story.title
         isTraversalGroup = true
-    }, state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    }, state = list, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             if (archived) Text(tr(R.string.archive), fontWeight = FontWeight.Bold)
-            FlowRow(verticalArrangement = Arrangement.Center, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (edition.live) reports.firstOrNull()?.let { OriginalLink(it, byline = true) }
-                Text(displayDay(story.localDay()), Modifier.align(androidx.compose.ui.Alignment.CenterVertically),
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            StoryDateline(story)
             ReadingText(passage(story.title, display), actions?.takeUnless { lookup || answers?.insufficient == true },
-                Modifier.padding(bottom = 10.dp).semantics { heading() }, MaterialTheme.typography.headlineMedium,
+                Modifier.padding(top = 8.dp, bottom = 4.dp).semantics { heading() }, MaterialTheme.typography.headlineLarge,
                 original = reports.any { it.title == story.title })
+            if (edition.live) reports.firstOrNull()?.let { OriginalLink(it, byline = true) }
             if (!lookup && (answers == null || answers.claims.isEmpty() && answers.reading.isEmpty()))
                 StoryExtract(story, display, Int.MAX_VALUE, actions?.takeUnless { answers?.insufficient == true })
             if (edition.live && story.signal() in listOf(R.string.signal_correction,
@@ -239,10 +236,12 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         }
         item(key = "reading-end") {
             HorizontalDivider()
-            if (next != null) TextButton({ advance(next.id) }, Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    Text(tr(R.string.next_story), style = MaterialTheme.typography.labelLarge)
-                    Text(next.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            if (next != null) Surface(onClick = { advance(next.id) },
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(tr(R.string.next_story) + "  →", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(next.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
             if (list.canScrollBackward) TextButton({ scope.launch { list.scrollToItem(0); navigation(true) } }, Modifier.fillMaxWidth()) {
@@ -524,7 +523,7 @@ internal fun StoryExtract(story: Story, language: String, lines: Int, actions: P
     }
     if (story.summary.isNotBlank()) {
         if (lines == Int.MAX_VALUE) ReadingText(passage(story.summary, language), actions, Modifier.padding(top = 6.dp))
-        else Text(passage(story.summary, language), Modifier.padding(top = 6.dp), maxLines = lines,
+        else Text(passage(story.summary, language), maxLines = lines,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     } else story.originalExcerpt()?.takeIf { language != "it" || it.lang == language }?.let { report ->
         Text(tr(R.string.original_excerpt, report.outlet, report.lang.uppercase()),

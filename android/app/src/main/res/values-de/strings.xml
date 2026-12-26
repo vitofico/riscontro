@@ -10,6 +10,7 @@
     <string name="updates">Neuigkeiten</string>
     <string name="tagline">Eine Nachricht, viele Perspektiven.</string>
     <string name="server">Server (HTTPS)</string>
+    <string name="use_authentik">Authentik verwenden</string>
     <string name="oidc">Mit Authentik fortfahren</string>
     <string name="link_hint">Haben Sie bereits ein lokales Konto? Verknüpfen Sie zuerst Authentik im Web, um Ihr Profil zu behalten.</string>
     <string name="username">Benutzername</string>

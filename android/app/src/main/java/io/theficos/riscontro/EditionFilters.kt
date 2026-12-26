@@ -7,6 +7,11 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.LocalDate
@@ -92,9 +97,12 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
     val topics = remember(base) { base.associate { it.readingTopic() to it.topic } }
     fun label(key: String) = topics[key] ?: key
     status(open)
-    TextButton({ open = !open }, Modifier.expandedState(open).fillMaxWidth()) {
+    TextButton({ open = !open }, Modifier.expandedState(open).fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 4.dp)) {
         Text(tr(R.string.refine_edition), Modifier.weight(1f))
-        Text(tr(R.string.refine_results) + " · " + count, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        Text(tr(R.string.refine_results) + " · " + count, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+        Spacer(Modifier.width(6.dp))
         DisclosureMark(open)
     }
     if (active > 0) {
@@ -145,21 +153,46 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
 }
 
 @Composable
+internal fun StoryDateline(story: Story) {
+    val locale = LocalReaderResources.current.configuration.locales[0]
+    val section = listOf(localCountry(story.country), story.topic).filter(String::isNotBlank).distinct()
+    val colors = MaterialTheme.colorScheme
+    val date = displayDay(story.localDay())
+    Text(buildAnnotatedString {
+        if (section.isNotEmpty()) {
+            withStyle(SpanStyle(color = colors.primary, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)) {
+                append(section.joinToString("  /  ").uppercase(locale))
+            }
+            if (date.isNotBlank()) append("   ·   ")
+        }
+        append(date)
+    }, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+}
+
+@Composable
 internal fun CardStatus(story: Story, profile: Profile) {
     val read = story.lastCursor(profile)
     val minutes = remember(story) { (story.cardSeconds() + 59) / 60 }
     val signal = remember(story) { story.signal() }
-    val labels = listOfNotNull(
-        story.sources.firstOrNull()?.outlet?.takeIf(String::isNotBlank),
-        tr(signal),
-        if (story.headlineOnly && story.summary.isBlank()) tr(R.string.headline_only) else tr(R.string.read_estimate, minutes),
+    val colors = MaterialTheme.colorScheme
+    val evidence = tr(signal)
+    val warning = signal == R.string.signal_conflict || signal == R.string.signal_correction
+    val estimate = if (story.headlineOnly && story.summary.isBlank()) tr(R.string.headline_only)
+        else tr(R.string.read_estimate, minutes)
+    val status = listOfNotNull(
         if (story.saved(profile)) tr(R.string.refine_saved) else null,
         if (story.threadFollowed(profile)) tr(R.string.refine_followed) else null,
         if (read == null) null else tr(if (read.version == story.version) R.string.refine_read else R.string.refine_updated)
     )
-    Text(labels.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
-        color = when (signal) {
-            R.string.signal_conflict, R.string.signal_correction -> MaterialTheme.colorScheme.error
-            else -> MaterialTheme.colorScheme.onSurfaceVariant
-        })
+    Text(buildAnnotatedString {
+        story.sources.firstOrNull()?.outlet?.takeIf(String::isNotBlank)?.let {
+            withStyle(SpanStyle(color = colors.onSurface, fontWeight = FontWeight.SemiBold)) { append(it) }
+            append(" · ")
+        }
+        withStyle(SpanStyle(color = if (warning) colors.error else colors.onSurfaceVariant)) { append(evidence) }
+        append(" · $estimate")
+        if (status.isNotEmpty()) {
+            withStyle(SpanStyle(color = colors.primary)) { append(" · " + status.joinToString(" · ")) }
+        }
+    }, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
 }

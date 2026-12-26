@@ -63,6 +63,11 @@ jobs:
         run: |
           ./gradlew --no-daemon -PreleaseCode=${{ steps.version.outputs.code }} -PreleaseName=${{ steps.version.outputs.version }} \
             :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+      - name: Check universal APK size
+        run: |
+          bytes=$(wc -c < app/build/outputs/apk/release/app-release-unsigned.apk)
+          echo "Unsigned release APK is $bytes bytes (budget 3900000)"
+          test "$bytes" -le 3900000
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: steps.version.outputs.release == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
@@ -70,6 +75,15 @@ jobs:
           path: android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           retention-days: 1
+          overwrite: true
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.version.outputs.release == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: android-mapping
+          path: android/app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+          retention-days: 30
           overwrite: true
 
   publish:
