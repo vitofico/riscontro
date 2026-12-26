@@ -319,6 +319,20 @@ pub(super) async fn generate(
             .all(|p| !quotable(&p.text)),
     );
     reading.configure(&mut system, &mut input);
+    if let Some(guide) = event
+        .sources
+        .iter()
+        .filter(|s| !s.social && !s.local_only() && !s.context_only)
+        .find_map(|s| crate::markets::reading_guide(&s.title, &s.url))
+    {
+        system.push_str(concat!(
+            " Finance reporting. Answer only what the cited passages support. Identify the instrument or decision, period and comparison baseline. ",
+            "Use historical comparisons only with matching units, time windows and scope. Keep percent, percentage points and basis points distinct. Never calculate returns or supply live quotes. ",
+            "Explain why it moved only if a source documents the driver. Attribute interpretations and conditional consequences, distinguish correlation from cause, and identify who may be affected. ",
+            "Prefer primary releases for reported figures. Do not treat forecasts as outcomes or a source's recommendation as advice to the reader. Never recommend transactions. ",
+        ));
+        system.push_str(guide);
+    }
     system.push_str(concat!(
         " The claims array is the complete standalone article. Put all essential context, corrections, qualifications, competing claims and uncertainty there, even if extras are omitted. ",
         "This is a deep dive. The reader already saw the headline. Spend at most one short paragraph on the immediate update, then devote most of the MAIN ARTICLE to what the reader could not learn from the update alone. Use the requested length when supported. Stop when the facts run out. ",

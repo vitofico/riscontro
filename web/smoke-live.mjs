@@ -53,6 +53,11 @@ try {
         ],
       }),
     );
+    for (const [index, sector] of [[5, "Commodities"], [6, "Personal finance"]]) {
+      Object.assign(events[index], {topic_key: "Markets", topic: "Mercati",
+        tag_keys: ["Markets", sector, "Economy"],
+        tags: ["Mercati", index === 5 ? "Materie prime" : "Finanza personale", "Economia"]});
+    }
     events[1].timeline = ["0"];
     events[1].display_lang = lang;
     events[0].directory = "camera";
@@ -236,6 +241,18 @@ try {
     assert.equal(await field.inputValue(), "");
     const refinements = page.locator(".edition-filters");
     await refineToggle.press("Enter");
+    const pickers = refinements.locator("select");
+    assert.equal(await pickers.count(), 3);
+    await pickers.first().selectOption("Markets");
+    assert.equal(await page.locator(".card").count(), 2);
+    await pickers.nth(1).selectOption("Personal finance");
+    assert.equal(await page.locator(".card").getAttribute("data-story"), "6");
+    assert.equal(await pickers.first().inputValue(), "Markets");
+    await fits();
+    await pickers.nth(1).selectOption("Markets");
+    assert.equal(await page.locator(".card").count(), 2);
+    await pickers.first().selectOption("");
+    assert.equal(await pickers.count(), 3);
     await refinements.locator("select").nth(2).selectOption("newest");
     assert.equal(await page.locator(".card").last().getAttribute("data-story"), "0");
     await refinements.locator("select").nth(0).selectOption("Politica");

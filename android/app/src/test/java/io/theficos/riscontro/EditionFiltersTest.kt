@@ -11,6 +11,16 @@ class EditionFiltersTest {
     private val profile = Profile(saved = listOf("before"), following = listOf("before"), read = mapOf("before" to cursor))
     private val filters = Refinements(unread = true, saved = true, followed = true, topic = "Energy", language = "it")
 
+    @Test fun marketSelectionKeepsLocalLabelsAndCombinesWithOtherFilters() {
+        val market = story.copy(topic_key = "Markets", topic = "Mercati",
+            tag_keys = listOf("Markets", "Personal finance", "Economy"),
+            tags = listOf("Mercati", "Finanza personale", "Economia"))
+        val base = listOf(other, market)
+        assertEquals("Finanza personale", topicLabels(base)["Personal finance"])
+        for (key in market.tag_keys) assertEquals(listOf(market), refineEdition(base, profile, filters.copy(topic = key)))
+        assertTrue(refineEdition(base, profile, filters.copy(topic = "Commodities")).isEmpty())
+    }
+
     @Test fun combinesFiltersAndIncludesUnreadRevisions() {
         assertEquals(5, filters.count)
         assertEquals(listOf(story), refineEdition(listOf(story, other), profile, filters))

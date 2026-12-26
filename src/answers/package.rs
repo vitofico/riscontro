@@ -436,6 +436,31 @@ mod tests {
     }
 
     #[test]
+    fn translated_market_reference_needs_details_beyond_the_asset() {
+        let mut reference = rich_report("Wikipedia");
+        reference.title = "Pension fund".into();
+        reference.text = "A pension fund pools assets to finance retirement benefits for participants. In defined benefit plans the employer generally bears the investment risk. In defined contribution plans the amounts available depend on the performance of investments.".into();
+        reference.context_only = true;
+        let free = |headline| {
+            insufficient(
+                &event(vec![
+                    source(
+                        "one",
+                        "Fondo pensione, scadenza dicembre per comunicare contributi non dedotti",
+                    ),
+                    source("two", headline),
+                    reference.clone(),
+                ]),
+                &[],
+            )
+        };
+        assert!(free("Fondo pensione aumenta gli investimenti in Italia"));
+        assert!(!free(
+            "Fondo pensione, ecco quali contributi dichiarare entro dicembre"
+        ));
+    }
+
+    #[test]
     fn credits_and_unrelated_appearances_do_not_unlock_a_reading() {
         let mut item = source("one", "Food groups challenge policy");
         item.text = "Originally published on the website with an image courtesy of the photographer. This article was published in October in several languages. It was written through a joint investigation by numerous independent reporters and international media organisations. Food groups challenged the policy in court.".into();

@@ -17,6 +17,9 @@ fn folded(text: &str) -> String {
 // Only map an explicit phrase, never infer a topic from the category.
 // Short technical names are often lost by the clustering normalizer.
 fn concept(title: &str) -> Option<&'static str> {
+    if let Some(subject) = crate::markets::instrument(title) {
+        return Some(subject);
+    }
     let title = format!(" {} ", folded(title));
     // Both names are also common Spanish noun phrases about children.
     let climate = title.split_whitespace().any(|w| {

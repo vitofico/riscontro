@@ -7,6 +7,26 @@ pub(super) fn queries(
     words: &[String],
     translated: &[String],
 ) -> (Vec<String>, Vec<String>) {
+    if source.lang == "it" {
+        // Keep the index or contract intact when the next proper name is
+        // a country or politician. Do not query for any private input.
+        let focus = match crate::markets::instrument(&source.title) {
+            Some("Natural gas") if source.title.to_lowercase().contains("gas europeo") => {
+                Some((["gas", "europeo"], ["natural", "gas"]))
+            }
+            Some("Natural gas") => Some((["gas", "naturale"], ["natural", "gas"])),
+            Some("FTSE MIB") => Some((["ftse", "mib"], ["ftse", "mib"])),
+            Some("Nikkei 225") => Some((["nikkei", "tokyo"], ["nikkei", "tokyo"])),
+            Some("Pension fund") => Some((["fondo", "pensione"], ["pension", "fund"])),
+            _ => None,
+        };
+        if let Some((native, alternate)) = focus {
+            return (
+                native.map(String::from).to_vec(),
+                alternate.map(String::from).to_vec(),
+            );
+        }
+    }
     if source.lang == "en" {
         return (words.to_vec(), Vec::new());
     }
@@ -183,6 +203,16 @@ pub(super) fn same_episode(event: &Event, report: &Source) -> bool {
         let Some(source) = lead(event) else {
             return false;
         };
+        if !crate::markets::compatible_subject(&source.title, &report.title) {
+            return false;
+        }
+        if !report.date.is_empty()
+            && report.date != event.date
+            && crate::markets::session_sensitive(&source.title)
+            && !days_ago(event, report).is_some_and(|days| days.abs() <= 1)
+        {
+            return false;
+        }
         let keys = coverage_terms(&source.title);
         // Repeated local disasters frequently share a country and weather
         // pattern, yet refer to different incidents several days apart.

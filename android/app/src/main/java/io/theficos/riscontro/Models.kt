@@ -281,7 +281,11 @@ private fun Snapshot.ordered(items: List<Story>, diversify: Boolean = false): Li
             // Preserve geographic discovery while mixing today's subjects.
             if (diversify && (size == 2 || size == 6 || size == 8)) {
                 val recent = takeLast(9).map { it.subject() }
-                index = discoveryTopics.firstNotNullOfOrNull { group ->
+                val market = if (size == 6 && "Markets" !in recent)
+                    (head until items.size).firstOrNull { i ->
+                        !used[i] && items[i].subject() == "Markets" && items[i].sources.any { !it.social }
+                    } else null
+                index = market ?: discoveryTopics.firstNotNullOfOrNull { group ->
                     (head until items.size).firstOrNull { i ->
                         !used[i] && items[i].subject() in group && items[i].subject() !in recent &&
                             items[i].sources.any { !it.social }

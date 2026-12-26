@@ -5,6 +5,7 @@ package io.theficos.riscontro
 internal fun Story.interestKey(): String {
     val subject = when (val label = topic_key.ifBlank { topic }) {
         "Politica", "Política", "Politics" -> "politics"
+        "Mercati", "Mercados", "Markets", "Marchés", "Märkte" -> "markets"
         "Economia", "Economía", "Economy" -> "economy"
         "Ambiente", "Medio ambiente", "Environment" -> "environment"
         "Esteri", "Internacional", "World" -> "world"

@@ -171,7 +171,7 @@ const PLACES: &[(&str, &str)] = &[
     ("EU", "europe bruxelles"),
 ];
 
-fn normalize(s: &str) -> String {
+pub(crate) fn normalize(s: &str) -> String {
     s.to_lowercase()
         .nfd()
         .filter(|c| !is_combining_mark(*c))
@@ -401,6 +401,23 @@ pub fn reclassify(card: &mut Event, lang: &str) {
             }
         });
         tags.extend(desk);
+    }
+    // Evaluate each headline on its own. Never join a market name in one
+    // article with a price movement in an unrelated secondary headline.
+    let mut sectors = Vec::new();
+    for (s, title) in card.sources.iter().zip(&headlines) {
+        if let Some(sector) = crate::markets::classify(title, &s.url)
+            && !sectors.contains(&sector.labels())
+        {
+            sectors.push(sector.labels());
+        }
+    }
+    if !sectors.is_empty() {
+        sectors.insert(0, crate::markets::MARKETS);
+        if !tags.contains(&ECONOMY) {
+            sectors.push(ECONOMY);
+        }
+        tags.splice(..0, sectors);
     }
     let primary = tags.first().copied().unwrap_or(NEWS);
     card.topic = label(lang, primary).into();

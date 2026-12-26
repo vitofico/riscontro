@@ -8,6 +8,19 @@ class EditionQualityTest {
     private val source = Source("1","Daily","es","Title","2026-03-28", origin="A",
         published_at="2026-03-28T23:15:00Z")
     private val story = Story("1", 1, "Title", source.date, "Economy", "ES", listOf(source))
+    @Test fun freshMarketsCanSurfaceBesideScienceWithoutTakingOver() {
+        val rows = (1..30).map { story.copy(id = it.toString(), topic_key = when (it) {
+            25 -> "Environment"
+            26 -> "Markets"
+            27 -> "Science"
+            else -> "Politics"
+        }) }
+        val state = Snapshot(edition = Edition(rows, Budget(0,0,0), live = true))
+        val ranked = state.ranked(Instant.parse(source.published_at).toEpochMilli())
+        assertTrue(ranked.take(10).containsAll(rows.slice(24..26)))
+        assertEquals(rows.size, ranked.distinct().size)
+    }
+
     @Test fun mixedTopicsInTodaysEdition() {
         val now = Instant.parse(source.published_at).toEpochMilli()
         val rows = (1..30).map { story.copy(id = it.toString(), topic = "Politica", topic_key = when (it) {

@@ -19,10 +19,22 @@ fn currency(token: &str) -> Option<&'static str> {
 
 fn unit(words: &[&str]) -> &'static str {
     match words {
+        ["basis", "point" | "points", ..]
+        | ["punti" | "punto" | "puntos", "base", ..]
+        | ["point" | "points", "de", "base", ..]
+        | [
+            "basispunkt" | "basispunkte" | "basispunkten" | "bps" | "bp",
+            ..,
+        ] => "bp",
         ["percentage", "point" | "points", ..]
+        | ["point" | "points", "de", "pourcentage", ..]
+        | ["prozentpunkt" | "prozentpunkte" | "prozentpunkten", ..]
         | ["punto" | "puntos", "porcentual" | "porcentuales", ..]
         | ["punto" | "punti", "percentuale" | "percentuali", ..] => "pp",
-        ["%" | "percent", ..] | ["per", "cent" | "cento", ..] | ["por", "ciento", ..] => "%",
+        ["%" | "percent" | "prozent", ..]
+        | ["pour", "cent", ..]
+        | ["per", "cent" | "cento", ..]
+        | ["por", "ciento", ..] => "%",
         [
             "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" | "kilómetro"
             | "kilómetros" | "chilometro" | "chilometri",
@@ -86,12 +98,13 @@ fn measure(number: &str, before: &str, after: &str, lang: &str) -> String {
     let (scale, tail) = match words.as_slice() {
         ["mil", "millones", tail @ ..] => ("1e9", tail),
         [
-            "million" | "millions" | "millón" | "millones" | "milione" | "milioni" | "millionen",
+            "million" | "millions" | "millón" | "millones" | "milione" | "milioni" | "millionen"
+            | "mln",
             tail @ ..,
         ] => ("1e6", tail),
         ["billion" | "billions", tail @ ..] if matches!(lang, "fr" | "de") => ("1e12", tail),
         [
-            "billion" | "billions" | "miliardo" | "miliardi" | "milliard" | "milliards"
+            "billion" | "billions" | "miliardo" | "miliardi" | "mld" | "milliard" | "milliards"
             | "milliarde" | "milliarden",
             tail @ ..,
         ] => ("1e9", tail),
@@ -147,6 +160,36 @@ fn measure(number: &str, before: &str, after: &str, lang: &str) -> String {
         "{sign}{value}{scale}{}{role}",
         money.or(suffix).unwrap_or_default()
     )
+}
+
+#[test]
+fn financial_units_survive_translation_without_conversions() {
+    let bp = numbers("25 basis points", "en");
+    for (text, lang) in [
+        ("25 punti base", "it"),
+        ("25 puntos base", "es"),
+        ("25 points de base", "fr"),
+        ("25 Basispunkte", "de"),
+        ("25 bps", "en"),
+    ] {
+        assert_eq!(numbers(text, lang), bp);
+    }
+    for text in [
+        "25%",
+        "25 punti percentuali",
+        "25",
+        "0,25 punti percentuali",
+    ] {
+        assert_ne!(numbers(text, "it"), bp);
+    }
+    assert_eq!(
+        numbers("3 mld di euro", "it"),
+        numbers("3 billion euros", "en")
+    );
+    assert_ne!(
+        numbers("3 mld di euro", "it"),
+        numbers("3 mln di euro", "it")
+    );
 }
 
 pub(crate) fn numbers(text: &str, lang: &str) -> HashSet<String> {

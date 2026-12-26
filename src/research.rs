@@ -401,6 +401,25 @@ fn public_matches(event: &Event, edition: &[Event], seeds: &[Headline]) -> Vec<S
                 continue;
             }
             if !report.context_only
+                && report.primary
+                && report.outlet == "Istat"
+                && report
+                    .url
+                    .starts_with("https://www.istat.it/comunicato-stampa/")
+                && !report.text.is_empty()
+            {
+                // Do not fall through to generic overlap for a different
+                // statistical series or a release from another month.
+                if !event.date.is_empty()
+                    && report.date <= event.date
+                    && eligible(event)
+                        .is_some_and(|s| crate::markets::same_statistic(&s.title, &report.title))
+                {
+                    ranked.push((100, true, report));
+                }
+                continue;
+            }
+            if !report.context_only
                 && let Some(score) = relevance(seeds, report)
                 && expansion::same_episode(event, report)
             {

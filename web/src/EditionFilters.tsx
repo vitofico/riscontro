@@ -4,7 +4,7 @@ import { type Profile, lastRead, followsThread, bookmarked } from "./profile";
 import { translate } from "./i18n";
 import { editionCopy } from "./editionCopy";
 import {
-  choiceCounts, initialRefinements, refinementCount, type Refinements,
+  choiceCounts, isSector, initialRefinements, refinementCount, type Refinements,
 } from "./editionFilter";
 import "./editionFilters.css";
 
@@ -37,14 +37,15 @@ export function EditionFilters({ open, close, lang, stories, topics, count, valu
     ...(multiple ? [{label: multiple, remove: clearMultiple}] : []),
     ...(value.sort === "default" ? [] : [{label: t(value.sort), remove: () => change({...value, sort: "default"})}]),
   ];
-  function options(field: "topic" | "language") {
+  function options(field: "topic" | "language", sector = false) {
     const counts = choiceCounts(stories, field);
-    if (value[field] && !counts.has(value[field])) counts.set(value[field], 0);
-    const all = [...counts.keys()].sort((a,b) => display(field, a).localeCompare(display(field, b), lang));
+    const selected = field === "topic" && isSector(value.topic) && !sector ? "Markets" : value[field];
+    if (selected && !counts.has(selected)) counts.set(selected, 0);
+    const all = [...counts.keys()].filter(k => field !== "topic" || isSector(k) === sector).sort((a,b) => display(field, a).localeCompare(display(field, b), lang));
     return (
-      <label>{t(field)}
-        <select value={value[field]} onChange={e => change({ ...value, [field]: e.target.value })}>
-          <option value="">{t("all")}</option>
+      <label>{t(sector ? "marketSector" : field)}
+        <select value={selected} onChange={e => change({ ...value, [field]: e.target.value })}>
+          <option value={sector ? "Markets" : ""}>{t("all")}</option>
           {all.map(v => <option key={v} value={v}>{display(field, v)} · {counts.get(v)}</option>)}
         </select>
       </label>
@@ -69,6 +70,7 @@ export function EditionFilters({ open, close, lang, stories, topics, count, valu
         </div>
         <div className="edition-pickers">
           {options("topic")}
+          {(value.topic === "Markets" || isSector(value.topic)) && options("topic", true)}
           {options("language")}
           <label>{t("sort")}
             <select value={value.sort} onChange={e => change({ ...value, sort: e.target.value as Refinements["sort"] })}>
