@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.focus.FocusRequester
@@ -200,7 +202,7 @@ private fun SignIn(reader: Reader, screen: Screen) {
                 Text(tr(if (localLogin) R.string.use_authentik else R.string.login))
             }
             HorizontalDivider()
-            AppearanceButton()
+            Box(Modifier.align(Alignment.CenterHorizontally)) { AppearanceButton() }
         }
     }
 }
@@ -347,11 +349,13 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
     var removing by remember(current?.id, current?.version) { mutableStateOf(false) }
     var navigation by remember(current?.id, current?.version) { mutableStateOf(true) }
     androidx.compose.animation.AnimatedVisibility(visible = navigation) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = if (current == null) 20.dp else 8.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 if (current == null) Masthead() else TextButton({ selected = null; trail = emptyList() }) { Text("← " + tr(tab.label)) }
             }
-            if (current == null) TextButton({ account = true }) { Text(tr(R.string.settings)) }
+            if (current == null) IconButton({ account = true }) {
+                Icon(painterResource(R.drawable.tune), tr(R.string.settings))
+            }
             else StoryMenu(reader, snapshot, current, removing, { removing = it }) { account = true }
         }
     }
@@ -422,6 +426,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                 Column(Modifier.weight(1f)) {
                     SectionBar(tab, ::navigate, screen.busy,
                         leads = { leads = true }.takeIf { social.isNotEmpty() }) { reader.refresh() }
+                    HorizontalDivider()
                     val acrossSources = remember(screen.across) {
                         screen.across?.events.orEmpty().flatMap { it.sources }.distinctBy { it.id }.associateBy { it.id }
                     }
@@ -479,7 +484,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                             EditionHeading(today, since, minutes) { minutes = it }
                         }
                         if (tab == Section.TODAY) item {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp)) {
                                 EditionFilters(base, stories.size, refinements, status = { expanded ->
                                     if (expanded || !snapshot.edition.live || screen.problem != null ||
                                         !snapshot.canReuseEdition(snapshot.profile, System.currentTimeMillis())) {
@@ -518,13 +523,10 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                                 order = stories.map { it.id }
                                 trail = emptyList()
                                 selected = story.id
-                            }.padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 16.dp),
+                            }.padding(horizontal = 20.dp, vertical = if (compact) 10.dp else 20.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (story.id !in byId) Text(tr(R.string.archive), style = MaterialTheme.typography.labelLarge)
-                                Text(listOf(localCountry(story.country), story.topic, displayDay(story.localDay()))
-                                    .filter(String::isNotBlank).joinToString(" · "),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    style = MaterialTheme.typography.labelLarge)
+                                StoryDateline(story)
                                 if (tab == Section.WATCH || tab == Section.UPDATES) story.match(snapshot.profile)?.let {
                                     Text(tr(R.string.matches_watch, it), style = MaterialTheme.typography.labelMedium)
                                 }
@@ -538,7 +540,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                                 StoryExtract(story, display, if (lead) 4 else if (compact) 2 else 3)
                                 CardStatus(story, snapshot.profile)
                             }
-                            HorizontalDivider(Modifier.padding(horizontal = 16.dp),
+                            HorizontalDivider(Modifier.padding(horizontal = 20.dp),
                                 thickness = if (lead) 2.dp else 1.dp,
                                 color = if (lead) colors.primary else colors.outlineVariant)
                         }
@@ -592,16 +594,26 @@ internal fun SectionBar(section: Section, navigate: (Section) -> Unit, busy: Boo
             tabs.scrollToItem(tab)
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        LazyRow(Modifier.weight(1f), state = tabs, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        LazyRow(Modifier.weight(1f).selectableGroup(), state = tabs,
             contentPadding = PaddingValues(start = 8.dp)) {
             itemsIndexed(sections) { index, destination ->
-                FilterChip(tab == index, { navigate(destination) }, { Text(tr(destination.label)) })
+                val active = tab == index
+                val colors = MaterialTheme.colorScheme
+                Box(Modifier.selectable(active, role = Role.Tab) { navigate(destination) }
+                    .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                    Text(tr(destination.label), Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (active) colors.primary else colors.onSurfaceVariant)
+                    if (active) Box(Modifier.matchParentSize().padding(horizontal = 8.dp)) {
+                        HorizontalDivider(Modifier.align(Alignment.BottomCenter), 3.dp, colors.primary)
+                    }
+                }
             }
         }
         Box {
             TextButton({ menu = true }, Modifier.expandedState(menu)) {
                 Text(tr(R.string.more_sections))
-                Text(" ▾", Modifier.clearAndSetSemantics {})
+                DisclosureMark(menu)
             }
             DropdownMenu(menu, { menu = false }) {
                 Section.more.forEach { destination ->

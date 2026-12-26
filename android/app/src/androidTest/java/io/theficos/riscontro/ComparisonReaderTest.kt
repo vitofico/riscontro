@@ -368,6 +368,45 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun frontPageOpensLeadAndSwitchesToSaved() {
+        val today = java.time.LocalDate.now().toString()
+        val lead = Story("a", 1, "A new night train connects Milan and Barcelona", today, "Transport", "IT",
+            listOf(Source("a1", "Il Giornale Locale", "en", "Night train launches", today, origin = "a1"),
+                Source("a2", "Diario Central", "es", "Nuevo tren nocturno", today, origin = "a2")),
+            summary = "The first departures are scheduled for spring, with stops along the Mediterranean coast.")
+        val saved = Story("b", 1, "Madrid opens its riverbanks to a second urban forest", today, "Climate", "ES",
+            listOf(Source("b1", "Diario Central", "en", "A riverside forest", today, origin = "b1")),
+            summary = "Residents will help plant the first trees this winter.")
+        val snapshot = Snapshot(profile = Profile(language = "en", saved = listOf(saved.id), paused = true, chronological = true),
+            editionLanguage = "en", lastRefresh = System.currentTimeMillis(),
+            edition = Edition(listOf(lead, saved), Budget(0, 0, 0), live = true))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        activity.ReaderTheme {
+                            Surface(Modifier.fillMaxSize()) {
+                                Column(Modifier.safeDrawingPadding()) {
+                                    Newspaper(reader, Screen(snapshot, ready = true), 0) {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            awaitText(lead.title)
+            capture("edition")
+            tap(lead.title)
+            awaitText("← Today")
+            capture("lead")
+            tap("← Today")
+            tap("Saved")
+            awaitText(saved.title)
+            awaitGone(lead.title)
+        }
+    }
+
     @Test fun currentSectionRemainsVisibleOnNarrowPane() {
         val section = mutableStateOf(Section.TODAY)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
