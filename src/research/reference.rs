@@ -3,7 +3,7 @@
 use super::*;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-fn folded(text: &str) -> String {
+pub(super) fn folded(text: &str) -> String {
     text.to_lowercase()
         .nfd()
         .filter(|c| !is_combining_mark(*c))
@@ -130,6 +130,9 @@ pub(super) fn matches(seed: &Source, reference: &Source) -> bool {
     {
         return false;
     }
+    if let Some(matches) = incident::matches(seed, reference) {
+        return matches;
+    }
     let name = folded(&reference.title);
     if concept(&seed.title).is_some_and(|c| folded(c) == name) {
         return true;
@@ -154,7 +157,7 @@ pub(super) fn matches(seed: &Source, reference: &Source) -> bool {
 }
 
 // Ask for an exact title and a bounded lead. No linked page is fetched.
-async fn exact(lang: &str, title: &str) -> Option<Source> {
+pub(super) async fn exact(lang: &str, title: &str) -> Option<Source> {
     if !crate::LANGUAGES.contains(&lang) || title.chars().count() > 80 {
         return None;
     }
@@ -208,6 +211,12 @@ pub(super) async fn search(seed: &Source) -> Option<Source> {
         || !crate::LANGUAGES.contains(&seed.lang.as_str())
     {
         return None;
+    }
+    if let Some(search) = incident::lookup(seed) {
+        return tokio::time::timeout(Duration::from_secs(4), search)
+            .await
+            .ok()?
+            .filter(|s| matches(seed, s));
     }
     let extra = concept(&seed.title)
         .map(String::from)

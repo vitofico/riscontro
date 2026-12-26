@@ -183,8 +183,10 @@ pub(crate) async fn source_reading<'a>(
             (!text.is_empty()).then_some((s, text, headline))
         })
         .collect();
-    // Prefer actual excerpts, preserving search rank within each group.
-    choices.sort_by_key(|(_, _, headline)| *headline);
+    let lead = choices.first().map(|(s, _, _)| s.id.as_str());
+    // Reserve room for the original event, even when today's headlines
+    // and snippets would otherwise exhaust all four preview slots.
+    choices.sort_by_key(|(s, _, headline)| (*headline, !s.context_only));
     let mut outlets = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let choices: Vec<_> = choices
@@ -217,12 +219,23 @@ pub(crate) async fn source_reading<'a>(
     } else {
         Texts::new()
     };
+    let mut has_context = false;
+    let mut included_headline = false;
     choices
         .into_iter()
         .filter_map(|(s, text, headline)| {
             let translated = translations.get(&(s.lang.clone(), text.to_owned()));
             if lang == "it" && s.lang != lang && translated.is_none_or(|t| t.trim() == text) {
                 return None;
+            }
+            has_context |= s.context_only && !headline;
+            // Keep at most one current headline beside an explanatory
+            // excerpt. All reports remain available in the source list.
+            if headline && has_context {
+                if s.context_only || lead == Some(s.id.as_str()) || included_headline {
+                    return None;
+                }
+                included_headline = true;
             }
             Some(ReadingItem {
                 id: s.id.clone(),

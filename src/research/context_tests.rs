@@ -652,3 +652,239 @@ fn financial_research_does_not_mix_sessions_or_statistical_periods() {
     release.title = "Prezzi al consumo – Ottobre 2026".into();
     assert!(matches(release).is_empty());
 }
+
+const FOLLOW_UP: &str =
+    "Crans Montana, Jessica Moretti era consapevole dei rischi 7 anni prima del rogo";
+fn follow_up(title: &str) -> Source {
+    Source {
+        lang: "it".into(),
+        origin: "RaiNews".into(),
+        ..fixture("RaiNews", title, "2026-12-26")
+    }
+}
+
+#[tokio::test]
+async fn incident_preview_explains_the_event_without_spending_or_repeating_a_wall_of_titles() {
+    let seed = follow_up(FOLLOW_UP);
+    let extract = "La notte di Capodanno del 2026 un incendio ha colpito il bar Le Constellation di Crans-Montana. Il locale si trova in una stazione sciistica del Canton Vallese, in Svizzera, dove numerose persone si erano riunite per festeggiare il nuovo anno. Il testo successivo menziona una Jessica con un altro cognome.";
+    let data = json!({"query":{"pages":[
+        {"title":"Crans-Montana","pageid":1,"extract":format!("Comune svizzero. {extract}")},
+        {"title":"Incendio di un altro locale","pageid":2,"extract":extract},
+        {"title":"Incendio di Crans-Montana","pageid":3,"extract":extract}
+    ]}});
+    let report = incident::test_select(&seed, &data).unwrap();
+    assert!(
+        report.context_only && report.url.ends_with("curid=3") && !report.text.contains("Jessica")
+    );
+    let event = Event {
+        id: "current".into(),
+        sources: vec![seed.clone()],
+        ..Default::default()
+    };
+    let hits = distinct(&event, vec![report.clone()]);
+    assert_eq!(hits.len(), 1);
+    let context = Event {
+        id: "web-background".into(),
+        sources: hits,
+        ..Default::default()
+    };
+    assert!(crate::answers::insufficient(
+        &event,
+        std::slice::from_ref(&context)
+    ));
+    let headlines: Vec<_> = (0..8)
+        .map(|i| {
+            fixture(
+                &format!("Outlet{i}"),
+                &format!("Secondo aggiornamento {i}"),
+                "2026-12-26",
+            )
+        })
+        .map(|s| Source {
+            lang: "it".into(),
+            ..s
+        })
+        .collect();
+    let preview = serde_json::to_value(
+        crate::translation::source_reading(
+            event
+                .sources
+                .iter()
+                .chain(&headlines)
+                .chain(&context.sources),
+            "it",
+        )
+        .await,
+    )
+    .unwrap();
+    assert_eq!(preview.as_array().unwrap().len(), 2);
+    assert_eq!(preview[0]["id"], report.id);
+    assert_eq!(preview[0]["text"], report.text);
+    assert_eq!(preview[0]["headline"], false);
+    assert_eq!(preview[1]["headline"], true);
+    assert_ne!(preview[1]["id"], seed.id);
+    let second = Source {
+        lang: "it".into(),
+        origin: "Adnkronos".into(),
+        ..fixture(
+            "Adnkronos",
+            "Crans Montana, il messaggio di Jessica Moretti ai dipendenti sui rischi delle stelline nel locale",
+            "2026-12-26",
+        )
+    };
+    let mut articles = event;
+    articles.sources.push(second);
+    assert!(!crate::answers::insufficient(&articles, &[context]));
+}
+
+#[tokio::test]
+#[ignore = "live public background and quality gate, no model"]
+async fn live_incident_context() {
+    for (title, expected, needle) in [
+        (FOLLOW_UP, "Incendio di Crans-Montana", "Le Constellation"),
+        (
+            "Cutro, il processo per il naufragio del 2023",
+            "Naufragio di Cutro",
+            "febbraio 2023",
+        ),
+    ] {
+        let seed = follow_up(title);
+        let event = Event {
+            id: "current".into(),
+            date: seed.date.clone(),
+            sources: vec![seed],
+            ..Default::default()
+        };
+        let hits = search(&event, &[]).await;
+        let reference = hits
+            .iter()
+            .find(|r| r.outlet == "Wikipedia" && r.context_only)
+            .unwrap_or_else(|| panic!("Missing background for {expected}"));
+        assert_eq!(reference.title, expected);
+        assert!(reference.text.contains(needle));
+        if title == FOLLOW_UP {
+            let opening = reference.text.split(". ").next().unwrap();
+            assert!(
+                opening.contains("Vallese")
+                    && opening.contains("Svizzera")
+                    && opening.contains(needle)
+            );
+            assert_eq!(
+                opening_year(&reference.title, opening).as_deref(),
+                Some("2026")
+            );
+        }
+        let preview = serde_json::to_value(
+            crate::translation::source_reading(event.sources.iter().chain(&hits), "it").await,
+        )
+        .unwrap();
+        assert_eq!(preview[0]["id"], reference.id);
+        let context = Event {
+            id: "web-background".into(),
+            sources: hits.clone(),
+            ..Default::default()
+        };
+        println!(
+            "{} matched, {} supporting results, {} excerpt chars, eligible {}",
+            expected,
+            hits.len(),
+            reference.text.chars().count(),
+            !crate::answers::insufficient(&event, &[context])
+        );
+    }
+}
+
+#[test]
+fn incident_disambiguation_needs_the_event_not_just_the_place() {
+    let candidate = |title: &str, year: u16| {
+        json!({
+            "pageid":33,"title":title,
+            "extract":format!("L'incendio di Crans-Montana del {year} si è verificato in un locale della stazione sciistica svizzera. I soccorritori hanno raggiunto il luogo durante la notte e hanno assistito le persone presenti.")
+        })
+    };
+    let valid = candidate("Incendio di Crans-Montana", 2026);
+    let select = |title: &str, pages: Vec<Value>| {
+        incident::test_select(&follow_up(title), &json!({"query":{"pages":pages}}))
+    };
+    for headline in [
+        "Crans-Montana, un nuovo incendio oggi, ferito un bambino di 7 anni",
+        "Crans Montana, il processo per il rogo del 2024",
+        "Crans-Montana, il processo per il naufragio",
+        "Crans Montana, gli impianti riaprono dopo anni",
+        "Crans Montana, indagini sull’incendio e sul crollo",
+        "Processo per il rogo di un altro paese nel 2026",
+    ] {
+        assert!(
+            select(headline, vec![valid.clone()]).is_none(),
+            "{headline}"
+        );
+    }
+    for candidate in [
+        candidate("Incendio di Crans-Montana", 2027),
+        candidate("Crans-Montana", 2026),
+        candidate("Incendio di Crans-Montana del 2005", 2005),
+        candidate("Naufragio di Crans-Montana", 2026),
+    ] {
+        assert!(select(FOLLOW_UP, vec![candidate]).is_none());
+    }
+    assert!(
+        select(
+            FOLLOW_UP,
+            vec![valid.clone(), candidate("Incendio di Crans Montana", 1990)]
+        )
+        .is_none()
+    );
+    let mut disambiguation = valid.clone();
+    disambiguation["pageprops"] = json!({"disambiguation":""});
+    assert!(select(FOLLOW_UP, vec![disambiguation]).is_none());
+    assert!(select("Crans-Montana, nuove indagini sul rogo", vec![valid]).is_some());
+    let private = Source {
+        local_only: true,
+        ..follow_up(FOLLOW_UP)
+    };
+    assert!(incident::lookup(&private).is_none());
+}
+
+#[test]
+fn incident_queries_keep_proper_names_in_all_editions() {
+    for (lang, headline, title, text) in [
+        (
+            "it",
+            "Cutro, processo per il naufragio del 2023",
+            "Naufragio di Cutro",
+            "A Cutro nel 2023 si è verificato il naufragio.",
+        ),
+        (
+            "es",
+            "Valencia, investigación sobre la inundación de 2024",
+            "Inundación de Valencia de 2024",
+            "En Valencia se produjo una inundación en 2024.",
+        ),
+        (
+            "en",
+            "Pine Ridge, inquiry into the 2022 fire",
+            "2022 Pine Ridge fire",
+            "The fire in Pine Ridge occurred in 2022.",
+        ),
+        (
+            "fr",
+            "Bois Vert, enquête sur l’incendie de 2025",
+            "Incendie de Bois Vert",
+            "En 2025 un incendie a touché Bois Vert.",
+        ),
+        (
+            "de",
+            "Bergstadt, Prozess zum Brand von 2024",
+            "Brand in Bergstadt 2024",
+            "Der Brand in Bergstadt ereignete sich 2024.",
+        ),
+    ] {
+        let seed = Source {
+            lang: lang.into(),
+            ..follow_up(headline)
+        };
+        let rows =
+            json!({"query":{"pages":[{"title":title,"extract":text.repeat(6),"pageid":99}]}});
+        assert!(incident::test_select(&seed, &rows).is_some(), "{headline}");
+    }
+}
