@@ -103,7 +103,7 @@ pub(crate) fn assemble(
     let reports: HashMap<_, _> = std::iter::once(event)
         .chain(related.iter().filter(|e| e.id == "web-background"))
         .flat_map(|e| &e.sources)
-        .filter(|s| !s.social && !s.local_only() && !s.context_only)
+        .filter(|s| !s.social && !s.local_only())
         .map(|s| (&s.id, s))
         .collect();
     for mut c in std::mem::take(claims) {
@@ -124,7 +124,12 @@ pub(crate) fn assemble(
             for span in &c.passages {
                 if let Some(s) = reports.get(&span.source) {
                     body |= span.text != s.title.trim();
-                    if !s.primary && !matches!(s.outlet.as_str(), "Wikipedia" | "Europe PMC") {
+                    // Background excerpts mean this is more than headlines,
+                    // but cannot add independent corroboration of today's event.
+                    if !s.context_only
+                        && !s.primary
+                        && !matches!(s.outlet.as_str(), "Wikipedia" | "Europe PMC")
+                    {
                         origins.add(&s.outlet, &s.origin);
                     }
                 }
@@ -459,6 +464,32 @@ mod tests {
                 ..Default::default()
             }]
         ));
+    }
+
+    #[test]
+    fn quoted_background_is_more_than_titles_but_not_current_corroboration() {
+        let mut previous = source("before", "Previous agreement");
+        previous.context_only = true;
+        previous.text = "The parties agreed to a pause.".into();
+        let e = event(vec![source("now", "Talks resume today"), previous]);
+        assert!(insufficient(&e, &[]));
+        let mut rows = vec![Claim {
+            passages: e
+                .sources
+                .iter()
+                .map(|s| crate::types::CitedPassage {
+                    source: s.id.clone(),
+                    text: if s.context_only {
+                        s.text.clone()
+                    } else {
+                        s.title.clone()
+                    },
+                    translation: None,
+                })
+                .collect(),
+            ..Default::default()
+        }];
+        assert_eq!(assemble(&mut rows, &e, &[]).1, "single");
     }
 
     #[test]

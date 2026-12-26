@@ -246,6 +246,8 @@ static CACHE: Mutex<Vec<(String, Instant, Vec<Source>)>> = Mutex::new(Vec::new()
 static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 
 mod expansion;
+pub(crate) use expansion::reading_questions;
+mod history;
 
 type TitleTerms = std::collections::BTreeSet<String>;
 
@@ -262,7 +264,8 @@ fn coverage_terms(title: &str) -> TitleTerms {
             "missili" | "misil" | "misiles" | "missiles" | "marschflugkörper" => {
                 Some("missile".into())
             }
-            "truce" | "trêve" | "waffenruhe" | "waffenstillstand" => Some("ceasefire".into()),
+            "truce" | "ceasefires" | "treguas" | "trêve" | "treve" | "waffenruhe"
+            | "waffenstillstand" => Some("ceasefire".into()),
             "acqua" | "agua" | "wasser" => Some("water".into()),
             "attacchi" | "offensiva" | "attaque" | "attaques" | "angriff" | "angriffe"
             | "bombardata" | "bombardamento" | "frappes" | "strikes" => Some("attack".into()),
@@ -369,6 +372,7 @@ fn public_matches(event: &Event, edition: &[Event], seeds: &[Headline]) -> Vec<S
     }
     let restricted = eligible(event).is_none();
     let mut ranked = Vec::new();
+    let mut earlier = Vec::new();
     for other in edition
         .iter()
         .filter(|e| e.id != event.id && (restricted || !event.timeline.contains(&e.id)))
@@ -386,7 +390,14 @@ fn public_matches(event: &Event, edition: &[Event], seeds: &[Headline]) -> Vec<S
             {
                 continue;
             }
-            if let Some(score) = relevance(seeds, report)
+            // Recover earlier reporting from the public edition as well as
+            // the search providers. Keep it out of the current-event seeds.
+            if let Some(angle) = expansion::background(event, report) {
+                earlier.push((angle, report));
+                continue;
+            }
+            if !report.context_only
+                && let Some(score) = relevance(seeds, report)
                 && expansion::same_episode(event, report)
             {
                 ranked.push((
@@ -401,12 +412,30 @@ fn public_matches(event: &Event, edition: &[Event], seeds: &[Headline]) -> Vec<S
     // quotable reporting over a closer headline that only repeats the seed.
     ranked.sort_by_key(|(score, excerpt, _)| std::cmp::Reverse((*excerpt, *score)));
     let mut seen = std::collections::HashSet::new();
-    ranked
+    let mut current: Vec<_> = ranked
         .into_iter()
         .filter(|(_, _, s)| seen.insert(s.outlet.to_lowercase()))
         .take(3)
         .map(|(_, _, s)| s.clone())
-        .collect()
+        .collect();
+    if restricted && current.is_empty() {
+        return current;
+    }
+    earlier.sort_by_key(|(angle, s)| std::cmp::Reverse((!s.text.is_empty(), *angle)));
+    let mut covered = 0;
+    for (angle, report) in earlier {
+        if angle & !covered != 0 && seen.insert(report.outlet.to_lowercase()) {
+            current.push(Source {
+                context_only: true,
+                ..report.clone()
+            });
+            covered |= angle;
+            if covered.count_ones() >= 2 {
+                break;
+            }
+        }
+    }
+    current
 }
 
 async fn headlines(lang: &str, words: &[String], date: Option<&str>) -> Option<Vec<Source>> {
@@ -515,14 +544,18 @@ fn distinct(event: &Event, candidates: Vec<Source>) -> Vec<Source> {
         titles.insert(terms);
         urls.insert(r.url.clone());
     }
-    if found.len() > 8 {
-        let (mut current, background): (Vec<_>, Vec<_>) =
-            found.into_iter().partition(|s| !s.context_only);
-        current.truncate(8 - background.len().min(2));
-        current.extend(background.into_iter().take(2));
-        return current;
-    }
-    found
+    let (mut current, background): (Vec<_>, Vec<_>) =
+        found.into_iter().partition(|s| !s.context_only);
+    // Reconcile local and remote reports under the same topic and diversity
+    // rules. Reserve room without losing the public lead.
+    let ranked = background
+        .into_iter()
+        .filter_map(|s| Some((expansion::background(event, &s)?, s)))
+        .collect();
+    let earlier = expansion::with_background(vec![], ranked);
+    current.truncate(8 - earlier.len());
+    current.extend(earlier);
+    current
 }
 
 pub async fn search(event: &Event, edition: &[Event]) -> Vec<Source> {
@@ -591,12 +624,14 @@ async fn external(event: &Event) -> Vec<Source> {
             .unwrap_or_default()
     };
     let (native, alternate) = expansion::queries(source, &words, &english);
-    let (a, b, c, news, additional) = tokio::join!(
-        Provider::Wiki(&source.lang).lookup(&words),
+    let subject = history::subject_words(&source.title);
+    let (a, b, c, news, additional, earlier) = tokio::join!(
+        Provider::Wiki(&source.lang).lookup(&subject),
         Provider::Government.lookup(&english),
         Provider::Science.lookup(&english),
         headlines(&source.lang, &native, Some(&event.date)),
-        headlines("en", &alternate, Some(&event.date))
+        headlines("en", &alternate, Some(&event.date)),
+        history::search(source)
     );
     let mut found: Vec<_> = [a, b, c].into_iter().flatten().collect();
     // Two provider keywords are insufficient. Compare the whole headline
@@ -611,7 +646,11 @@ async fn external(event: &Event) -> Vec<Source> {
         source,
         &found,
         news.unwrap_or_default(),
-        additional.unwrap_or_default(),
+        additional
+            .unwrap_or_default()
+            .into_iter()
+            .chain(earlier)
+            .collect(),
     );
     found.extend(reports);
     if found.is_empty() {
