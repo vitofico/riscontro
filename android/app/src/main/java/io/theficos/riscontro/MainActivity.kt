@@ -284,7 +284,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
     }
     val compact = LocalAppearance.current.compact
     val byId = remember(snapshot.edition) { snapshot.edition?.events.orEmpty().associateBy { it.id } }
-    val current = selected?.let { id -> byId[id] ?: snapshot.archived.find { it.id == id } }
+    val current = selected?.let { id -> snapshot.resolveStory(byId, id) }
     val lists = mutableListOf<LazyListState>()
     repeat(Section.entries.size) { lists.add(rememberLazyListState()) }
     val list = lists[tabIndex]
@@ -417,8 +417,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
         mutableStateOf<List<String>>(if (current == null) emptyList() else stories.map { it.id })
     }
     val next = if (current == null || trail.isNotEmpty()) null else
-        order.asSequence().dropWhile { it != current.id }.drop(1)
-            .mapNotNull { id -> byId[id] ?: snapshot.archived.find { it.id == id } }.firstOrNull()
+        snapshot.nextStory(byId, order, current)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 820.dp
         Row {

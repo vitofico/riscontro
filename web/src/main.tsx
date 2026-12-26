@@ -47,12 +47,11 @@ import { Claims, Discovery, Evidence } from "./Reader";
 import { AppearanceControl } from "./AppearanceControl";
 import { EvidenceLens, Evolution, FrontPage } from "./FrontPage";
 import {
-  fit,
   selectWindow,
   type Minutes,
   type Window as DeskWindow,
 } from "./desk";
-import { briefing, development } from "./briefing";
+import { timedBriefing, development } from "./briefing";
 import { Headlines, ReasonPanel, SourcePanel } from "./BriefingTools";
 import { needsExport, recordExport } from "./exportSelection";
 import { ExportSaved } from "./ExportSaved";
@@ -196,7 +195,12 @@ function App({ access }: { access: Access }) {
       rules: { ...guest.rules, ...profile.rules },
       watch: watched(combine(profile.watch, guest.watch)),
       pins: combine(profile.pins, guest.pins),
-      read: { ...guest.read, ...profile.read },
+      read: {
+        ...profile.read,
+        ...Object.fromEntries(Object.entries(guest.read).filter(
+          ([id, cursor]) => !profile.read[id] || cursor.at > profile.read[id].at,
+        )),
+      },
     });
     setGuest(null);
   }
@@ -320,8 +324,8 @@ function App({ access }: { access: Access }) {
   );
   const filtered = coverage.stories;
   const daily =
-    scope === "briefing" ? briefing(filtered, snapshot, minutes) : null;
-  const feed = daily ? fit(daily.stories, minutes)
+    scope === "briefing" ? timedBriefing(filtered, snapshot, minutes) : null;
+  const feed = daily ? daily.stories
     : scope === "all" ? refineEdition(filtered, profile, refinements) : filtered;
   const story = detail
     ? events.find((e) => storyIds(e).includes(selected))
@@ -562,20 +566,25 @@ function App({ access }: { access: Access }) {
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
   }, [profile.read, events]);
-  async function run(action: () => Promise<void>) {
+  const loadSequence = useRef(0);
+  async function run(action: () => Promise<void>, sequence = loadSequence.current) {
     setBusy(true);
     setError(undefined);
     setPrepared(undefined);
     try {
       await action();
     } catch (e) {
+      if (sequence !== loadSequence.current) return;
       if (edition && !settings) {
         try {
-          setEdition(await api<Edition>("edition?lang=" + lang));
+          const fallback = await api<Edition>("edition?lang=" + lang);
+          if (sequence !== loadSequence.current) return;
+          setEdition(fallback);
         } catch {
           /* Keep the last edition offline. */
         }
       }
+      if (sequence !== loadSequence.current) return;
       const code = e instanceof Error ? e.message : "error";
       setError(
         code === "token" && edition?.managed
@@ -588,10 +597,11 @@ function App({ access }: { access: Access }) {
             : "error",
       );
     } finally {
-      setBusy(false);
+      if (sequence === loadSequence.current) setBusy(false);
     }
   }
   function load() {
+    const sequence = ++loadSequence.current;
     document.documentElement.lang = lang;
     try {
       if (!account) localStorage.setItem("language", lang);
@@ -601,6 +611,7 @@ function App({ access }: { access: Access }) {
     setRefreshing(true);
     run(async () => {
       const result = await api<Edition>("edition?lang=" + lang);
+      if (sequence !== loadSequence.current) return;
       refreshed(new Date());
       if (edition?.live) {
         const previous = new Map(edition.events.map((e) => [e.id, e]));
@@ -628,8 +639,10 @@ function App({ access }: { access: Access }) {
       else rerank();
       setEdition(result);
       const linked = result.events.find((e) => storyIds(e).includes(linkId()));
-      if (linked && lastRead(profile, linked)?.version !== linked.version)
+      if (linked && lastRead(profile, linked)?.version !== linked.version) {
+        setPrevious(lastRead(profile, linked));
         open(linked);
+      }
       if (
         !result.live &&
         !result.route &&
@@ -637,9 +650,12 @@ function App({ access }: { access: Access }) {
         result.budget.limit &&
         !result.events.some((e) => e.claims.length)
       ) {
-        setEdition(await api<Edition>("prepare", { lang }));
+        const prepared = await api<Edition>("prepare", { lang });
+        if (sequence === loadSequence.current) setEdition(prepared);
       }
-    }).finally(() => setRefreshing(false));
+    }, sequence).finally(() => {
+      if (sequence === loadSequence.current) setRefreshing(false);
+    });
   }
   useEffect(load, [lang]);
   useEffect(() => {

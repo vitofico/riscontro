@@ -8,7 +8,7 @@ export const words = (value: string) =>
     .replace(/\p{M}/gu, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
-export function watched(value: unknown) {
+export function watched(value: unknown, limit = watchLimit) {
   const valid = new Map<string, string>();
   if (Array.isArray(value))
     for (const item of value) {
@@ -23,7 +23,7 @@ export function watched(value: unknown) {
         continue;
       const key = words(phrase);
       if (key && !valid.has(key)) valid.set(key, phrase);
-      if (valid.size === watchLimit) break;
+      if (valid.size === limit) break;
     }
   return [...valid.values()];
 }

@@ -1,5 +1,7 @@
+import { sensitive } from "./data";
+import { compileQuery } from "./query";
 import { expect, it } from "vitest";
-import { briefing, coverage, development, remaining } from "./briefing";
+import { timedBriefing, briefing, coverage, development, remaining } from "./briefing";
 import { empty, record, search } from "./profile";
 import { offlineEdition } from "./offline";
 import { type Story, type Article } from "./data";
@@ -231,4 +233,30 @@ it("skips oversized leads and selects the shortest overrun only when none fit", 
   expect(fit([long, other, lead], 5)).toEqual([other, lead]);
   expect(fit([longer, long], 5)).toEqual([long]);
   expect(fit([], 5)).toEqual([]);
+});
+
+it("preserves signs and grouped decimals and normalizes wire names", () => {
+  const sources = [
+    {...report("a", "ANSA"), title: "-5% 1,200.50"},
+    {...report("b", "ansa"), title: "-5%"},
+    {...report("c"), title: "5% 1,200.60"},
+  ];
+  expect(distinctiveFigures({...lead, sources}).map(x => x.values))
+    .toEqual([["-5%", "1,200.50"], ["-5%"], ["5%", "1,200.60"]]);
+});
+
+it("handles an accented headline, a literal phrase and an international domain", () => {
+  const item = {...lead, title: "Ambiente", sources: [
+    {...report("a"), title: "Bebé muerto", url: "https://münchen.de/"},
+  ]};
+  expect(sensitive(item)).toBe(true);
+  expect(compileQuery('"medio ambiente"')!(item)).toBe(false);
+  expect(compileQuery("host:münchen.de")!(item)).toBe(true);
+});
+
+it("keeps a short story even when the first five exceed the budget", () => {
+  const long = Array.from({length: 5}, (_, i) => ({
+    ...fixture(String(i), "ES"), summary: "word ".repeat(1300),
+  }));
+  expect(timedBriefing([...long, lead], empty, 5).stories).toEqual([lead]);
 });

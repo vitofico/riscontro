@@ -1,3 +1,4 @@
+import { fit, seconds, type Minutes } from "./desk";
 import { international, type Story, type Budget } from "./data";
 import { rank, threadIds, lastRead, type Profile } from "./profile";
 
@@ -35,6 +36,15 @@ export function briefing(events: Story[], profile: Profile, limit = 5) {
   for (const story of ordered) if (distinct(story)) add(story);
   // Keep the editorial lead first if it was selected.
   return { stories: ordered.filter((s) => result.includes(s)), reasons };
+}
+
+export function timedBriefing(events: Story[], profile: Profile, minutes: Minutes) {
+  // Reserve slots only for stories that can fit. If none fit, show the
+  // shortest overrun from the entire edition, including lower-ranked stories.
+  const eligible = events.filter((story) => seconds(story) <= minutes * 60);
+  const choices = eligible.length ? eligible : fit(events, minutes);
+  const { stories, reasons } = briefing(choices, profile, minutes);
+  return { stories: fit(stories, minutes), reasons };
 }
 
 export function remaining(budget: Budget) {

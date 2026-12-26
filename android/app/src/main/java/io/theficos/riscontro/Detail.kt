@@ -170,7 +170,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             if (followKey != null) {
                 val confirmation = profile.rules[followKey]?.confirm == true
                 FilterChip(confirmation, { reader.edit(Edit("confirmation", followKey, !confirmation)) },
-                    { Text(tr(R.string.wait_for_second)) })
+                    { Text(tr(R.string.wait_for_second)) },
+                    enabled = followKey in profile.rules || profile.rules.size < 500)
                 profile.rules[followKey]?.until?.let { Text(tr(R.string.follow_until, displayDay(it))) }
             }
             if (watchMatch != null) Text(tr(R.string.matches_watch, watchMatch), style = MaterialTheme.typography.labelLarge)

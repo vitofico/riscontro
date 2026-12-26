@@ -100,3 +100,22 @@ it("keeps social leads and invalid patterns out of watch results", () => {
   expect(watched(["a\u202eb", "a\u2066b", "b\u2069a", "ȧ", "𐐀𐐀"])).toEqual(["𐐀𐐀"]);
   expect(matchWatches(["!!!", "M", "Madrid"], event)).toEqual(["Madrid"]);
 });
+
+it("retains cross-device pins, late rules and newer remote reads", () => {
+  const following = Array.from({length: 501}, (_, i) => String(i));
+  const remote = preferences({
+    following, rules: {500: {confirm: true}}, pins: ["WORLD", "EU"],
+  }, "it");
+  expect(remote.rules?.["500"]?.confirm).toBe(true);
+  expect(remote.pins).toEqual(["WORLD", "EU"]);
+  const before = {...remote, read: record(empty, story, 100).read};
+  const reread = {...remote, read: record(empty, story, 200).read};
+  expect(merge(before, remote, reread).read).toEqual(reread.read);
+});
+
+it("reports concurrent watch overflow instead of acknowledging a dropped phrase", () => {
+  const watch = Array.from({length: 29}, (_, i) => "topic" + i);
+  const base = preferences({watch}, "it");
+  expect(() => merge(base, {...base, watch: [...watch, "cats"]},
+    {...base, watch: [...watch, "dogs"]})).toThrow("watch_limit");
+});

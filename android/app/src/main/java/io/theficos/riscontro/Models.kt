@@ -89,10 +89,10 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
         if (last != null) return true
         return thread.none { key ->
             val cursor = profile.read[key] ?: return@none false
-            cursor.date > date || (cursor.date == date && links.any { it.id == key && it.kind == "follow-up" })
+            cursor.date > localDay() || (cursor.date == localDay() && links.any { it.id == key && it.kind == "follow-up" })
         }
     }
-    fun cursor() = Cursor(System.currentTimeMillis(), version, date, sources.take(32).map { it.id })
+    fun cursor() = Cursor(System.currentTimeMillis(), version, localDay(), sources.take(32).map { it.id })
 }
 @Serializable data class Budget(val spent: Int, val limit: Int, val automatic: Int)
 @Serializable data class Selection(val outlets: List<String>, val muted: List<String>)
@@ -163,24 +163,48 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
             .toList()
     }
     fun updates() = edition?.events.orEmpty().filter { it.update(profile) }.map { it.id + ":" + it.version }.toSet()
-    fun edit(action: Edit) = copy(
-        edits = edits.filterNot { it.field == action.field && it.key == action.key } + action,
-        followSystem = if (action.field == "language") false else followSystem,
-        profile = action.applyTo(profile)
-    )
+    fun edit(action: Edit): Snapshot {
+        if (action.field == "pins") {
+            val changes = (profile.pins + action.values).distinct().filter {
+                (it in profile.pins) != (it in action.values)
+            }
+            return changes.fold(this) { next, country ->
+                next.edit(Edit("pin", country, country in action.values))
+            }
+        }
+        // Unfollowing clears rules. Keep that intent across a later refollow.
+        val retained = edits.filterNot {
+            it.key == action.key && (it.field == action.field ||
+                (action.field == "following" && !action.enabled && it.field == "confirmation"))
+        }
+        val reset = action.field == "following" && action.enabled &&
+            edits.any { it.key == action.key && it.field == "following" && (!it.enabled || it.resetRule) }
+        return copy(
+            edits = retained + action.copy(resetRule = reset),
+            followSystem = if (action.field == "language") false else followSystem,
+            profile = action.applyTo(profile)
+        )
+    }
 }
 
 // Persist intentions instead of toggles. Replaying a write after a lost response must be safe.
 @Serializable data class Edit(
     val field: String, val key: String = "", val enabled: Boolean = false,
-    val cursor: Cursor? = null, val values: List<String> = emptyList()
+    val cursor: Cursor? = null, val values: List<String> = emptyList(), val resetRule: Boolean = false
 ) {
     private fun replace(list: List<String>) = if (enabled) (list + key).distinct() else list - key
     fun applyTo(p: Profile): Profile = when (field) {
         "saved" -> p.copy(saved = replace(p.saved))
-        "following" -> p.copy(following = replace(p.following), rules = if (enabled) p.rules else p.rules - key)
-        "confirmation" -> if (key in p.following) p.copy(rules = p.rules +
-            (key to (p.rules[key] ?: FollowRule()).copy(confirm = enabled))) else p
+        "following" -> p.copy(following = replace(p.following), rules = if (enabled && !resetRule) p.rules else p.rules - key)
+        "confirmation" -> {
+            val rule = (p.rules[key] ?: FollowRule()).copy(confirm = enabled)
+            when {
+                key !in p.following -> p
+                !enabled && rule.until == null -> p.copy(rules = p.rules - key)
+                key !in p.rules && p.rules.size >= 500 -> p
+                else -> p.copy(rules = p.rules + (key to rule))
+            }
+        }
         "language" -> p.copy(language = key)
         "chronological" -> p.copy(chronological = enabled)
         "paused" -> p.copy(paused = enabled)
@@ -192,6 +216,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
                 else -> p.copy(watch = existing + key)
             }
         }
+        "pin" -> p.copy(pins = replace(p.pins), initialized = true)
         "pins" -> p.copy(pins = values, initialized = true)
         "read" -> if (cursor != null && cursor.at > (p.read[key]?.at ?: -1L))
             p.copy(read = p.read + (key to cursor)) else p
@@ -212,7 +237,7 @@ internal fun payload(remote: Revision, profile: Profile): Revision {
     var limit = recent.size
     while (true) {
         val fields = json.encodeToJsonElement(profile.copy(
-            rules = profile.rules.filterKeys { it in profile.following },
+            rules = profile.rules.filterKeys { it in profile.following }.entries.take(500).associate { it.toPair() },
             read = recent.take(limit).associate { it.key to it.value }
         )).jsonObject
         val p = JsonObject(remote.profile.orEmpty() + fields)
@@ -244,9 +269,17 @@ internal fun Snapshot.withItalianCards(): Snapshot {
     return copy(edition = filtered, archived = archivedFor(filtered, profile), editionTag = null, lastRefresh = 0)
 }
 
+internal fun Snapshot.resolveStory(byId: Map<String, Story>, id: String): Story? =
+    byId[id] ?: byId.values.find { id in it.aliases }
+        ?: archived.find { it.id == id || id in it.aliases }
+
+internal fun Snapshot.nextStory(byId: Map<String, Story>, order: List<String>, current: Story): Story? =
+    order.asSequence().dropWhile { it != current.id && it !in current.aliases }
+        .drop(1).mapNotNull { resolveStory(byId, it) }.firstOrNull { it.id != current.id }
+
 internal fun Snapshot.ranked(now: Long): List<Story> {
     val events = edition?.events.orEmpty()
-    if (profile.chronological) return events.sortedByDescending { it.date }
+    if (profile.chronological) return events.sortedByDescending { it.publicationMillis() }
     val scores = events.associate { it.id to (
         (if (it.update(profile)) 10.0 else 0.0) +
             (if (it.country in profile.pins) 2.0 else 0.0) +

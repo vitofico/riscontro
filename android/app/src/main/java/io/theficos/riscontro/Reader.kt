@@ -38,6 +38,9 @@ internal data class Screen(
 internal val Screen.locked get() = problem == R.string.unlock_failed || problem == R.string.vault_key_missing
 
 internal class Reader(private val app: Application) {
+    // Owned by the application reader so an activity recreation cannot
+    // detach a picker result from its request. Never serialize the session.
+    val pendingExport = androidx.compose.runtime.mutableStateOf<ExportRequest?>(null)
     private val vault by lazy { Vault(app) }
     private val work by lazy { WorkManager.getInstance(app) }
     private val manager = app.getSystemService(NotificationManager::class.java)
@@ -114,6 +117,7 @@ internal class Reader(private val app: Application) {
     private fun expired() = (data.session?.expires ?: Long.MAX_VALUE) <= System.currentTimeMillis()
 
     private fun clear(reason: Int? = null) {
+        pendingExport.value = null
         ui.value = Screen(ready = true, problem = reason)
         debounce?.cancel()
         debounce = null

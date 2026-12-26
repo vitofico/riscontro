@@ -52,7 +52,7 @@ internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reade
     val session = snapshot.session ?: return
     val language = LocalReaderResources.current.configuration.locales[0].language
     var visible by remember(session) { mutableStateOf(false) }
-    var pending by remember(session) { mutableStateOf<ExportRequest?>(null) }
+    var pending by reader.pendingExport
     var status by remember(session) { mutableIntStateOf(0) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri ->
         val request = pending

@@ -1,4 +1,4 @@
-import { watched } from "./watch";
+import { watched, watchLimit } from "./watch";
 import { useEffect, useRef, useState } from "react";
 import type { Language } from "./data";
 import type { FollowRule, Profile } from "./profile";
@@ -31,7 +31,8 @@ function validStrings(value: unknown): value is string[] {
 export function followRules(following: string[], value: Profile["rules"]) {
   const clean: Record<string, FollowRule> = {};
   if (value && typeof value === "object" && !Array.isArray(value)) {
-    for (const id of following.slice(0, 500)) {
+    let count = 0;
+    for (const id of following) {
       if (Object.hasOwn(Object.prototype, id) || !Object.hasOwn(value, id))
         continue;
       const rule = value[id];
@@ -46,7 +47,10 @@ export function followRules(following: string[], value: Profile["rules"]) {
         new Date(until).toISOString().slice(0, 10) === until
       )
         next.until = until;
-      if (next.until || next.confirm) clean[id] = next;
+      if (next.until || next.confirm) {
+        clean[id] = next;
+        if (++count === 500) break;
+      }
     }
   }
   return Object.keys(clean).length ? clean : undefined;
@@ -78,7 +82,7 @@ export function preferences(value: unknown, language: Language): Preferences {
     following,
     watch: watched(p.watch),
     pins: validStrings(p.pins)
-      ? p.pins.filter((c) => c === "IT" || c === "ES")
+      ? p.pins.filter((c) => ["IT", "ES", "EU", "WORLD"].includes(c))
       : [],
     paused: !!p.paused,
     chronological: !!p.chronological,
@@ -135,9 +139,13 @@ export function merge(
   mine: Preferences,
   remote: Preferences,
 ) {
+  // Leave local edits pending and surface the existing sync failure state
+  // when combining concurrent additions exceeds the server limit.
+  const watch = watched(edits(before.watch, mine.watch, remote.watch), watchLimit + 1);
+  if (watch.length > watchLimit) throw new Error("watch_limit");
   const read = { ...remote.read };
   for (const id of Object.keys(before.read))
-    if (!mine.read[id]) delete read[id];
+    if (!mine.read[id] && same(read[id], before.read[id])) delete read[id];
   for (const [id, value] of Object.entries(mine.read)) {
     if (!same(value, before.read[id]) && (!read[id] || read[id].at <= value.at))
       read[id] = value;
@@ -162,7 +170,7 @@ export function merge(
     ...(rules ? { rules } : {}),
     saved: edits(before.saved, mine.saved, remote.saved),
     following,
-    watch: watched(edits(before.watch, mine.watch, remote.watch)),
+    watch,
     pins: edits(before.pins, mine.pins, remote.pins),
     read,
     initialized:
