@@ -10,7 +10,7 @@ import { readerCopy } from "./readerCopy";
 import { indexReports, evidenceFor, paragraphs } from "./readerEvidence";
 import "./reader.css";
 import type { Requester } from "./session";
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   BookOpen,
@@ -581,6 +581,21 @@ export function Ask({
   const [turn, select] = useState<number>();
   const selected = turn ?? Math.max(0, answers.length - 1);
   const answer = answers[selected];
+  // A frame can run before React commits the response. Focus only after
+  // this answer mounts, and respect readers who moved to another control.
+  const pendingFocus = useRef<Element | null | undefined>(undefined);
+  useLayoutEffect(() => {
+    const trigger = pendingFocus.current;
+    pendingFocus.current = undefined;
+    const heading = answerHeading.current;
+    if (trigger === undefined || !heading ||
+        (document.activeElement !== document.body && document.activeElement !== trigger)) return;
+    heading.focus({preventScroll: true});
+    const top = heading.getBoundingClientRect().top;
+    const inset = document.querySelector(".reading-bar")?.clientHeight ?? 0;
+    if (top < inset || top > window.innerHeight * .42)
+      heading.scrollIntoView({block: "start"});
+  }, [answer]);
   const found = event.id.startsWith("research-");
   const items = answer?.source_reading ?? (!answer || answer.reading_fallback ? event.source_reading : undefined);
   const digest = items?.length ? <SourceReading items={items} lang={lang}
@@ -630,6 +645,7 @@ export function Ask({
           rememberChoice(learnKey,topic,{style,depth});
           setLearned(learnedChoice(learnKey,topic));
         }
+        pendingFocus.current = focus;
         store([...previous, {
           article, claims: reply.claims, reading_fallback: reply.reading_fallback, question: prompt,
           insufficient: reply.insufficient, coverage: reply.coverage, sections: reply.sections,
@@ -642,18 +658,6 @@ export function Ask({
         if (disclosure) disclosure.open = false;
         onBudget(reply.budget);
         if (!article) { setDraft(""); edit(""); }
-        requestAnimationFrame(() => {
-          if (document.activeElement === document.body || document.activeElement === focus) {
-            const heading = answerHeading.current;
-            heading?.focus({preventScroll: true});
-            if (heading) {
-              const top = heading.getBoundingClientRect().top;
-              const inset = document.querySelector(".reading-bar")?.clientHeight ?? 0;
-              if (top < inset || top > window.innerHeight * .42)
-                heading.scrollIntoView({block: "start"});
-            }
-          }
-        });
       } finally { wait(false); }
     });
   }
