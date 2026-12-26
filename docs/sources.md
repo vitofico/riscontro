@@ -66,9 +66,25 @@ A reader can mute a publication across its languages. The shared collector and h
 
 Follow the [feed review procedure](feed-review.md) to evaluate candidates before adding them to a catalogue. Mark direct institutional releases with `"kind": "primary"`. Newsroom feeds default to `"kind": "news"`. Use an institution's release to document what it announced. Seek independent reporting to assess its claims. Social leads stay outside the passages supplied to the model.
 
+## Markets and finance
+
+The 26 December 2026 review checked 15 additional feeds through the normal importer. The live catalogue in [sources.json](../sources.json) contains the exact endpoints. This is coverage of reported events. The reader does not poll exchanges for live quotes.
+
+| Source | Feeds | Handling |
+| --- | ---: | --- |
+| [Investing.com Italia](https://it.investing.com/webmaster-tools/rss) | 7 | Equities, foreign exchange, commodities, indicators, crypto, companies and earnings. One reporting origin across sections. Omit InvestingPro promotions. Offset-free timestamps supply the calendar date only. |
+| [FinanzaOnline](https://www.finanzaonline.com/feed) | 1 | Italian and international markets, bonds and company news. |
+| [PMI.it](https://www.pmi.it/feed) | 1 | Household finance, business and taxation. |
+| [elDiario.es](https://www.eldiario.es/rss/economia/) | 1 | Spanish economy desk under the existing publisher. |
+| [ECB](https://www.ecb.europa.eu/home/html/rss.it.html) | 2 | Primary press and statistical releases. |
+| [Federal Reserve](https://www.federalreserve.gov/feeds/feeds.htm) | 1 | Primary Board announcements, including policy decisions. |
+| [Istat](https://www.istat.it/altri-servizi/feed-rss/) | 2 | Primary releases and prices. Keep release links from the prices feed and deduplicate overlapping articles. Bounded in-feed excerpts use the same length limits as other excerpt-enabled publishers. See [Istat open data](https://www.istat.it/dati/open-data/). |
+
+The other new feeds supply headline metadata only. Official releases do not add independent reporting origins. The public search checks the asset and publication window for fast-moving financial stories. It can match a named Istat statistic to a formal series and reporting month. A background explanation alone cannot qualify a headline for a paid article.
+
 ## Topic variety
 
-The ranked web and Android editions make room in the first ten cards for fresh technology, environment and science reporting. Culture, health, education and cybersecurity can fill openings too. Each pick looks for a subject missing from the preceding cards. If no eligible article is available, normal ordering continues. This works without reading history or a setup questionnaire. Chronological order bypasses the mix.
+The ranked web and Android editions make room in the first ten cards for fresh technology, environment and science reporting. One of the existing discovery positions can surface a fresh Markets story when the topic has not yet appeared. Culture, health, education and cybersecurity can fill openings too. Each pick looks for a subject missing from the preceding cards. If no eligible article is available, normal ordering continues. This works without reading history or a setup questionnaire. Chronological order bypasses the mix.
 
 On 24 December 2026 the collector accepted the following sections under existing outlet identities. Counts cover up to 15 UTC dates before deduplication. These additions use headlines and links only, including the two Global Voices sections.
 

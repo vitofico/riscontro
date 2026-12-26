@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Story } from "./data";
-import { choiceCounts, estimatedSeconds, initialRefinements, refineEdition, refinementCount } from "./editionFilter";
+import { choiceCounts, estimatedSeconds, initialRefinements, refineEdition, refinementCount, topicLabels } from "./editionFilter";
 import { empty } from "./profile";
 
 const story: Story = {
@@ -73,4 +73,17 @@ it("keeps a canonical topic through a change in interface language", () => {
   const translated = {...story, topic_key: "energy", topic:"Énergie"};
   expect([...choiceCounts([local, translated], "topic")]).toEqual([["energy",2]]);
   expect(refineEdition([translated], empty, {...initialRefinements,topic:"energy"})).toEqual([translated]);
+});
+
+it("filters market desks by stable key without losing Economy or doubling counts", () => {
+  const market = {...story, topic_key: "Markets", topic: "Mercati",
+    tag_keys: ["Markets", "Personal finance", "Economy"], tags: ["Mercati", "Finanza personale", "Economia"]};
+  const items = [market, other];
+  expect(topicLabels(items).get("Personal finance")).toBe("Finanza personale");
+  const counts = choiceCounts(items, "topic");
+  for (const topic of market.tag_keys) {
+    expect(counts.get(topic)).toBe(1);
+    expect(refineEdition(items, empty, {...initialRefinements, topic, language:"it"})).toEqual([market]);
+  }
+  expect(refineEdition(items, empty, {...initialRefinements, topic:"Commodities"})).toEqual([]);
 });

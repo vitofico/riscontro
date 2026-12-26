@@ -16,7 +16,9 @@ pub(super) fn key(feed: &Feed) -> String {
     // Change the revision on parser changes to force a fresh representation.
     digest(
         serde_json::to_vec(&(
-            if feed.excerpt {
+            if super::market_day(feed) {
+                "rss-market-day-v1"
+            } else if feed.excerpt {
                 "rss-excerpt-v3"
             } else {
                 "rss-v2"

@@ -148,6 +148,7 @@ function weight(signal: Signal | undefined, now: number) {
 const canonical = new Map(
   [
     ["Environment", "Ambiente", "Medio ambiente"],
+    ["Markets", "Mercati", "Mercados", "Marchés", "Märkte"],
     ["Economy", "Economia", "Economía"],
     ["World", "Esteri", "Internacional"],
     ["Politics", "Politica", "Política"],
@@ -306,6 +307,12 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
         !seen.has(subject(c.event)) &&
         c.event.sources.some((s) => !s.social),
     );
+    // Give fresh markets one discovery opportunity, leaving the other
+    // positions for science and culture. No stale or duplicate requests.
+    if (ordered.length === 7) {
+      const market = eligible.find(c => subject(c.event) === "Markets");
+      if (market) return market;
+    }
     for (const group of [
       ["Technology", "Environment", "Science"],
       ["Culture", "Health", "Education", "Cybersecurity"],

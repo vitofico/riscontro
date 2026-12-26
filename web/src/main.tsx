@@ -2,7 +2,7 @@ import { ReadingBar } from "./ReadingBar";
 import { focusRegion, moveFocus } from "./navigation";
 import { EditionFilters, CardStatus } from "./EditionFilters";
 import { editionCopy } from "./editionCopy";
-import { initialRefinements, refineEdition, refinementCount } from "./editionFilter";
+import { initialRefinements, refineEdition, refinementCount, topicLabels } from "./editionFilter";
 import { SocialDesk, Signal } from "./SocialDesk";
 import {styleKey, type ReadingTurn} from "./reading";
 import { Newspapers } from "./Newspapers";
@@ -200,7 +200,7 @@ function App({ access }: { access: Access }) {
     });
     setGuest(null);
   }
-  const topics = useMemo(() => new Map(events.map(e => [e.topic_key || e.topic, e.topic])), [events]);
+  const topics = useMemo(() => topicLabels(events), [events]);
   const [scope, setScope] = useState<Scope>("all");
   const [query, setQuery] = useState("");
   const queryInput = useRef<HTMLInputElement>(null);
@@ -222,7 +222,7 @@ function App({ access }: { access: Access }) {
     setMoreStory("");
     setEdition(undefined);
     // A translated label is not portable across editions without its canonical key.
-    refine(f => f.topic && !events.some(e => e.topic_key === f.topic) ? {...f, topic: ""} : f);
+    refine(f => f.topic && !events.some(e => e.topic_key === f.topic || e.tag_keys?.includes(f.topic)) ? {...f, topic: ""} : f);
     updateLang(next);
   }
   useEffect(() => {

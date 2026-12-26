@@ -51,6 +51,18 @@ private fun Story.publicationMillis() =
             LocalDate.parse(date).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
         }.getOrDefault(Long.MIN_VALUE)
 
+private val marketSectors = setOf("Stocks and bonds", "Companies", "Macroeconomics",
+    "Commodities", "Currencies and crypto", "Personal finance")
+
+internal fun topicLabels(stories: List<Story>) = buildMap {
+    for (story in stories) {
+        put(story.readingTopic(), story.topic)
+        if (story.readingTopic() == "Markets") story.tag_keys.forEachIndexed { index, key ->
+            if (key in marketSectors || key == "Economy") put(key, story.tags.getOrNull(index) ?: key)
+        }
+    }
+}
+
 internal fun refineEdition(base: List<Story>, profile: Profile, filters: Refinements): List<Story> {
     if (filters.count == 0) return base
     val matches = base.filter { story ->
@@ -58,7 +70,9 @@ internal fun refineEdition(base: List<Story>, profile: Profile, filters: Refinem
             (!filters.unread || story.lastCursor(profile)?.version != story.version) &&
             (!filters.saved || story.saved(profile)) &&
             (!filters.followed || story.threadFollowed(profile)) &&
-            (filters.topic.isEmpty() || story.readingTopic() == filters.topic) &&
+            (filters.topic.isEmpty() || story.readingTopic() == filters.topic ||
+                (story.readingTopic() == "Markets" && (filters.topic in marketSectors || filters.topic == "Economy")
+                    && filters.topic in story.tag_keys)) &&
             (filters.language.isEmpty() || story.sources.any { !it.social && it.lang == filters.language })
     }
     return when (filters.sort) {
@@ -94,7 +108,7 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
     status: @Composable (Boolean) -> Unit = {}, change: (Refinements) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     val active = filters.count
-    val topics = remember(base) { base.associate { it.readingTopic() to it.topic } }
+    val topics = remember(base) { topicLabels(base) }
     fun label(key: String) = topics[key] ?: key
     status(open)
     TextButton({ open = !open }, Modifier.expandedState(open).fillMaxWidth(),
@@ -141,8 +155,16 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
             { Text(tr(R.string.refine_followed)) })
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        EditionPicker(tr(R.string.refine_topic), (topics.keys + filters.topic + "").sortedBy(::label),
-            filters.topic, ::label) { change(filters.copy(topic = it)) }
+        val selected = if (filters.topic in marketSectors) "Markets" else filters.topic
+        EditionPicker(tr(R.string.refine_topic), ((topics.keys - marketSectors) + selected + "").sortedBy(::label),
+            selected, ::label) { change(filters.copy(topic = it)) }
+        if (selected == "Markets") {
+            val sectors = (topics.keys + filters.topic).intersect(marketSectors)
+            EditionPicker(label("Markets"), listOf("") + sectors.sortedBy(::label),
+                filters.topic.takeIf { it in sectors }.orEmpty(), ::label) {
+                change(filters.copy(topic = it.ifBlank { "Markets" }))
+            }
+        }
         EditionPicker(tr(R.string.refine_language), languages, filters.language, { it.uppercase() }) { value ->
             change(filters.copy(language = value))
         }

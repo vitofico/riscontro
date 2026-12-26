@@ -145,7 +145,11 @@ pub(super) fn enough(items: &[Passage<'_>], current: &str) -> bool {
         if reference(p) {
             if detail.substantial() {
                 let subject = (p.outlet == "Wikipedia").then(|| coverage_terms(p.title));
-                context.push((coverage_terms(&format!("{} {}", p.title, p.text)), subject));
+                context.push((
+                    coverage_terms(&format!("{} {}", p.title, p.text)),
+                    subject,
+                    p.title,
+                ));
             }
         } else if p.usable() {
             direct.push((p, coverage_terms(p.title), detail));
@@ -163,7 +167,11 @@ pub(super) fn enough(items: &[Passage<'_>], current: &str) -> bool {
             // research::space across languages, including translated titles.
             let station =
                 b.event != current && b.primary && b.outlet == "NASA" && b.origin == "NASA";
-            if !station && title.intersection(other).count() < 2 {
+            let statistic = b.event != current
+                && b.primary
+                && b.outlet == "Istat"
+                && crate::markets::same_statistic(a.title, b.title);
+            if !station && !statistic && title.intersection(other).count() < 2 {
                 continue;
             }
             if more.substantial() {
@@ -180,7 +188,22 @@ pub(super) fn enough(items: &[Passage<'_>], current: &str) -> bool {
             if title.symmetric_difference(other).count() < 3 {
                 continue;
             }
-            if context.iter().any(|(topic, subject)| {
+            if context.iter().any(|(topic, subject, name)| {
+                // A reference in another language may have no literal overlap
+                // with either headline. Require the exact concept and at least
+                // two shared terms beyond its name, in addition to independence.
+                if subject.is_some()
+                    && let Some((concept, aliases)) = crate::markets::matched_concept(a.title)
+                    && concept == *name
+                {
+                    let labels = coverage_terms(aliases);
+                    return crate::markets::instrument(b.title) == Some(concept)
+                        && title
+                            .intersection(other)
+                            .filter(|term| !labels.contains(*term))
+                            .count()
+                            >= 2;
+                }
                 // A shared name alone can link unrelated headlines to the same biography.
                 subject
                     .as_ref()

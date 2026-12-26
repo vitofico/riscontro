@@ -38,10 +38,34 @@ export function hasCited(story: Story, kind: "correction" | "overview") {
     evidenceFor(c, story.sources, indexReports(story.sources)));
 }
 
+// Only expose finance desks inside Markets. Keep selections portable
+// between languages using the paired canonical and translated tags.
+const sectors = new Set(["Stocks and bonds", "Companies", "Macroeconomics", "Commodities", "Currencies and crypto", "Personal finance"]);
+export const isSector = (key: string) => sectors.has(key);
+
+export function topicLabels(stories: Story[]) {
+  const labels = new Map<string, string>();
+  for (const story of stories) {
+    labels.set(story.topic_key || story.topic, story.topic);
+    if (story.topic_key === "Markets") story.tag_keys?.forEach((key, index) => {
+      if (isSector(key) || key === "Economy") labels.set(key, story.tags?.[index] || key);
+    });
+  }
+  return labels;
+}
+
+function topicKeys(s: Story) {
+  const keys = new Set([s.topic_key || s.topic]);
+  if (s.topic_key === "Markets") {
+    for (const key of s.tag_keys ?? []) if (isSector(key) || key === "Economy") keys.add(key);
+  }
+  return keys;
+}
+
 export function choiceCounts(stories: Story[], field: "topic" | "language") {
   const counts = new Map<string, number>();
   for (const story of stories) {
-    const values = field === "topic" ? [story.topic_key || story.topic] :
+    const values = field === "topic" ? topicKeys(story) :
       new Set(story.sources.filter(r => !r.social).map(r => r.lang));
     for (const value of values) if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
   }
@@ -58,7 +82,7 @@ export function refineEdition(base: Story[], profile: Profile, f: Refinements) {
     (!f.corrections || hasCited(story, "correction")) &&
     (!f.saved || bookmarked(profile, story)) &&
     (!f.followed || followsThread(profile, story)) &&
-    (!f.topic || (story.topic_key || story.topic) === f.topic) &&
+    (!f.topic || topicKeys(story).has(f.topic)) &&
     (!f.language || story.sources.some(s => !s.social && s.lang === f.language));
   });
   if (f.sort === "newest") {

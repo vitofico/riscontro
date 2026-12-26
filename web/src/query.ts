@@ -67,6 +67,7 @@ const equivalents = new Map(
     ["tecnologia", "technology", "technologie"],
     ["cybersecurity", "cybersicurezza", "ciberseguridad"],
     ["politics", "politica", "politique", "politik"],
+    ["markets", "mercati", "mercados", "marches", "markte"],
     ["economy", "economia", "economie", "wirtschaft"],
   ].flatMap((row) => row.map((word) => [word, row] as const)),
 );

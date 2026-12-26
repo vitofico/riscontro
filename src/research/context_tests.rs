@@ -601,3 +601,54 @@ fn earlier_release_must_explain_the_specific_subject() {
     matched.date = "2025-01-19".into();
     assert!(!history::same_release(&news, &matched));
 }
+
+#[test]
+fn financial_research_does_not_mix_sessions_or_statistical_periods() {
+    let mut event = Event {
+        id: "seed".into(),
+        date: "2026-12-24".into(),
+        sources: vec![fixture(
+            "News",
+            "Wall Street chiude in calo dopo i dati sui prezzi",
+            "2026-12-24",
+        )],
+        ..Event::default()
+    };
+    let mut other = fixture(
+        "Other",
+        "Wall Street chiude in calo dopo i dati sui prezzi al consumo",
+        "2026-12-18",
+    );
+    assert!(!expansion::same_episode(&event, &other));
+    other.date = "2026-12-24".into();
+    assert!(expansion::same_episode(&event, &other));
+    event.sources[0].title = "Istat, inflazione di novembre in Italia".into();
+    let mut release = fixture("Istat", "Prezzi al consumo – Novembre 2026", "2026-12-22");
+    release.primary = true;
+    release.url = "https://www.istat.it/comunicato-stampa/prezzi/".into();
+    release.text="La variazione dei prezzi rispetto a ottobre è attribuita soprattutto ai costi degli alimentari. L'aumento su base annua riflette anche le differenze nei costi dei trasporti e dei servizi per le famiglie.".into();
+    let matches = |s: Source| {
+        public_matches(
+            &event,
+            &[Event {
+                id: "stat".into(),
+                sources: vec![s],
+                ..Event::default()
+            }],
+            &headlines_for_matching(&event),
+        )
+    };
+    let found = matches(release.clone());
+    assert_eq!(found.len(), 1);
+    assert!(found[0].primary);
+    assert!(!crate::answers::insufficient(
+        &event,
+        &[Event {
+            id: "web-background".into(),
+            sources: found,
+            ..Event::default()
+        }]
+    ));
+    release.title = "Prezzi al consumo – Ottobre 2026".into();
+    assert!(matches(release).is_empty());
+}

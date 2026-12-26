@@ -24,6 +24,7 @@ const labels = {
   updated: ["Updated since reading", "Aggiornato dopo la lettura", "Actualizada tras la lectura", "Mis à jour depuis la lecture", "Nach dem Lesen aktualisiert"],
   saved: ["Saved", "Salvato", "Guardada", "Enregistré", "Gespeichert"],
   followed: ["Followed", "Seguito", "Seguida", "Suivi", "Gefolgt"],
+  marketSector: ["Market coverage", "Sezione mercati", "Sección de mercados", "Rubrique marchés", "Marktbereich"],
   topic: ["Topic", "Argomento", "Tema", "Sujet", "Thema"],
   language: ["Original language", "Lingua originale", "Idioma original", "Langue originale", "Originalsprache"],
   all: ["All", "Tutti", "Todo", "Tout", "Alle"],

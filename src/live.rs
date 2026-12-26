@@ -265,10 +265,20 @@ fn permitted_context_skips_headline_repetition_and_stays_bounded() {
             <= 240
     );
 }
+// These RSS dates have no offset. Use the calendar date for freshness
+// without publishing an invented instant or changing other publishers.
+fn market_day(feed: &Feed) -> bool {
+    feed.url.starts_with("https://it.investing.com/rss/news_")
+}
+
 fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
     let url = e.links.iter().find_map(|l| article(&l.href, feed))?;
     let title = visible(&e.title?.content, 220);
-    if title.is_empty() {
+    if title.is_empty()
+        || (market_day(feed) && title.to_ascii_lowercase().contains("investingpro"))
+        || (feed.url.starts_with("https://www.istat.it/tema/")
+            && !url.starts_with("https://www.istat.it/comunicato-stampa/"))
+    {
         return None;
     }
     // RSS description / Atom summary only. Never fall back to content:encoded.
@@ -373,11 +383,15 @@ fn parse_reports(
     today: Option<NaiveDate>,
 ) -> Option<Vec<Source>> {
     // IDs synthesized by the library are not publisher-supplied GUIDs.
-    let parsed = feed_rs::parser::Builder::new()
-        .id_generator(|_, _, _| String::new())
-        .build()
-        .parse(bytes)
-        .ok()?;
+    let mut parser = feed_rs::parser::Builder::new().id_generator(|_, _, _| String::new());
+    if market_day(feed) {
+        parser = parser.timestamp_parser(|value| {
+            let time =
+                chrono::NaiveDateTime::parse_from_str(value.trim(), "%Y-%m-%d %H:%M:%S").ok()?;
+            Some(time.and_utc())
+        });
+    }
+    let parsed = parser.build().parse(bytes).ok()?;
     intake.received = parsed.entries.len();
     let mut seen = HashSet::new();
     let mut rows = Vec::new();
@@ -401,6 +415,12 @@ fn parse_reports(
         }
     }
     rows.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+    if market_day(feed) {
+        for row in &mut rows {
+            row.published_at.clear();
+            row.updated_at.clear();
+        }
+    }
     intake.overflow = rows.len().saturating_sub(28);
     rows.truncate(28);
     Some(rows)
@@ -965,6 +985,7 @@ fn label<'a>(lang: &str, options: [&'a str; 5]) -> &'a str {
     }]
 }
 mod classification;
+pub(crate) use classification::normalize as normalized_title;
 pub use classification::reclassify;
 
 // Bounded posting lists keep very common terms from dominating matching.
@@ -1705,5 +1726,90 @@ fn bluesky_accounts_are_pinned_and_exclude_replies_reposts_and_labels() {
         .unwrap();
         assert_eq!(rows.len(), 1);
         assert!(rows[0].social);
+    }
+}
+
+#[cfg(test)]
+mod finance_intake {
+    use super::*;
+    #[test]
+    fn only_the_designated_desk_gets_unzoned_dates() {
+        let feeds: Vec<Feed> = serde_json::from_str(include_str!("../sources.json")).unwrap();
+        let mut f = feeds.into_iter().find(market_day).unwrap();
+        let rss=br#"<rss version="2.0"><channel>
+          <item><title>FTSE MIB in rialzo</title><link>https://it.investing.com/news/test</link><pubDate>2026-03-20 23:59:00</pubDate></item>
+          <item><title>Saldi di InvestingPro</title><link>https://it.investing.com/news/promo</link><pubDate>2026-03-20 12:00:00</pubDate></item>
+          <item><title>News</title><link>https://it.investing.com.evil.example/news/test</link><pubDate>2026-03-20 12:00:00</pubDate></item>
+        </channel></rss>"#;
+        let items = reports(&f, rss).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].date, "2026-03-20");
+        assert!(items[0].published_at.is_empty());
+        assert_eq!(items[0].origin, "Investing.com");
+        f.url = "https://it.investing.com/unrelated".into();
+        assert!(reports(&f, rss).unwrap().is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires local public feed samples indexed by catalogue URL"]
+    fn market_samples() {
+        let root = std::path::PathBuf::from(std::env::var("RISCONTRO_MARKET_SAMPLES").unwrap());
+        let index: std::collections::BTreeMap<String, String> =
+            serde_json::from_slice(&std::fs::read(root.join("index.json")).unwrap()).unwrap();
+        let feeds: Vec<Feed> = serde_json::from_str(include_str!("../sources.json")).unwrap();
+        let mut seen = BTreeSet::new();
+        let mut sectors = BTreeSet::new();
+        let mut samples = vec![];
+        for f in feeds {
+            let Some(name) = index.get(&f.url) else {
+                continue;
+            };
+            let today = NaiveDate::parse_from_str(
+                std::fs::read_to_string(root.join("date.txt"))
+                    .unwrap()
+                    .trim(),
+                "%Y-%m-%d",
+            )
+            .unwrap();
+            let rows = parse_reports(
+                &f,
+                &std::fs::read(root.join(name)).unwrap(),
+                &mut Intake::default(),
+                Some(today),
+            )
+            .unwrap();
+            assert!(!rows.is_empty(), "{}", f.url);
+            for s in rows {
+                if !seen.insert(s.id.clone()) {
+                    continue;
+                }
+                assert!(!s.social && !s.local_only() && s.private_preview.is_empty());
+                let mut e = Event {
+                    id: s.id.clone(),
+                    sources: vec![s],
+                    ..Default::default()
+                };
+                reclassify(&mut e, "it");
+                let s = &e.sources[0];
+                if e.topic_key == "Markets" {
+                    sectors.insert(e.tag_keys[1].clone());
+                }
+                println!(
+                    "SAMPLE\t{}\t{}\t{}\t{}\t{}",
+                    f.outlet,
+                    e.topic,
+                    e.tags.get(1).map_or("", String::as_str),
+                    s.text.chars().count(),
+                    s.title
+                );
+                samples.push((s.date.clone(), e.title, e.sources));
+            }
+        }
+        assert_eq!(sectors.len(), 6);
+        std::fs::write(
+            root.join("public.json"),
+            serde_json::to_vec(&samples).unwrap(),
+        )
+        .unwrap();
     }
 }

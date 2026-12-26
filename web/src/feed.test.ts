@@ -322,3 +322,13 @@ it("mixes fresh subjects without promoting stale or duplicate stories", () => {
   expect(new Set(result.ordered).size).toBe(events.length);
   expect(rank(events, { ...empty, chronological: true }, now).ordered).toEqual(events);
 });
+
+it("makes room for fresh markets alongside science without repeating a story", () => {
+  const items = Array.from({length: 30}, (_, i) => ({...sample(i), topic_key:"Politics"}));
+  items[24].topic_key = "Environment";
+  items[25].topic_key = "Markets";
+  items[26].topic_key = "Science";
+  const {ordered} = rank(items, empty, now);
+  expect(ordered.slice(0, 10).map(e => e.id)).toEqual(expect.arrayContaining(["24", "25", "26"]));
+  expect(new Set(ordered).size).toBe(items.length);
+});

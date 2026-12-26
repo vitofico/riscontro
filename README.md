@@ -74,6 +74,12 @@ With [local translation](docs/operations.md#local-translation), you can read hea
 
 Private, noncommercial installations can enable [personal newspaper feeds](docs/sources.md#personal-newspaper-feeds). Riscontro reads RSS metadata and leaves the full article on the publisher’s site. Personal previews stay out of hosted AI requests and HTML exports.
 
+### Markets and finance
+
+On Android or the web, open **Today → Refine edition → Topic → Markets**. In Italian, choose **Oggi → Affina edizione → Argomento → Mercati**. A second selector appears for stocks and bonds, companies, macroeconomics, commodities, currencies and crypto, or personal finance. Available choices reflect the current edition. Select **All** in the second selector to return to the whole market desk. **Economy** includes these stories too.
+
+The reader shows dated reporting. Prices mentioned in an article belong to that report. A reading can explain the comparison period, a documented cause or who is affected when the sources support it. If the evidence is too thin for an article, the free preview remains available.
+
 ### Search the web edition
 
 Search for `affitti Roma` in either order. Use straight or curly double quotes for a phrase within one field, such as `"Banco de España"`. Combine alternatives with uppercase `OR` or `O`. Try `Roma -calcio OR Milano -calcio` to exclude football from both groups. Use `origin:ANSA` for a reporting origin and `host:example.org` for a publisher domain and its subdomains. Country names work in all five interface languages. Social posts are excluded.

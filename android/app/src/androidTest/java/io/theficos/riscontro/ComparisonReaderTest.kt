@@ -486,6 +486,42 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun marketFiltersAppearOnlyWhenNeeded() {
+        val report = Source("r", "Daily", "en", "Market report", "2026-12-24")
+        val market = Story("m", 1, report.title, report.date, "Markets", "IT", listOf(report),
+            topic_key = "Markets", tag_keys = listOf("Markets", "Stocks and bonds", "Economy"),
+            tags = listOf("Markets", "Stocks and bonds", "Economy"))
+        val stories = listOf(market, market.copy(id = "p", tag_keys = listOf("Markets", "Personal finance"),
+            tags = listOf("Markets", "Personal finance")), market.copy(id = "t", topic_key = "Technology",
+            topic = "Technology", tag_keys = emptyList(), tags = emptyList()))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
+                            var filters by remember { mutableStateOf(Refinements()) }
+                            val visible = refineEdition(stories, Profile(), filters)
+                            EditionFilters(stories, visible.size, filters) { filters = it }
+                            androidx.compose.material3.Text("Showing " + visible.joinToString { it.id })
+                        }
+                    }
+                }
+            }
+            tap("Refine edition")
+            awaitGone("Markets · All")
+            tap("Topic · All")
+            tap("Markets")
+            awaitText("Topic · Markets")
+            tap("Markets · All")
+            tap("Personal finance")
+            awaitText("Showing p")
+            capture("markets")
+            tap("Reset filters")
+            awaitText("Showing m, p, t")
+            awaitGone("Markets · All")
+        }
+    }
+
     @Test fun refineResetAndInspectListeningQueue() {
         val report = Source("r", "Daily", "en", "Park reopens", "2026-12-24")
         val story = Story("s", 1, report.title, report.date, "Nature", "IT", listOf(report))
