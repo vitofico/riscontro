@@ -28,4 +28,5 @@
     <string name="depth_standard">Estándar</string>
     <string name="depth_extended">Ampliado</string>
     <string name="article_citations">Fuentes citadas</string>
+    <string name="public_only">Buscar solo fuentes · Gratis</string>
 </resources>

@@ -21,6 +21,13 @@ internal fun SearchProviders() {
 
 // A lazy list can dispose the reading controls while the reader scrolls.
 // The detail owns this state, scoped to one session, story version and language.
+internal fun Snapshot.canReadPublic(original: Story, requested: Snapshot): Boolean {
+    val current = edition ?: return false
+    return canDispatch(requested) && current.live && current.managed && current.route != null &&
+        current.budget.spent < current.budget.limit && !original.hasAiSource &&
+        current.events.any { it.id == original.id && it.version == original.version && !it.hasAiSource }
+}
+
 internal class StoryResearch {
     var loading by mutableStateOf(false)
     var result by mutableStateOf<Story?>(null)
@@ -28,7 +35,7 @@ internal class StoryResearch {
     var manual by mutableStateOf(false)
     var requested by mutableStateOf(false)
 
-    suspend fun load(automatic: Boolean, fetch: suspend () -> Story?) {
+    suspend fun load(automatic: Boolean, read: (suspend (Story) -> Unit)? = null, fetch: suspend () -> Story?) {
         if (loading) return
         loading = true
         result = null
@@ -38,8 +45,13 @@ internal class StoryResearch {
         try {
             val found = fetch()
             if (found != null) {
-                result = found
                 manual = false
+                if (automatic && read != null && found.researchChecked && !found.insufficient &&
+                    found.id.startsWith("research-") && found.hasAiSource && found.sources.all { it.aiEligible }) {
+                    currentCoroutineContext().ensureActive()
+                    read(found)
+                }
+                result = found
             } else message = if (automatic) R.string.coverage_empty else R.string.discover_empty
         } catch (e: CancellationException) {
             throw e
@@ -91,11 +103,22 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
     val initial = post?.lang?.takeIf { it in locales } ?: language
     var locale by remember { mutableStateOf(initial) }
     val loading = state.loading
-    fun search(id: String?) {
+    val oneTap = !secondary && story != null && snapshot.canReadPublic(story, snapshot)
+    val prompt = tr(R.string.one_details) + " · 2 min"
+    fun search(id: String?, read: Boolean = false) {
         val query = if (id == null) terms.trim() else ""
         val lang = locale
         scope.launch {
-            state.load(id != null) {
+            val continueReading: (suspend (Story) -> Unit)? = if (read && oneTap && story != null) {
+                { found ->
+                    val now = reader.state.value
+                    if (!now.busy && now.snapshot.canReadPublic(story, snapshot) &&
+                        now.answer?.matches(found, language) != true) {
+                        reader.ask(found, prompt, "", ArticleRequest("news", "short"), web = true).join()
+                    }
+                }
+            } else null
+            state.load(id != null, continueReading) {
                 withContext(Dispatchers.IO) { Api(session.origin,session).research(language, query, lang, id) }
             }
         }
@@ -116,8 +139,8 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                         val enabled = !loading && !screen.busy
                         val match = state.result
                         if (match == null && !secondary) {
-                            Button({ search(story.id) }, Modifier.weight(1f), enabled = enabled) {
-                                Text(title + " · " + tr(R.string.one_online))
+                            Button({ search(story.id, oneTap) }, Modifier.weight(1f), enabled = enabled) {
+                                Text(title + " · " + tr(if (oneTap) R.string.one_cost else R.string.one_online))
                             }
                         } else {
                             TextButton({ if (match == null) search(story.id) else state.requested = !state.requested },
@@ -136,9 +159,17 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                         Text(tr(if (!story.hasAiSource) R.string.one_private else R.string.one_free),
                             style = MaterialTheme.typography.bodySmall)
                         SearchProviders()
+                        if (oneTap && state.result == null) {
+                            TextButton({ search(story.id) }, enabled = !loading && !screen.busy) {
+                                Text(tr(R.string.public_only))
+                            }
+                        }
                     }
                 }
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (loading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (screen.busy) Text(tr(R.string.studio_loading), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
                 if (state.message != 0) Text(tr(state.message), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.bodyMedium)
                 if (state.message == R.string.coverage_empty && story != null) {

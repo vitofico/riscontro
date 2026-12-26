@@ -172,7 +172,8 @@ private fun ArticleParagraph(claim: Claim, references: Map<String,Source>, actio
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, actions: PassageActions?,
-    sections: List<ReadingSection>, reports: List<Source>, extras: SourceExtras?, reset: @Composable () -> Unit) {
+    sections: List<ReadingSection>, reports: List<Source>, extras: SourceExtras?,
+    followUp: @Composable () -> Unit, reset: @Composable () -> Unit) {
     var open by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("all") }
@@ -253,6 +254,7 @@ internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, 
                 extras?.invoke(dismiss)
             }
         }, all, cited) { cited = null }
+        followUp()
         if (open) TextButton({ open = false }, Modifier.expandedState(true)) {
             Text(tr(R.string.studio_tools))
             DisclosureMark(true)

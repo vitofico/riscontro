@@ -5,6 +5,45 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ExplorationTest {
+    @Test fun onlyExplicitlyCheckedPublicResearchContinuesOnce() = kotlinx.coroutines.runBlocking {
+        val lookup = StoryResearch()
+        val source = Source("a", "One", "it", "Avviso", "2026-12-24")
+        val story = Story("research-public", 1, "Avviso", "2026-12-24", "Local", "IT", listOf(source))
+        val checked = checkNotNull(decodeResearch(json.encodeToString(Story.serializer(), story)))
+        val legacy = checkNotNull(decodeResearch(JsonObject(json.encodeToJsonElement(story).jsonObject - "insufficient").toString()))
+        val calls = mutableListOf<String>()
+        val read: suspend (Story) -> Unit = {
+            calls.add(it.id)
+            lookup.load(true) { error("Repeated tap") }
+        }
+        lookup.load(true, read) { checked }
+        assertEquals(checked, lookup.result)
+        for (result in listOf(legacy, checked.copy(insufficient = true), checked.copy(id = "primary"),
+                checked.copy(sources = listOf(source, source.copy(local_only = true))),
+                checked.copy(sources = listOf(source.copy(social = true))), null)) {
+            lookup.load(true, read) { result }
+        }
+        lookup.load(false, read) { checked }
+        lookup.load(true) { checked }
+        assertEquals(listOf("research-public"), calls)
+        assertFalse(lookup.loading)
+    }
+
+    @Test fun automaticReadingRequiresSameReaderVersionAndCredit() {
+        val source = Source("a", "One", "it", "Avviso", "2026-12-24", local_only = true)
+        val original = Story("personal", 1, "Avviso", "2026-12-24", "Local", "IT", listOf(source))
+        val edition = Edition(listOf(original), Budget(0, 1, 0), route = "low", live = true, managed = true)
+        val requested = Snapshot(session = Session("https://example.org", "", "a", "", Long.MAX_VALUE),
+            edition = edition, editionLanguage = "it", profile = Profile(language = "it"))
+        assertTrue(requested.canReadPublic(original, requested))
+        for (other in listOf(edition.copy(budget = Budget(1,1,0)), edition.copy(managed = false),
+                edition.copy(events = listOf(original.copy(version = 2))), edition.copy(route = null))) {
+            assertFalse(requested.copy(edition = other).canReadPublic(original, requested))
+        }
+        assertFalse(requested.copy(session = null).canReadPublic(original, requested))
+        assertFalse(requested.copy(editionLanguage = "es").canReadPublic(original, requested))
+    }
+
     @Test fun retainsEveryVerifiedPassageFromOneSourceInOrder() {
         val report = Source("a", "One", "it", "Avviso", "2026-12-24",
             text = "Il ponte è chiuso oggi. Riapre domani.")

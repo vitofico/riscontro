@@ -226,7 +226,13 @@ internal fun Exploration(
                 ids.mapNotNull { references[it] } + story.sources + turn.background.orEmpty() + originals
             }
             key(turn) {
-                StudioReading(turn.claims, references, actions, turn.sections, reports, extras) {
+                StudioReading(turn.claims, references, actions, turn.sections, reports, extras, followUp = {
+                    if (canAsk && !turn.insufficient && !composing && draft.isBlank()) {
+                        TextButton({ composing = true; focusDraft = true }, enabled = !busy) {
+                            Text(tr(R.string.ask))
+                        }
+                    }
+                }) {
                     TextButton({ resetting = true }, enabled = !busy) { Text(tr(R.string.deep_reset)) }
                 }
             }
@@ -240,6 +246,7 @@ internal fun Exploration(
             if (turn.insufficient || !canAsk) return@Column
             if (composing && !turn.fallback) Text(tr(R.string.deep_memory), style = MaterialTheme.typography.bodySmall)
         }
+        if (answer != null && !composing && draft.isBlank()) return@Column
         OutlinedTextField(draft, { edit(it) }, Modifier.fillMaxWidth()
             .onFocusChanged { if (it.isFocused) composing = true }
             .focusRequester(questionFocus).bringIntoViewRequester(questionPosition),
