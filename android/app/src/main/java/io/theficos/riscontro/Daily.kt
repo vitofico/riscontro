@@ -12,6 +12,13 @@ internal fun Story.localDay(zone: ZoneId = ZoneId.systemDefault()): String =
         .mapNotNull { runCatching { Instant.parse(it.published_at) }.getOrNull() }
         .maxOrNull()?.atZone(zone)?.toLocalDate()?.toString() ?: date
 
+internal fun Story.publicationMillis() =
+    sources.asSequence().filter { it.date == date && it.published_at.isNotBlank() }
+        .mapNotNull { runCatching { Instant.parse(it.published_at).toEpochMilli() }.getOrNull() }
+        .maxOrNull() ?: runCatching {
+            LocalDate.parse(date).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }.getOrDefault(Long.MIN_VALUE)
+
 private val space = Regex("\\s+")
 
 // Estimate only the text available inside Riscontro. Linked newspaper pages
@@ -53,13 +60,13 @@ internal fun Snapshot.digest(
     val chosen = mutableListOf<Story>()
     val covered = mutableSetOf<String>()
     var available = minutes * 60
-    fun fits(story: Story) = story.id !in covered && story.timeline.none { id -> chosen.any { it.id == id } } &&
+    fun fits(story: Story) = story.id !in covered && story.thread.none { id -> chosen.any { it.id == id } } &&
         story.seconds() <= available
     fun add(story: Story?) {
         if (story == null) return
         chosen.add(story)
         covered.add(story.id)
-        covered.addAll(story.timeline)
+        covered.addAll(story.thread)
         available -= story.seconds()
     }
     for (country in (profile.pins + "WORLD").distinct()) {

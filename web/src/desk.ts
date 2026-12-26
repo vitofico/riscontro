@@ -116,12 +116,12 @@ export function distinctiveFigures(story: Story) {
   const figures = reports.map((s) => {
     const numbers = new Set(
       (s.title + " " + s.text).match(
-        /(?<![\p{L}\d.,])\d+(?:[.,]\d+)?(?:\s?%)?(?![\p{L}\d])/gu,
+        /(?<![\p{L}\d.,])[+−-]?\d+(?:[.,]\d+)*(?:\s?%)?(?![\p{L}\d])/gu,
       ) ?? [],
     );
     for (const n of numbers) {
       const origins = mentions.get(n) ?? new Set<string>();
-      origins.add(s.origin);
+      origins.add(s.origin.trim().toLowerCase());
       mentions.set(n, origins);
     }
     return { source: s, numbers };

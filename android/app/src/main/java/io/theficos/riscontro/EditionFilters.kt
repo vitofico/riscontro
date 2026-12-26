@@ -13,9 +13,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
 
 internal enum class EditionSort(val label: Int) {
     DEFAULT(R.string.refine_default),
@@ -43,13 +40,6 @@ internal data class Refinements(
         )
     }
 }
-
-private fun Story.publicationMillis() =
-    sources.asSequence().filter { it.date == date && it.published_at.isNotBlank() }
-        .mapNotNull { runCatching { Instant.parse(it.published_at).toEpochMilli() }.getOrNull() }
-        .maxOrNull() ?: runCatching {
-            LocalDate.parse(date).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        }.getOrDefault(Long.MIN_VALUE)
 
 private val marketSectors = setOf("Stocks and bonds", "Companies", "Macroeconomics",
     "Commodities", "Currencies and crypto", "Personal finance")

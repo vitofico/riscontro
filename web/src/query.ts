@@ -129,7 +129,12 @@ function term(value: string): Predicate {
   if (value.startsWith("origin:"))
     return (index) => index.origins.includes(value.slice(7));
   if (value.startsWith("host:")) {
-    const host = value.slice(5).replace(/\.$/, "");
+    let host: string;
+    try {
+      host = new URL("https://" + value.slice(5)).hostname.replace(/\.$/, "");
+    } catch {
+      return () => false;
+    }
     return (index) =>
       !!host && index.hosts.some((h) => h === host || h.endsWith("." + host));
   }
@@ -151,14 +156,17 @@ export function compileQuery(query: string) {
   for (const raw of query
     .replace(/−/g, "-")
     .replace(/[“”«»]/g, '"')
-    .replace(/\bmedio\s+ambiente\b/giu, "ambiente")
+    .replace(/"[^"]*"|\bmedio\s+ambiente\b/giu, (part) =>
+      part.startsWith('"') ? part : "ambiente",
+    )
     .match(/-?"[^"]+"|\S+/gu) ?? []) {
     if (["OR", "O", "OU", "ODER"].includes(raw)) {
       if (groups.at(-1)!.length) groups.push([]);
       continue;
     }
     const negative = raw.startsWith("-") && raw.length > 1;
-    const test = term(normalize(negative ? raw.slice(1) : raw));
+    const token = negative ? raw.slice(1) : raw;
+    const test = term(/^host:/i.test(token) ? token.toLowerCase() : normalize(token));
     groups.at(-1)!.push(negative ? (index) => !test(index) : test);
   }
   if (!groups[0].length) return null;

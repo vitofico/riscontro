@@ -206,7 +206,7 @@ export function preview(text: string) {
 export function sensitive(story: Story) {
   return story.sources.some(
     (s) =>
-      /\b(gemelline|neonat[ioa]|bambin[ioa]|menor(?:es)?|niñ[oa]s?|beb[ée]s?|infants?|children|child|babies|baby|twins?)\b/iu.test(
+      /(?<!\p{L})(gemelline|neonat[ioa]|bambin[ioa]|menor(?:es)?|niñ[oa]s?|beb[ée]s?|infants?|children|child|babies|baby|twins?)(?!\p{L})/iu.test(
         s.title,
       ) &&
       /mort|muer|dead|died|uccis|gett[ao]|lanciat|asesin|fallec|kill|throw|threw|abus|violent|violenz|violencia/iu.test(

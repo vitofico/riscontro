@@ -7,6 +7,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DailyTest {
+    @Test fun replayPreservesRemotePinsAndClearsObsoleteRules() {
+        val base = Profile(following = listOf("a"), rules = mapOf("a" to FollowRule(confirm = true)))
+        val local = Snapshot(profile = base).edit(Edit("following", "a", false))
+            .edit(Edit("following", "a", true)).edit(Edit("pins", values = listOf("IT")))
+        val remote = base.copy(pins = listOf("ES"))
+        val replay = local.edits.fold(remote) { p, edit -> edit.applyTo(p) }
+        assertEquals(listOf("ES", "IT"), replay.pins)
+        assertTrue(replay.rules.isEmpty())
+    }
+
+    @Test fun frozenOrderFollowsMergedStoriesWithoutReopeningThem() {
+        val c = story("c").copy(aliases = listOf("b"))
+        val d = story("d")
+        val stories = listOf(c, d)
+        val snapshot = reader(stories)
+        val index = stories.associateBy { it.id }
+        assertEquals(c, snapshot.resolveStory(index, "b"))
+        assertEquals(d, snapshot.nextStory(index, listOf("b", "d"), c))
+        assertEquals(d, snapshot.nextStory(index, listOf("c", "b", "d"), c))
+    }
+
+    @Test fun relatedStoriesDoNotSuppressEachOther() {
+        val a = story("a").copy(timeline = listOf("b"), links = listOf(StoryLink("b", "related", "context")))
+        assertEquals(2, reader(listOf(a, story("b"))).digest(5, 0L).size)
+    }
+
     private fun story(id: String, region: String = "IT") =
         Story(id, 1, "Report $id", "2026-03-20", "Politica", region, emptyList())
 
