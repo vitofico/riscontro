@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -15,7 +16,16 @@ import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.*
 
 internal class Turn(val question: String, val claims: List<Claim>, val background: List<Source>? = null, val fallback: Boolean = false,
-    val reading: List<ReadingItem> = emptyList(), val article: Boolean = false)
+    val reading: List<ReadingItem> = emptyList(), val article: Boolean = false,
+    val sections: List<ReadingSection> = emptyList(), val coverage: String = "", val insufficient: Boolean = false)
+internal fun coverageLabel(name: String): Int? = when (name) {
+    "single" -> R.string.read_single
+    "multiple" -> R.string.read_multiple
+    "headlines" -> R.string.read_headlines
+    "limited" -> R.string.read_limited
+    else -> null
+}
+
 internal class ArticleRequest(val style: String, val depth: String, val angle: String = "general", val sources: List<String>? = null)
 
 private fun String.excerpt(limit: Int) = substring(0, offsetByCodePoints(0, minOf(limit, codePointCount(0, length))))
@@ -40,10 +50,10 @@ internal fun readingOptions(article: ArticleRequest?, turns: List<Turn>, web: Bo
             if (article.angle != "general") put("angle", article.angle)
         }
     }
-    turns.none { !it.fallback } -> null
+    turns.none { !it.fallback && !it.insufficient } -> null
     else -> buildJsonObject {
         putJsonArray("history") {
-            for (turn in turns.filterNot { it.fallback }.takeLast(3)) addJsonObject {
+            for (turn in turns.filterNot { it.fallback || it.insufficient }.takeLast(3)) addJsonObject {
                 put("question", turn.question.trim().excerpt(200))
                 put("answer", turn.claims.joinToString(" ") { it.text }.excerpt(440))
             }
@@ -84,7 +94,8 @@ internal fun Exploration(
     story: Story, answer: Answer?, evidence: Map<String, Source>, enabled: Boolean, busy: Boolean,
     draft: String, edit: (String) -> Unit, clear: () -> Unit,
     learned: ArticleRequest? = null, forget: () -> Unit = {},
-    suggestion: String? = null, consumed: () -> Unit = {}, canQuote: Boolean = true,
+    suggestion: String? = null, consumed: () -> Unit = {}, canAsk: Boolean = true,
+    extras: SourceExtras? = null, originals: List<Source> = emptyList(),
     send: (String, ArticleRequest?, Boolean) -> Unit
 ) {
     var depth by rememberSaveable(story.id) {
@@ -106,13 +117,13 @@ internal fun Exploration(
     }
     LaunchedEffect(suggestion) {
         if (suggestion != null) {
-            if (canQuote && story.canQuote) suggest(suggestion)
+            if (canAsk && story.canQuote) suggest(suggestion)
             consumed()
         }
     }
     val questionPosition = remember { BringIntoViewRequester() }
-    LaunchedEffect(focusDraft, busy) {
-        if (focusDraft && !busy) {
+    LaunchedEffect(focusDraft, busy, canAsk) {
+        if (focusDraft && !busy && canAsk && answer?.insufficient != true) {
             questionFocus.requestFocus()
             questionPosition.bringIntoView()
             focusDraft = false
@@ -150,19 +161,15 @@ internal fun Exploration(
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(tr(R.string.studio_loading))
         }
-        val questionButton: @Composable () -> Unit = {
-            TextButton({ composing = !composing }, Modifier.expandedState(composing)) {
-                Text(tr(R.string.one_ask) + if (draft.isNotBlank()) " · " + tr(R.string.draft) else "")
-                DisclosureMark(composing)
-            }
-        }
         if (answer == null) {
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton({ expanded = !expanded }, Modifier.expandedState(expanded)) {
                     Text(tr(R.string.one_options))
                     DisclosureMark(expanded)
                 }
-                questionButton()
+                val selection = if (canAsk && story.canQuote && !busy)
+                    PassageActions(LocalReaderResources.current.configuration.locales[0].language, ::suggest) else null
+                ReadingSources(story.sources + originals, selection, extras)
             }
             if (eligible.isEmpty()) Text(tr(R.string.studio_one))
             if (expanded) {
@@ -188,18 +195,16 @@ internal fun Exploration(
         var selected by remember(answer) { mutableIntStateOf(turns.lastIndex) }
         if (answer != null) {
             val turn = turns[selected]
-            val reading = turn.reading.ifEmpty { if (turn.fallback && found) story.source_reading else emptyList() }
+            val reading = turn.reading.ifEmpty { if ((turn.fallback || turn.insufficient) && found) story.source_reading else emptyList() }
             val references = remember(turn, evidence) { evidence + turn.background.orEmpty().associateBy { it.id } }
-            val article = turn.article && !turn.fallback && reading.isEmpty()
+            val article = turn.article && !turn.insufficient && !turn.fallback && reading.isEmpty()
             val title = when {
-                turn.fallback || reading.isNotEmpty() -> tr(R.string.from_sources)
-                article -> {
-                    val count = remember(turn, references) { articleWordCount(turn.claims, references) }
-                    tr(R.string.generated_article) + if (count > 0) " · $count " + tr(R.string.studio_words) else ""
-                }
+                turn.insufficient || turn.fallback || reading.isNotEmpty() -> tr(R.string.from_sources)
+                article -> tr(R.string.generated_article)
                 else -> turn.question
             }
-            Text(title, Modifier.bringIntoViewRequester(start).semantics { heading() },
+            val coverage = coverageLabel(turn.coverage)?.let { " · " + tr(it) }.orEmpty()
+            Text(title + coverage, Modifier.bringIntoViewRequester(start).semantics { heading() },
                 style = if (article) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleLarge,
                 color = if (article) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
             if (turns.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -207,32 +212,23 @@ internal fun Exploration(
                     FilterChip(index == selected, { selected = index }, { Text(tr(R.string.answer) + " " + (index + 1)) })
                 }
             }
+            if (turn.insufficient) Text(tr(R.string.read_free), style = MaterialTheme.typography.bodyMedium)
             if (reading.isNotEmpty()) SourceReading(reading, references)
-            if (turn.fallback) Text(tr(R.string.reading_unverified), style = MaterialTheme.typography.bodySmall)
-            else if (turn.claims.isEmpty()) Text(tr(R.string.insufficient))
-            val actions = if (canQuote && story.canQuote && !busy) PassageActions(answer.language, ::suggest) else null
-            key(turn) { StudioReading(turn.claims, references, actions) }
-            val cited = remember(turn) { turn.claims.flatMap { it.sources }.toSet() }
-            turn.background?.let { background ->
-                val reports = background.filterNot { it.id in cited }
-                if (reports.isEmpty()) {
-                    if (background.isEmpty() && reading.isEmpty()) Text(tr(R.string.deep_noweb), style = MaterialTheme.typography.bodySmall)
-                }
-                else {
-                    var reveal by remember(turn) { mutableStateOf(turn.claims.isEmpty() && reading.isEmpty()) }
-                    TextButton({ reveal = !reveal }, Modifier.fillMaxWidth().expandedState(reveal)) {
-                        Text(tr(R.string.one_results) + " · " + reports.size, Modifier.weight(1f))
-                        DisclosureMark(reveal)
-                    }
-                    if (reveal) {
-                        Text(tr(R.string.one_found))
-                        reports.forEachIndexed { index, report -> Report(report, compact = true, number = index + 1, actions = actions) }
-                    }
-                }
+            if (!turn.insufficient && turn.fallback)
+                Text(tr(R.string.reading_unverified), style = MaterialTheme.typography.bodySmall)
+            else if (!turn.insufficient && turn.claims.isEmpty() && reading.isEmpty()) Text(tr(R.string.insufficient))
+            if (turn.background?.isEmpty() == true && reading.isEmpty() && !turn.insufficient)
+                Text(tr(R.string.deep_noweb), style = MaterialTheme.typography.bodySmall)
+            val actions = if (canAsk && story.canQuote && !busy && !turn.insufficient)
+                PassageActions(answer.language, ::suggest) else null
+            val reports = remember(turn, story, originals, references) {
+                val ids = (turn.claims + turn.sections.flatMap { it.claims }).citationOrder(references)
+                ids.mapNotNull { references[it] } + story.sources + turn.background.orEmpty() + originals
             }
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                questionButton()
-                TextButton({ resetting = true }, enabled = !busy) { Text(tr(R.string.deep_reset)) }
+            key(turn) {
+                StudioReading(turn.claims, references, actions, turn.sections, reports, extras) {
+                    TextButton({ resetting = true }, enabled = !busy) { Text(tr(R.string.deep_reset)) }
+                }
             }
             if (resetting) ConfirmAction(R.string.reset_chat, R.string.deep_reset, { resetting = false }) {
                 resetting = false
@@ -241,8 +237,15 @@ internal fun Exploration(
                 edit("")
                 clear()
             }
+            if (turn.insufficient || !canAsk) return@Column
             if (composing && !turn.fallback) Text(tr(R.string.deep_memory), style = MaterialTheme.typography.bodySmall)
         }
+        OutlinedTextField(draft, { edit(it) }, Modifier.fillMaxWidth()
+            .onFocusChanged { if (it.isFocused) composing = true }
+            .focusRequester(questionFocus).bringIntoViewRequester(questionPosition),
+            maxLines = 5, enabled = !busy, isError = draft.length > 1000,
+            supportingText = if (draft.isBlank()) null else ({ QuestionCounter(draft) }),
+            label = { Text(tr(if (answer == null) R.string.one_ask else R.string.ask)) })
         if (composing) {
             if (found || answer != null || !expanded) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
             val prompt = tr(if (answer == null) R.string.deep_impact else R.string.deep_gaps)
@@ -253,9 +256,6 @@ internal fun Exploration(
                 edit(old)
                 questionFocus.requestFocus()
             }, enabled = !busy) { Text(tr(R.string.studio_restore)) }
-            OutlinedTextField(draft, { edit(it) }, Modifier.fillMaxWidth().focusRequester(questionFocus).bringIntoViewRequester(questionPosition), maxLines = 5, enabled = !busy,
-                isError = draft.length > 1000, supportingText = { QuestionCounter(draft) },
-                label = { Text(tr(R.string.ask)) })
             Button({ focus.clearFocus(); waiting = true; send(draft.trim(), null, web) }, enabled = enabled && validQuestion(draft)) {
                 Text(tr(R.string.send) + " · " + tr(R.string.one_cost))
             }

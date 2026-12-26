@@ -13,6 +13,7 @@ use std::{
 fn eligible(event: &Event) -> Option<&Source> {
     event.sources.iter().find(|s| {
         !s.social
+            && !s.context_only
             && !s.local_only()
             && crate::LANGUAGES.contains(&s.lang.as_str())
             && !s.title.trim().is_empty()
@@ -29,7 +30,7 @@ pub(super) fn keywords(title: &str) -> Vec<String> {
         let n = w.chars().count();
         let lower = w.to_lowercase();
         if !(3..=32).contains(&n) || w.chars().all(char::is_numeric) ||
-            " con per una dal del della delle degli alla sulle come che nel sono oggi dopo nuova nuovo dei tra gli sul dalla più the new from says for with and after why how over this that las los del por para que una con les des sur dans pour une est aux der den das die und mit von für ".split_whitespace().any(|s|s==lower) { continue }
+            " con per una dal del della delle degli alla sulle come che nel sono oggi dopo nuova nuovo dei tra gli sul dalla più the new from says for with and after why how can could does would over this that las los del por para que una con les des sur dans pour une est aux der den das die und mit von für ".split_whitespace().any(|s|s==lower) { continue }
         let proper =
             w.starts_with(char::is_uppercase) && (i > 0 || w.chars().all(char::is_uppercase));
         ranked.push((!proper, i, lower));
@@ -244,13 +245,15 @@ impl Provider<'_> {
 static CACHE: Mutex<Vec<(String, Instant, Vec<Source>)>> = Mutex::new(Vec::new());
 static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 
+mod expansion;
+
 type TitleTerms = std::collections::BTreeSet<String>;
 
 // Comparisons use the original edition graph. Search candidates are only background.
 // These aliases are for finding related coverage only. They must not
 // change clustering or turn two stories on the same topic into one event.
 fn coverage_terms(title: &str) -> TitleTerms {
-    live::terms(title)
+    let mut matched: TitleTerms = live::terms(title)
         .into_iter()
         .filter_map(|word| match word.as_str() {
             "cina" | "chine" | "chinas" => Some("china".into()),
@@ -259,13 +262,34 @@ fn coverage_terms(title: &str) -> TitleTerms {
             "missili" | "misil" | "misiles" | "missiles" | "marschflugkörper" => {
                 Some("missile".into())
             }
+            "truce" | "trêve" | "waffenruhe" | "waffenstillstand" => Some("ceasefire".into()),
+            "acqua" | "agua" | "wasser" => Some("water".into()),
+            "attacchi" | "offensiva" | "attaque" | "attaques" | "angriff" | "angriffe"
+            | "bombardata" | "bombardamento" | "frappes" | "strikes" => Some("attack".into()),
+            "blast" | "blasts" | "esplosione" | "esplosioni" | "explosions" => {
+                Some("explosion".into())
+            }
+            "missilistico" | "missilistici" | "raketen" => Some("missile".into()),
+            "noël" | "weihnachten" => Some("christmas".into()),
+            "frana" | "frane" | "deslizamiento" | "eboulement" | "erdrutsch" | "landslides" => {
+                Some("landslide".into())
+            }
+            "erdbeben" | "seisme" | "terremotos" => Some("earthquake".into()),
+            "flood" | "inondations" | "hochwasser" => Some("floods".into()),
+            "sanktionen" => Some("sanctions".into()),
+            "zölle" => Some("tariffs".into()),
             "finlandia" | "finnland" | "finlande" => Some("finland".into()),
+            "anni" | "anos" | "years" | "jahre" => None,
             "contra" | "dans" | "pour" | "avec" | "eine" | "einen" | "auch" | "nicht" | "noch"
             | "aber" | "neue" | "dopo" | "oggi" | "news" | "live" => None,
             _ if word.chars().any(char::is_alphabetic) => Some(word),
             _ => None,
         })
-        .collect()
+        .collect();
+    if matched.contains("missile") && (matched.contains("target") || matched.contains("targets")) {
+        matched.insert("attack".into());
+    }
+    matched
 }
 
 type Headline = (String, TitleTerms);
@@ -275,7 +299,7 @@ fn headlines_for_matching(event: &Event) -> Vec<Headline> {
     event
         .sources
         .iter()
-        .filter(|s| !s.social && (restricted || !s.local_only()))
+        .filter(|s| !s.social && !s.context_only && (restricted || !s.local_only()))
         .map(|s| (s.lang.clone(), coverage_terms(&s.title)))
         .filter(|(_, keys)| keys.len() >= 2)
         .collect()
@@ -305,13 +329,36 @@ fn relevance(seeds: &[Headline], report: &Source) -> Option<usize> {
             })
             .max();
     }
+    // Only consult excerpts already cleared for public use. Two words
+    // must independently match the title, even when the body is long.
+    let mut excerpt = None;
     seeds
         .iter()
         .filter_map(|(lang, keys)| {
             let hits = keys.intersection(&terms).count();
             let total = keys.len() + terms.len();
-            let short = *lang == report.lang && keys.len() <= 4 && terms.len() <= 5;
-            (hits >= 2 && (hits >= 3 || short) && hits * 6 >= total).then(|| hits * 100 / total)
+            // Two coincident names (or a place and a holiday) are not
+            // enough to identify a longer story. Short queries may still
+            // match a short title containing their complete subject.
+            let short = *lang == report.lang && keys.len() == 2 && terms.len() <= 5;
+            if hits >= 2
+                && (hits >= 3 || short)
+                && hits * 6 >= total
+                && !expansion::subject_only(keys, &terms, &report.title, hits)
+            {
+                return Some(hits * 100 / total);
+            }
+            if hits != 2 || report.text.is_empty() || report.social || report.local_only() {
+                return None;
+            }
+            let clues = excerpt.get_or_insert_with(|| {
+                coverage_terms(&report.text.chars().take(500).collect::<String>())
+            });
+            let extra = keys
+                .difference(&terms)
+                .filter(|word| clues.contains(*word))
+                .count();
+            (extra >= 2 && (hits + extra) * 2 >= keys.len()).then_some(hits * 100 / total)
         })
         .max()
 }
@@ -339,7 +386,9 @@ fn public_matches(event: &Event, edition: &[Event], seeds: &[Headline]) -> Vec<S
             {
                 continue;
             }
-            if let Some(score) = relevance(seeds, report) {
+            if let Some(score) = relevance(seeds, report)
+                && expansion::same_episode(event, report)
+            {
                 ranked.push((
                     score,
                     !report.text.trim().is_empty() && report.text.trim() != report.title.trim(),
@@ -446,6 +495,14 @@ fn distinct(event: &Event, candidates: Vec<Source>) -> Vec<Source> {
                 continue;
             }
             if r.url.starts_with("https://news.google.com/") {
+                // Some RSS search results retain a publisher suffix in the
+                // title ("Headline - Publication - Publisher group").
+                if r.title
+                    .rsplit_once(" - ")
+                    .is_some_and(|(headline, _)| titles.contains(&title_terms(headline)))
+                {
+                    continue;
+                }
                 if news_titles.iter().any(|old| repeated_headline(old, &terms)) {
                     continue;
                 }
@@ -458,7 +515,13 @@ fn distinct(event: &Event, candidates: Vec<Source>) -> Vec<Source> {
         titles.insert(terms);
         urls.insert(r.url.clone());
     }
-    found.truncate(8);
+    if found.len() > 8 {
+        let (mut current, background): (Vec<_>, Vec<_>) =
+            found.into_iter().partition(|s| !s.context_only);
+        current.truncate(8 - background.len().min(2));
+        current.extend(background.into_iter().take(2));
+        return current;
+    }
     found
 }
 
@@ -466,24 +529,41 @@ pub async fn search(event: &Event, edition: &[Event]) -> Vec<Source> {
     let seeds = headlines_for_matching(event);
     let mut reports = public_matches(event, edition, &seeds);
     let mut extra = external(event).await;
-    // Search keywords alone can match a namesake or an unrelated story.
-    // Government and science queries may use translated keywords, so keep
-    // their provider-specific filters for ordinary news.
+    // Institutional results already match the original or locally
+    // translated headline. For research events, require original terms too.
     extra.retain(|report| {
         let require_match = event.id.starts_with("research-")
             || report.url.starts_with("https://news.google.com/")
             || report.outlet == "Wikipedia";
-        !require_match || relevance(&seeds, report).is_some()
+        !require_match || expansion::related(event, &seeds, report)
     });
     reports.extend(extra);
     distinct(event, reports)
+}
+
+async fn related_public(event: &Event, events: &[Event], seeds: &[Headline]) -> Vec<Source> {
+    let mut candidates = public_matches(event, events, seeds);
+    if !candidates.is_empty() {
+        let public = Event {
+            date: event.date.clone(),
+            sources: candidates.clone(),
+            ..Default::default()
+        };
+        let mut results = external(&public).await;
+        results.retain(|report| expansion::related(event, seeds, report));
+        candidates.extend(distinct(&public, results));
+    }
+    distinct(event, candidates)
 }
 
 async fn external(event: &Event) -> Vec<Source> {
     let Some(source) = eligible(event) else {
         return vec![];
     };
-    let key = live::digest(format!("{}:{}:{}", source.lang, event.date, source.title));
+    let key = live::digest(format!(
+        "{}:{}:{}:{}",
+        source.lang, event.date, source.outlet, source.title
+    ));
     if let Some((_, _, results)) = CACHE
         .lock()
         .unwrap()
@@ -510,14 +590,29 @@ async fn external(event: &Event) -> Vec<Source> {
             .map(|s| keywords(s))
             .unwrap_or_default()
     };
-    let (a, b, c, news) = tokio::join!(
+    let (native, alternate) = expansion::queries(source, &words, &english);
+    let (a, b, c, news, additional) = tokio::join!(
         Provider::Wiki(&source.lang).lookup(&words),
         Provider::Government.lookup(&english),
         Provider::Science.lookup(&english),
-        headlines(&source.lang, &words, Some(&event.date))
+        headlines(&source.lang, &native, Some(&event.date)),
+        headlines("en", &alternate, Some(&event.date))
     );
     let mut found: Vec<_> = [a, b, c].into_iter().flatten().collect();
-    let reports = select_news(source, &found, news.unwrap_or_default());
+    // Two provider keywords are insufficient. Compare the whole headline
+    // before using any reference extract to promote other headlines.
+    let mut seeds = vec![(source.lang.clone(), coverage_terms(&source.title))];
+    if let Some(title) = pivot.get(&source.id) {
+        seeds.push(("en".into(), coverage_terms(title)));
+    }
+    found.retain(|report| expansion::related(event, &seeds, report));
+    let reports = expansion::balanced_news(
+        event,
+        source,
+        &found,
+        news.unwrap_or_default(),
+        additional.unwrap_or_default(),
+    );
     found.extend(reports);
     if found.is_empty() {
         return found;
@@ -726,7 +821,7 @@ fn news(bytes: &[u8], lang: &str, words: &[String], date: Option<&str>) -> Optio
                     || url.as_str().len() > 2048
                     || title.chars().count() < 8
                     || outlet.is_empty()
-                    || crate::catalogue::personal_outlet(&outlet)
+                    || expansion::restricted_outlet(&outlet)
                     || [
                         "open",
                         "il fatto quotidiano",
@@ -743,9 +838,7 @@ fn news(bytes: &[u8], lang: &str, words: &[String], date: Option<&str>) -> Optio
                         "tiktok",
                     ]
                     .contains(&outlet.to_lowercase().as_str())
-                    || !words
-                        .iter()
-                        .all(|w| lower.split(|c: char| !c.is_alphanumeric()).any(|x| x == w))
+                    || !expansion::matches_query(words, &lower, date.is_some())
                     || date.is_some_and(|day| !near_event(day, &published))
                     || !seen.insert(lower)
                 {
@@ -772,6 +865,7 @@ pub(super) struct Lookup {
     #[serde(flatten)]
     event: Event,
     source_reading: Vec<crate::translation::ReadingItem>,
+    pub insufficient: bool,
 }
 
 pub(super) async fn lookup(
@@ -803,19 +897,7 @@ pub(super) async fn lookup(
                     .iter()
                     .map(|title| (q.lang.clone(), coverage_terms(title))),
             );
-            let mut candidates = public_matches(event, &events, &seeds);
-            if !candidates.is_empty() {
-                let public = Event {
-                    date: event.date.clone(),
-                    sources: candidates.clone(),
-                    ..Default::default()
-                };
-                let mut results = external(&public).await;
-                results.retain(|report| relevance(&seeds, report).is_some());
-                candidates.extend(distinct(&public, results));
-                candidates.sort_by_cached_key(|r| std::cmp::Reverse(relevance(&seeds, r)));
-            }
-            candidates
+            related_public(event, &events, &seeds).await
         }
     } else {
         let lang = if crate::LANGUAGES.contains(&q.language.as_str()) {
@@ -865,9 +947,10 @@ pub(super) async fn lookup(
     };
     // Return a readable extract in the edition language. Keep the original
     // reports in the evidence store for later, explicitly requested answers.
-    let reports = event.sources.clone();
+    let evidence = event.clone();
+    let insufficient = crate::answers::insufficient(&evidence, &[]);
     let (source_reading, ()) = tokio::join!(
-        crate::translation::source_reading(reports.iter(), &q.lang),
+        crate::translation::source_reading(evidence.sources.iter(), &q.lang),
         async {
             if q.event.is_some() {
                 crate::translation::present(std::slice::from_mut(&mut event), &q.lang).await;
@@ -882,9 +965,10 @@ pub(super) async fn lookup(
     results.push(ResultSet {
         reader,
         created: Instant::now(),
-        event: event.clone(),
+        event: evidence,
     });
     Ok(axum::Json(Some(Lookup {
+        insufficient,
         event,
         source_reading,
     })))

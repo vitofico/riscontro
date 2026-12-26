@@ -1,3 +1,4 @@
+import {createPortal} from "react-dom";
 import {useState, type ReactNode} from "react";
 import {originLink, type Article, type Claim, type Language} from "./data";
 import {readingCopy} from "./reading";
@@ -20,7 +21,8 @@ export function matchText(c:Claim, query:string, source:string, filter:typeof fi
     ({all:true,figures:/\p{N}/u.test(c.text),single:count===1,multi:count>1,marked})[filter];
 }
 
-export function Studio({claims,sources,lang,busy,explain,children}:{
+export function Studio({claims,sources,lang,busy,explain,children,toolSlot}:{
+  toolSlot: HTMLDivElement | null;
   claims:Claim[]; sources:Article[]; lang:Language; busy:boolean; explain?:(text:string)=>void;
   children:(claims:Claim[],actions?: (claim:Claim)=>ReactNode)=>ReactNode;
 }) {
@@ -41,7 +43,6 @@ export function Studio({claims,sources,lang,busy,explain,children}:{
   const pos=Math.max(0,Math.min(matches.length-1,page));
   const shown=focus?matches.slice(pos,pos+1):matches;
   const text=citedText(shown,sources);
-  const count=claims.map(c=>c.text).join(" ").match(/\S+/gu)?.length??0;
   return <div className={"studio"+(large?" large":"")+(space?" spacious":"")}>
     {(source||query||filter!=="all") && <button className="prep" onClick={()=>{limit("");find("");pick("all");go(0)}}>
       {l.clear} · {matches.length}/{claims.length}</button>}
@@ -60,8 +61,8 @@ export function Studio({claims,sources,lang,busy,explain,children}:{
       }}><Bookmark size={15}/>{marks.has(c)?l.unmark:l.mark} · {claims.indexOf(c)+1}</button>
       {explain && <button disabled={busy} onClick={()=>explain(c.text)}>{readingCopy[lang].explain}</button>}
     </div> : undefined)}
-    <details onToggle={e=>expand(e.currentTarget.open)}>
-      <summary><BookOpen size={16}/> {l.tools}{count > 1 && " · " + count + " " + l.words}</summary>
+    {toolSlot && createPortal(<details className="studio-tools" onToggle={e=>expand(e.currentTarget.open)}>
+      <summary><BookOpen size={16}/> {l.tools}</summary>
       <input type="search" value={query} placeholder={l.find} aria-label={l.find}
         onChange={e=>{find(e.target.value);go(0)}}/>
       <div className="studio-row">{filters.map(id=><button key={id} aria-pressed={id===filter}
@@ -81,6 +82,6 @@ export function Studio({claims,sources,lang,busy,explain,children}:{
         }}>{text && copied===text?<><Check size={16}/>{l.copied}</>:<><Copy size={16}/>{l.copy}</>}</button>
       </div>
       {text && manual===text && <textarea readOnly aria-label={l.copy} value={text} onFocus={e=>e.target.select()}/>}
-    </details>
+    </details>, toolSlot)}
   </div>
 }

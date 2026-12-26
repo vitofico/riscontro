@@ -101,7 +101,7 @@ impl Reading {
 
     pub fn task(&self) -> &'static str {
         if self.is_article() {
-            "article-v2"
+            "article-v3"
         } else if self.web || !self.history.is_empty() {
             "reading-v1"
         } else {
@@ -201,7 +201,7 @@ impl Reading {
         };
         let length = match article.depth {
             Depth::Flash => "up to 90 words in 1–3 claims",
-            Depth::Short => "up to 300 words in 2–5 paragraphs, fewer when evidence is thin",
+            Depth::Short => "up to 450 words in 2–7 paragraphs, fewer when evidence is thin",
             Depth::Medium => "up to 850 words in 5–10 claims",
             Depth::Long => "up to 1600 words in 8–12 claims",
         };

@@ -99,7 +99,7 @@ class ComparisonReaderTest {
                 activity.setContent {
                     ReaderLanguage("en") {
                         Column(Modifier.safeDrawingPadding().imePadding()) {
-                            Detail(reader, sample(park), park, false, null, {}, {}, {})
+                            Detail(reader, sample(park), park, false, null, {}, {}, open = {})
                         }
                     }
                 }
@@ -288,7 +288,9 @@ class ComparisonReaderTest {
             tap("Fonti · 2")
             awaitText("Filtra articoli")
             awaitText(other.title)
-            tap("Fonti · 2")
+            awaitText("Cerca per parole chiave")
+            tap("Chiudi")
+            awaitGone("Filtra articoli")
             tap("Prossima notizia")
             awaitText(next.title)
             tap("Fonti · 1")
@@ -525,6 +527,55 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun manualSearchRestoresPaidReadingAndLastCreditHidesQuestionAndToken() {
+        val lookup = StoryResearch()
+        val found = source.copy(id = "s", outlet = "Second", title = "Un altro punto di vista")
+        val match = park.copy(id = "research-reload", title = found.title, sources = listOf(found),
+            summary = "Risultato pubblico.", display_lang = "it")
+        val original = park.copy(display_lang = "it")
+        fun answer(story: Story, body: String) = Answer(story.id, story.version, "it", "Leggi",
+            listOf(Claim("overview", body, listOf(story.sources.first().id))), article = true)
+        val paid = answer(match, "Una lettura già addebitata.")
+        val primary = answer(original, "La lettura principale.")
+        val active = mutableStateOf(paid)
+        val exhausted = mutableStateOf(false)
+        kotlinx.coroutines.runBlocking { lookup.load(false) { match } }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        val base = sample(original)
+                        val edition = checkNotNull(base.snapshot.edition).copy(managed = !exhausted.value,
+                            budget = Budget(if (exhausted.value) 1 else 0, 1, 0))
+                        val screen = base.copy(snapshot = base.snapshot.copy(editionLanguage = "it", edition = edition,
+                            profile = base.snapshot.profile.copy(language = "it")), answer = active.value)
+                        Column(Modifier.safeDrawingPadding()) {
+                            Detail(reader, screen, original, false, null, {}, {}, lookup, {})
+                        }
+                    }
+                }
+            }
+            awaitText("Una lettura già addebitata.")
+            awaitText("Chiedi su questa storia")
+            tap("Torna alla notizia")
+            awaitText("Altre fonti trovate · 1")
+            awaitGone("Una lettura già addebitata.")
+            tap("Altre fonti trovate · 1")
+            awaitText("Una lettura già addebitata.")
+            scenario.onActivity { exhausted.value = true }
+            awaitGone("Chiedi su questa storia")
+            awaitGone("Token per questa richiesta")
+            awaitText("Fonti · 2")
+            tap("Torna alla notizia")
+            scenario.onActivity { active.value = primary; exhausted.value = false }
+            awaitText("La lettura principale.")
+            tap("Altre fonti trovate · 1")
+            awaitText("Risultato pubblico.")
+            awaitGone("La lettura principale.")
+        }
+    }
+
     @Test fun ninePublicResultsStayReadableAfterRejection() {
         val lookup = StoryResearch()
         val reports = (1..9).map { source.copy(id = "s$it", title = "Titolo $it", outlet = "Testata $it",
@@ -555,19 +606,30 @@ class ComparisonReaderTest {
             awaitText("Traduzione automatica")
             awaitText("Leggi con le fonti trovate")
             scenario.onActivity { shown.value = result }
-            awaitText("Altre fonti trovate · 9")
+            awaitText("Fonti · 9")
             awaitGone("Aggiorna la rassegna")
             awaitText("Dalle fonti")
             awaitText(reading.last().text)
             awaitGone("Fonti citate")
             awaitGone("2 min")
+            awaitGone("Nessun paragrafo corrispondente")
             capture("findings")
-            tap("Tutti i risultati")
+            tap("Fonti · 9")
             awaitText("Titolo 1")
+            tap("Chiudi")
+            awaitGone("Titolo 1")
+            scenario.onActivity { shown.value = null }
+            kotlinx.coroutines.runBlocking { lookup.load(true) { match.copy(insufficient = true, coverage = "headlines") } }
+            awaitText("Solo titoli")
+            awaitText("Nessuna richiesta IA addebitata")
+            awaitText(reading.first().text)
+            awaitGone("Leggi con le fonti trovate")
+            awaitGone("1 richiesta IA")
+            capture("insufficient")
         }
     }
 
-    @Test fun unverifiedArticleShowsSearchResultsInline() {
+    @Test fun unverifiedArticleShowsSearchResultsInSources() {
         val report = Source("r", "RaiNews", "it", "La tregua a Kherson", "2026-12-25")
         val story = Story("s", 1, report.title, report.date, "Mondo", "IT", listOf(report))
         val found = report.copy(id = "web", outlet = "DIRE", title = "Il contesto della tregua", url = "https://example.org/news")
@@ -583,17 +645,18 @@ class ComparisonReaderTest {
                 }
             }
             awaitText("La richiesta è stata conteggiata")
-            awaitText(found.title)
             awaitGone("Verifica il tuo account")
             capture("fallback")
+            tap("Fonti · 2")
+            awaitText(found.title)
         }
     }
 
     @Test fun generatedArticleUsesNumberedReferencesAndKeepsTheOriginalsAccessible() {
         val first = source.copy(id = "a", outlet = "La Piazza", lang = "it", title = "Riapre il parco lungo il fiume",
             text = "Il sentiero torna accessibile sabato.")
-        val second = first.copy(id = "b", outlet = "Il Diario", title = "La riapertura del ponte",
-            text = "Il ponte è ancora chiuso.")
+        val second = first.copy(id = "b", outlet = "The Daily", lang = "en", title = "Bridge reopening",
+            text = "The bridge is still closed.")
         val third = first.copy(id = "c", outlet = "La Riva", title = "Nuova pista ciclabile", text = "")
         val story = park.copy(title = first.title, sources = listOf(first), summary = "Estratto iniziale del giornale.",
             display_lang = "it")
@@ -601,12 +664,16 @@ class ComparisonReaderTest {
             Claim("overview", "Da sabato si potrà tornare a percorrere il sentiero sulla riva del fiume. " +
                 "I lavori hanno richiesto sei mesi, durante i quali il parco è rimasto chiuso.", listOf("a")),
             Claim("context", "Per attraversare il fiume bisognerà ancora usare il ponte della stazione. " +
-                "La passerella del parco resterà chiusa fino a marzo.", listOf("b")),
+                "La passerella del parco resterà chiusa fino a marzo.", listOf("b"),
+                listOf(EvidencePassage("b", "The bridge is still closed.", "Il ponte è ancora chiuso."),
+                    EvidencePassage("b", "Bridge reopening", "Riapertura del ponte"))),
             Claim("context", "Chi arriva in bicicletta potrà invece entrare dal cancello nord, collegato alla nuova pista ciclabile.", listOf("c", "a"))
         )
         val edition = sample(story)
         val answer = Answer(story.id, story.version, "it", "Approfondisci · 2 min", claims,
-            background = listOf(second, third), article = true)
+            background = listOf(second, third), article = true, coverage = "multiple",
+            sections = listOf(ReadingSection("question", "E il ponte?", listOf(
+                Claim("context", "Il ponte resta chiuso.", listOf("b"))))))
         val screen = edition.copy(snapshot = edition.snapshot.copy(editionLanguage = "it",
             profile = edition.snapshot.profile.copy(language = "it")), answer = answer)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -617,7 +684,7 @@ class ComparisonReaderTest {
                         activity.ReaderTheme {
                             Surface(Modifier.fillMaxSize()) {
                                 Column(Modifier.safeDrawingPadding()) {
-                                    Detail(reader, screen, story, false, null, {}, {}, {})
+                                    Detail(reader, screen, story, false, null, {}, {}, open = {})
                                 }
                             }
                         }
@@ -626,7 +693,9 @@ class ComparisonReaderTest {
             }
             awaitText("Lettura IA")
             awaitText("[3,1]")
-            awaitText("Fonti citate · 3")
+            awaitText("Più fonti")
+            awaitText("E il ponte?")
+            awaitGone("Il ponte resta chiuso.")
             awaitGone("2 min")
             awaitGone(story.summary)
             awaitGone(second.outlet)
@@ -638,10 +707,22 @@ class ComparisonReaderTest {
             }
             val action = node.actionList.first { it.label?.contains("Fonti citate [2]") == true }
             assertTrue(node.performAction(action.id))
-            awaitText(second.title)
+            awaitText("«Il ponte è ancora chiuso.»")
+            awaitText("«Riapertura del ponte»")
+            awaitGone(second.title)
+            awaitGone(second.text)
             awaitGone(third.title)
+            capture("sources")
+            tap("Originale · EN")
+            awaitText("«Bridge reopening»")
+            awaitText(second.text)
             tap("Chiudi")
             awaitGone(second.title)
+            tap("E il ponte?")
+            awaitText("Il ponte resta chiuso.")
+            capture("sections")
+            tap("E il ponte?")
+            awaitGone("Il ponte resta chiuso.")
         }
     }
 
@@ -667,16 +748,19 @@ class ComparisonReaderTest {
                 }
             }
             awaitGone("Cerca sul web")
-            tap("Formato e fonti")
+            tap("Opzioni di lettura")
             awaitText("Cerca sul web")
-            tap("Formato e fonti")
+            tap("Opzioni di lettura")
             awaitText("1 richiesta IA")
             awaitGone("Leggi con IA")
             awaitGone("Tecnico")
             tap("Approfondisci")
-            awaitText("Lettura IA · 3 parole")
+            awaitText("Lettura IA")
+            awaitGone("3 parole")
             awaitGone("2 min")
             awaitText("Articolo news short")
+            awaitGone("Strumenti di lettura")
+            tap("Fonti · 1")
             tap("Strumenti di lettura")
             tap("Un paragrafo alla volta")
             tap("Strumenti di lettura")
@@ -685,10 +769,12 @@ class ComparisonReaderTest {
             awaitText("Togli segno")
             tap("Tutti · 1/1")
             awaitGone("Paragrafo 1")
-            tap("Fonti citate · 1")
+            tap("Fonti · 1")
             awaitText("Il nuovo parco")
             tap("Chiudi")
             awaitGone("Il nuovo parco")
+            tap("Fonti · 1")
+            tap("Strumenti di lettura")
             tap("Nuova conversazione")
             awaitText("Cancellare la conversazione")
             tap("Chiudi")
@@ -696,7 +782,7 @@ class ComparisonReaderTest {
             tap("Nuova conversazione")
             awaitText("Cancellare la conversazione")
             tap("Nuova conversazione")
-            tap("Formato e fonti")
+            tap("Opzioni di lettura")
             awaitText("Cerca sul web")
             awaitText("Cosa è successo, perché conta")
             awaitGone("Articolo news short")

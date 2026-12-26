@@ -59,44 +59,120 @@ internal fun citedText(claims: List<Claim>, references: Map<String,Source>): Str
 internal fun Claim.hasReferences(references: Map<String, Source>) =
     sources.isNotEmpty() && sources.all { it in references }
 
-private val word = Regex("\\S+")
-internal fun articleWordCount(claims: List<Claim>, references: Map<String, Source>) =
-    claims.filter { it.hasReferences(references) }.sumOf { word.findAll(it.text).count() }
-
 internal fun List<Claim>.citationOrder(references: Map<String, Source>) =
     filter { it.hasReferences(references) }.flatMap { it.sources }.distinct()
 
+internal typealias SourceExtras = @Composable (dismiss: () -> Unit) -> Unit
+
+internal fun Claim.excerptsFor(source: Source): List<EvidencePassage> =
+    if (!source.aiEligible || source.id !in sources) emptyList() else passages.filter {
+        it.source == source.id && it.text.isNotBlank() && (it.text in source.title || it.text in source.text)
+    }
+
+@Composable
+private fun EvidenceReport(
+    source: Source, number: Int, excerpts: List<EvidencePassage>, actions: PassageActions?
+) {
+    val translated = excerpts.any { !it.translation.isNullOrBlank() }
+    var original by remember(source, excerpts) { mutableStateOf(false) }
+    // A cited headline is already shown by the report. Quote it once there.
+    val passages = if (translated) excerpts else excerpts.filterNot { it.text == source.title }
+    if (passages.isNotEmpty()) {
+        val label = tr(if (translated) R.string.translated_item else R.string.read_excerpt)
+        Text("[" + number + "] " + source.outlet + " · " + label,
+            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
+        for (excerpt in passages) {
+            val translation = excerpt.translation?.takeIf { it.isNotBlank() }
+            Text("«" + (translation ?: excerpt.text) + "»", Modifier.padding(vertical = 6.dp),
+                style = MaterialTheme.typography.bodyLarge)
+        }
+        if (translated) {
+            TextButton({ original = !original }, Modifier.expandedState(original)) {
+                Text(tr(R.string.original_lang, source.lang.uppercase()))
+                DisclosureMark(original)
+            }
+            if (original) excerpts.filter { !it.translation.isNullOrBlank() && it.text != source.title }.forEach {
+                Text(passage("«" + it.text + "»", source.lang), style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+    }
+    if (!translated || original) Report(source, compact = true, number = number, actions = actions,
+        quotedHeadline = excerpts.any { it.text == source.title })
+    else OriginalLink(source, compact = true)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ArticleSources(
-    shown: List<String>, order: List<String>, references: Map<String, Source>,
-    actions: PassageActions?, dismiss: () -> Unit
+internal fun ReadingSources(
+    reports: List<Source>, actions: PassageActions? = null, extras: SourceExtras? = null,
+    claims: List<Claim> = emptyList(), focus: Claim? = null, clear: () -> Unit = {}
 ) {
-    ModalBottomSheet(onDismissRequest = dismiss,
+    val references = remember(reports) { reports.distinctBy { it.id }.associateBy { it.id } }
+    val cited = remember(claims, references) { claims.citationOrder(references) }
+    val order = remember(cited, references) { (cited + references.keys).distinct() }
+    var open by remember { mutableStateOf(false) }
+    TextButton({ open = true }) { Text(tr(R.string.sources) + " · " + order.size) }
+    if (!open && focus == null) return
+    fun dismiss() { open = false; clear() }
+    val quotation = actions?.let { PassageActions(it.language) { text -> dismiss(); it.draft(text) } }
+    ModalBottomSheet(onDismissRequest = ::dismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text(tr(R.string.article_citations), Modifier.weight(1f).semantics { heading() },
-                style = MaterialTheme.typography.titleLarge)
-            TextButton(dismiss) { Text(tr(R.string.close)) }
+            Text(tr(if (focus == null) R.string.sources else R.string.article_citations),
+                Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            TextButton(::dismiss) { Text(tr(R.string.close)) }
         }
-        val quotation = actions?.let { PassageActions(it.language) { text -> dismiss(); it.draft(text) } }
-        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            itemsIndexed(shown, key = { _, id -> id }) { _, id ->
-                val source = references[id] ?: return@itemsIndexed
-                Text("[" + (order.indexOf(id) + 1) + "]", color = MaterialTheme.colorScheme.secondary,
-                    style = MaterialTheme.typography.labelLarge)
-                Report(source, actions = quotation)
+        key(focus) {
+            val sources = order.mapNotNull { references[it] }
+            val news = sources.filterNot { it.social }
+            var filter by remember { mutableStateOf(ReportFilter()) }
+            val matches = filter.matching(news)
+            val grouped = when {
+                focus != null -> sources.filter { it.id in focus.sources }
+                filter == ReportFilter() -> sources
+                else -> matches + sources.filter { it.social }
+            }
+            LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (focus == null) {
+                    if (extras != null) item { extras(::dismiss) }
+                    if (news.size > 1) item { ReportTools(news, matches.size, filter) { filter = it } }
+                }
+                itemsIndexed(grouped, key = { _, source -> source.id }) { index, source ->
+                    val number = order.indexOf(source.id) + 1
+                    if (focus == null && cited.isNotEmpty() && filter == ReportFilter() &&
+                        (index == 0 || index == cited.size)) {
+                        Text(tr(if (index == 0) R.string.article_citations else R.string.read_originals),
+                            Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                    }
+                    val excerpts = (focus?.let { listOf(it) } ?: claims).flatMap { it.excerptsFor(source) }.distinct()
+                    EvidenceReport(source, number, excerpts, quotation)
+                }
+                if (focus != null) item {
+                    TextButton({ open = true; clear() }) { Text(tr(R.string.all_results) + " · " + order.size) }
+                }
             }
         }
     }
 }
 
+@Composable
+private fun ArticleParagraph(claim: Claim, references: Map<String,Source>, actions: PassageActions?,
+    ids: List<String>, body: androidx.compose.ui.text.TextStyle, cite: (Claim) -> Unit) {
+    if (claim.hasReferences(references)) {
+        val sources = claim.sources.distinct()
+        val marker = sources.joinToString(",", "[", "]") { (ids.indexOf(it) + 1).toString() }
+        val quotation = actions?.takeIf { sources.all { references[it]?.aiEligible == true } }
+        ReadingText(AnnotatedString(claim.text), quotation, Modifier.padding(bottom = 6.dp),
+            body, citation = Citation(marker) { cite(claim) })
+    } else Text(tr(R.string.insufficient))
+}
+
 @Suppress("DEPRECATION")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, actions: PassageActions?) {
-    if (claims.isEmpty()) return
+internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, actions: PassageActions?,
+    sections: List<ReadingSection>, reports: List<Source>, extras: SourceExtras?, reset: @Composable () -> Unit) {
     var open by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("all") }
@@ -109,15 +185,20 @@ internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, 
     val matches = matchingParagraphs(claims, query, filter, marked, source)
     val pos = page.coerceIn(0, matches.lastIndex.coerceAtLeast(0))
     val shown = if (focus) matches.drop(pos).take(1) else matches
-    val ids = remember(claims, references) { claims.citationOrder(references) }
-    var cited by remember(claims, references) { mutableStateOf<List<String>?>(null) }
-    cited?.let { ArticleSources(it, ids, references, actions) { cited = null } }
+    val context = remember(sections, references) { sections.filter {
+        it.title.isNotBlank() && it.claims.isNotEmpty() && it.claims.all { claim ->
+            claim.hasReferences(references) && claim.sources.all { id -> references[id]?.aiEligible == true }
+        }
+    } }
+    val all = remember(claims, context) { claims + context.flatMap { it.claims } }
+    val ids = remember(all, references) { all.citationOrder(references) }
+    var cited by remember { mutableStateOf<Claim?>(null) }
     if (matches.size < claims.size || query.isNotEmpty() || source.isNotEmpty() || filter != "all") {
         TextButton({ query = ""; filter = "all"; source = "" }) {
             Text(tr(R.string.studio_clear) + " · ${matches.size}/${claims.size}")
         }
     }
-    if (matches.isEmpty()) Text(tr(R.string.studio_empty))
+    if (claims.isNotEmpty() && matches.isEmpty()) Text(tr(R.string.studio_empty))
     if (focus && matches.isNotEmpty()) {
         LinearProgressIndicator(progress = { (pos + 1f) / matches.size }, modifier = Modifier.fillMaxWidth())
         FlowRow {
@@ -127,20 +208,14 @@ internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, 
         }
     }
     val prompt = tr(R.string.deep_explain)
+    val normal = MaterialTheme.typography.bodyLarge
+    val size = normal.fontSize.value + if (large) 4 else 0
+    val body = if (!large && !space) normal else normal.copy(fontSize = size.sp,
+            lineHeight = (size * (if (space) 1.95 else 1.58)).sp)
     for (index in shown) key(index) {
         val claim = claims[index]
-        val normal = MaterialTheme.typography.bodyLarge
-        val size = normal.fontSize.value + if (large) 4 else 0
-        val body = if (!large && !space) normal else normal.copy(fontSize = size.sp,
-            lineHeight = (size * (if (space) 1.95 else 1.58)).sp)
         if (open || focus) Text(tr(R.string.studio_paragraph) + " ${index+1}", style = MaterialTheme.typography.labelMedium)
-        if (claim.hasReferences(references)) {
-            val sources = claim.sources.distinct()
-            val marker = sources.joinToString(",", "[", "]") { (ids.indexOf(it) + 1).toString() }
-            val quotation = actions?.takeIf { sources.all { references[it]?.aiEligible == true } }
-            ReadingText(AnnotatedString(claim.text), quotation, Modifier.padding(bottom = 6.dp),
-                body, citation = Citation(marker) { cited = sources })
-        } else Text(tr(R.string.insufficient))
+        ArticleParagraph(claim, references, actions, ids, body) { cited = it }
         if (open || focus) FlowRow {
             TextButton({ marked = if (index in marked) marked - index else marked + index }) {
                 Text(tr(if (index in marked) R.string.studio_unmark else R.string.studio_mark) + " · ${index+1}")
@@ -150,13 +225,37 @@ internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, 
             }
         }
     }
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        if (ids.isNotEmpty()) TextButton({ cited = ids }) {
-            Text(tr(R.string.article_citations) + " · " + ids.size)
+    if (!focus && context.isNotEmpty()) {
+        var more by remember { mutableStateOf(false) }
+        if (context.size > 3) TextButton({ more = !more }, Modifier.fillMaxWidth().expandedState(more)) {
+            Text(tr(R.string.read_context) + " · " + context.size, Modifier.weight(1f))
+            DisclosureMark(more)
         }
-        TextButton({ open = !open }, Modifier.expandedState(open)) {
+        if (context.size <= 3 || more) context.forEachIndexed { index, section ->
+            key(index) {
+                var expanded by remember { mutableStateOf(false) }
+                HorizontalDivider()
+                TextButton({ expanded = !expanded }, Modifier.fillMaxWidth().heightIn(min = 48.dp).expandedState(expanded)) {
+                    Text(section.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    DisclosureMark(expanded)
+                }
+                if (expanded) section.claims.forEach {
+                    ArticleParagraph(it, references, actions, ids, body) { claim -> cited = claim }
+                }
+            }
+        }
+    }
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        ReadingSources(reports, actions, { dismiss ->
+            Column(Modifier.fillMaxWidth()) {
+                if (claims.isEmpty()) reset()
+                else TextButton({ open = true; dismiss() }) { Text(tr(R.string.studio_tools)) }
+                extras?.invoke(dismiss)
+            }
+        }, all, cited) { cited = null }
+        if (open) TextButton({ open = false }, Modifier.expandedState(true)) {
             Text(tr(R.string.studio_tools))
-            DisclosureMark(open)
+            DisclosureMark(true)
         }
     }
     if (open) {
@@ -169,11 +268,12 @@ internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, 
             }
         }
         val choices = linkedMapOf("" to tr(R.string.studio_all))
-        ids.forEach { id -> references[id]?.let { choices[id] = it.outlet + " · " + it.title.take(65) } }
+        claims.citationOrder(references).forEach { id -> references[id]?.let { choices[id] = it.outlet + " · " + it.title.take(65) } }
         StudioMenu(tr(R.string.studio_source), choices, source, true) { source = it }
         SettingSwitch(tr(R.string.studio_larger), large) { large = it }
         SettingSwitch(tr(R.string.studio_spacing), space) { space = it }
         SettingSwitch(tr(R.string.studio_focus), focus) { focus = it }
+        reset()
         val clipboard = LocalClipboardManager.current
         var copied by remember(shown) { mutableStateOf(false) }
         TextButton({

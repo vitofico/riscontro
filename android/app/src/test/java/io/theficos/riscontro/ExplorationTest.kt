@@ -5,7 +5,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ExplorationTest {
-    @Test fun wordCountAndCitationNumbersFollowOnlyReadableParagraphs() {
+    @Test fun retainsEveryVerifiedPassageFromOneSourceInOrder() {
+        val report = Source("a", "One", "it", "Avviso", "2026-12-24",
+            text = "Il ponte è chiuso oggi. Riapre domani.")
+        val first = EvidencePassage("a", "Il ponte è chiuso oggi.")
+        val second = EvidencePassage("a", "Riapre domani.")
+        val claim = Claim("context", "Chiusura di un giorno.", listOf("a"),
+            listOf(first, EvidencePassage("a", "Riapre tra un mese."), second))
+        assertEquals(listOf(first, second), claim.excerptsFor(report))
+    }
+
+    @Test fun contextualPassagesNeedAnExactPublicSourceAndNeverEnterHistory() {
+        val result = Json.decodeFromString<Synthesis>("""{
+            "claims": [], "budget":{"spent":1,"limit":5,"automatic":0}, "coverage":"single",
+            "sections":[{"kind":"impact","title":"Perché conta","claims":[
+                {"kind":"context","text":"Accesso chiuso.","sources":["a"],
+                "passages":[{"source":"a","text":"ponte chiuso"}]}]}]}""")
+        val claim = result.sections.single().claims.single()
+        val source = Source("a", "One", "it", "Avviso", "2026-12-24", text = "Il ponte chiuso oggi")
+        assertEquals("ponte chiuso", claim.excerptsFor(source).single().text)
+        assertEquals(emptyList<EvidencePassage>(), claim.excerptsFor(source.copy(id = "b")))
+        assertEquals(emptyList<EvidencePassage>(), claim.excerptsFor(source.copy(local_only = true)))
+        assertEquals(emptyList<EvidencePassage>(), claim.excerptsFor(source.copy(social = true)))
+        assertEquals(emptyList<EvidencePassage>(), claim.excerptsFor(source.copy(text = "Il ponte riapre oggi")))
+        val turn = Answer("id", 1, "it", "Approfondisci", emptyList(), sections = result.sections,
+            coverage = result.coverage, insufficient = true).turns()
+        assertEquals("single", turn.single().coverage)
+        assertEquals("Perché conta", turn.single().sections.single().title)
+        assertNull(readingOptions(null, turn))
+    }
+
+    @Test fun citationNumbersFollowOnlyReadableParagraphs() {
         val first = Source("a", "One", "it", "First", "2026-12-24")
         val sources = mapOf("a" to first, "b" to first.copy(id = "b", outlet = "Two"))
         val claims = listOf(
@@ -14,7 +44,6 @@ class ExplorationTest {
             Claim("context", "Parco  e\nsentieri.", listOf("a", "b")),
             Claim("context", "Non verificabile", emptyList())
         )
-        assertEquals(6, articleWordCount(claims, sources))
         assertEquals(listOf("b", "a"), claims.citationOrder(sources))
         val response = Answer("id", 1, "it", "Approfondisci · 2 min", claims, article = true)
         val followUp = Answer("id", 1, "it", "Quando?", claims, previous = response.turns())

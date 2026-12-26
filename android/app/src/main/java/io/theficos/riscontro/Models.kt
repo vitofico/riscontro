@@ -27,7 +27,10 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 }
 @Serializable data class ReadingItem(val id: String, val text: String, val headline: Boolean, val translated: Boolean)
 @Serializable data class StoryLink(val id: String, val kind: String, val reason: String)
-@Serializable data class Claim(val kind: String, val text: String, val sources: List<String>)
+@Serializable data class EvidencePassage(val source: String, val text: String, val translation: String? = null)
+@Serializable data class Claim(val kind: String, val text: String, val sources: List<String>,
+    val passages: List<EvidencePassage> = emptyList())
+@Serializable data class ReadingSection(val kind: String, val title: String, val claims: List<Claim>)
 @Serializable data class Story(
     val id: String, val version: Int, val title: String, val date: String, val topic: String,
     val country: String, val sources: List<Source>, val summary: String = "",
@@ -36,7 +39,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val aliases: List<String> = emptyList(), val topic_key: String = "", val regions: List<String> = emptyList(),
     val confidence: String = "", val genre: String = "", val links: List<StoryLink> = emptyList(),
     val tag_keys: List<String> = emptyList(), val display_lang: String? = null, val summary_kind: String = "",
-    val source_reading: List<ReadingItem> = emptyList()
+    val source_reading: List<ReadingItem> = emptyList(), val insufficient: Boolean = false, val coverage: String = ""
 ) {
     // Keep this conservative count aligned with web/src/data.ts. Multiple
     // outlets syndicating a wire report are still a single reporting origin.
@@ -101,7 +104,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 )
 @Serializable data class Across(val events: List<Story>, val claims: List<Claim>, val budget: Budget)
 @Serializable data class Synthesis(val claims: List<Claim>, val budget: Budget, val background: List<Source> = emptyList(),
-    val reading_fallback: Boolean = false, val source_reading: List<ReadingItem> = emptyList())
+    val reading_fallback: Boolean = false, val source_reading: List<ReadingItem> = emptyList(),
+    val sections: List<ReadingSection> = emptyList(), val coverage: String = "", val insufficient: Boolean = false)
 @Serializable data class Cursor(val at: Long, val version: Int, val date: String, val ids: List<String>)
 @Serializable data class FollowRule(val until: String? = null, val confirm: Boolean = false)
 @Serializable data class Profile(

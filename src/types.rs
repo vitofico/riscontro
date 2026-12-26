@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Source {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub context_only: bool,
     #[serde(default)]
     pub published_at: String,
     #[serde(default)]
@@ -37,6 +39,8 @@ pub struct Source {
 // neither invalidates existing comparisons nor sends a wave of false updates.
 #[derive(Serialize)]
 pub struct Evidence<'a> {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    context_only: bool,
     pub id: &'a str,
     outlet: &'a str,
     url: &'a str,
@@ -66,6 +70,7 @@ impl Source {
 
     pub fn evidence(&self) -> Evidence<'_> {
         Evidence {
+            context_only: self.context_only,
             id: &self.id,
             outlet: &self.outlet,
             url: &self.url,
@@ -88,8 +93,22 @@ pub fn evidence_version(sources: &[Source]) -> i32 {
     i32::from_be_bytes(Sha256::digest(bytes)[..4].try_into().unwrap()) & i32::MAX
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CitedPassage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<String>,
+    pub source: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Claim {
+    // Preserve the full reading in the existing per-reader result cache.
+    // The response assembler moves supplementary claims into their sections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passages: Vec<CitedPassage>,
     pub kind: String, // agreement | emphasis | disputed | uncertain | correction
     pub text: String,
     pub sources: Vec<String>,

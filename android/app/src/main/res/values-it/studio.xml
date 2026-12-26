@@ -1,5 +1,4 @@
 <resources>
-    <string name="studio_words">parole</string>
     <string name="studio_tools">Strumenti di lettura</string>
     <string name="studio_find">Cerca nel testo</string>
     <string name="studio_paragraph">Paragrafo</string>

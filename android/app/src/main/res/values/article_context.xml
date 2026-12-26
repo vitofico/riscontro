@@ -1,0 +1,11 @@
+<resources>
+    <string name="read_single">One source</string>
+    <string name="read_multiple">Multiple sources</string>
+    <string name="read_headlines">Headlines only</string>
+    <string name="read_limited">Limited coverage</string>
+    <string name="read_free">Too little material for an AI article. No AI request was charged.</string>
+    <string name="read_excerpt">Source passage</string>
+    <string name="read_context">Explore this story</string>
+    <string name="read_originals">Other reports</string>
+    <string name="read_return">Back to the story</string>
+</resources>

@@ -1,6 +1,6 @@
 <resources>
     <string name="one_why">What happened, why it matters and what remains unclear.</string>
-    <string name="one_options">Length and sources</string>
+    <string name="one_options">Reading options</string>
     <string name="one_online">Search the web</string>
     <string name="one_cost">1 AI request</string>
     <string name="one_manual">Find other sources</string>

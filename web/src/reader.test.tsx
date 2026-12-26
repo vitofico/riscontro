@@ -1,3 +1,4 @@
+import { readingLabels } from "./readingLabels";
 import { passageDraft } from "./PassageActions";
 import { expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -371,5 +372,47 @@ it("keeps claims with a private citation readable without passage tools", () => 
     );
     expect(html).toContain(claim.text);
     expect(html.includes('data-passage="cited"')).toBe(!local_only);
+  }
+});
+
+it.each(["it", "en", "es", "de", "fr"] as const)("keeps one article, contextual sections and verifiable sources in %s", lang => {
+  const sources = [...story.sources, { ...source, id:"second", title:"Another report" }];
+  const reports = [...sources, { ...source, id:"old", title:"An unrelated timeline item" }];
+  const html = renderToStaticMarkup(
+    <Ask {...idle} lang={lang} t={translate(lang)} event={{...story, sources}} sources={reports}
+      preview={<p>Redundant preview</p>} jump={() => {}}
+      conversations={new Map([[JSON.stringify([story.id, story.version]), [{
+        question:"Read", article:true, coverage:"single", claims:[claim],
+        sections:[{kind:"question", title:"Who voted?", claims:[{...claim, text:"The Senate",
+          passages:[{source:"ref", text:"Uno"}, {source:"second", text:"Unrelated"}]}]}],
+      }]]])} />
+  );
+  expect(html).toContain(readingLabels[lang].single);
+  expect(html).not.toContain("Redundant preview");
+  expect(html).toContain('<summary>Who voted?</summary>');
+  expect(html).toContain('id="section-0-answer-ref-0-0"');
+  expect(html).toContain(readingLabels[lang].cited);
+  expect(html).toContain(readingLabels[lang].other);
+  expect(html).toContain("Another report");
+  expect(html).not.toContain("An unrelated timeline item");
+  expect(html).not.toContain("Unrelated");
+  expect(html).toContain('class="cited-passage"');
+  expect(html.match(/class="sources-drawer"/g)).toHaveLength(1);
+  expect(html.match(/class="ask-question"/g)).toHaveLength(1);
+});
+
+it.each(["it", "en", "es", "de", "fr"] as const)("keeps free evidence and hides paid actions when evidence is insufficient in %s", lang => {
+  const event = {...story, id:"research-test"};
+  for (const preflight of [true,false]) {
+    const html = renderToStaticMarkup(
+      <Ask {...idle} lang={lang} t={translate(lang)} event={{...event, insufficient:preflight}}
+        sources={story.sources} jump={() => {}} conversations={preflight ? undefined :
+          new Map([[JSON.stringify([event.id,event.version]), [{question:"Read", article:true, claims:[], insufficient:true}]]])} />
+    );
+    expect(html).toContain(readingLabels[lang].insufficient);
+    expect(html).toContain('class="sources-drawer"');
+    expect(html).toContain(source.title);
+    expect(html).not.toContain('class="read-article"');
+    expect(html).not.toContain('class="ask-question"');
   }
 });

@@ -1,3 +1,4 @@
+import { readingLabels } from "./readingLabels";
 import { PassageActions } from "./PassageActions";
 import {one} from "./oneCopy";
 import {Studio} from "./Studio";
@@ -434,8 +435,76 @@ function SourceReading({items, sources, lang}: {
   </div>;
 }
 
+function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children, included, tools}: {
+  lang: Language;
+  sources: Article[];
+  claims: Claim[];
+  prefix: string;
+  included?: Set<string>;
+  tools?: React.Ref<HTMLDivElement>;
+  focus?: { id: string; anchor: string; claim: Claim };
+  fallback?: boolean;
+  children?: React.ReactNode;
+}) {
+  const labels = readingLabels[lang];
+  const cited = new Set(claims.flatMap(claim => claim.sources));
+  const indices = indexReports(sources);
+  const rows = [...indices.values()].filter(i => {
+    const source = sources[i];
+    return !source.social && !source.local_only && (cited.has(source.id) || included?.has(source.id));
+  });
+  const report = (index: number) => {
+    const source = sources[index];
+    const current = focus?.id === source.id;
+    const relevant = current ? [focus.claim] : claims;
+    const excerpts = new Map(relevant.filter(c => c.sources.includes(source.id)).flatMap(c => c.passages ?? [])
+      .filter(p => p.source === source.id && p.text.trim())
+      .map(p => [p.text, p.translation?.trim()]));
+    return <div key={source.id} tabIndex={-1} id={prefix+"context-"+source.id}>
+      {current && <button className="prep return-reading" onClick={()=>{
+        const anchor = document.getElementById(focus.anchor) ?? document.getElementById(prefix+"story-answer");
+        const section = anchor?.closest("details");
+        if (section) section.open = true;
+        anchor?.focus();
+      }}>← {translate(lang)("returnClaim")}</button>}
+      {[...excerpts].map(([text, translated]) => <figure key={text} className="cited-passage">
+        <figcaption>{labels.quote} · {source.outlet}
+          {translated && " · " + readingCopy[lang].translatedItem}
+        </figcaption>
+        {translated ? <>
+          <blockquote lang={lang} data-passage="cited">{translated}</blockquote>
+          <details>
+            <summary>{translate(lang)("original")} · {source.lang.toUpperCase()}</summary>
+            <blockquote lang={source.lang} data-passage="original">{text}</blockquote>
+          </details>
+        </> : <blockquote lang={source.lang} data-passage="original">{text}</blockquote>}
+      </figure>)}
+      <Evidence compact s={source} lang={lang} index={index} />
+    </div>;
+  };
+  return <details className="sources-drawer" open={fallback || undefined} onToggle={e=>{
+    if (!e.currentTarget.open) e.currentTarget.querySelector(".studio-tools")?.removeAttribute("open");
+  }}>
+    <summary>{labels.sources}</summary>
+    {tools && <div ref={tools}/>}
+    {!!rows.length && <div className="context-links">
+      {[true,false].map(used => {
+        const group = rows.filter(index => cited.has(sources[index].id) === used);
+        return group.length ? <div key={String(used)} className="source-group">
+          <h3>{used ? labels.cited : labels.other} · {group.length}</h3>
+          {group.map(report)}
+        </div> : null;
+      })}
+    </div>}
+    {children}
+  </details>;
+}
+
 type AskProps = References & {
-  exhausted?:boolean; fallbackView?:React.ReactNode;
+  exhausted?: boolean;
+  children?: React.ReactNode;
+  preview?: React.ReactNode;
+  openSources?: boolean;
   prefix?: string;
   api: Requester;
   event: Story;
@@ -450,7 +519,7 @@ type AskProps = References & {
   learnKey?: string;
 };
 export function Ask({
-  exhausted, fallbackView, api,
+  exhausted, children, preview, openSources, api,
   event,
   lang,
   token,
@@ -506,7 +575,9 @@ export function Ask({
   const [skipped,skip]=useState<string[]>([]);
   const options=event.sources.filter(s=>!s.social&&!s.local_only&&(s.title||s.text));
   const eligible=options.filter(s=>!skipped.includes(s.id));
-  const [failed,fail]=useState(false);
+  const [citation, showCitation] = useState<{id:string;anchor:string;claim:Claim}>();
+  const drawer = useRef<HTMLDivElement>(null);
+  const [toolSlot, setToolSlot] = useState<HTMLDivElement | null>(null);
   const [turn, select] = useState<number>();
   const selected = turn ?? Math.max(0, answers.length - 1);
   const answer = answers[selected];
@@ -514,8 +585,26 @@ export function Ask({
   const items = answer?.source_reading ?? (!answer || answer.reading_fallback ? event.source_reading : undefined);
   const digest = items?.length ? <SourceReading items={items} lang={lang}
     sources={[...event.sources,...(answer?.background ?? [])]} /> : null;
-  const generated = !!(answer?.article && answer.claims.length && !answer.reading_fallback && !digest);
-  const words = generated ? answer.claims.map(c=>c.text).join(" ").match(/\S+/gu)?.length ?? 0 : 0;
+  const generated = !!(answer?.article && answer.claims.length && !answer.reading_fallback);
+  const sections = answer?.sections?.filter(section => section.claims.length && section.title.trim()) ?? [];
+  const allSources = [...refs.sources, ...(answer?.background ?? [])];
+  const allClaims = [...(answer?.claims ?? []), ...sections.flatMap(section => section.claims)];
+  const insufficient = answer?.insufficient || event.insufficient;
+  const labels = readingLabels[lang];
+  const coverage = answer?.coverage ?? event.coverage;
+  function showReport(id:string, anchor = "", claim?:Claim) {
+    if (!claim || (!generated && !found && !claim.passages?.length && !answer?.background?.some(s=>s.id===id))) {
+      refs.jump(id, anchor, claim);
+      return;
+    }
+    showCitation({id, anchor, claim});
+    requestAnimationFrame(() => {
+      const row = document.getElementById(prefix+"context-"+id);
+      const disclosure = row?.closest("details");
+      if (disclosure) disclosure.open = true;
+      row?.focus();
+    });
+  }
   const passage = answer?.claims.at(-1)?.text;
   const size = [...question.trim()].length;
   function submit(article: boolean) {
@@ -524,10 +613,10 @@ export function Ask({
     const prompt = article ? [copy.explore,durations[depth]].join(" · ") : question.trim();
     const previous = article ? [] : answers.slice(-9);
     const focus = document.activeElement;
-    wait(true);fail(false);
+    wait(true);
     run(async () => {
       try {
-        const reply = await api<{ claims: Claim[]; budget: Budget; source_reading?: Story["source_reading"]; reading_fallback?: boolean; background?: Article[] }>(
+        const reply = await api<Omit<ReadingTurn, "question"> & { budget: Budget }>(
           "events/" + encodeURIComponent(event.id) + "/ask",
           {
             lang, version: event.version, token: token || undefined, question: prompt,
@@ -543,10 +632,14 @@ export function Ask({
         }
         store([...previous, {
           article, claims: reply.claims, reading_fallback: reply.reading_fallback, question: prompt,
+          insufficient: reply.insufficient, coverage: reply.coverage, sections: reply.sections,
           source_reading: reply.source_reading,
           background: web && !(article && found && !reply.background?.length) ? reply.background ?? [] : undefined,
         }]);
+        showCitation(undefined);
         select(undefined);
+        const disclosure = drawer.current?.querySelector("details");
+        if (disclosure) disclosure.open = false;
         onBudget(reply.budget);
         if (!article) { setDraft(""); edit(""); }
         requestAnimationFrame(() => {
@@ -561,14 +654,14 @@ export function Ask({
             }
           }
         });
-      } catch(error) {fail(true); throw error;} finally { wait(false); }
+      } finally { wait(false); }
     });
   }
   const reset = (
     <button type="button" className="prep clear-conversation" disabled={busy} onClick={() => {
       if (!window.confirm(r("replaceThread"))) return;
       onClearAnswer?.();
-      store([]); select(undefined); setDraft(""); edit("");
+      store([]); showCitation(undefined); select(undefined); setDraft(""); edit("");
       if (!composer.current) document.getElementById("story-title")?.focus();
       if (composer.current) {
         composer.current.open=false;
@@ -585,13 +678,18 @@ export function Ask({
       <small>{ui.cost}</small>
     </div>
   );
-  if (!answer && exhausted) return <>{digest}{fallbackView ?? <small>{ui.free}</small>}</>;
+  const canAsk = !insufficient && !exhausted;
+  // Preserve citation numbers from the whole thread without presenting
+  // unrelated timeline items as reporting for this article.
+  const includeReports = generated || found || answer?.background?.length || allClaims.some(c => c.passages?.length);
+  const included = new Set([...event.sources, ...(answer?.background ?? [])].map(s => s.id));
   return (
     <div className={answer ? "ask" : "ask start-reading"}>
-      {conversations && !exhausted && !busy &&
+      {conversations && canAsk && !busy &&
         <PassageActions key={selected} lang={lang} suggest={suggest}/>}
-      {!answer && digest}
-      {!answer && <div className="one-reading">
+      {found && !answer && <small>{ui.found} · {event.sources.length}</small>}
+      {!answer && (digest || preview)}
+      {!answer && canAsk && <div className="one-reading">
         {found ? <small>{ui.cost}</small> : consent}
         <button type="button" className="read-article" disabled={busy || !eligible.length}
           onClick={()=>submit(true)}>
@@ -620,14 +718,14 @@ export function Ask({
         {!eligible.length && <small role="alert">{l.one}</small>}
       </div>}
       <div role="status" className="visually-hidden">
-        {answer && !answer.reading_fallback && (answer.claims.length ? t("answer") : t("unsupported"))}
+        {answer && !insufficient && !answer.reading_fallback && (answer.claims.length ? t("answer") : t("unsupported"))}
       </div>
-      {failed && fallbackView && <details className="retry-reading"><summary>{ui.manual}</summary>{fallbackView}</details>}
+      {insufficient && <p className="notice" role="status">{labels.insufficient}</p>}
       {waiting && <div role="status" className="studio-info"><progress/>{l.loading}</div>}
       {answer && (
         <>
           <h3 ref={answerHeading} className="submitted-question" data-article={generated} tabIndex={-1} id={prefix + "story-answer"}>
-            {generated ? ui.articleTitle + (words > 1 ? " · " + words + " " + l.words : "") :
+            {insufficient ? labels[coverage ?? "limited"] : generated ? [ui.articleTitle, coverage && labels[coverage]].filter(Boolean).join(" · ") :
               answer.reading_fallback || digest ? copy.sourceReading : answers.length===1 ? answer.question : t("answer")+" · "+(selected+1)+"/"+answers.length}
           </h3>
           {!generated && answers.length>1 && <blockquote>{answer.question}</blockquote>}
@@ -639,53 +737,41 @@ export function Ask({
                   key={i}
                   disabled={busy}
                   aria-current={i === selected ? "step" : undefined}
-                  onClick={() => select(i)}
+                  onClick={() => { showCitation(undefined); select(i); }}
                 >
-                  {t("answer")} {i + 1}
+                  {a.article ? ui.articleTitle : t("answer")+" "+(i + 1)}
                 </button>
               ))}
             </div>
           )}
-          {digest}
-          {!generated && !answer.reading_fallback && !digest && <small>{r("answer")}</small>}
+          {!generated && digest}
+          {insufficient && reset}
+          {!insufficient && !generated && !answer.reading_fallback && !digest && <small>{r("answer")}</small>}
           {answer.claims.length ? (
             <Studio key={selected+"-"+answers.length+"-"+answer.question} claims={answer.claims}
-              sources={[...refs.sources,...(answer.background??[])]} lang={lang} busy={busy}
-              explain={exhausted ? undefined : text=>suggest(copy.explain+" «"+text+"»")}>
-              {(shown,actions)=><Claims actions={actions}
-              key={selected}
-              lang={lang}
-              group="answer-ref"
-              prefix={prefix}
-              claims={shown}
-              {...refs}
-              sources={[...refs.sources,...(answer.background ?? [])]}
-              jump={(id,anchor,claim) => {
-                if (answer.background?.some(s => s.id === id)) {
-                  const section=document.getElementById(prefix+"context-"+id);
-                  const drawer=section?.closest("details");
-                  if (drawer) drawer.open=true;
-                  section?.focus();
-                } else refs.jump(id,anchor,claim);
-              }}
-            />}
+              sources={allSources} lang={lang} busy={busy} toolSlot={toolSlot}
+              explain={!canAsk ? undefined : text=>suggest(copy.explain+" «"+text+"»")}>
+              {(shown,actions)=><>
+                <Claims actions={actions} lang={lang} t={t} group="answer-ref" prefix={prefix}
+                  claims={shown} sources={allSources} jump={showReport}/>
+                {!!sections.length && <div>
+                  {sections.map((section,i) => (
+                    <details className="reading-section" key={i} data-kind={section.kind}>
+                      <summary>{section.title}</summary>
+                      <Claims claims={section.claims} lang={lang} t={t} group="answer-ref"
+                        prefix={prefix+"section-"+i+"-"} sources={allSources} jump={showReport}/>
+                    </details>
+                  ))}
+                </div>}
+              </>}
             </Studio>
           ) : (
-            <p role="status">{answer.reading_fallback ? <small>{copy.unverified}</small> : r("insufficient")}</p>
+            !insufficient && <p role="status">{answer.reading_fallback ? <small>{copy.unverified}</small> : r("insufficient")}</p>
           )}
         </>
       )}
-      {answer?.background && <details key={selected} open={!digest && answer.reading_fallback && !!answer.background.length} className="context-links result-list">
-        <summary>{answer.background.length ? ui.results+" · "+answer.background.length : copy.noWeb}</summary>
-        {!!answer.background.length && <small>{ui.found}</small>}
-        {answer.background.map((s,i) => (
-          <div tabIndex={-1} key={s.id} id={prefix+"context-"+s.id}>
-            <Evidence compact s={s} lang={lang} index={refs.sources.length + i} />
-          </div>
-        ))}
-      </details>}
-      {answer && exhausted && <><small>{t("exhausted")}</small>{reset}</>}
-      {!exhausted && <details className="ask-question" ref={composer}>
+      {answer && !canAsk && !insufficient && <><small>{t("exhausted")}</small>{reset}</>}
+      {canAsk && <details className="ask-question" ref={composer}>
         <summary>{ui.ask}</summary>
         {found && !answer && consent}
         {answer && <>
@@ -759,15 +845,25 @@ export function Ask({
         </small>
       </form>
       </details>}
+      <div ref={drawer} className="reader-sources">
+        <SourcesDrawer lang={lang} sources={includeReports ? allSources : []} claims={allClaims} prefix={prefix}
+          included={included} tools={setToolSlot}
+          fallback={openSources || (answer?.reading_fallback && !digest)} focus={citation}>
+          {answer?.background?.length === 0 && !found && <small>{copy.noWeb}</small>}
+          {children}
+        </SourcesDrawer>
+      </div>
     </div>
   );
 }
 
 import { discovery } from "./discovery";
 
-export function Discovery({post, available, fallback, privateOnly, originals, ...props}: Omit<AskProps, "event"|"sources"|"jump"> & {
+type PrimaryStory = Pick<AskProps, "event" | "sources" | "jump" | "learnKey" | "conversations" | "onClearAnswer">;
+
+export function Discovery({post, available, fallback, privateOnly, primary, children, ...props}: Omit<AskProps, keyof PrimaryStory> & {
   post?: Article;
-  originals?: Article[];
+  primary?: PrimaryStory;
   available: boolean; fallback?:string; privateOnly?:boolean;
 }) {
   const {lang, api, busy} = props;
@@ -776,7 +872,7 @@ export function Discovery({post, available, fallback, privateOnly, originals, ..
   const [terms, edit] = useState(post?.keywords ?? "");
   const [result, setResult] = useState<Story>();
   const [message, show] = useState("");
-  const manual = useRef<HTMLDetailsElement>(null);
+  const [manual, setManual] = useState(false);
   const [loading, pending] = useState(false);
   const l=studio[lang];
   const languages={it:"Italiano",en:"English",es:"Español",de:"Deutsch",fr:"Français"};
@@ -788,6 +884,7 @@ export function Discovery({post, available, fallback, privateOnly, originals, ..
   }
   async function search(event?:string) {
     pending(true);
+    setManual(!event);
     show("");
     setResult(undefined);
     try {
@@ -796,7 +893,7 @@ export function Discovery({post, available, fallback, privateOnly, originals, ..
       });
       if (match) {
         setResult(match);
-        if (manual.current) manual.current.open = false;
+        setManual(false);
       } else show(event ? copy.coverageEmpty : copy.empty);
     } catch {
       show(copy.failed);
@@ -804,52 +901,10 @@ export function Discovery({post, available, fallback, privateOnly, originals, ..
       pending(false);
     }
   }
-  const ui=one[lang];
-  const alternate = originals?.slice(1).find(r=>!r.social && (lang !== "it" || r.lang === lang) && r.text?.trim() && r.text !== r.title);
-  return <div className={fallback ? "story-lookup" : undefined}>
-    {fallback && <details className="search-info">
-      <summary aria-label={copy.info} title={copy.info}>ⓘ</summary>
-      <small>{privateOnly ? ui.private : ui.free} {ui.terms} Google News · Wikipedia · GOV.UK · Europe PMC</small>
-    </details>}
-    <details className={"discovery"+(fallback?" one-fallback":"")} onToggle={e=>{
-    if (fallback && e.currentTarget.open && !loading && !result && !message) void search(fallback);
-  }}>
-    <summary>{fallback ? readingCopy[lang].explore + " · " + ui.online : copy.open}</summary>
-    <div role="status">{loading ? props.t("loading") :
-      message || (result ? ui.found + " · " + result.sources.length : "")}</div>
-    {fallback && message && !loading && <>
-      {message===copy.coverageEmpty && alternate && <blockquote lang={alternate.lang}>
-        <small>{alternate.outlet} · {alternate.lang.toUpperCase()}</small>
-        <p>{alternate.text}</p>
-      </blockquote>}
-      <button className="prep" disabled={busy} onClick={()=>void search(fallback)}>{props.t("retry")}</button>
-    </>}
-    {result && <>
-      {!available && !!result.source_reading?.length &&
-        <SourceReading items={result.source_reading} sources={result.sources} lang={lang}/>}
-      {fallback && !result.source_reading?.length &&
-        (lang !== "it" || (result.display_lang || result.sources[0]?.lang) === lang) && <div className="coverage-preview">
-        <small>{result.sources[0]?.outlet}</small>
-        <h3 lang={result.display_lang || result.sources[0]?.lang}>{result.title}</h3>
-        {result.summary && result.summary_kind !== "metadata" && <p>{result.summary}</p>}
-      </div>}
-      {available && <Ask {...props} prefix={prefix} event={result} key={result.id}
-        sources={result.sources} jump={id=>{
-          const report=document.getElementById(prefix+"discovery-"+id);
-          const drawer=report?.closest("details");
-          if (drawer) drawer.open=true;
-          report?.focus();
-        }}/>}
-      <details className="context-links" key={"links-"+result.id} open={!result.source_reading?.length}>
-        <summary>{readingCopy[lang].allResults}</summary>
-        {result.sources.map((s, index) => (
-          <div key={s.id} tabIndex={-1} id={prefix+"discovery-"+s.id}>
-            <Evidence compact s={s} index={index} lang={lang} />
-          </div>
-        ))}
-      </details>
-    </>}
-    <details ref={manual} open={!fallback && !result} hidden={loading} className="refine-reading">
+  const ui = one[lang];
+  const labels = readingLabels[lang];
+  const manualSearch = (post || fallback) && (
+    <details open={!result && (!!post || manual)} hidden={loading} className="refine-reading">
     <summary>{copy.manual}</summary>
     <p>{copy.notice}</p>
     <form onSubmit={e=>{ e.preventDefault(); void search(); }}>
@@ -865,5 +920,59 @@ export function Discovery({post, available, fallback, privateOnly, originals, ..
     {words.length>1 && <button className="prep" disabled={loading||busy} onClick={()=>change(words.slice(0,-1).join(" "))}>{l.broaden}</button>}
     {post?.keywords && terms!==post.keywords && <button className="prep" disabled={loading||busy} onClick={()=>change(post.keywords!,initial)}>{l.resetterms}</button>}
     </details>
-  </details></div>;
+  );
+  const status = <div role="status">{loading ? props.t("loading") : message}</div>;
+  const sourceTools = <>{children}{manualSearch}</>;
+  const cached = primary?.conversations?.has(JSON.stringify([primary.event.id, primary.event.version]));
+  const direct = primary && available && !privateOnly && (!props.exhausted || cached);
+  if (!result && direct) return <Ask {...props} {...primary} busy={busy || loading} openSources={manual}>
+    {status}{sourceTools}
+  </Ask>;
+  if (!fallback && !post) return <>{children}</>;
+
+  const alternate = primary?.event.sources.slice(1).find(r=>!r.social && (lang !== "it" || r.lang === lang)
+    && r.text?.trim() && r.text !== r.title);
+  const preview = result && (lang !== "it" || (result.display_lang || result.sources[0]?.lang) === lang)
+    ? <div className="coverage-preview">
+        <small>{result.sources[0]?.outlet}</small>
+        <h3 lang={result.display_lang || result.sources[0]?.lang}>{result.title}</h3>
+        {result.summary && result.summary_kind !== "metadata" && <p>{result.summary}</p>}
+      </div> : null;
+  const content = <>
+    {status}
+    {fallback && message && !loading && <>
+      {message===copy.coverageEmpty && alternate && <blockquote lang={alternate.lang}>
+        <small>{alternate.outlet} · {alternate.lang.toUpperCase()}</small>
+        <p>{alternate.text}</p>
+      </blockquote>}
+      <button className="prep" disabled={busy} onClick={()=>void search(fallback)}>{props.t("retry")}</button>
+    </>}
+    {result ? <>
+      {direct && <button className="prep back-research" onClick={()=>{
+        setResult(undefined);
+        requestAnimationFrame(()=>document.getElementById("story-title")?.focus());
+      }}>← {labels.back}</button>}
+      <Ask {...props} prefix={prefix} event={result} key={result.id}
+        conversations={primary?.conversations} preview={preview}
+        exhausted={!available || props.exhausted} sources={result.sources} jump={()=>{}}>
+        {sourceTools}
+      </Ask>
+    </> : post ? manualSearch : null}
+  </>;
+  if (result && !post) return <div className="story-lookup">{content}</div>;
+  return <div className={fallback ? "story-lookup" : undefined}>
+    {fallback && <details className="search-info">
+      <summary aria-label={copy.info} title={copy.info}>ⓘ</summary>
+      <small>{privateOnly ? ui.private : ui.free} {ui.terms} Google News · Wikipedia · GOV.UK · Europe PMC</small>
+    </details>}
+    <details className={"discovery"+(fallback?" one-fallback":"")} open={!!message || undefined} onToggle={e=>{
+      if (fallback && e.currentTarget.open && !loading && !result && !message) void search(fallback);
+    }}>
+      <summary>{fallback ? readingCopy[lang].explore + " · " + ui.online : copy.open}</summary>
+      {content}
+    </details>
+    {fallback && <SourcesDrawer lang={lang} sources={[]} claims={[]} prefix={prefix} fallback={!!message || manual}>
+      {sourceTools}
+    </SourcesDrawer>}
+  </div>;
 }
