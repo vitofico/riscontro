@@ -16,6 +16,8 @@ struct Preferences {
     saved: Vec<String>,
     following: Vec<String>,
     watch: Vec<String>,
+    #[serde(rename = "watchRules")]
+    watch_rules: BTreeMap<String, crate::watch::Rule>,
     rules: BTreeMap<String, FollowRule>,
     read: BTreeMap<String, Cursor>,
     #[serde(rename = "initialized")]
@@ -72,6 +74,9 @@ fn validate(value: &Value) -> Result<()> {
                     date.len() != 10 || chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err()
                 })
         })
+        || p.watch_rules
+            .iter()
+            .any(|(phrase, rule)| !p.watch.contains(phrase) || !rule.valid())
         || p.watch.len() > 30
         || p.watch.iter().any(|phrase| {
             !(2..=64).contains(&phrase.chars().count())

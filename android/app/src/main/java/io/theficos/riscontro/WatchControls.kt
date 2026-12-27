@@ -1,6 +1,8 @@
 package io.theficos.riscontro
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,6 +44,12 @@ internal fun WatchControls(reader: Reader, screen: Screen) {
         if (expanded) profile.watch.forEach { item ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(item, Modifier.weight(1f))
+                var show by remember(item) { mutableStateOf(false) }
+                TextButton({ show = !show }, Modifier.expandedState(show)) { Text(tr(R.string.watch_options)) }
+                if (show) WatchDialog(item, profile.watchRules[item] ?: WatchRule(), { show = false }) {
+                    reader.edit(Edit("watchRule", item, watchRule = it))
+                    show = false
+                }
                 val action = tr(R.string.unfollow) + " · " + item
                 TextButton({ reader.edit(Edit("watch", item, false)) },
                     Modifier.semantics { contentDescription = action }, enabled = !screen.busy) {
@@ -119,4 +127,28 @@ internal fun AcrossSearch(reader: Reader, screen: Screen, question: String, edit
 internal fun QuestionCounter(question: String) {
     if (question.length > 1000) Text(tr(R.string.question_limit), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     else Text("${question.length}/1000")
+}
+
+@Composable
+private fun WatchDialog(name: String, initial: WatchRule, dismiss: () -> Unit, save: (WatchRule) -> Unit) {
+    var rule by remember(name, initial) { mutableStateOf(initial) }
+    var aliases by remember(name, initial) { mutableStateOf(initial.aliases.joinToString("; ")) }
+    val list = aliases.split(";").map { it.trim() }.filter { it.isNotBlank() }
+    val invalid = list.size > 5 || list.any { !validWatch(it) } || list.distinctBy(::words).size != list.size
+    val dateError = rule.resume.isNotEmpty() && (rule.resume.length != 10 || runCatching { java.time.LocalDate.parse(rule.resume) }.isFailure)
+    AlertDialog(onDismissRequest = dismiss, title = { Text(name) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            SettingSwitch(tr(R.string.watch_accents), rule.accents) { rule = rule.copy(accents = it) }
+            SettingSwitch(tr(R.string.watch_titles), rule.titles) { rule = rule.copy(titles = it) }
+            Text(tr(R.string.watch_region))
+            listOf("", "ES", "IT", "EU", "WORLD").forEach { code ->
+                FilterChip(rule.country == code, { rule = rule.copy(country = code) }, { Text(code.ifEmpty { "—" }) })
+            }
+            OutlinedTextField(rule.resume, { rule = rule.copy(resume = it) }, singleLine = true,
+                label = { Text(tr(R.string.watch_resume)) }, placeholder = { Text("YYYY-MM-DD") }, isError = dateError)
+            OutlinedTextField(aliases, { aliases = it }, label = { Text(tr(R.string.watch_aliases)) }, isError = invalid)
+        }
+    }, confirmButton = {
+        TextButton({ save(rule.copy(aliases = list)) }, enabled = !invalid && !dateError) { Text(tr(R.string.watch_save)) }
+    }, dismissButton = { TextButton(dismiss) { Text(androidx.compose.ui.res.stringResource(android.R.string.cancel)) } })
 }

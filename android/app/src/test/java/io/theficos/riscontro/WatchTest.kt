@@ -35,6 +35,15 @@ class WatchTest {
         assertEquals(30, (1..35).fold(Profile()) { p, n -> Edit("watch", "topic $n", true).applyTo(p) }.watch.size)
     }
 
+    @Test fun scopedWatches() {
+        val p = Profile(watch = listOf("Sanchez"), watchRules = mapOf("Sanchez" to WatchRule(true, true, listOf("Senado"), "ES")))
+        assertNull(report.match(p))
+        assertEquals("Sanchez", report.copy(title = "Senado").match(p))
+        assertNull(report.copy(title = "Senado", country = "IT").match(p))
+        assertNull(report.copy(summary = "Senado").match(p))
+        assertTrue(Edit("watch", "Sanchez", false).applyTo(p).watchRules.isEmpty())
+    }
+
     @Test fun respectsLocalBoundaries() {
         val quiet = QuietHours()
         assertTrue(quiet.contains(22))

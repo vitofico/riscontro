@@ -176,7 +176,15 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
                 } else {
                     0
                 };
-                candidates.push((priority + rank, j, reason));
+                let milestone = if has(
+                    &terms[j],
+                    "implementation implemented attuazione aplicacion entrata vigueur inkrafttreten",
+                ) {
+                    25
+                } else {
+                    0
+                };
+                candidates.push((priority + rank + milestone, j, reason));
             }
         }
         candidates.sort_unstable_by(|a, b| b.cmp(a));
@@ -189,6 +197,25 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
                 chosen.push((rank, j, reason));
             }
         }
+        if policy.len() > 1 {
+            for branch in ["budget", "decree"] {
+                if chosen.len() < limit
+                    && let Some(&first) = candidates
+                        .iter()
+                        .filter(|x| x.2 == branch && x.0 >= 130)
+                        .min_by_key(|x| {
+                            (
+                                &cards[x.1].date,
+                                &cards[x.1].sources[0].published_at,
+                                &cards[x.1].id,
+                            )
+                        })
+                    && !chosen.contains(&first)
+                {
+                    chosen.push(first);
+                }
+            }
+        }
         if chosen.len() < limit
             && !tokens.contains("budget")
             && let Some(&first) = candidates.iter().filter(|x| x.0 >= 130).min_by_key(|x| x.1)
@@ -199,6 +226,21 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
         for &candidate in &candidates {
             if chosen.len() == limit {
                 break;
+            }
+            if candidate.0 < 1000
+                && has(
+                    &terms[candidate.1],
+                    "reaction reactions comment reactions reacciones reazioni reaktionen",
+                )
+                && chosen.iter().any(|&(_, other, branch)| {
+                    branch == candidate.2
+                        && has(
+                            &terms[other],
+                            "reaction reactions comment reacciones reazioni reaktionen",
+                        )
+                })
+            {
+                continue;
             }
             if !chosen.contains(&candidate) {
                 chosen.push(candidate);

@@ -42,6 +42,7 @@ export type Profile = {
   saved: string[];
   following: string[];
   watch: string[];
+  watchRules?:import("./watch").WatchRules;
   pins: string[];
   read: Record<string, Cursor>;
   signals: Record<string, Signal>;
@@ -99,7 +100,7 @@ export function threadIds(story: Story) {
 }
 export function follows(profile: Profile, story: Story, now = Date.now()) {
   return (
-    activeThread(profile, story, now) || !!matchWatch(profile.watch, story)
+    activeThread(profile, story, now) || !!matchWatch(profile.watch, story,profile.watchRules,now)
   );
 }
 function active(profile: Profile, id: string, now: number) {
@@ -117,7 +118,7 @@ export function followsThread(profile: Profile, story: Story) {
 export function updated(profile: Profile, story: Story, now = Date.now()) {
   const last = lastRead(profile, story);
   if (
-    !matchWatch(profile.watch, story) &&
+    !matchWatch(profile.watch, story,profile.watchRules,now) &&
     followsThread(profile, story) &&
     !threadIds(story).some(
       (id) =>

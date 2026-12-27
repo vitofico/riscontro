@@ -290,7 +290,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
         snapshot.edition?.events?.map { it.id to it.version }
     }
     val digestIds = remember(tab, minutes, since, today, revisions, snapshot.profile.pins,
-        snapshot.profile.paused, snapshot.profile.chronological, snapshot.profile.watch,
+        snapshot.profile.paused, snapshot.profile.chronological, snapshot.profile.watch, snapshot.profile.watchRules,
         snapshot.profile.following, snapshot.profile.rules) {
         if (tab == Section.BRIEFING) snapshot.digest(minutes, System.currentTimeMillis(), since).map { it.id } else emptyList()
     }

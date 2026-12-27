@@ -1,4 +1,4 @@
-import { watched, watchLimit } from "./watch";
+import { cleanWatches, watched, watchLimit } from "./watch";
 import { useEffect, useRef, useState } from "react";
 import type { Language } from "./data";
 import type { FollowRule, Profile } from "./profile";
@@ -81,6 +81,7 @@ export function preferences(value: unknown, language: Language): Preferences {
     saved: validStrings(p.saved) ? p.saved : [],
     following,
     watch: watched(p.watch),
+    watchRules:cleanWatches(watched(p.watch),p.watchRules),
     pins: validStrings(p.pins)
       ? p.pins.filter((c) => ["IT", "ES", "EU", "WORLD"].includes(c))
       : [],
@@ -192,6 +193,7 @@ export function merge(
     saved: edits(before.saved, mine.saved, remote.saved),
     following,
     watch,
+    watchRules:cleanWatches(watch,Object.fromEntries(watch.map(name=>[name,same(mine.watchRules?.[name],before.watchRules?.[name])?remote.watchRules?.[name]:mine.watchRules?.[name]]))),
     pins: same(mine.pins,before.pins)?remote.pins:edits(before.pins,remote.pins,mine.pins),
     read,
     initialized:

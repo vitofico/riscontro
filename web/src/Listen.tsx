@@ -14,7 +14,7 @@ import type { Language, Story } from "./data";
 import { translate } from "./i18n";
 import { readerCopy } from "./readerCopy";
 import {
-  narration, narrationSeconds, duration, fitQueue, chosenVoices, voiceGroups,
+  pronounce,measuredRate,positionKey,narration, narrationSeconds, duration, fitQueue, chosenVoices, voiceGroups,
 } from "./speech";
 import "./listen.css";
 
@@ -27,9 +27,11 @@ const controls = {
 };
 
 export function Listen({
+  reader,
   stories,
   lang,
 }: {
+  reader?:string;
   stories: Story[];
   lang: Language;
 }) {
@@ -81,6 +83,18 @@ export function Listen({
   );
   const missing=[...new Set(skipped.flatMap(s=>s.sources.filter(a=>!a.social&&!groups.has(a.lang.split(/[-_]/)[0].toLowerCase())).map(a=>a.lang.toUpperCase())))].join(", ");
   const current = items[index];
+  const [speeds,setSpeeds]=useState<Record<string,number>>({});
+  const speed=(voice:SpeechSynthesisVoice)=>rate*(speeds[voice.voiceURI]??150)/150;
+  const storage=reader?"riscontro.listen."+reader+"."+lang:"";
+  const mark=(item:typeof items[number])=>positionKey(item.id,stories.find(s=>s.id===item.id)!.version,item.voice.lang,item.chunks);
+  function resume(item:typeof items[number]){
+    if(!storage)return 0;
+    try{
+      const saved=JSON.parse(sessionStorage.getItem(storage)??"null");
+      if(saved?.key===mark(item)&&Number.isInteger(saved.part)&&saved.part>0&&saved.part<item.chunks.length)return saved.part as number;
+    } catch { /* session storage disabled */ }
+    return 0;
+  }
   function cancel() {
     generation.current++;
     setOffset(0);
@@ -143,7 +157,8 @@ export function Listen({
       fail(true);
     }
     try {
-      const utterance = new SpeechSynthesisUtterance(item.chunks[passage]);
+      const utterance = new SpeechSynthesisUtterance(pronounce(item.chunks[passage],item.voice.lang));
+      let started=0;
       utterance.voice = item.voice;
       utterance.rate = rate;
       utterance.lang = item.voice.lang;
@@ -154,6 +169,14 @@ export function Listen({
         if (id !== generation.current) return;
         window.clearTimeout(timer.current);
         active.current = null;
+        if(started){
+          const seconds=(performance.now()-started)/1000;
+          setSpeeds(old=>({...old,[item.voice.voiceURI]:measuredRate(old[item.voice.voiceURI]??150,item.chunks[passage],seconds,rate)}));
+        }
+        if(storage)try{
+          if(passage+1<item.chunks.length) sessionStorage.setItem(storage,JSON.stringify({key:mark(item),part:passage+1}));
+          else sessionStorage.removeItem(storage);
+        }catch { /* session storage disabled */ }
         if(until.current && Date.now()>=until.current){
           until.current=0;
           setSleep(0);
@@ -173,6 +196,7 @@ export function Listen({
       };
       utterance.onerror = failed;
       utterance.onstart = () => {
+        started=performance.now();
         if (id !== generation.current) return;
         window.clearTimeout(timer.current);
         timer.current = window.setTimeout(
@@ -294,7 +318,7 @@ export function Listen({
           {t("localAudio")} · {items.length}/{stories.length}
         </small>
       )}
-      {current&&<small>{t("listen")} · {duration(narrationSeconds(remainingItems,rate))}</small>}
+      {current&&<small>{t("listen")} · {duration(narrationSeconds(remainingItems,speed(current.voice)))}</small>}
       {minutes>0&&!items.length&&<button onClick={()=>setMinutes(0)}>{limit} ×</button>}
       <details>
         <summary>
@@ -388,12 +412,13 @@ export function Listen({
               <details open={i === index}>
                 <summary>
                   <span lang={item.titleLang}>{item.title}</span>{" "}
-                  <small>{item.voice.lang.toUpperCase()} · ≈ {duration(narrationSeconds([item], rate))}</small>
+                  <small>{item.voice.lang.toUpperCase()} · ≈ {duration(narrationSeconds([item], speed(item.voice)))}</small>
                 </summary>
                 <button type="button" onClick={() => play(i)}>
                   <Headphones size={16} /> {t("listen")}
                   <span className="visually-hidden" lang={item.titleLang}> · {item.title}</span>
                 </button>
+                {resume(item)>0&&<button type="button" onClick={()=>play(i,resume(item))}>{r("restart")} · {r("passageLabel")} {resume(item)+1}</button>}
                 <small>{hint}</small>
                 {item.chunks.map((chunk, j) => (
                   <button type="button" className="voice-passage" key={j}

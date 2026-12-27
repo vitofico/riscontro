@@ -21,9 +21,30 @@ internal fun Story.searchable(): List<String> = sequenceOf(topic, title, summary
     .plus(sources.asSequence().filterNot { it.social }.flatMap { sequenceOf(it.title, it.text) })
     .filter(String::isNotBlank).distinct().map { " ${words(it)} " }.toList()
 
+@Serializable data class WatchRule(
+    val accents: Boolean = false, val titles: Boolean = false, val aliases: List<String> = emptyList(),
+    val country: String = "", val resume: String = ""
+)
+private val literalBreaks = Regex("[^\\p{L}\\p{M}\\p{N}]+")
+private fun WatchRule.literal(text: String): String = if (accents)
+    Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFC).replace(literalBreaks, " ").trim()
+    else words(text)
+
 internal fun Story.match(profile: Profile): String? {
     if (profile.watch.isEmpty()) return null
-    return profile.terms.firstOrNull { (_, phrase) -> passages.any { phrase in it } }?.first
+    return profile.terms.firstOrNull { (name, phrase) ->
+        val rule = profile.watchRules[name] ?: return@firstOrNull passages.any { phrase in it }
+        if (rule.country.isNotEmpty() && rule.country != country && rule.country !in places) return@firstOrNull false
+        if (rule.resume.isNotEmpty() && rule.resume > LocalDate.now(java.time.ZoneOffset.UTC).toString()) return@firstOrNull false
+        val terms = (rule.aliases + name).map { " " + rule.literal(it) + " " }
+        val fields = sequenceOf(title) + sources.asSequence().filterNot { it.social }.map { it.title }
+        val full = if (rule.titles) fields else fields + sequenceOf(summary,topic,genre) + tags + tag_keys + regions + places +
+            sources.asSequence().filterNot { it.social }.map { it.text }
+        full.any { field ->
+            val literal = " " + rule.literal(field) + " "
+            terms.any { it in literal }
+        }
+    }?.first
 }
 
 internal fun Snapshot.week(today: LocalDate): List<Story> {

@@ -254,3 +254,15 @@ export function coverageSelection(
           : rows,
   };
 }
+
+export function elapsedUpdates(a:Story,b:Story,lang:Language){
+  const time=(e:Story)=>{
+    const source=e.sources[0];
+    return source?.update_only?NaN:Date.parse(source?.published_at??"");
+  };
+  const difference=Math.abs(time(a)-time(b));
+  if(!Number.isFinite(difference)||difference===0)return "";
+  const unit=difference>=86400000?"day":difference>=3600000?"hour":difference>=60000?"minute":"second";
+  const scale={day:86400000,hour:3600000,minute:60000,second:1000}[unit];
+  return new Intl.NumberFormat(lang,{style:"unit",unit,maximumFractionDigits:1}).format(difference/scale);
+}

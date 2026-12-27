@@ -131,6 +131,24 @@ fn percentages(input: &str, keys: &mut Terms) -> String {
             ""
         };
         keys.insert(format!("percent:{sign}{value}"));
+        let previous = before
+            .split_whitespace()
+            .next_back()
+            .unwrap_or("")
+            .to_lowercase();
+        if matches!(
+            previous.as_str(),
+            "about" | "approximately" | "circa" | "environ" | "rund" | "aproximadamente"
+        ) {
+            keys.insert("approximate_rate".into());
+            out.push_str(
+                &before[..before.trim_end().len()
+                    - before.split_whitespace().next_back().unwrap().len()],
+            );
+            out.push(' ');
+            start = end + 1;
+            continue;
+        }
         if multiple {
             let context = before.to_lowercase();
             if let Some(metric) = context
@@ -172,6 +190,50 @@ pub(super) fn tokens(title: &str) -> Terms {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase();
+    let text = text
+        .replace("quarter-point", "25 bp")
+        .replace("quarter point", "25 bp");
+    let parts: Vec<_> = text.split_whitespace().collect();
+    let mut cleaned = Vec::new();
+    let mut i = 0;
+    while i < parts.len() {
+        let raw = parts[i].replace(',', ".");
+        let next = parts
+            .get(i + 1)
+            .map(|p| p.trim_end_matches(['.', ',']))
+            .unwrap_or("");
+        let unit = match (
+            next,
+            parts.get(i + 2).map(|p| p.trim_end_matches(['.', ','])),
+        ) {
+            ("bp" | "bps", _) => Some((1., 2)),
+            ("basis", Some("points" | "point"))
+            | ("punti", Some("base"))
+            | ("puntos", Some("basicos")) => Some((1., 3)),
+            ("percentage", Some("points" | "point"))
+            | ("punti", Some("percentuali"))
+            | ("puntos", Some("porcentuales")) => Some((100., 3)),
+            ("basispunkte" | "basispunkten", _) => Some((1., 2)),
+            _ => None,
+        };
+        if let Some((factor, n)) = unit
+            && raw
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+'))
+            && let Ok(value) = raw.parse::<f64>()
+            && value.abs() <= 10000.
+        {
+            let amount = value * factor;
+            if (amount - amount.round()).abs() < 1e-8 {
+                keys.insert(format!("movement:{}", amount.round() as i64));
+                i += n;
+                continue;
+            }
+        }
+        cleaned.push(parts[i]);
+        i += 1;
+    }
+    let text = cleaned.join(" ");
     let words: Vec<_> = text
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())

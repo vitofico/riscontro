@@ -229,3 +229,19 @@ export function remainingSeconds(
 export function duration(seconds: number) {
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
+
+export function pronounce(text:string,lang:string){
+  const code=lang.toLowerCase().split(/[-_]/)[0];
+  const initials:Record<string,string[]>={en:["EU","US","UK","GDP","ECB","IMF"],it:["UE","BCE","FMI"],es:["UE","BCE","FMI"],fr:["UE","BCE","FMI"],de:["EU","EZB","IWF"]};
+  return text.replace(/(?<![\p{L}\p{N}])[A-Z]{2,3}(?![\p{L}\p{N}])/gu,s=>initials[code]?.includes(s)?[...s].join(" "):s);
+}
+export function measuredRate(old:number,text:string,seconds:number,rate:number){
+  const count=text.trim().split(/\s+/).length;
+  const wpm=60*count/seconds/rate;
+  return count>=5&&wpm>=50&&wpm<=350?old*0.7+wpm*0.3:old;
+}
+export function positionKey(id:string,version:number,lang:string,chunks:string[]){
+  let hash=0;
+  for(const s of chunks.join("\n"))hash=(Math.imul(hash,31)+s.codePointAt(0)!)|0;
+  return [id,version,lang,hash].join("/");
+}

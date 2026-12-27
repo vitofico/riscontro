@@ -132,3 +132,14 @@ it("lets readers resolve watch overflow while retaining unrelated edits",()=>{
   expect(result.following).toEqual(["remote"]);
   expect(()=>merge(base,mine,remote,phrases)).toThrow("watch_limit");
 });
+
+it("keeps literal scoped aliases together through profile sync",()=>{
+  const rules={Sanchez:{accents:true,titles:true,country:"ES",aliases:["Senado"]}};
+  const p=preferences({watch:["Sanchez"],watchRules:rules},"es");
+  const hit=(s:Story)=>matchWatch(p.watch,s,p.watchRules);
+  expect(hit(story)).toBeUndefined();
+  expect(hit({...story,title:"Senado"})).toBe("Sanchez");
+  expect(hit({...story,title:"Senado",country:"IT"})).toBeUndefined();
+  expect(hit({...story,summary:"Senado"})).toBeUndefined();
+  expect(matchWatch(["Pedro"],story,{Pedro:{resume:"2999-01-01"}})).toBeUndefined();
+});

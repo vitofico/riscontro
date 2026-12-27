@@ -120,6 +120,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val pins: List<String> = emptyList(), val initialized: Boolean = false,
     val chronological: Boolean = false, val paused: Boolean = false,
     val watch: List<String> = emptyList(),
+    val watchRules: Map<String,WatchRule> = emptyMap(),
     val rules: Map<String, FollowRule> = emptyMap()
 ) {
     internal val terms by lazy {
@@ -198,7 +199,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 // Persist intentions instead of toggles. Replaying a write after a lost response must be safe.
 @Serializable data class Edit(
     val field: String, val key: String = "", val enabled: Boolean = false,
-    val cursor: Cursor? = null, val values: List<String> = emptyList(), val resetRule: Boolean = false
+    val cursor: Cursor? = null, val values: List<String> = emptyList(), val resetRule: Boolean = false,
+    val watchRule: WatchRule? = null
 ) {
     private fun replace(list: List<String>) = if (enabled) (list + key).distinct() else list - key
     fun applyTo(p: Profile): Profile = when (field) {
@@ -216,10 +218,11 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
         "language" -> p.copy(language = key)
         "chronological" -> p.copy(chronological = enabled)
         "paused" -> p.copy(paused = enabled)
+        "watchRule" -> if (key in p.watch && watchRule != null) p.copy(watchRules = p.watchRules + (key to watchRule)) else p
         "watch" -> {
             val existing = p.watch.filterNot { words(it) == words(key) }
             when {
-                !enabled -> p.copy(watch = existing)
+                !enabled -> p.copy(watch = existing, watchRules = p.watchRules.filterKeys { it in existing })
                 !validWatch(key) || existing.size >= 30 -> p
                 else -> p.copy(watch = existing + key)
             }
@@ -245,6 +248,7 @@ internal fun payload(remote: Revision, profile: Profile): Revision {
     var limit = recent.size
     while (true) {
         val fields = json.encodeToJsonElement(profile.copy(
+            watchRules = profile.watchRules.filterKeys { it in profile.watch },
             rules = profile.rules.filterKeys { it in profile.following }.entries.take(500).associate { it.toPair() },
             read = recent.take(limit).associate { it.key to it.value }
         )).jsonObject

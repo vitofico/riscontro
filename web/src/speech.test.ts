@@ -44,3 +44,17 @@ it("fits complete stories into a time budget at the chosen speed",()=>{
   expect(fitQueue(items,1,.5)).toEqual([]);
   expect(passages("One\n\nTwo")).toEqual(["One","Two"]);
 });
+
+import {pronounce,measuredRate,positionKey} from "./speech";
+it("spells local initials without splitting acronyms spoken as words",()=>{
+  expect(pronounce("EU NATO US","en-US")).toBe("E U NATO U S");
+  expect(pronounce("UE ONU BCE","es")).toBe("U E ONU B C E");
+});
+it("learns only from plausible complete passages and rejects stale positions",()=>{
+  let speed=150;
+  for(let n=0;n<12;n++)speed=measuredRate(speed,"one two three four five",3,1);
+  expect(speed).toBeCloseTo(100,-1);
+  expect(measuredRate(speed,"one",60,1)).toBe(speed);
+  expect(positionKey("e",1,"es",["x"])).not.toBe(positionKey("e",2,"es",["x"]));
+  expect(positionKey("e",1,"es",["x"])).not.toBe(positionKey("e",1,"es",["y"]));
+});

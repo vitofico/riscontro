@@ -14,12 +14,12 @@ import { Claims, Evidence, PreviewTitle } from "./Reader";
 import { type Requester } from "./session";
 import { readerCopy } from "./readerCopy";
 import { indexReports, evidenceFor } from "./readerEvidence";
-import { watchLimit, watched, words, matchWatches } from "./watch";
+import { type WatchRule,type WatchRules,watchLimit, watched, words, matchWatches } from "./watch";
 import "./coverageTools.css";
 
 export function WatchSettings({
   lang,
-  watch,
+  watch,rules,
   soften,
   change,
   events,
@@ -33,7 +33,8 @@ export function WatchSettings({
   hide: (hidden: boolean) => void;
   lang: Language;
   watch: string[];
-  change: (list: string[]) => void;
+  rules?:WatchRules;
+  change: (list: string[],rules?:WatchRules) => void;
   events: Story[];
   choose: (id: string) => void;
   unseen: (s: Story) => boolean;
@@ -42,7 +43,7 @@ export function WatchSettings({
     r = readerCopy(lang);
   const [value, setValue] = useState("");
   const [editing, edit] = useState("");
-  const [removed, remember] = useState<{ index: number; phrase: string }>();
+  const [removed, remember] = useState<{ index: number; phrase: string; rule?:WatchRule }>();
   const [notice, announce] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const active = watch.includes(editing) ? editing : "";
@@ -57,15 +58,18 @@ export function WatchSettings({
   const matches = new Map<string, Story[]>();
   if (!hidden) {
     for (const event of events) {
-      for (const phrase of matchWatches(watch, event)) {
+      for (const phrase of matchWatches(watch,event,rules)) {
         if (!matches.has(phrase)) matches.set(phrase, []);
         matches.get(phrase)!.push(event);
       }
     }
   }
+  function draftRules(name:string){
+    return active&&rules&&Object.hasOwn(rules,active)?{...rules,[name]:rules[active]}:rules;
+  }
   const examples =
     valid && !hidden
-      ? events.filter((e) => matchWatches([candidate], e).length)
+      ? events.filter((e) => matchWatches([candidate],e,draftRules(candidate)).length)
       : [];
   function preview(stories: Story[],phrase:string) {
     return (
@@ -79,7 +83,7 @@ export function WatchSettings({
             >
               <PreviewTitle story={s} lang={lang} soften={soften} />
             </button>
-            <small>{[s.title,s.summary,...s.sources.filter(a=>!a.social).flatMap(a=>[a.title,a.text])].some(field=>(" "+words(field)+" ").includes(" "+words(phrase)+" "))?t("sources"):r("topics")}</small>
+            <small>{[s.title,s.summary,...s.sources.filter(a=>!a.social).flatMap(a=>[a.title,a.text])].some(field=>[phrase,...(rules?.[phrase]?.aliases??[])].some(term=>(" "+words(field)+" ").includes(" "+words(term)+" ")))?t("sources"):r("topics")}</small>
           </li>
         ))}
       </ul>
@@ -118,7 +122,7 @@ export function WatchSettings({
               const next = active
                 ? watch.map((p) => (p === active ? candidate : p))
                 : [...watch, candidate];
-              change(next);
+              change(next,draftRules(candidate));
               announce(
                 (active ? r("edit") : r("added")) +
                   " · " +
@@ -194,6 +198,9 @@ export function WatchSettings({
                     {hits.filter(unseen).length}{" "}
                     {last && " · " + date(last.date, lang)}
                   </summary>
+                  <WatchOptions key={JSON.stringify(rules?.[phrase])} lang={lang}
+                    rule={rules&&Object.hasOwn(rules,phrase)?rules[phrase]:{}}
+                    save={rule=>change(watch,{...rules,[phrase]:rule})}/>
                   {preview(hits,phrase)}
                 </details>
                 <button
@@ -214,7 +221,7 @@ export function WatchSettings({
                     aria-label={t("unfollow") + " " + phrase}
                     onClick={() => {
                       change(watch.filter((s) => s !== phrase));
-                      remember({ phrase, index });
+                      remember({ phrase,index,rule:rules&&Object.hasOwn(rules,phrase)?rules[phrase]:undefined });
                       announce("");
                       reset();
                     }}
@@ -234,7 +241,7 @@ export function WatchSettings({
                 onClick={() => {
                   const next = [...watch];
                   next.splice(removed.index, 0, removed.phrase);
-                  change(next);
+                  change(next,removed.rule?{...rules,[removed.phrase]:removed.rule}:rules);
                   remember(undefined);
                   reset();
                 }}
@@ -644,4 +651,27 @@ export function AskEdition({
       </div>
     </details>
   );
+}
+
+function WatchOptions({lang,rule,save}:{lang:Language;rule:WatchRule;save:(r:WatchRule)=>void}){
+  const [value,set]=useState(rule);
+  const [text,update]=useState((value.aliases??[]).join("; "));
+  const names=text.split(";").map(s=>s.trim()).filter(Boolean);
+  const invalid=names.length>5||watched(names,5).length!==names.length;
+  const l={
+    en:["Match accents","Headlines only","Region","Resume on (UTC)","Aliases (up to 5, separated by ;)","Save options"],
+    es:["Distinguir acentos","Solo titulares","Región","Reanudar (UTC)","Alias (hasta 5, separados por ;)","Guardar opciones"],
+    it:["Distingui accenti","Solo titoli","Area","Riprendi il (UTC)","Alias (fino a 5, separati da ;)","Salva opzioni"],
+    fr:["Respecter les accents","Titres uniquement","Région","Reprendre le (UTC)","Alias (5 maximum, séparés par ;)","Enregistrer les options"],
+    de:["Akzente beachten","Nur Überschriften","Region","Fortsetzen am (UTC)","Aliase (bis zu 5, getrennt durch ;)","Optionen speichern"]
+  }[lang];
+  return <form className="watch-options" onSubmit={e=>{e.preventDefault();if(!invalid)save({...value,aliases:names});}}>
+    {(["accents","titles"] as const).map((field,i)=><label key={field}><input type="checkbox" checked={!!value[field]} onChange={e=>set({...value,[field]:e.target.checked})}/>{l[i]}</label>)}
+    <label>{l[2]} <select value={value.country??""} onChange={e=>set({...value,country:e.target.value})}>
+      {["","ES","IT","EU","WORLD"].map(k=><option key={k} value={k}>{k||"—"}</option>)}
+    </select></label>
+    <label>{l[3]} <input type="date" value={value.resume??""} onChange={e=>set({...value,resume:e.target.value})}/></label>
+    <label>{l[4]} <input value={text} aria-invalid={invalid} onChange={e=>update(e.target.value)}/></label>
+    <button className="prep" disabled={invalid}>{l[5]}</button>
+  </form>
 }

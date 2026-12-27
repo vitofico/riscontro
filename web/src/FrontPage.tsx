@@ -15,6 +15,7 @@ import { distinctiveFigures, seconds, type Minutes, type Window } from "./desk";
 import "./desk.css";
 
 export function FrontPage({
+  reader,
   stories,
   lang,
   choose,
@@ -25,6 +26,7 @@ export function FrontPage({
   paused,
   soften,
 }: {
+  reader?:string;
   stories: Story[];
   lang: Language;
   choose: (id: string) => void;
@@ -102,7 +104,7 @@ export function FrontPage({
           </button>}
         </p>
       )}
-      <Listen
+      <Listen reader={paused?undefined:reader}
         lang={lang}
         stories={soften ? stories.filter((s) => !sensitive(s)) : stories}
       />

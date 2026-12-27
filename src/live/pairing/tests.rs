@@ -770,3 +770,33 @@ fn declared_translations_share_one_reporting_family() {
     b.title.clone_from(&a.title);
     assert_eq!(events("it", &[a, b]).len(), 2);
 }
+
+#[test]
+fn explicit_units_approximations_and_branch_ids() {
+    use super::{headline, matching};
+    for text in [
+        "move of 25 bp",
+        "move of 0.25 percentage points",
+        "quarter-point move",
+        "25 basis points",
+    ] {
+        assert!(headline(text).contains("movement:25"), "{text}");
+    }
+    let conflict = |a: &str, b: &str| matching::conflict(&headline(a), &headline(b));
+    assert!(conflict("rate move 25 bp", "rate move 50 bp"));
+    assert!(!conflict("inflation about 3%", "inflation 2.98%"));
+    assert!(conflict("inflation 3%", "inflation 2.98%"));
+    assert!(conflict("inflation about 3%", "inflation 2.4%"));
+    assert!(conflict(
+        "budget 2027 introduced in 2026",
+        "budget 2026 introduced in 2026"
+    ));
+    assert!(!matching::different_place(
+        &headline("Italian official on Madrid incident"),
+        &headline("Madrid incident Spain")
+    ));
+    assert!(!matching::different_place(
+        &headline("Palau Olímpic Badalona"),
+        &headline("Palau Olímpic Barcelona")
+    ));
+}

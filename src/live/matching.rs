@@ -260,6 +260,9 @@ pub(super) enum Mode {
 }
 
 pub(super) fn different_years(a: &Terms, b: &Terms) -> bool {
+    if distinct_values(a, b, "bill:") {
+        return true;
+    }
     let years = |t: &Terms| {
         t.iter()
             .filter_map(|s| s.parse::<u16>().ok())
@@ -365,8 +368,23 @@ fn conflicting_rate(a: &Terms, b: &Terms) -> bool {
     let (Some(left), Some(right)) = (single_rate(a), single_rate(b)) else {
         return false;
     };
+    let approximate = |terms: &Terms, value: &str, other: &str| {
+        if !terms.contains("approximate_rate") {
+            return false;
+        }
+        let (Ok(x), Ok(y)) = (value.parse::<f64>(), other.parse::<f64>()) else {
+            return false;
+        };
+        let places = value
+            .split_once('.')
+            .map_or(0, |(_, part)| part.len().min(9) as i32);
+        x * y >= 0. && (x - y).abs() < 0.5 * 10_f64.powi(-places)
+    };
     left != right
+        && !approximate(a, left, right)
+        && !approximate(b, right, left)
         && a.symmetric_difference(b)
+            .filter(|s| s.as_str() != "approximate_rate")
             .all(|term| term.starts_with("percent:") || matches!(term.as_str(), "rises" | "fell"))
 }
 
@@ -385,6 +403,7 @@ fn conflicting_details(a: &Terms, b: &Terms) -> bool {
         }
     }
     distinct_values(a, b, "sanctions:")
+        || distinct_values(a, b, "movement:")
         || conflicting_rate(a, b)
         || crossed_units(a, b)
         || crossed_units(b, a)

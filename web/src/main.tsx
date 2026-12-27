@@ -1,3 +1,4 @@
+import {elapsedUpdates} from "./data";
 import { diagnostics, suggestions, searchHit } from "./query";
 import { ReadingBar } from "./ReadingBar";
 import { focusRegion, moveFocus } from "./navigation";
@@ -101,7 +102,7 @@ import "./navigation.css";
 import { AccountButton, AuthGate, type Access } from "./Auth";
 import { WatchSettings, AskEdition } from "./coverageTools";
 import { WatchConflict } from "./WatchConflict";
-import { watched, matchWatches } from "./watch";
+import { watched, cleanWatches, matchWatches } from "./watch";
 import { authText } from "./authCopy";
 import {
   followRules,
@@ -196,6 +197,7 @@ function App({ access }: { access: Access }) {
       following: combine(profile.following, guest.following),
       rules: { ...guest.rules, ...profile.rules },
       watch: watched(combine(profile.watch, guest.watch)),
+      watchRules:cleanWatches(watched(combine(profile.watch,guest.watch)),{...guest.watchRules,...profile.watchRules}),
       pins: combine(profile.pins, guest.pins),
       read: {
         ...profile.read,
@@ -352,7 +354,7 @@ function App({ access }: { access: Access }) {
     : feed[0];
   const [watchHidden, setWatchHidden] = useState(false);
   const match =
-    !watchHidden && story && matchWatches(profile.watch, story).join(" · ");
+    !watchHidden && story && matchWatches(profile.watch, story,profile.watchRules).join(" · ");
   const missing = detail && edition && !story;
   const listLabel = t(scope === "all" ? edition?.live && profile.chronological ? "latest" : "edition" : scope);
   useEffect(() => {
@@ -548,7 +550,9 @@ function App({ access }: { access: Access }) {
     if (drawer instanceof HTMLDetailsElement) drawer.open = true;
     report?.focus();
   }
+  const lastReport=useRef<{story:string;scroll:number;pane:number;target:HTMLElement|null}|undefined>(undefined);
   function jump(id: string, from = "", claim?: Claim) {
+    lastReport.current=tab==="sources"&&story?{story:story.id,scroll:window.scrollY,pane:pane.current?.scrollTop??0,target:document.activeElement as HTMLElement}:undefined;
     setSelectedClaim(
       claim && story ? { story, claim, anchor: from } : undefined,
     );
@@ -575,6 +579,11 @@ function App({ access }: { access: Access }) {
       setPanel(state?.tools ? "more" : null);
       if (linkId()) {
         focusArticle();
+        if(Number.isFinite(state?.scrollY)) requestAnimationFrame(()=>requestAnimationFrame(()=>{
+          if(history.state?.scrollY!==state.scrollY)return;
+          if(pane.current) pane.current.scrollTop=state.scrollPane??0;
+          window.scrollTo({top:state.scrollY,behavior:"instant"});
+        }));
         if (state?.citation) requestAnimationFrame(showEvidence);
         else if (view === "history" || view === "sources") requestAnimationFrame(() => {
           const drawer = pane.current?.querySelector<HTMLDetailsElement>(".sources-drawer");
@@ -706,7 +715,7 @@ function App({ access }: { access: Access }) {
     if (linkId() !== id) {
       const depth = detail ? history.state?.listDepth : 0;
       history.replaceState(
-        { ...history.state, tools: !detail && panel === "more", view: tab, citation, anchor: anchor.startsWith("claim-ref-") ? anchor : "" },
+        { ...history.state, scrollY:window.scrollY, scrollPane:pane.current?.scrollTop, tools: !detail && panel === "more", view: tab, citation, anchor: anchor.startsWith("claim-ref-") ? anchor : "" },
         "",
       );
       history.pushState(
@@ -1217,7 +1226,8 @@ function App({ access }: { access: Access }) {
             choose={choose}
             unseen={(s) => updated(profile, s)}
             lang={lang}
-            change={(watch) => patch({ watch })}
+            rules={profile.watchRules}
+            change={(watch,rules) => patch({ watch,watchRules:cleanWatches(watch,rules??profile.watchRules) })}
           />
         )}
         {missing && (
@@ -1259,7 +1269,7 @@ function App({ access }: { access: Access }) {
               </h1>
             </div>
             {alert}
-            <FrontPage
+            <FrontPage reader={account?.id??"guest"}
               stories={feed}
               lang={lang}
               choose={choose}
@@ -1791,6 +1801,18 @@ function App({ access }: { access: Access }) {
                         </section>
                       ))}
 
+                    {tab==="sources" && citation && lastReport.current?.story===story.id &&
+                      <button className="prep citation-return" onClick={()=>{
+                        const saved=lastReport.current;
+                        if(!saved)return;
+                        cite("");
+                        lastReport.current=undefined;
+                        requestAnimationFrame(()=>{
+                          if(pane.current)pane.current.scrollTop=saved.pane;
+                          window.scrollTo({top:saved.scroll,behavior:"instant"});
+                          (saved.target?.isConnected?saved.target:document.querySelector<HTMLElement>(".report-tools summary"))?.focus({preventScroll:true});
+                        });
+                      }}>← {({en:"Back to reports",it:"Torna alle fonti",fr:"Retour aux sources",es:"Volver a las fuentes",de:"Zurück zu den Quellen"})[lang]}</button>}
                     {tab === "sources" && citation && anchor && (
                       <button
                         className="prep citation-return"
@@ -1836,6 +1858,13 @@ function App({ access }: { access: Access }) {
                         title={story.title}
                       />
                     )}
+                    {tab==="history" && thread.length<story.timeline.length+1 && <p role="status">{{
+                      en:"History is incomplete. Some linked reports are unavailable.",
+                      it:"Cronologia incompleta. Alcune notizie collegate non sono disponibili.",
+                      es:"Historial incompleto. Faltan algunas noticias vinculadas.",
+                      fr:"Historique incomplet. Certains articles liés sont indisponibles.",
+                      de:"Unvollständiger Verlauf. Einige verknüpfte Meldungen fehlen."
+                    }[lang]}</p>}
                     {tab==="history" && !!story.more_history?.length &&
                       <details><summary>{({en:"More related stories",it:"Altre notizie correlate",es:"Más noticias relacionadas",de:"Weitere Meldungen",fr:"Autres articles liés"})[lang]}</summary>
                         {events.filter(e=>story.more_history?.includes(e.id)).map(e=>
@@ -1868,6 +1897,7 @@ function App({ access }: { access: Access }) {
                                     )}
                                   </b>
                                   {date(storyDay(e), lang)}
+                                  {elapsedUpdates(story,e,lang) && <> · Δ {elapsedUpdates(story,e,lang)}</>}
                                 </time>
                                 <strong>
                                   {linkLabel(story, e.id, lang) && (

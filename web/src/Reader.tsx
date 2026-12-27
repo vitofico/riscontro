@@ -770,6 +770,13 @@ export function Ask({
         {answer && !insufficient && !answer.reading_fallback && (answer.claims.length ? t("answer") : t("unsupported"))}
       </div>
       {insufficient && <p className="notice" role="status">{labels.insufficient}</p>}
+      {!answer && eligible.length>0 && eligible.every(s=>!s.text.trim()) && <small>{{
+        en:"Only headlines are available. A supported article needs a quotable passage.",
+        it:"Sono disponibili solo i titoli. Serve un passaggio citabile per documentare l’articolo.",
+        es:"Solo hay titulares. Para documentar el artículo hace falta un pasaje citable.",
+        fr:"Seuls les titres sont disponibles. Il faut un extrait à citer pour étayer l’article.",
+        de:"Nur Überschriften verfügbar. Für einen belegten Artikel fehlt eine zitierfähige Passage."
+      }[lang]}</small>}
       {waiting && <div role="status" className="studio-info"><progress/>{l.loading}</div>}
       {answer && (
         <>
