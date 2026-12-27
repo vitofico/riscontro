@@ -257,7 +257,34 @@ fn measure(number: &str, before: &str, after: &str, lang: &str) -> String {
     } else {
         ""
     };
+    // Keep a quoted denominator on the same numeric witness as the price.
+    // Accept a separator only next to the amount or its currency.
+    let denominator = if suffix.is_some() {
+        right
+            .trim_start_matches(char::is_alphabetic)
+            .trim_start_matches(['€', '$', '£', '¥'])
+            .trim_start()
+    } else {
+        right
+    };
+    let barrel = |s: &str| matches!(s, "barrel" | "bbl" | "barile" | "barril" | "baril" | "fass");
+    let mut parts = denominator.split(|c: char| !c.is_alphabetic());
+    let first = parts.next().unwrap_or_default();
+    let per_barrel = if let Some(unit) = denominator.strip_prefix('/') {
+        barrel(
+            unit.trim_start()
+                .split(|c: char| !c.is_alphabetic())
+                .next()
+                .unwrap_or_default(),
+        )
+    } else {
+        matches!(
+            first,
+            "a" | "per" | "al" | "il" | "por" | "el" | "par" | "le" | "pro" | "je"
+        ) && parts.next().is_some_and(barrel)
+    };
     let per = match words.as_slice() {
+        _ if per_barrel => "/bbl",
         [
             "per" | "por" | "par" | "pro",
             "thousand" | "mille" | "mil" | "tausend",

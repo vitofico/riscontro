@@ -834,6 +834,44 @@ mod tests {
             Err(Error("token"))
         ));
         assert_eq!(db.budget(&b, None).await.unwrap().spent, 0);
+        // A free refusal is recomputed, never persisted as a failed paid attempt.
+        // Keep the story and source IDs stable through an editorial update.
+        let mut updated = Event {
+            id: "current".into(),
+            sources: vec![crate::types::Source {
+                id: "locale".into(),
+                lang: "it".into(),
+                outlet: "locale".into(),
+                origin: "locale".into(),
+                title: "Riapre il ponte di Ravenna".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            assert!(crate::answers::insufficient(&updated, &[]));
+            assert_eq!(db.budget(&b, None).await.unwrap().spent, 0);
+        }
+        updated.sources[0].text="Durante i sei mesi di lavori i tecnici hanno sostituito tre pilastri lesionati dalla piena del fiume. Da lunedì i camion potranno attraversare il ponte soltanto nelle ore notturne, mentre per le biciclette rimarrà aperta una corsia separata.".into();
+        assert!(!crate::answers::insufficient(&updated, &[]));
+        let Reservation::New(paid) = db
+            .reserve(&b, &updated, "article-it", false, true)
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        let article = vec![Claim {
+            text: "Riapre il ponte di Ravenna".into(),
+            sources: vec!["locale".into()],
+            ..Default::default()
+        }];
+        db.finish(paid, Some(&article)).await.unwrap();
+        assert!(matches!(
+            db.reserve(&b, &updated, "article-it", false, true).await,
+            Ok(Reservation::Cached(_))
+        ));
+        assert_eq!(db.budget(&b, None).await.unwrap().spent, 1);
         let (x, y) = tokio::join!(
             db.reserve(&a, &events[1], "it", false, true),
             db.reserve(&a, &events[2], "it", false, true)

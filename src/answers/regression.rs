@@ -405,6 +405,13 @@ fn headline_only_article_schema_limits_quotes_to_public_titles() {
 #[test]
 fn quantity_roles_survive_claim_validation() {
     for (source, claim) in [
+        ("Brent costs USD 82 per barrel.", "Brent costs USD 82."),
+        (
+            "Brent costs USD 82 per barrel.",
+            "Brent costs EUR 82 per barrel.",
+        ),
+        ("Brent costs USD 82/bbl.", "Brent costs USD 82 per tonne."),
+        ("Brent costs USD 82.", "Brent costs USD 82 per barrel."),
         ("It cost CAD 15.", "It cost USD 15."),
         ("It cost ¥250.", "It cost CNY 250."),
         ("Fees of €20 and £10.", "Fees of £20 and €10."),
@@ -425,6 +432,24 @@ fn quantity_roles_survive_claim_validation() {
     for (source, claim, from, to) in [
         ("Al menos 40 llegaron.", "At least 40 arrived.", "es", "en"),
         ("Se gastó 1 billón.", "They spent 1 trillion.", "es", "en"),
+        (
+            "Brent a 82 USD al barile.",
+            "Brent at USD 82 per barrel.",
+            "it",
+            "en",
+        ),
+        (
+            "Brent a 82 USD por barril.",
+            "Brent à 82 USD le baril.",
+            "es",
+            "fr",
+        ),
+        (
+            "Brent at USD 82/bbl.",
+            "Brent bei 82 USD je Fass.",
+            "en",
+            "de",
+        ),
         ("An EUR250 grant.", "A 250 EUR grant.", "en", "en"),
         ("A 5‑million grant.", "A 5 million grant.", "en", "en"),
     ] {

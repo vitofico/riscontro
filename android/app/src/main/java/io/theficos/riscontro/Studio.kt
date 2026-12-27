@@ -74,17 +74,17 @@ internal fun Claim.excerptsFor(source: Source): List<EvidencePassage> =
 private fun EvidenceReport(
     source: Source, number: Int, excerpts: List<EvidencePassage>, actions: PassageActions?
 ) {
-    val translated = excerpts.any { !it.translation.isNullOrBlank() }
+    val translated = excerpts.any { !it.translation_withheld && !it.translation.isNullOrBlank() }
     var original by remember(source, excerpts) { mutableStateOf(false) }
     // A cited headline is already shown by the report. Quote it once there.
-    val passages = if (translated) excerpts else excerpts.filterNot { it.text == source.title }
+    val passages = if (translated) excerpts else excerpts.filterNot { !it.translation_withheld && it.text == source.title }
     if (passages.isNotEmpty()) {
         val label = tr(if (translated) R.string.translated_item else R.string.read_excerpt)
         Text("[" + number + "] " + source.outlet + " · " + label,
             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
         for (excerpt in passages) {
             if (excerpt.translation_withheld) Text(tr(R.string.withheld_translation))
-            val translation = excerpt.translation?.takeIf { it.isNotBlank() }
+            val translation = excerpt.translation?.takeIf { !excerpt.translation_withheld && it.isNotBlank() }
             Text("«" + (translation ?: excerpt.text) + "»", Modifier.padding(vertical = 6.dp),
                 style = MaterialTheme.typography.bodyLarge)
         }

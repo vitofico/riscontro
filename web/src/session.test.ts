@@ -196,3 +196,17 @@ it("keeps a local pin reorder when the other edit is an unrelated save",()=>{
  expect(result.pins).toEqual(["IT","ES"]);
  expect(result.saved).toEqual(["a"]);
 });
+
+it("restores a saved edition number after article, title and read history have expired",()=>{
+  const record=JSON.stringify({
+    savedDays:{old:"2026-12-01"},savedVersions:{old:3,orphan:5}
+  });
+  vi.stubGlobal("localStorage",{getItem:(key:string)=>key==="riscontro.reader.1.a"?record:null});
+  const initial={revision:1,profile:preferences({...empty,saved:["old"]},"it")};
+  const a=restore({id:"a",api:client(user),initial});
+  expect(a.savedVersions).toEqual({old:3});
+  expect(a.savedDays?.old).toBe("2026-12-01");
+  expect(a.read.old).toBeUndefined();
+  expect(preferences(a,"it")).not.toHaveProperty("savedVersions");
+  expect(restore({id:"b",api:client(user),initial}).savedVersions).toEqual({});
+});

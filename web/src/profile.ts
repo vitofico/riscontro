@@ -36,6 +36,7 @@ export type Profile = {
   rules?: Record<string, FollowRule>;
   soften?: boolean;
   savedDays?: Record<string,string>;
+  savedVersions?: Record<string,number>;
   exports?: Record<string, number | Partial<Record<string, number>>>;
   corrections?: Record<string, Correction>;
   initialized?: boolean;
@@ -498,7 +499,10 @@ function localChoices(id?: string) {
     const savedDays=Object.fromEntries(Object.entries(saved.savedDays??{}).filter(([id,value])=>
       !Object.hasOwn(Object.prototype,id)&&typeof value==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(value)
     ).slice(-500)) as Record<string,string>;
-    return { soften: saved.soften === true, corrections, exports, savedDays };
+    const savedVersions=Object.fromEntries(Object.entries(saved.savedVersions??{}).filter(([id,value])=>
+      Object.hasOwn(savedDays,id)&&typeof value==="number"&&Number.isSafeInteger(value)&&value>=0
+    )) as Record<string,number>;
+    return { soften: saved.soften === true, corrections, exports, savedDays, savedVersions };
   } catch {
     return {};
   }
@@ -554,6 +558,7 @@ export function useProfile(account?: AccountSync) {
             corrections: profile.corrections,
             exports: profile.exports,
             savedDays: profile.savedDays,
+            savedVersions: profile.savedVersions,
           }),
         );
         localStorage.setItem(

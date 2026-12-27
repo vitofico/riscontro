@@ -408,6 +408,7 @@ pub(crate) struct ReadingItem {
     text: String,
     headline: bool,
     translated: bool,
+    translation_withheld: bool,
 }
 
 pub(crate) async fn source_reading<'a>(
@@ -443,10 +444,11 @@ pub(crate) async fn source_reading<'a>(
         })
         .take(12)
         .collect();
+    let mut rejected = BTreeSet::new();
     let translations = if supported(lang)
         && std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() == Ok("true")
     {
-        lookup(
+        checked_lookup(
             choices
                 .iter()
                 .filter(|(s, t, _)| {
@@ -454,6 +456,8 @@ pub(crate) async fn source_reading<'a>(
                 })
                 .map(|(s, t, _)| (s.lang.as_str(), lang, *t))
                 .collect(),
+            &mut rejected,
+            false,
         )
         .await
         .unwrap_or_default()
@@ -466,7 +470,12 @@ pub(crate) async fn source_reading<'a>(
         .into_iter()
         .filter_map(|(s, text, headline)| {
             let translated = translations.get(&(s.lang.clone(), text.to_owned()));
-            if lang == "it" && s.lang != lang && translated.is_none_or(|t| t.trim() == text) {
+            let translation_withheld = rejected.contains(&(s.lang.clone(), text.to_owned()));
+            if !translation_withheld
+                && lang == "it"
+                && s.lang != lang
+                && translated.is_none_or(|t| t.trim() == text)
+            {
                 return None;
             }
             has_context |= s.context_only && !headline;
@@ -482,6 +491,7 @@ pub(crate) async fn source_reading<'a>(
                 id: s.id.clone(),
                 text: translated.cloned().unwrap_or_else(|| text.to_owned()),
                 headline,
+                translation_withheld,
                 translated: translated.is_some(),
             })
         })

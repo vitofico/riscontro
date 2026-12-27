@@ -27,7 +27,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val credit get() = joint_agencies.joinToString(" · ").ifBlank { origin }
     val aiEligible get() = !local_only && !social && (title.isNotBlank() || text.isNotBlank())
 }
-@Serializable data class ReadingItem(val id: String, val text: String, val headline: Boolean, val translated: Boolean)
+@Serializable data class ReadingItem(val id: String, val text: String, val headline: Boolean, val translated: Boolean, val translation_withheld: Boolean = false)
 @Serializable data class StoryLink(val id: String, val kind: String, val reason: String)
 @Serializable data class EvidencePassage(val source: String, val text: String, val translation: String? = null, val translation_withheld: Boolean = false)
 @Serializable data class Claim(val kind: String, val text: String, val sources: List<String>,

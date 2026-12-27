@@ -1325,7 +1325,9 @@ function App({ access }: { access: Access }) {
                 </div>
               )}
               {scope === "saved" && edition && profile.saved.filter(id=>!events.some(e=>storyIds(e).includes(id))).map(id=>{
-                const last=profile.read[id];
+                const savedVersion=profile.savedVersions?.[id];
+                const last=typeof savedVersion==="number"
+                  ? {date:profile.savedDays?.[id],version:savedVersion} : profile.read[id];
                 return <div key={id} className="brief-note"><small>{({
                   it:"Notizia salvata assente da questa edizione. Il titolo precedente potrebbe essere scaduto o escluso dalle fonti selezionate.",
                   en:"Saved story unavailable in this edition. The previous headline may have expired or a source may be filtered out.",
@@ -1527,7 +1529,9 @@ function App({ access }: { access: Access }) {
                       );
                       const savedDays=Object.fromEntries(Object.entries(profile.savedDays??{}).filter(([id])=>saved.includes(id)));
                       if(saved.includes(story.id))savedDays[story.id]=calendarDay(Date.now());
-                      setProfile({ ...profile, saved, exports, savedDays });
+                      const savedVersions=Object.fromEntries(Object.entries(profile.savedVersions??{}).filter(([id])=>saved.includes(id)));
+                      if(saved.includes(story.id))savedVersions[story.id]=story.version;
+                      setProfile({ ...profile, saved, exports, savedDays, savedVersions });
                     }}
                   >
                     <Bookmark size={16} />

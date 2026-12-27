@@ -436,18 +436,26 @@ export function Claims({
   );
 }
 
-function SourceReading({items, sources, lang}: {
+const translationWarning={
+      en:"Translation failed validation. Showing the original.",
+      es:"No se pudo validar la traducción. Se muestra el original.",
+      fr:"Traduction non validée. Affichage du texte original.",
+      it:"Traduzione non convalidata. Viene mostrato il testo originale.",
+      de:"Übersetzung konnte nicht geprüft werden. Der Originaltext wird angezeigt."
+    };
+export function SourceReading({items, sources, lang}: {
   items: Story["source_reading"]; sources: Article[]; lang: Language;
 }) {
   const copy = readingCopy[lang];
   return <div className="source-reading">
     {items?.map(item => {
       const report = sources.find(s => s.id === item.id && !s.local_only && !s.social);
-      if (!report || (lang === "it" && report.lang !== lang && !item.translated)) return null;
+      if (!report || (lang === "it" && report.lang !== lang && !item.translated && !item.translation_withheld)) return null;
       const link = originLink(report.url);
       const credit = [date(report.date,lang), item.headline && copy.headline,
         item.translated ? copy.translatedItem : report.lang.toUpperCase()].filter(Boolean).join(" · ");
       return <div key={item.id}>
+        {item.translation_withheld && <strong>{translationWarning[lang]}</strong>}
         <p lang={item.translated ? lang : report.lang}>{item.text}</p>
         <small>{link ? <a href={link} target="_blank" rel="noopener noreferrer">{report.outlet} ↗</a>
           : report.outlet} · {credit}</small>
@@ -478,16 +486,10 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
     const source = sources[index];
     const current = focus?.id === source.id;
     const relevant = current ? [focus.claim] : claims;
-    const withheld={
-      en:"Translation failed validation. Showing the original.",
-      es:"No se pudo validar la traducción. Se muestra el original.",
-      fr:"Traduction non validée. Affichage du texte original.",
-      it:"Traduzione non convalidata. Viene mostrato il testo originale.",
-      de:"Übersetzung konnte nicht geprüft werden. Der Originaltext wird angezeigt."
-    }[lang];
+    const withheld=translationWarning[lang];
     const excerpts = new Map(relevant.filter(c => c.sources.includes(source.id)).flatMap(c => c.passages ?? [])
       .filter(p => p.source === source.id && p.text.trim())
-      .map(p => [p.text, {translated:p.translation?.trim(),rejected:p.translation_withheld,parts:quoteContext(source.text,p.text)}]));
+      .map(p => [p.text, {translated:p.translation_withheld ? undefined : p.translation?.trim(),rejected:p.translation_withheld,parts:quoteContext(source.text,p.text)}]));
     return <div key={source.id} tabIndex={-1} id={prefix+"context-"+source.id}>
       {current && <button className="prep return-reading" onClick={()=>{
         const anchor = document.getElementById(focus.anchor) ?? document.getElementById(prefix+"story-answer");
