@@ -7,7 +7,7 @@ const COUNTRIES: &[&str] = &[
     "italy", "spain", "france", "germany", "ukraine", "russia", "america", "israel", "iran",
     "china", "peru", "mexico", "bosnia", "kosovo", "ghana", "kenya", "ethiopia", "nigeria",
     "senegal", "uganda", "tanzania", "algeria", "morocco", "tunisia", "egypt", "sudan", "rwanda",
-    "angola",
+    "angola", "cameroon",
 ];
 const CITIES: &[&str] = &[
     "madrid",
@@ -90,6 +90,9 @@ const MONTHS: &[&str] = &[
     "november",
     "december",
 ];
+pub(super) fn is_city(term: &str) -> bool {
+    CITIES.contains(&term)
+}
 pub(super) fn is_country(term: &str) -> bool {
     COUNTRIES.contains(&term)
 }
@@ -417,7 +420,9 @@ fn conflicting_details(a: &Terms, b: &Terms) -> bool {
 }
 
 pub(super) fn conflict(a: &Terms, b: &Terms) -> bool {
-    different_place(a, b)
+    a.contains("incident-followup") != b.contains("incident-followup")
+        || distinct_values(a, b, "incident:")
+        || different_place(a, b)
         || different_years(a, b)
         || conflicting_details(a, b)
         || disjoint(a, b, INSTITUTIONS)
@@ -454,9 +459,10 @@ fn incident(a: &Terms, b: &Terms) -> bool {
         .iter()
         .any(|w| shared(w));
     let same_unit = |unit: &str| a.intersection(b).any(|s| s.starts_with(unit));
-    (common_place
-        && ((shared("warehouse") && shared("collapse"))
-            || (shared("twins") && shared("thrown") && same_unit("months:"))))
+    same_unit("toll:")
+        || (common_place
+            && ((shared("warehouse") && shared("collapse"))
+                || (shared("twins") && shared("thrown") && same_unit("months:"))))
         || (shared("bus")
             && shared("crash")
             && same_unit("dead:")

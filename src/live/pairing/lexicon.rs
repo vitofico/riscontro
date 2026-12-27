@@ -11,6 +11,7 @@ fn word(raw: &str) -> &str {
         "kenia" | "kenyan" | "kenyans" | "keniano" | "keniana" | "keniota" | "kenianisch" => {
             "kenya"
         }
+        "camerun" | "cameroun" | "kamerun" => "cameroon",
         "ghanaian" | "ghanaians" | "ghanese" | "ghanesen" | "ghanesi" | "ghaneen" | "ghanes"
         | "ghanesa" => "ghana",
         "etiopia" | "ethiopie" => "ethiopia",
@@ -180,7 +181,8 @@ pub(super) fn tokens(title: &str) -> Terms {
         .filter(|c| !matches!(c, '\u{300}' | '\u{301}' | '\u{303}'))
         .collect();
     // Recompose remaining marks so umlauts and circumflexes stay within a word.
-    let text = percentages(&folded.nfc().collect::<String>(), &mut keys);
+    let folded = folded.nfc().collect::<String>();
+    let text = percentages(&folded, &mut keys);
     let text = text
         .split_whitespace()
         .map(|w| {
@@ -265,6 +267,7 @@ pub(super) fn tokens(title: &str) -> Terms {
         }
         rest = tail;
     }
+
     if keys.contains("sumar")
         && !title
             .split(|c: char| !c.is_alphabetic())
@@ -359,5 +362,154 @@ pub(super) fn tokens(title: &str) -> Terms {
         };
         keys.insert(format!("{unit}:{w}"));
     }
+    incident_key(&folded, &words, &mut keys);
     keys
+}
+
+// A toll changes as reporting progresses. Bind the incident to its setting,
+// jurisdiction and full set of names instead. Never infer names from the
+// excerpt, which may describe another incident or a previous tour date.
+fn incident_key(title: &str, words: &[&str], keys: &mut Terms) {
+    // For ordinary updates preserve word order and every number except
+    // an explicit casualty count. A changed route, date or flight number
+    // must not be interpreted as a revised toll.
+    if keys
+        .iter()
+        .any(|k| k.starts_with("dead:") || k.starts_with("injured:"))
+        && keys
+            .iter()
+            .any(|k| matching::is_country(k) || matching::is_city(k))
+        && keys.iter().filter(|k| matching::specific(k)).count() >= 4
+    {
+        let template = words
+            .iter()
+            .enumerate()
+            .map(|(i, &w)| {
+                if w.parse::<u32>().is_ok()
+                    && words
+                        .get(i + 1)
+                        .is_some_and(|next| matches!(word(next), "dead" | "injured"))
+                {
+                    "#"
+                } else {
+                    w
+                }
+            })
+            .collect::<Vec<_>>();
+        if template.contains(&"#") {
+            keys.insert(format!("toll:{}", template.join(":")));
+        }
+    }
+    let has = |choices: &[&str]| words.iter().any(|w| choices.contains(w));
+    if !keys.contains("dead")
+        && !has(&[
+            "mort",
+            "mortes",
+            "decedent",
+            "meurtriere",
+            "fatal",
+            "deadly",
+        ])
+    {
+        return;
+    }
+    const CROWD: &[&str] = &[
+        "calca",
+        "stampede",
+        "bousculade",
+        "massenpanik",
+        "gedränge",
+        "estampida",
+    ];
+    const CONCERT: &[&str] = &[
+        "concerto",
+        "concert",
+        "concertgoers",
+        "show",
+        "konzert",
+        "concierto",
+    ];
+    const HOTEL: &[&str] = &["hotel", "albergo", "hôtel"];
+    const FIRE: &[&str] = &["incendio", "fire", "brand", "incendie"];
+    let kind = if (has(CROWD) || words.windows(2).any(|p| p == ["crowd", "crush"])) && has(CONCERT)
+    {
+        "concert-crush"
+    } else if has(FIRE) && has(HOTEL) {
+        "hotel-fire"
+    } else {
+        return;
+    };
+    if has(&[
+        "indagine",
+        "inchiesta",
+        "arresto",
+        "arrestato",
+        "investigation",
+        "inquiry",
+        "arrest",
+        "trial",
+        "proces",
+        "enquete",
+        "prozess",
+        "ermittlungen",
+        "investigacion",
+        "anniversario",
+        "anniversary",
+    ]) {
+        keys.insert("incident-followup".into());
+        return;
+    }
+    let mut names = Terms::new();
+    let mut named_subject = false;
+    for (i, raw) in title
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .enumerate()
+    {
+        if raw.len() < 4 || !raw.starts_with(char::is_uppercase) {
+            continue;
+        }
+        let lower = raw.to_lowercase();
+        let name = word(&lower);
+        if name.is_empty()
+            || name == "dead"
+            || [CROWD, CONCERT, HOTEL, FIRE]
+                .iter()
+                .any(|set| set.contains(&lower.as_str()))
+            || matches!(
+                lower.as_str(),
+                "rapper" | "rappeur" | "crowd" | "crush" | "almeno" | "mindestens"
+            )
+        {
+            continue;
+        }
+        let place = matching::is_country(name) || matching::is_city(name);
+        if !place && i == 0 {
+            continue;
+        }
+        // A capitalized generic noun (especially in German) cannot identify
+        // the event by itself. Require a name near an artist or venue cue.
+        if !place
+            && words.get(i.saturating_sub(3)..i).is_some_and(|before| {
+                before.iter().any(|w| {
+                    CONCERT.contains(w)
+                        || HOTEL.contains(w)
+                        || matches!(*w, "rapper" | "rappeur" | "rapero")
+                })
+            })
+        {
+            named_subject = true;
+        }
+        names.insert(name.to_owned());
+    }
+    if named_subject
+        && names
+            .iter()
+            .any(|w| matching::is_country(w) || matching::is_city(w))
+    {
+        keys.insert(format!(
+            "incident:{kind}:{}",
+            names.into_iter().collect::<Vec<_>>().join(":")
+        ));
+    }
 }

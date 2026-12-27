@@ -835,3 +835,200 @@ fn same_day_elections_do_not_cross_borders() {
         assert_eq!(cards.len(), 2, "{a} and {b}");
     }
 }
+
+#[test]
+fn toll_updates_keep_one_card_across_languages_and_editions() {
+    let mut articles = [
+        row(
+            "a",
+            "Camerun, almeno nove morti nella calca prima del concerto del rapper Tiakola",
+            "it",
+            1,
+        ),
+        row(
+            "b",
+            "Nine women killed in crowd crush before French rapper’s show in Cameroon",
+            "en",
+            1,
+        ),
+        row(
+            "c",
+            "Camerun, almeno 9 morti nella calca prima del concerto di Tiakola",
+            "it",
+            1,
+        ),
+        row(
+            "d",
+            "At least 21 dead in crowd crush before rapper Tiakola’s concert in Cameroon",
+            "en",
+            1,
+        ),
+        row(
+            "e",
+            "Kamerun: Tote bei Massenpanik vor Konzert von Rapper Tiakola",
+            "de",
+            1,
+        ),
+        row(
+            "f",
+            "Au Cameroun, une bousculade avant un concert de Tiakola provoque la mort d’au moins 21 personnes",
+            "fr",
+            1,
+        ),
+        row(
+            "g",
+            "Camerun, almeno 21 morti nella calca all’ingresso dello stadio della capitale per il concerto del rapper Tiakola",
+            "it",
+            1,
+        ),
+        row(
+            "h",
+            "Camerún, 21 muertos en una estampida antes del concierto de Tiakola",
+            "es",
+            1,
+        ),
+    ];
+    for s in &mut articles {
+        s.outlet = s.id.clone();
+        s.origin = s.id.clone();
+        s.url = format!("https://example.org/{}", s.id);
+    }
+    articles[6].published_at = "2026-03-01T13:43:21Z".into();
+    let vectors = articles.iter().map(|s| (s.id.clone(), vec![1.0])).collect();
+    for cards in [
+        events("it", &articles),
+        events_with_vectors("it", &articles, &vectors),
+    ] {
+        let group = &card(&cards, "a").sources;
+        assert_eq!(group[0].id, "g");
+        for s in &articles {
+            if s.id != "b" {
+                assert!(group.iter().any(|r| r.url == s.url), "missing {}", s.id);
+            }
+        }
+        assert_eq!(
+            cards.iter().map(|e| e.sources.len()).sum::<usize>(),
+            articles.len()
+        );
+    }
+}
+
+#[test]
+fn similar_incidents_cannot_bridge_different_names_places_or_days() {
+    let reports = [
+        row(
+            "a",
+            "Kenya, 9 morti nella calca al concerto di Solana",
+            "it",
+            1,
+        ),
+        row(
+            "b",
+            "Kenya, 21 morti nella calca al concerto di Solana",
+            "it",
+            1,
+        ),
+        row(
+            "c",
+            "Kenya, 21 morti nella calca al concerto di Selene",
+            "it",
+            1,
+        ),
+        row(
+            "d",
+            "Ghana, 21 morti nella calca al concerto di Solana",
+            "it",
+            1,
+        ),
+        row(
+            "e",
+            "Kenya, 21 morti nella calca al concerto di Solana",
+            "it",
+            2,
+        ),
+        row(
+            "f",
+            "Kenya, 21 feriti nella calca al concerto di Solana",
+            "it",
+            1,
+        ),
+        row(
+            "g",
+            "Kenya, 21 morti nella calca al concerto di Solana a Nairobi",
+            "it",
+            1,
+        ),
+    ];
+    let vectors = reports.iter().map(|s| (s.id.clone(), vec![1.0])).collect();
+    let cards = events_with_vectors("it", &reports, &vectors);
+    assert_eq!(card(&cards, "a").sources.len(), 2);
+    assert_eq!(card(&cards, "a").id, card(&cards, "b").id);
+}
+
+#[test]
+fn named_incident_capacity_requires_matching_evidence_for_every_link() {
+    let mut sources: Vec<_> = (1..=12)
+        .map(|i| {
+            row(
+                &format!("r{i}"),
+                &format!("Paris, {i} dead in hotel Aurora fire"),
+                "en",
+                1,
+            )
+        })
+        .collect();
+    sources.extend([
+        row("other", "Paris, 12 dead in hotel Borealis fire", "en", 1),
+        row(
+            "follow",
+            "Paris, investigation after 12 dead in hotel Aurora fire",
+            "en",
+            1,
+        ),
+        row("short", "Paris, 12 dead in hotel fire", "en", 1),
+    ]);
+    let mut clipped = row("clipped", "Paris, 12 dead in hotel Aurora fire", "en", 1);
+    clipped.clipped_title = true;
+    sources.push(clipped);
+    for _ in 0..2 {
+        let cards = events("en", &sources);
+        assert_eq!(card(&cards, "r1").sources.len(), 12);
+        assert!(
+            card(&cards, "r1")
+                .sources
+                .iter()
+                .all(|s| s.id.starts_with('r'))
+        );
+        sources.reverse();
+    }
+}
+
+#[test]
+fn casualty_templates_preserve_other_numbers_and_units() {
+    let title = |line: u8, toll: u8, unit: &str| {
+        format!(
+            "Madrid, deragliamento sulla linea {line} della metropolitana vicino alla fermata centrale, {toll} {unit}"
+        )
+    };
+    let keys = |line, toll, unit| super::headline(&title(line, toll, unit));
+    let original = keys(8, 3, "feriti");
+    let matches = |other| {
+        original
+            .intersection(&other)
+            .any(|k| k.starts_with("toll:"))
+    };
+    assert!(matches(keys(8, 11, "feriti")));
+    assert!(!matches(keys(7, 11, "feriti")));
+    assert!(!matches(keys(8, 11, "morti")));
+    let cards = events(
+        "it",
+        &[
+            row("a", &title(8, 3, "feriti"), "it", 1),
+            row("b", &title(8, 11, "feriti"), "it", 1),
+            row("c", &title(7, 11, "feriti"), "it", 1),
+            row("d", &title(8, 11, "morti"), "it", 1),
+        ],
+    );
+    assert_eq!(card(&cards, "a").id, card(&cards, "b").id);
+    assert_eq!(cards.len(), 3);
+}
