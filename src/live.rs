@@ -103,7 +103,7 @@ fn canonical_article(href: &str, host: &str) -> Option<String> {
 }
 
 // Publishers often prefix wire credits with punctuation, e.g. "(EFE)".
-fn agency(title: &str, text: &str) -> Option<&'static str> {
+pub(crate) fn agency(title: &str, text: &str) -> Option<&'static str> {
     let lower = format!("{title} {text}").to_lowercase();
     let words = lower
         .split(|c: char| !c.is_alphabetic())
