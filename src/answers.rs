@@ -463,6 +463,7 @@ fn validate(
         let mut witnesses: HashMap<String, crate::types::Reporting> = HashMap::new();
         let mut events = HashSet::new();
         let mut correction = false;
+        let mut revised = HashSet::new();
         let mut effects = crate::types::Reporting::default();
         let mut direct = false;
         let mut forecasts = HashSet::new();
@@ -474,14 +475,17 @@ fn validate(
             if !quotable(quote) || (!article && sources.iter().any(|id| id == source)) {
                 return Err(INVALID);
             }
-            if article || kind == "correction" || quote.contains(['“', '«', '"', '„']) {
-                spans.push(crate::types::CitedPassage {
-                    translation: None,
-                    translation_withheld: false,
-                    source: source.into(),
-                    text: quote.into(),
-                });
+            if !guards::retains_opponent(quote, text) {
+                return Err(INVALID);
             }
+            // Keep every approved span so cache hits can detect withdrawal,
+            // including ordinary paraphrases without typographic quote marks.
+            spans.push(crate::types::CitedPassage {
+                translation: None,
+                translation_withheld: false,
+                source: source.into(),
+                text: quote.into(),
+            });
             events.insert(report.event);
             direct |= !report.context_only;
             if !report.context_only {
@@ -490,6 +494,13 @@ fn validate(
             correction |= !report.context_only && explicit_correction(quote);
             let origin = report.origin.trim().to_lowercase();
             let numbers_in_quote = numbers(quote, report.language);
+            if kind == "correction"
+                && !report.context_only
+                && explicit_correction(quote)
+                && numbers_in_quote.len() >= 2
+            {
+                revised.extend(numbers_in_quote.iter().cloned());
+            }
             if crate::markets::guidance(quote) || crate::markets::guidance(report.title) {
                 forecasts.extend(numbers_in_quote.iter().cloned());
             }
@@ -547,7 +558,7 @@ fn validate(
         };
         if sources.is_empty()
             || (!direct && (approval(text).is_some() || guards::present_action(text)))
-            || (kind == "correction" && !correction)
+            || (kind == "correction" && (!correction || !revised.is_subset(&quantities)))
             || approval(text)
                 .is_some_and(|p| stated_approval.contains(&!p) && !stated_approval.contains(&p))
             || (corroborate && guards::effects(text) && effects.count() < 2)

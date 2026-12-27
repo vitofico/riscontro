@@ -23,6 +23,8 @@ pub(crate) async fn record_polls(
         SELECT key, stats || jsonb_build_object(
             'day',day,'daily',jsonb_build_object(day,totals),
             'bodyBytesTotal',coalesce((stats->>'receivedBytes')::bigint,0),
+            'timeouts',CASE WHEN stats->>'status'='timeout' THEN
+              jsonb_build_object(coalesce(nullif(stats->>'phase',''),'queue'),1) ELSE '{}'::jsonb END,
             'avoidedEstimateTotal',0,'unchangedTotal',0,'redundantTotal',0,
             'conditionalTotal',coalesce((stats->>'cache'='hit')::int,0),
             'lastPollOk',CASE WHEN success OR stats->>'status' IN ('empty','stale') THEN now() END,
@@ -46,6 +48,9 @@ pub(crate) async fn record_polls(
                      'polls',1+coalesce((f.stats->'daily'->(excluded.stats->>'day')->>'polls')::int,0),
                      'usable',(excluded.last_success IS NOT NULL)::int+coalesce((f.stats->'daily'->(excluded.stats->>'day')->>'usable')::int,0),
                      'accepted',coalesce((excluded.stats->>'accepted')::int,0)+coalesce((f.stats->'daily'->(excluded.stats->>'day')->>'accepted')::int,0))),
+                'timeouts',coalesce(f.stats->'timeouts','{}'::jsonb) ||
+                   coalesce((SELECT jsonb_object_agg(k,1+coalesce((f.stats->'timeouts'->>k)::bigint,0))
+                     FROM jsonb_object_keys(excluded.stats->'timeouts') AS p(k)),'{}'::jsonb),
                 'bodyBytesTotal',coalesce((f.stats->>'bodyBytesTotal')::bigint,0)+(excluded.stats->>'bodyBytesTotal')::bigint,
                 'avoidedEstimateTotal',coalesce((f.stats->>'avoidedEstimateTotal')::bigint,0)+
                    CASE WHEN excluded.stats->>'status'='unchanged' THEN coalesce((f.stats->>'lastPayload')::bigint,0) ELSE 0 END,

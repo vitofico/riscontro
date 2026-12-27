@@ -147,3 +147,11 @@ Download each suite-results artifact into its own folder and run python3 .github
 ## Interrupted requests
 
 Run scripts/ledger-audit.sql with psql in the intended edition schema. If all earlier workers are confirmed stopped, set the session variable riscontro.workers_stopped_at to the UTC instant before replacement workers started. The read-only audit counts unresolved attempts before that boundary as abandoned. Without a confirmed cutoff it leaves them pending. Age alone never changes classification. Reconcile total debits against pending, abandoned, completed and failed. The over-hour column includes all unresolved attempts and overlaps those counts. The audit never refunds or retries a dispatch.
+
+## Embedding fallback
+
+Vector outage log records show the elapsed milliseconds since the start of the first failed refresh in this process. A refresh with usable vectors closes the interval with a Vector recovery record. Restarting or disabling the integration clears this local timer. A missing endpoint or an empty edition alone does not establish a provider failure.
+
+## Local translation smoke
+
+With the runtime image built and all pinned models installed locally, set MODEL_DIR to the absolute model directory and run bash .github/ci/translation.sh IMAGE. The probe mounts only the named model directories read-only under the models tmpfs and uses container loopback. It measures initialization and engine eviction separately. Network downloads are excluded.

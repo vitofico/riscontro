@@ -24,6 +24,8 @@ pub struct Source {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub update_only: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retrospective: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clipped_title: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editorial_end: Option<usize>,
@@ -230,10 +232,15 @@ impl Event {
         if !self.comparable() {
             return false;
         }
-        let latest = self
+        let dated = self
             .sources
             .iter()
-            .filter(|s| s.date == self.date && !s.primary && !s.social)
+            .filter(|s| s.date == self.date && !s.primary && !s.social);
+        if dated.clone().all(|s| s.update_only || s.retrospective) {
+            return false;
+        }
+        let latest = dated
+            .filter(|s| !s.update_only && !s.retrospective)
             .filter_map(|s| chrono::DateTime::parse_from_rfc3339(&s.published_at).ok())
             .max();
         match latest {
@@ -299,6 +306,11 @@ mod tests {
         assert!(!event.recent_comparison(now));
         event.sources[0].published_at = "2026-03-02T22:00:00Z".into();
         assert!(event.recent_comparison(now));
+        event.sources[0].update_only = true;
+        assert!(!event.recent_comparison(now));
+        event.sources[0].update_only = false;
+        event.sources[0].retrospective = true;
+        assert!(!event.recent_comparison(now));
         event.sources.last_mut().unwrap().outlet = " NEWSROOM ".into();
         assert!(!event.comparable());
     }

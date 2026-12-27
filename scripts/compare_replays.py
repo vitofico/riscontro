@@ -30,6 +30,25 @@ def errors(pairs):
     }
 
 
+def membership(old, new):
+    """Distinguish changes in identical headline groups from changed inputs."""
+    def partition(replay):
+        members={}
+        for card in replay["cards"]:
+            ids=frozenset(s["id"] for s in card["sources"])
+            for source in card["sources"]:
+                if source["id"] in members:
+                    raise ValueError("Source occurs in multiple events")
+                members[source["id"]]=(source["title"],ids)
+        return members
+    a,b=partition(old),partition(new)
+    if a.keys()!=b.keys() or any(a[k][0]!=b[k][0] for k in a):
+        raise ValueError("Compare the same headline snapshot")
+    return dict(models=[old.get("model"),new.get("model")],sources=len(a),
+                changed=[dict(id=k,before=sorted(a[k][1]),after=sorted(b[k][1]))
+                         for k in sorted(a) if a[k][1]!=b[k][1]])
+
+
 def compare(old, new):
     first, second = index(old), index(new)
     if first.keys() != second.keys() or any(first[k][0] != second[k][0] for k in first):
@@ -43,5 +62,6 @@ def compare(old, new):
 
 
 if __name__ == "__main__":
-    with open(sys.argv[1]) as old, open(sys.argv[2]) as new:
-        print(json.dumps(compare(json.load(old), json.load(new)), indent=2))
+    method=membership if sys.argv[1]=="--membership" else compare
+    with open(sys.argv[-2]) as old, open(sys.argv[-1]) as new:
+        print(json.dumps(method(json.load(old), json.load(new)), indent=2))

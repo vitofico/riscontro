@@ -131,3 +131,12 @@ it("links to the first saved item and escapes custom titles for print",()=>{
  expect(html.indexOf('href="#story-')).toBeLessThan(html.indexOf('<nav'));
  expect(html).toContain("Snapshot.");
 });
+
+import {matchesDownload} from "./offline";
+it("checks file contents beyond the first block, including same-sized edits",async()=>{
+  const text="X".repeat(65536);
+  const expected=new Blob([text+"A"]);
+  expect(await matchesDownload(expected,new Blob([text+"A"]))).toBe(true);
+  expect(await matchesDownload(expected,new Blob([text+"B"]))).toBe(false);
+  expect(await matchesDownload(expected,new Blob([text]))).toBe(false);
+});

@@ -61,7 +61,9 @@ pub async fn update(
     vectors: &mut HashMap<String, Vec<f32>>,
 ) {
     let mut revisions = REVISIONS.lock().await;
+    static OUTAGE: Mutex<Option<std::time::Instant>> = Mutex::const_new(None);
     let Some(endpoint) = Endpoint::configured() else {
+        *OUTAGE.lock().await = None;
         revisions.clear();
         vectors.clear();
         cache::clear(db).await;
@@ -71,6 +73,7 @@ pub async fn update(
         static WARN: std::sync::Once = std::sync::Once::new();
         WARN.call_once(||eprintln!("Set SVINCOLO_EMBEDDINGS_REVISION and change it when retargeting the embedding route to invalidate cached vectors."));
     }
+    let started = std::time::Instant::now();
     let mut staged = vectors.clone();
     let mut next = revisions.clone();
     let work = refresh(sources, &mut staged, &mut next, &endpoint, Some(db));
@@ -80,13 +83,22 @@ pub async fn update(
     ) {
         vectors.clear();
         revisions.clear();
-        eprintln!("Headline embeddings incomplete. Using lexical matching for this edition.");
+        let since = *OUTAGE.lock().await.get_or_insert(started);
+        eprintln!(
+            "Vector outage lexical_only=true elapsed_ms={}",
+            since.elapsed().as_millis()
+        );
     } else {
         eprintln!(
             "Vector refresh usable={} lexical_only={}",
             staged.len(),
             staged.is_empty()
         );
+        if !staged.is_empty()
+            && let Some(since) = OUTAGE.lock().await.take()
+        {
+            eprintln!("Vector recovery outage_ms={}", since.elapsed().as_millis());
+        }
         *vectors = staged;
         *revisions = next;
     }
@@ -106,14 +118,14 @@ fn batch_len(items: &[&Source]) -> usize {
     items.len().min(12)
 }
 
-fn plan(items: &mut Vec<&Source>, limit: usize, round: usize) {
+fn plan(items: &mut Vec<&Source>, limit: usize, round: usize, copies: impl Fn(&Source) -> bool) {
     let mut counts = HashMap::new();
     for s in items.iter() {
         *counts.entry(&s.lang).or_insert(0usize) += 1;
     }
     // Less represented languages go first on the first pass. Move the
     // starting title across rounds even if the previous first batch failed.
-    items.sort_by_key(|s| counts[&s.lang]);
+    items.sort_by_key(|s| (copies(s), counts[&s.lang]));
     if !items.is_empty() {
         let offset = round % items.len();
         items.rotate_left(offset);
@@ -193,7 +205,9 @@ async fn refresh(
     } else {
         (usize::MAX, 0)
     };
-    plan(&mut pending, limit, round);
+    plan(&mut pending, limit, round, |s| {
+        by_key[&current[&s.id]].len() > 1
+    });
     eprintln!(
         "Vector refresh distinct={distinct} duplicate_savings={} deferred={}",
         pending_ids - distinct,
@@ -458,7 +472,7 @@ fn plans_bounded_batches_and_rotates_languages() {
     let mut seen = std::collections::BTreeSet::new();
     for round in 0..sources.len() {
         let mut batch = sources.iter().collect();
-        plan(&mut batch, 2, round);
+        plan(&mut batch, 2, round, |_| false);
         assert_eq!(batch.len(), 2);
         if round == 0 {
             assert_eq!(batch[0].lang, "fr");
@@ -467,6 +481,9 @@ fn plans_bounded_batches_and_rotates_languages() {
         seen.insert(&batch[0].id);
     }
     assert_eq!(seen.len(), 4);
+    let mut batch = sources.iter().collect();
+    plan(&mut batch, 1, 0, |s| s.lang == "fr" || s.id == "0");
+    assert_eq!(batch[0].id, "1");
 }
 
 #[test]

@@ -391,19 +391,7 @@ fn relevance(seeds: &[Headline], report: &Source) -> Option<usize> {
     // that whole subject AND two other clues in the same seed headline;
     // a namesake or an incidental mention in the extract is not enough.
     if report.evidence_role() == "encyclopedia" && report.id.starts_with("web-") {
-        let first = live::normalized_title(report.text.split('.').next().unwrap_or(""));
-        if [
-            "former president",
-            "former minister",
-            "ex presidente",
-            "ex ministro",
-            "ancien ministre",
-            "ancien president",
-            "ehemaliger prasident",
-        ]
-        .iter()
-        .any(|role| first.contains(role))
-        {
+        if reference::former_officeholder(&report.text) {
             return None;
         }
         let context = coverage_terms(&report.text);

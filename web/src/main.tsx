@@ -78,10 +78,10 @@ import {
 } from "./profile";
 import { Artwork } from "./Artwork";
 import {
-  date,
   calendarDay,
   published,
   preview,
+  reportingDate,
   storyDay,
   sensitive,
   filterStories,
@@ -1382,7 +1382,7 @@ function App({ access }: { access: Access }) {
                               </span>
                             )}
                           {countryName(e, lang)} <i /> {e.topic}
-                          <time dateTime={storyDay(e)}>{date(storyDay(e), lang)}</time>
+                          <time dateTime={storyDay(e)}>{reportingDate(e, lang)}</time>
                         </div>
                         {scope === "saved" && needsExport(e, profile.exports, lang) &&
                           storyIds(e).some(
@@ -1462,7 +1462,7 @@ function App({ access }: { access: Access }) {
                 {detail && alert}
                 <div className="kicker">
                   {countryName(story, lang)} <i /> {story.topic}{" "}
-                  <time>{date(storyDay(story), lang)}</time>
+                  <time>{reportingDate(story, lang)}</time>
                 </div>
                 {match && (
                   <span className="watch-match">
@@ -1636,7 +1636,7 @@ function App({ access }: { access: Access }) {
                             title={before.title}
                             onClick={() => choose(before.id)}
                           >
-                            ← {t("previousStory")} · {date(storyDay(before), lang)}{" "}
+                            ← {t("previousStory")} · {reportingDate(before, lang)}{" "}
                             · {before.sources[0]?.outlet}
                             <span lang={live ? before.sources[0]?.lang : lang}>
                               {before.title}
@@ -1648,7 +1648,7 @@ function App({ access }: { access: Access }) {
                             title={after.title}
                             onClick={() => choose(after.id)}
                           >
-                            {t("nextStory")} · {date(storyDay(after), lang)} ·{" "}
+                            {t("nextStory")} · {reportingDate(after, lang)} ·{" "}
                             {after.sources[0]?.outlet} →
                             <span lang={live ? after.sources[0]?.lang : lang}>
                               {after.title}
@@ -1883,7 +1883,7 @@ function App({ access }: { access: Access }) {
                     {tab==="history"&&story.series_id&&<details>
                       <summary>{{it:"Stessa serie statistica",es:"Misma serie estadística",fr:"Même série statistique",en:"Same statistical series",de:"Gleiche statistische Reihe"}[lang]}</summary>
                       {events.filter(s=>s.id!==story.id&&s.series_id===story.series_id).sort((a,b)=>published(b)-published(a)).map(e=>
-                        <button className="event" key={e.id} onClick={()=>choose(e.id)}>{date(storyDay(e),lang)} · {e.title}</button>)}
+                        <button className="event" key={e.id} onClick={()=>choose(e.id)}>{reportingDate(e, lang)} · {e.title}</button>)}
                     </details>}
                     {tab==="history" && thread.length<story.timeline.length+1 && <p role="status">{{
                       en:"History is incomplete. Some linked reports are unavailable.",
@@ -1923,7 +1923,7 @@ function App({ access }: { access: Access }) {
                                             : "nextStory",
                                     )}
                                   </b>
-                                  {date(storyDay(e), lang)}
+                                  {reportingDate(e, lang)}
                                   {elapsedUpdates(story,e,lang) && <> · Δ {elapsedUpdates(story,e,lang)}</>}
                                 </time>
                                 <strong>

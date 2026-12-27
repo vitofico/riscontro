@@ -142,3 +142,5 @@ CSV. A different scope or collection policy reopens review. Check the full
 report for denied uses before enabling processing. Before a hosting change run
 
     python3 -B scripts/catalogue_review.py --mode hosted --decisions decisions.json --pending
+
+For a reservation sensitivity check, replay the identical private input and vectors with RISCONTRO_REPLAY_RESERVATION set to 125, 130 and 135. Compare selected edges and the number of cards retaining timeline context. Only the test target accepts the override. For regrouping studies set RISCONTRO_REPLAY_MODEL to the vector revision per run. Use python3 scripts/compare_replays.py --membership before.json after.json to compare source memberships without exporting headline text. The comparison rejects changed inputs and does not infer a cause from membership changes alone.

@@ -3,10 +3,9 @@ import { estimatedSeconds, hasCited } from "./editionFilter";
 import { Listen } from "./Listen";
 import { CardFacts, countryName } from "./evidence";
 import {
-  date,
   preview,
   sensitive,
-  storyDay,
+  reportingDate,
   type Language,
   type Story,
 } from "./data";
@@ -116,7 +115,7 @@ export function FrontPage({
             return (
               <button data-story={e.id} key={e.id} onClick={() => choose(e.id)}>
                 <small>
-                  ≈ {Math.ceil(estimatedSeconds(e) / 60)} min · {countryName(e, lang)} · {e.topic} · {date(storyDay(e), lang)}
+                  ≈ {Math.ceil(estimatedSeconds(e) / 60)} min · {countryName(e, lang)} · {e.topic} · {reportingDate(e, lang)}
                 </small>
                 <strong lang={subdued ? lang : e.display_lang || e.sources[0]?.lang}>
                   {subdued ? t("clipWatch") : e.title}

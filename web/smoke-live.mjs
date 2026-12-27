@@ -77,6 +77,14 @@ try {
       lang: "es",
       title: "Límite al alquiler",
     });
+    if (process.env.SEARCH_BENCH==="1") {
+      page.setDefaultTimeout(30000);
+      for (let i=events.length;i<5000;i++) {
+        const marker=i===4999?" qzxtest":i===4998?" qzxother":"";
+        events.push({...events[5],id:String(i),title:"Parlamento "+i+marker,
+          sources:[{...events[5].sources[0],id:"ref"+i}]});
+      }
+    }
     const budget = {
       limit: 15,
       spent: 0,
@@ -221,6 +229,37 @@ try {
     const openSearch = async () => {
       if (!await field.isVisible()) await page.locator(".open-search").click();
     };
+    if (process.env.SEARCH_BENCH==="1") {
+      await openSearch();
+      await field.fill("qzx");
+      const second = page.locator(".card[data-story='4998']");
+      await second.waitFor();
+      await page.evaluate(()=>document.addEventListener("keydown",event=>{
+        const start=performance.now();
+        const restore=event.key==="Backspace";
+        window.paint=new Promise(resolve=>{
+          const observer=new MutationObserver(()=>{
+            if (!!document.querySelector(".card[data-story='4998']")!==restore) return;
+            observer.disconnect();
+            requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(performance.now()-start)));
+          });
+          observer.observe(document.body,{subtree:true,childList:true});
+        });
+      },true));
+      const samples=[];
+      for(let i=0;i<40;i++){
+        await field.press(i%2?"Backspace":"t");
+        await second.waitFor({state:i%2?"visible":"detached"});
+        await page.locator(".card[data-story='4999']").waitFor();
+        samples.push(await page.evaluate(()=>window.paint));
+      }
+      assert.equal(errors.length,0);
+      assert.ok(samples.every(Number.isFinite));
+      samples.sort((a,b)=>a-b);
+      console.log(JSON.stringify({stories:events.length,width,lang,p95_ms:samples[37],samples}));
+      await page.close();
+      continue;
+    }
     const refineToggle = page.locator('[aria-controls="filter-panel"]');
     const more = page.locator(".open-more");
     assert.ok((await page.locator(".card").first().boundingBox()).y < 200);
@@ -639,6 +678,13 @@ try {
       page.locator(".download-saved").click(),
     ]);
     const html = await readFile(await download.path(), "utf8");
+    const verify = page.locator(".verify-file input");
+    assert.equal(await page.locator(".verify-file [data-result]").count(),0);
+    await verify.setInputFiles({name:"different.html",mimeType:"text/html",buffer:Buffer.from("other")});
+    await page.locator(".verify-file [data-result=mismatch]").waitFor();
+    await verify.setInputFiles({name:"saved.html",mimeType:"text/html",buffer:Buffer.from(html)});
+    await page.locator(".verify-file [data-result=match]").waitFor();
+    await fits();
     assert.ok(html.includes("Tetto agli affitti in Parlamento 0"));
     assert.ok(html.includes(institution));
     assert.ok(!html.includes("What happened?"));

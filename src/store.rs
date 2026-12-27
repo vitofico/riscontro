@@ -651,7 +651,12 @@ fn citations_present(event: &Event, claims: &[Claim]) -> bool {
                         && event.sources.iter().any(|s| {
                             s.id == p.source
                                 && (crate::answers::anchored(&s.title, &p.text)
-                                    || crate::answers::anchored(&s.text, &p.text))
+                                    || crate::answers::anchored(
+                                        s.editorial_end.map_or(s.text.as_str(), |end| {
+                                            s.text.get(..end).unwrap_or_default()
+                                        }),
+                                        &p.text,
+                                    ))
                         })
                 })
                 && claim
@@ -893,6 +898,9 @@ fn withdrawn_span_invalidates_cached_comparison() {
         ..Default::default()
     }];
     assert!(citations_present(&e, &rows));
+    e.sources[0].editorial_end = Some(0);
+    assert!(!citations_present(&e, &rows));
+    e.sources[0].editorial_end = None;
     e.sources[0].text.clear();
     assert!(!citations_present(&e, &rows));
 }

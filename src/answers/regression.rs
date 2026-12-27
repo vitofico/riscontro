@@ -494,3 +494,79 @@ fn projected_earnings_must_keep_forecast_status() {
     ));
     assert!(supported(quote, quote, quote, "emphasis", "en", "en"));
 }
+
+#[test]
+fn quoted_opponent_and_revised_totals_survive_paraphrase() {
+    let quote = "The minister quoted her opponent, who said: “We should resign.”";
+    assert!(!supported(
+        quote,
+        quote,
+        "The minister called for resignations.",
+        "emphasis",
+        "en",
+        "en"
+    ));
+    assert!(supported(
+        quote,
+        quote,
+        "The minister’s opponent called for resignations.",
+        "emphasis",
+        "en",
+        "en"
+    ));
+    let revised = "Correction: the count was 42 on March 2, corrected to 48 on March 3.";
+    assert!(!supported(
+        revised,
+        revised,
+        "Correction: the count is 48.",
+        "correction",
+        "en",
+        "en"
+    ));
+    assert!(supported(
+        revised,
+        revised,
+        revised,
+        "correction",
+        "en",
+        "en"
+    ));
+}
+
+#[test]
+fn agreement_requires_two_effects_witnesses() {
+    fn passage(id: &str, title: &str) -> Passage<'static> {
+        let name = if id == "a" { "First" } else { "Second" };
+        Passage {
+            encyclopedia: false,
+            role: "",
+            context_only: false,
+            event: "event",
+            id: name,
+            outlet: name,
+            origin: name,
+            primary: false,
+            language: "en",
+            date: "",
+            title: "",
+            text: title.to_owned(),
+            truncated: false,
+        }
+    }
+    let dates = "The vote is on Thursday.";
+    let effect = "The effects of the vote include higher fees.";
+    for (second, expected) in [(dates, false), (effect, true)] {
+        let claims = json!({"claims":[{"kind":"agreement","text":effect,"evidence":[{"source":"First","quote":effect},{"source":"Second","quote":second}]}]});
+        assert_eq!(
+            parse(
+                &claims.to_string(),
+                &[passage("a", effect), passage("b", second)],
+                false,
+                "en",
+                &HashMap::from([("First", "First"), ("Second", "Second")])
+            )
+            .is_ok(),
+            expected
+        );
+    }
+}

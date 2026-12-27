@@ -46,6 +46,7 @@ export type Article = {
   credit_kind?:"partner"|"adaptation";
   joint_agencies?: string[];
   update_only?: boolean;
+  retrospective?:boolean;
   clipped_title?: boolean;
   keywords?: string;
   related?: string[];
@@ -262,11 +263,26 @@ export function coverageSelection(
 export function elapsedUpdates(a:Story,b:Story,lang:Language){
   const time=(e:Story)=>{
     const source=e.sources[0];
-    return source?.update_only?NaN:Date.parse(source?.published_at??"");
+    return source?.update_only||source?.retrospective?NaN:Date.parse(source?.published_at??"");
   };
   const difference=Math.abs(time(a)-time(b));
   if(!Number.isFinite(difference)||difference===0)return "";
   const unit=difference>=86400000?"day":difference>=3600000?"hour":difference>=60000?"minute":"second";
   const scale={day:86400000,hour:3600000,minute:60000,second:1000}[unit];
   return new Intl.NumberFormat(lang,{style:"unit",unit,maximumFractionDigits:1}).format(difference/scale);
+}
+
+export function reportingDate(story:Story, lang:Language) {
+  const sources=story.sources.filter(s=>!s.social && s.date===story.date);
+  const day=date(storyDay(story),lang);
+  if (!sources.length) return day;
+  if (sources.every(s=>s.retrospective)) {
+    const label={en:"Retrospective published",it:"Retrospettiva pubblicata",es:"Retrospectiva publicada",fr:"Rétrospective publiée",de:"Rückblick veröffentlicht"}[lang];
+    return label+" · "+day;
+  }
+  if (sources.every(s=>s.update_only||s.retrospective)) {
+    const label={en:"Report updated",it:"Articolo aggiornato",es:"Artículo actualizado",fr:"Article mis à jour",de:"Bericht aktualisiert"}[lang];
+    return label+" · "+day;
+  }
+  return day;
 }

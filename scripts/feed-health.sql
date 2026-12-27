@@ -24,7 +24,7 @@ SELECT coalesce(nullif(stats->>'country',''),'unspecified') AS feed_country,
 FROM feed_status GROUP BY 1 ORDER BY 1;
 -- Cumulative per installed feed, excluding HTTP headers. The estimate assumes
 -- an unchanged response avoided a body the size of the most recent full one.
-SELECT stats->>'outlet' AS publisher,feed_key,stats->>'cache' AS lookup,
+SELECT stats->>'outlet' AS publisher,feed_key,stats->>'cache' AS lookup, stats->'timeouts' AS timeouts_by_phase,
        stats->>'cacheWrite' AS persistence,stats->>'nearLimit' AS approaching_limit,
        stats->>'retirementReview' AS review,stats->>'status' AS last_result,
        (stats->>'bodyBytesTotal')::bigint AS received,

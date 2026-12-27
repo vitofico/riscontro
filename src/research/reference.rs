@@ -117,8 +117,40 @@ fn roles(s: &str) -> TitleTerms {
     keys
 }
 
+pub(super) fn former_officeholder(text: &str) -> bool {
+    let opening = folded(&text.chars().take(240).collect::<String>());
+    [
+        "former president",
+        "former minister",
+        "former prime minister",
+        "former secretary",
+        "ex presidente",
+        "ex presidenta",
+        "expresidente",
+        "expresidenta",
+        "ex ministro",
+        "ex ministra",
+        "exministro",
+        "exministra",
+        "ex premier",
+        "ancien ministre",
+        "ancienne ministre",
+        "ancien president",
+        "ancienne presidente",
+        "ancien premier ministre",
+        "ehemaliger prasident",
+        "ehemalige prasidentin",
+        "ehemaliger minister",
+        "ehemalige ministerin",
+        "ehemaliger bundeskanzler",
+    ]
+    .iter()
+    .any(|phrase| opening.contains(phrase))
+}
+
 pub(super) fn matches(seed: &Source, reference: &Source) -> bool {
     if reference.evidence_role() != "encyclopedia"
+        || former_officeholder(&reference.text)
         || reference.social
         || reference.local_only()
         || !reference.id.starts_with("web-")
@@ -289,6 +321,19 @@ mod tests {
             ..diplomat.clone()
         };
         assert!(matches(&news, &renamed));
+        for phrase in [
+            "a former minister",
+            "ex ministra",
+            "expresidenta",
+            "ancienne présidente",
+            "ehemalige Ministerin",
+        ] {
+            let old = Source {
+                text: format!("She is {phrase}. {}", renamed.text),
+                ..renamed.clone()
+            };
+            assert!(!matches(&news, &old));
+        }
         assert!(!matches(
             &news,
             &wiki(

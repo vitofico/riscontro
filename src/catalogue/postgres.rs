@@ -168,6 +168,18 @@ async fn collection(db: &Database, reader: &str, other: &str) {
         .get(0);
     assert_eq!(values["conditionalTotal"], 3);
     assert_eq!(values["redundantTotal"], 1);
+    for phase in ["lookup", "body", "lookup"] {
+        record_polls(&client,&[json!({"key":"test","ids":[],"success":false,"stats":{"outlet":"DIRE","status":"timeout","phase":phase}})]).await.unwrap();
+    }
+    let timeouts: serde_json::Value = client
+        .query_one(
+            "SELECT stats->'timeouts' FROM feed_status WHERE feed_key='test'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(timeouts, json!({"lookup":2,"body":1}));
     let gone =
         json!({"key":"test","ids":[],"success":false,"stats":{"outlet":"DIRE","status":"gone"}});
     for expected in [false, true] {

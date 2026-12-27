@@ -98,13 +98,20 @@ def faithful(source, target):
     if re.search(r"\bbus routes\b",source,re.I) and re.search(r"\bautobus\b",target,re.I) and not re.search(r"\b(linee|percorsi|tratte|rutas|trayectos|lignes|itinéraires)\b",target,re.I):
         return False
     # Reject uncertain pivots before their errors propagate to the next leg.
+    # Limit multiword preservation to recognizable brand suffixes. A pivot
+    # can title-case ordinary words, such as Municipal Council Votes Bill.
+    proper = re.findall(r"\b(?:[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]{2,}\s+){1,3}(?:Robotics|Technologies|Systems|Motors|Airlines|Pharmaceuticals|Holdings|Software|Industries)\b",source)
+    for name in proper:
+        name = re.sub(r"^(The|Les|Die|Der|Das|Una|Los|Las)\s+", "", name)
+        if " " in name and not re.search(r"\b"+re.escape(name)+r"\b", target):
+            return False
     names = re.findall(r"\b(?:[A-Z]{3,}|[A-Z][a-z]+[A-Z]\w+)\b", source)
     if any(name not in target.split() and not re.search(r"\b" + name + r"\b", target) for name in names):
         return False
     markers = (
-        "not never denied rejected nicht nie abgelehnt non mai negato respinto no nunca nego rechazado pas jamais refuse",
-        "could would conditional potrebbe sarebbe podria potrebbe pourrait serait",
-        "proposed proposes proposal propone proposto proposta propone propuesto propuesta vorgeschlagen propose proposition",
+        "not never denies denied rejected refuses refused nicht nie abgelehnt bestreitet dementiert non mai negato nega smentisce respinto no nunca nego niega desmiente rechazado pas jamais refuse dement nie",
+        "could would conditional potrebbe sarebbe podria podrian pourraient pourrait serait",
+        "proposed proposes proposal propone proposto proposta propuesto propuesta proponen vorgeschlagen vorschlag propose proposition envisage",
         "likely probable wahrscheinlich probabile probabilmente probablemente probablement",
         "confirmed confermato confermata confirmado confirmada confirme confirmee bestatigt",
     )
@@ -133,6 +140,18 @@ def translate(pair, texts, beam=1):
     return restored
 
 
+def cache_key(entry):
+    return (BUNDLE, *entry)
+
+
+def via_english(source, target, batch):
+    pivot = translate(source + "_en", batch) if source != "en" else batch
+    if target == "en" or not any(pivot):
+        return pivot
+    translated = iter(translate("en_" + target, [v for v in pivot if v]))
+    return [next(translated) if v else "" for v in pivot]
+
+
 def work():
     while True:
         queued, task = QUEUE.get()
@@ -143,19 +162,13 @@ def work():
                 groups[source, target].append(text)
             for (source, target), texts in groups.items():
                 with LOCK:
-                    missing = [t for t in texts if (source, target, t) not in CACHE]
+                    missing = [t for t in texts if cache_key((source, target, t)) not in CACHE]
                 for start in range(0, len(missing), 32):
                     batch = missing[start:start + 32]
-                    output = batch
-                    if source != "en":
-                        output = translate(source + "_en", output)
-                    if target != "en":
-                        pivot = output
-                        translated = iter(translate("en_" + target, [v for v in pivot if v])) if any(pivot) else iter([])
-                        output = [next(translated) if v else "" for v in pivot]
+                    output = via_english(source, target, batch)
                     with LOCK:
                         for text, value in zip(batch, output):
-                            CACHE[source, target, text] = value
+                            CACHE[cache_key((source, target, text))] = value
                             if len(CACHE) > 16000:
                                 CACHE.popitem(last=False)
         except Exception as exc:
@@ -197,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
                 CACHE.clear()
                 LAST_CLEAR = time.monotonic()
             poll=self.headers.get("X-Cache-Only")=="1"
-            if not poll and task not in PENDING and any(key not in CACHE for key in task):
+            if not poll and task not in PENDING and any(cache_key(key) not in CACHE for key in task):
                 try:
                     QUEUE.put_nowait((time.monotonic(), task))
                     PENDING.add(task)
@@ -206,12 +219,12 @@ class Handler(BaseHTTPRequestHandler):
         deadline = time.monotonic() + (.45 if poll else 1.5)
         while time.monotonic() < deadline:
             with LOCK:
-                if (all(key in CACHE for key in task) if poll else task not in PENDING):
+                if (all(cache_key(key) in CACHE for key in task) if poll else task not in PENDING):
                     break
             time.sleep(.05)
         with LOCK:
             pending=task in PENDING
-            body = json.dumps([CACHE.get(key) for key in task], ensure_ascii=False).encode()
+            body = json.dumps([CACHE.get(cache_key(key)) for key in task], ensure_ascii=False).encode()
         self.send_response(200)
         self.send_header("X-Model-Bundle", BUNDLE)
         if pending:

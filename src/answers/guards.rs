@@ -350,3 +350,31 @@ pub(super) fn present_action(text: &str) -> bool {
         )
     })
 }
+
+// A quoted critic and the official repeating the quote are different speakers.
+// Keep the role in the paraphrase even if the personal name is unavailable.
+pub(super) fn retains_opponent(quote: &str, claim: &str) -> bool {
+    let Some((intro, _)) = quote.split_once(['“', '«', '"', '„']) else {
+        return true;
+    };
+    let mentions = |s: &str| {
+        s.split(|c: char| !c.is_alphabetic()).any(|word| {
+            matches!(
+                word.to_lowercase().as_str(),
+                "opponent"
+                    | "rival"
+                    | "adversary"
+                    | "avversario"
+                    | "avversaria"
+                    | "rivale"
+                    | "adversario"
+                    | "adversaria"
+                    | "adversaire"
+                    | "gegner"
+                    | "gegnerin"
+                    | "kontrahent"
+            )
+        })
+    };
+    !mentions(intro) || mentions(claim)
+}

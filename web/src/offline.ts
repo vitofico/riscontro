@@ -294,9 +294,8 @@ export function downloadSaved(
   const now = new Date();
   const html = offlineEdition(stories, events, lang, live, now, options);
   const link = document.createElement("a");
-  const url = URL.createObjectURL(
-    new Blob([html], { type: "text/html;charset=utf-8" }),
-  );
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
   const time = [now.getHours(), now.getMinutes(), now.getSeconds()]
     .map((n) => String(n).padStart(2, "0"))
     .join("-");
@@ -310,11 +309,23 @@ export function downloadSaved(
     link.download = filename;
     document.body.append(link);
     link.click();
-    return { url, filename };
+    return { url, filename, blob };
   } catch (error) {
     URL.revokeObjectURL(url);
     throw error;
   } finally {
     link.remove();
   }
+}
+
+// Byte comparison works offline and never parses or uploads the chosen HTML.
+export async function matchesDownload(expected: Blob, candidate: Blob) {
+  if (candidate.size !== expected.size) return false;
+  const step = 64 * 1024;
+  for (let start=0; start<expected.size; start+=step) {
+    const [a,b]=await Promise.all([expected,candidate].map(async file =>
+      new Uint8Array(await file.slice(start,start+step).arrayBuffer())));
+    if (a.length !== b.length || a.some((value,i)=>value!==b[i])) return false;
+  }
+  return true;
 }

@@ -807,3 +807,28 @@ fn explicit_units_approximations_and_branch_ids() {
         &headline("Palau Olímpic Barcelona")
     ));
 }
+
+#[test]
+fn same_day_elections_do_not_cross_borders() {
+    // Synthetic negative labels, with identical subject, stage and vector.
+    for (a, b) in [
+        ("Ghana", "Kenya"),
+        ("Senegal", "Nigeria"),
+        ("Uganda", "Tanzania"),
+        ("Accra", "Nairobi"),
+    ] {
+        let title =
+            |place| format!("{place} national election commission announces final vote results");
+        let first = row("a", &title(a), "en", 1);
+        let mut second = row("b", &title(b), "en", 1);
+        second.outlet = "Other".into();
+        second.origin = "Other".into();
+        let data = [first, second];
+        let vectors = std::collections::HashMap::from([
+            ("a".into(), vec![1., 0.]),
+            ("b".into(), vec![1., 0.]),
+        ]);
+        let cards = events_with_vectors("en", &data, &vectors);
+        assert_eq!(cards.len(), 2, "{a} and {b}");
+    }
+}

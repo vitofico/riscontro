@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
-import { offlineEdition, downloadSaved, type ExportOptions } from "./offline";
+import { offlineEdition, downloadSaved, matchesDownload, type ExportOptions } from "./offline";
 import { readerCopy } from "./readerCopy";
 import { translate } from "./i18n";
 import { sensitive, type Language, type Story } from "./data";
@@ -153,7 +153,7 @@ export function ExportSaved({
             {r("onlyResults")}
           </button>}
           <details>
-            <summary>{{en:"Changes since previous downloads",it:"Modifiche dai download precedenti",es:"Cambios desde descargas anteriores",fr:"Modifications depuis les téléchargements précédents",de:"Änderungen seit früheren Downloads"}[lang]} · +{delta.added.length} Δ{delta.revised.length} −{delta.removed.length}</summary>
+            <summary>{{en:"Changes since previous download requests",it:"Modifiche dalle precedenti richieste di download",es:"Cambios desde solicitudes de descarga anteriores",fr:"Modifications depuis les demandes de téléchargement précédentes",de:"Änderungen seit früheren Downloadanfragen"}[lang]} · +{delta.added.length} Δ{delta.revised.length} −{delta.removed.length}</summary>
             <a download={"riscontro-"+lang+"-changes.json"} href={"data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify({language:lang,options,...delta},null,2))}>JSON ↓</a>
             <ul>{[...delta.added,...delta.revised,...delta.removed].map(id=>{
               const item=stories.find(s=>s.id===id);
@@ -233,9 +233,37 @@ export function ExportSaved({
                 <a href={file.url} download={file.filename}>
                   {r("manual")}
                 </a>
+                <VerifyFile key={file.url} expected={file.blob} lang={lang}/>
               </>
             )}
       </div>
     </div>
   );
+}
+
+function VerifyFile({expected,lang}:{expected:Blob;lang:Language}) {
+  const [choose,yes,no,unreadable]={
+    en:["Check a downloaded file on this device","File verified","File does not match","Could not read the file"],
+    it:["Controlla un file scaricato su questo dispositivo","File verificato","Il file non corrisponde","File non leggibile"],
+    es:["Comprobar un archivo descargado en este dispositivo","Archivo verificado","El archivo no coincide","No se pudo leer el archivo"],
+    fr:["Vérifier un fichier téléchargé sur cet appareil","Fichier vérifié","Le fichier ne correspond pas","Fichier illisible"],
+    de:["Heruntergeladene Datei auf diesem Gerät prüfen","Datei bestätigt","Datei stimmt nicht überein","Datei nicht lesbar"]
+  }[lang];
+  const [result,setResult]=useState<"match"|"mismatch"|"error">();
+  const version=useRef(0);
+  return <div className="verify-file">
+    <label>{choose}
+      <input type="file" accept=".html,text/html" onChange={async event=>{
+        const current=++version.current;
+        setResult(undefined);
+        const candidate=event.target.files?.[0];
+        if (!candidate) return;
+        try {
+          const match=await matchesDownload(expected,candidate);
+          if(current===version.current)setResult(match?"match":"mismatch");
+        } catch { if(current===version.current)setResult("error"); }
+      }}/>
+    </label>
+    {result&&<strong data-result={result}>{result==="match"?yes:result==="mismatch"?no:unreadable}</strong>}
+  </div>;
 }

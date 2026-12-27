@@ -17,7 +17,7 @@ pub(super) fn key(feed: &Feed) -> String {
     // Change the revision on parser changes to force a fresh representation.
     digest(
         serde_json::to_vec(&(
-            "source-credit-v4",
+            "source-credit-v5",
             if super::market_day(feed) {
                 "rss-market-day-v2"
             } else if feed.excerpt {
@@ -504,6 +504,7 @@ mod intake_tests {
             [super::digest("https://news.example.org/it")]
         );
         assert!(s.update_only);
+        assert!(!s.retrospective);
         assert!(s.text.contains("local project"));
         assert!(!serde_json::to_string(s).unwrap().contains("BODY_SENTINEL"));
         assert_eq!(s.origin_basis, "author");

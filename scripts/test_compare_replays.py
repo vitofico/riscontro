@@ -8,6 +8,17 @@ def run(actual):
 
 
 class Comparison(unittest.TestCase):
+    def test_country_and_unknown_denominators(self):
+        from replay_metrics import audit
+        cards=[dict(id=i,timeline=[],title="Election",sources=[dict(id=i,title="Election",country_hint=k)])
+               for i,k in enumerate(["GH","KE",""])]
+        labels=[dict(left=0,right=1,expected="none",actual="same-origin"),
+                dict(left=1,right=2,expected="none",actual="none")]
+        result=audit(dict(cards=cards,labels=labels,edges=[]))["geography"]
+        self.assertEqual(result["GH"],dict(negative_pairs=1,false_merges=1))
+        self.assertEqual(result["KE"],dict(negative_pairs=2,false_merges=1))
+        self.assertEqual(result["unlisted"],dict(negative_pairs=1,false_merges=0))
+
     def test_saturated_star_and_model_drift(self):
         from replay_metrics import audit, shifts
         result=audit(dict(cards=[dict(id=i,timeline=[] if i==7 else [1],sources=[]) for i in range(8)],
@@ -18,6 +29,18 @@ class Comparison(unittest.TestCase):
         fixture={"es":[1,0],"it":[0,1],"de":[-1,0]}
         self.assertEqual(shifts(fixture,fixture)["flagged"],0)
         self.assertEqual(shifts(fixture,dict(fixture,it=[1,0]))["flagged"],2)
+
+    def test_model_regrouping_requires_identical_inputs(self):
+        from compare_replays import membership
+        a,b = (dict(id=k,title="Headline " + k) for k in "ab")
+        old=dict(model="before",cards=[dict(sources=[a,b])])
+        new=dict(model="after",cards=[dict(sources=[b]),dict(sources=[a])])
+        result=membership(old,new)
+        self.assertEqual(result["models"],["before","after"])
+        self.assertEqual([r["id"] for r in result["changed"]],["a","b"])
+        new["cards"][1]=dict(sources=[dict(a,title="Revision")])
+        with self.assertRaises(ValueError):
+            membership(old,new)
 
     def test_regressions_and_label_drift(self):
         old = run(["none", "translation", "none"])

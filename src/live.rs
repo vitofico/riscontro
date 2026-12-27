@@ -482,6 +482,7 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
         joint_agencies,
         clipped_title,
         editorial_end: None,
+        retrospective: retrospective(&title),
         update_only: e.published.is_none(),
         context_only: false,
         country_hint: if feed.outlet == "elDiario.es"
@@ -964,7 +965,10 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
     queue.sort_by_key(|row| (row.0, row.1, row.2));
     let mut batches = stream::iter(queue)
         .map(|(_, _, index, feed, pool)| async move {
-            let mut intake = Intake::default();
+            let mut intake = Intake {
+                phase: "queue",
+                ..Default::default()
+            };
             let limit = tokio::time::Instant::now() + Duration::from_secs(10);
             let until = if feed.social {
                 *deadline.get_or_init(|| limit)
@@ -2398,22 +2402,23 @@ pub(crate) fn retrospective(title: &str) -> bool {
     .any(|w| s.contains(w))
 }
 
-const TEASERS: &[(&str, &str)] = &[
-    ("El Mundo", " Leer"),
-    ("taz", " mehr..."),
-    ("taz", " mehr…"),
-];
+const TEASERS: &[(&str, &str, &str, &str)] = include!("../fixtures/publisher-teasers-v1.rs");
 fn without_teaser<'a>(outlet: &str, text: &'a str) -> &'a str {
     TEASERS
         .iter()
-        .filter(|(name, _)| *name == outlet)
-        .find_map(|(_, suffix)| text.strip_suffix(suffix))
+        .filter(|(name, ..)| *name == outlet)
+        .find_map(|(_, suffix, ..)| text.strip_suffix(suffix))
         .unwrap_or(text)
         .trim()
 }
 #[test]
 fn teaser_rules_are_terminal_and_publisher_scoped() {
-    for (name, suffix) in TEASERS {
+    for (name, suffix, example, preserve) in TEASERS {
+        assert_eq!(
+            without_teaser(name, example),
+            example.strip_suffix(suffix).unwrap()
+        );
+        assert_eq!(without_teaser(name, preserve), *preserve);
         assert_eq!(without_teaser(name, &format!("News{suffix}")), "News");
         let phrase = format!("News{suffix} tomorrow");
         assert_eq!(without_teaser(name, &phrase), phrase);

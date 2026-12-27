@@ -7,6 +7,24 @@ import worker
 
 
 class WorkerTest(unittest.TestCase):
+    def test_new_bundle_does_not_reuse_prior_wording(self):
+        entry = ("it", "fr", "Acqua")
+        previous = {worker.cache_key(entry):"Eau"}
+        with patch("worker.BUNDLE","updated"):
+            self.assertNotIn(worker.cache_key(entry),previous)
+
+    @patch("worker.translate")
+    def test_withheld_pivot_never_shifts_organization(self, translate):
+        translate.side_effect=[["", "Acme Robotics proposes a merger"], ["Acme Robotics propone una fusione"]]
+        self.assertEqual(worker.via_english("es","it", ["Otra","Acme Robotics propone una fusión"]),
+                         ["","Acme Robotics propone una fusione"])
+        self.assertTrue(worker.faithful("Municipal Council Votes Bill", "Consiglio comunale vota"))
+        self.assertTrue(worker.faithful("Acme Robotics propone una fusión", "Acme Robotics proposes a merger"))
+        self.assertFalse(worker.faithful("Acme Robotics proposes a merger", "Acme propone una fusione"))
+        self.assertFalse(worker.faithful("Central bank denies a rate cut", "La banca centrale taglia i tassi"))
+        self.assertFalse(worker.faithful("Rat dementiert Entscheidung", "Council confirms decision"))
+        self.assertFalse(worker.faithful("Rail strike proposed", "Sciopero ferroviario concluso"))
+
     def test_pivot_names_numbers_and_mood(self):
         self.assertTrue(worker.faithful("OpenData non approva", "OpenData did not approve"))
         self.assertFalse(worker.faithful("OpenData did not approve", "OpenData ha approvato"))

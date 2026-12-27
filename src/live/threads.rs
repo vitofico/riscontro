@@ -123,6 +123,14 @@ fn kind(source: &Terms, target: &Terms, reason: &str, order: std::cmp::Ordering)
 }
 
 pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
+    #[cfg(not(test))]
+    let reservation = 130;
+    #[cfg(test)]
+    let reservation = match std::env::var("RISCONTRO_REPLAY_RESERVATION").as_deref() {
+        Ok("125") => 125,
+        Ok("135") => 135,
+        _ => 130,
+    };
     let mut index = Index::default();
     let corrected: Vec<_> = cards
         .iter()
@@ -202,7 +210,7 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
                 if chosen.len() < limit
                     && let Some(&first) = candidates
                         .iter()
-                        .filter(|x| x.2 == branch && x.0 >= 130)
+                        .filter(|x| x.2 == branch && x.0 >= reservation)
                         .min_by_key(|x| {
                             (
                                 &cards[x.1].date,
@@ -218,7 +226,10 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
         }
         if chosen.len() < limit
             && !tokens.contains("budget")
-            && let Some(&first) = candidates.iter().filter(|x| x.0 >= 130).min_by_key(|x| x.1)
+            && let Some(&first) = candidates
+                .iter()
+                .filter(|x| x.0 >= reservation)
+                .min_by_key(|x| x.1)
             && !chosen.contains(&first)
         {
             chosen.push(first);
@@ -254,7 +265,7 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
                     &cards[j],
                     rank,
                     reason,
-                    if rank < 130 {
+                    if rank < reservation {
                         "not-reserved"
                     } else {
                         "branch-cap"
