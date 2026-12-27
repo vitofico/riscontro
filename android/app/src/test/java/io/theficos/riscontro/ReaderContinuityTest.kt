@@ -87,4 +87,39 @@ class ReaderContinuityTest {
         assertEquals(draft, draft.toByteArray().decodeToString())
         assertEquals("Explain «Short»", quotePrompt("Explain", "Short"))
     }
+
+    @Test fun activeTimeAndEndAreBothRequired() {
+        val time = ActiveReading(10)
+        repeat(5) { assertFalse(time.sample(500, true)) }
+        assertFalse(time.sample(100_000, true))
+        assertTrue(time.sample(500, true))
+        repeat(6) { time.sample(500, false) }
+        assertFalse(time.finished)
+        time.sample(500, true)
+        assertTrue(time.finished)
+        val longer = ActiveReading(1000)
+        repeat(15) { longer.sample(500, true) }
+        assertFalse(longer.finished)
+    }
+
+    @Test fun partialPositionsAreLocalAndLeaveUpdatesAvailable() {
+        val base = Snapshot(edition = edition, profile = profile)
+        val point = Checkpoint(100, 2, 1, 200, "article")
+        val partial = base.checkpoint(story, point)
+        assertEquals(point, partial.unfinished(story))
+        assertTrue(story.update(partial.profile))
+        assertTrue(partial.edits.isEmpty())
+        assertNull(partial.unfinished(story.copy(version = 3)))
+        assertNull(partial.copy(profile = profile.copy(paused = true)).unfinished(story))
+        assertNull(partial.copy(profile = profile.copy(read = mapOf("old" to cursor.copy(at = 150)))).unfinished(story))
+        val done = partial.edit(Edit("read", story.id, cursor = cursor.copy(at = 110)))
+        assertNull(done.unfinished(story))
+        assertFalse(story.update(done.profile))
+        val article = done.checkpoint(story, point.copy(at = 120))
+        assertEquals(listOf(story), refineEdition(listOf(story), article.profile, Refinements(unread = true)) {
+            article.unfinished(it) != null
+        })
+        assertEquals(listOf(other), story.newReports(cursor.copy(ids = listOf("a"))))
+        assertTrue(story.newReports(cursor.copy(ids = List(32) { it.toString() })).isEmpty())
+    }
 }

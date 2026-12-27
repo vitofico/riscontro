@@ -1,3 +1,8 @@
+import { nextStep, positions, unfinished } from "./progress";
+import { preferences } from "./sync";
+import { returnReports } from "./ReturnNews";
+import { refineEdition, initialRefinements } from "./editionFilter";
+
 import { it, expect } from "vitest";
 import { successors, linkedStory, empty, learn, rank, record, updated, search } from "./profile";
 import { originLink, type Story } from "./data";
@@ -113,4 +118,51 @@ it("offers multiple alias owners without opening one by accident",()=>{
   expect(successors(unresolved,"old")).toEqual(unresolved);
   expect(linkedStory(unresolved,"old")).toBeUndefined();
   expect(linkedStory(owners,owners[0].id)).toBe(owners[0]);
+});
+
+it("requires active time and the end, even for a short digest",()=>{
+  expect(nextStep(2999,15,true)).toBe("preview");
+  expect(nextStep(3500,15,true)).toBe("partial");
+  expect(nextStep(6000,15,true)).toBe("finished");
+  expect(nextStep(6000,1000,true)).toBe("partial");
+  expect(nextStep(60000,1000,false)).toBe("partial");
+  expect(nextStep(30000,1000,true)).toBe("finished");
+});
+it("keeps local in-progress stories unread, including when a followed update is open",()=>{
+  const item=fixtures[0], pos={at:300,version:1,paragraph:2,article:true};
+  const p={...empty,following:[item.id],positions:{[item.id]:pos}};
+  expect(search(fixtures,"recent","",p,new Set())).toEqual([item]);
+  expect(updated(p,item)).toBe(true);
+  expect(preferences(p,"it")).not.toHaveProperty("positions");
+  expect(unfinished({...p,paused:true},item)).toBeUndefined();
+  expect(unfinished(p,{...item,version:2})).toBeUndefined();
+  expect(refineEdition([item],p,{...initialRefinements,unread:true})).toEqual([item]);
+  const complete=record(p,item,500);
+  expect(complete.signals).toEqual(p.signals);
+  expect(unfinished(complete,item)).toBeUndefined();
+  expect(updated(complete,{...item,version:2,read_version:1})).toBe(false);
+  expect(updated(complete,{...item,version:2})).toBe(true);
+  const startedArticle={...complete,positions:{[item.id]:{...pos,at:700}}};
+  expect(refineEdition([item],startedArticle,{...initialRefinements,unread:true})).toEqual([item]);
+  expect(refineEdition([item],startedArticle,{...initialRefinements,updated:true})).toEqual([]);
+  const alias={...item,id:"next",aliases:[item.id]};
+  expect(unfinished({...complete,positions:{next:pos}},alias)).toBeUndefined();
+});
+it("bounds device history and excludes incomplete records",()=>{
+  const pos={version:2,paragraph:1,article:true};
+  const raw=Object.fromEntries(Array.from({length:110},(_,i)=>[i,{...pos,at:i}]));
+  const saved=positions({...raw,invalid:null});
+  expect(Object.keys(saved)).toHaveLength(100);
+  expect(saved[0]).toBeUndefined();
+  expect(saved[109].at).toBe(109);
+});
+it("links corrections only to visible evidence and handles a truncated source list",()=>{
+  const source={social:false,id:"fresh",title:"New report",text:"",url:"",outlet:"Test",origin:"Test",lang:"en",date:""};
+  const item:Story={...fixtures[0],sources:[source,{...source,id:"social",social:true}],
+    claims:[{kind:"correction",sources:["fresh"],text:"Changed"}]};
+  expect(returnReports(item,["old"]).fresh).toEqual([source]);
+  expect(returnReports(item,["old"]).correction?.text).toBe("Changed");
+  expect(returnReports(item,["fresh"]).correction).toBeUndefined();
+  expect(returnReports(item,Array(32).fill("unknown")).fresh).toEqual([]);
+  expect(returnReports({...item,sources:[]},["old"]).correction).toBeUndefined();
 });

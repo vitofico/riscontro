@@ -1,3 +1,4 @@
+import { positions, unfinished, type Positions, type Checkpoint } from "./progress";
 import { compileQuery } from "./query";
 import { matchWatch } from "./watch";
 import {
@@ -46,6 +47,7 @@ export type Profile = {
   watchRules?:import("./watch").WatchRules;
   pins: string[];
   read: Record<string, Cursor>;
+  positions?: Positions;
   signals: Record<string, Signal>;
   paused: boolean;
   chronological: boolean;
@@ -220,14 +222,16 @@ export function record(profile: Profile, event: Story, now = Date.now()) {
       at: now,
       version: (event.read_version ?? event.version),
       date: storyDay(event),
-      ids: event.sources.map((s) => s.id),
+      ids: event.sources.slice(0,32).map((s) => s.id),
     },
   };
   const recent = Object.entries(read)
     .sort((a, b) => b[1].at - a[1].at)
     .slice(0, 500);
+  const remaining = { ...profile.positions };
+  delete remaining[event.id];
   return {
-    ...learn(profile, event, 0.5, now),
+    ...profile, positions:remaining,
     read: Object.fromEntries(recent),
   };
 }
@@ -458,14 +462,15 @@ export function search(
     if (saved && !storyIds(e).some((id) => saved.has(id))) return false;
     if (scope === "following" && !follows(p, e)) return false;
     if (scope === "updates" && (!follows(p, e) || !updated(p, e))) return false;
-    if (scope === "recent" && !lastRead(p, e)) return false;
+    if (scope === "recent" && !lastRead(p, e) && !unfinished(p,e)) return false;
     if (scope === "discover" && !discoveries.has(e.id)) return false;
     return !matches || matches(e);
   });
   if (scope === "updates")
     return found.sort((a, b) => published(b) - published(a));
+  const visited = (e:Story) => unfinished(p,e)?.at ?? lastRead(p,e).at;
   return scope === "recent"
-    ? found.sort((a, b) => lastRead(p, b).at - lastRead(p, a).at)
+    ? found.sort((a, b) => visited(b) - visited(a))
     : found;
 }
 const localChoicesKey = (id: string) => "riscontro.reader.1." + id;
@@ -502,7 +507,7 @@ function localChoices(id?: string) {
     const savedVersions=Object.fromEntries(Object.entries(saved.savedVersions??{}).filter(([id,value])=>
       Object.hasOwn(savedDays,id)&&typeof value==="number"&&Number.isSafeInteger(value)&&value>=0
     )) as Record<string,number>;
-    return { soften: saved.soften === true, corrections, exports, savedDays, savedVersions };
+    return { positions:positions(saved.positions), soften: saved.soften === true, corrections, exports, savedDays, savedVersions };
   } catch {
     return {};
   }
@@ -554,6 +559,7 @@ export function useProfile(account?: AccountSync) {
         localStorage.setItem(
           localChoicesKey(account.id),
           JSON.stringify({
+            positions: profile.positions,
             soften: profile.soften,
             corrections: profile.corrections,
             exports: profile.exports,
@@ -578,11 +584,22 @@ export function useProfile(account?: AccountSync) {
   function forget() {
     opened.current.clear();
     impressions.current.clear();
-    patch({ signals: {}, read: {}, corrections: {} });
+    patch({ signals: {}, read: {}, positions:{}, corrections: {} });
   }
   function open(event: Story) {
     if (!profile.paused) opened.current.add(revision(event));
-    setProfile((p) => record(p, event));
+  }
+  function progress(event:Story, pos:Checkpoint|null) {
+    setProfile(p=>{
+      if (p.paused) return p;
+      const done = lastRead(p,event)?.version === (event.read_version ?? event.version);
+      const deep = unfinished(p,event)?.article;
+      // Do not lose an interrupted article just by looking at its preview.
+      if (pos && !pos.article && (done || deep)) return p;
+      if (pos) return {...p, positions:positions({...p.positions,[event.id]:pos})};
+      if (done && !deep) return p;
+      return record(p,event);
+    });
   }
   function engage(event: Story, score: number) {
     setProfile((p) => learn(p, event, score));
@@ -610,6 +627,7 @@ export function useProfile(account?: AccountSync) {
     rerank: () => snapshotProfile(profile),
     patch,
     forget,
+    progress,
     open,
     engage,
     original,

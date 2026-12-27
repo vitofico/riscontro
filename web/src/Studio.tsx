@@ -80,7 +80,7 @@ export function Studio({version,claims,sources,lang,busy,explain,children,toolSl
     es:["Siguiente marca","Párrafos excluidos"],fr:["Repère suivant","Paragraphes exclus"],
     de:["Nächste Markierung","Ausgeschlossene Absätze"]
   }[lang];
-  return <div className={"studio"+(large?" large":"")+(space?" spacious":"")}>
+  return <div data-subset={shown.length !== claims.length} className={"studio"+(large?" large":"")+(space?" spacious":"")}>
     {(source||query||filter!=="all") && <button className="prep" onClick={()=>{limit("");find("");pick("all");go(0)}}>
       {l.clear} · {matches.length}/{claims.length}</button>}
     {undo && <button className="prep" onClick={()=>{mark(undo);setUndo(undefined)}}>{l.undo}</button>}

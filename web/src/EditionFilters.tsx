@@ -1,3 +1,4 @@
+import { unfinished } from "./progress";
 import { X } from "lucide-react";
 import { type Language, type Story } from "./data";
 import { type Profile, lastRead, followsThread, bookmarked } from "./profile";
@@ -120,7 +121,7 @@ export function CardStatus({ lang, story, profile }: {
   const flags = [
     bookmarked(profile, story) && t("saved"),
     followsThread(profile, story) && t("followed"),
-    read && t(read.version === (story.read_version ?? story.version) ? "read" : "updated"),
+    unfinished(profile,story) ? t("resume") : read && t(read.version === (story.read_version ?? story.version) ? "read" : "updated"),
   ].filter(Boolean);
 
   return flags.length ? <span className="card-status">{flags.join(" · ")}</span> : null;

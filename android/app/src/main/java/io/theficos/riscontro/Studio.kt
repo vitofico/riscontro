@@ -179,7 +179,7 @@ private fun ArticleParagraph(claim: Claim, references: Map<String,Source>, actio
 @Composable
 internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, actions: PassageActions?,
     sections: List<ReadingSection>, reports: List<Source>, extras: SourceExtras?,
-    followUp: @Composable () -> Unit, reset: @Composable () -> Unit) {
+    readingArea: ReadingArea?, followUp: @Composable () -> Unit, reset: @Composable () -> Unit) {
     var open by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("all") }
@@ -219,17 +219,23 @@ internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, 
     val size = normal.fontSize.value + if (large) 4 else 0
     val body = if (!large && !space) normal else normal.copy(fontSize = size.sp,
             lineHeight = (size * (if (space) 1.95 else 1.58)).sp)
-    for (index in shown) key(index) {
-        val claim = claims[index]
-        if (open || focus) Text(tr(R.string.studio_paragraph) + " ${index+1}", style = MaterialTheme.typography.labelMedium)
-        ArticleParagraph(claim, references, actions, ids, body) { cited = it }
-        if (index == 0) claim.verification?.let { VerificationLine(it, references) }
-        if (open || focus) FlowRow {
-            TextButton({ marked = if (index in marked) marked - index else marked + index }) {
-                Text(tr(if (index in marked) R.string.studio_unmark else R.string.studio_mark) + " · ${index+1}")
-            }
-            if (actions != null && claim.sources.isNotEmpty() && claim.sources.all { references[it]?.aiEligible == true }) {
-                TextButton({ actions.draft(quotePrompt(prompt, claim.text)) }) { Text(prompt) }
+    val visibleArea = readingArea?.takeIf { shown.size == claims.size }
+    DisposableEffect(visibleArea) {
+        onDispose { visibleArea?.layout = null }
+    }
+    Column(visibleArea?.modifier ?: Modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (index in shown) key(index) {
+            val claim = claims[index]
+            if (open || focus) Text(tr(R.string.studio_paragraph) + " ${index+1}", style = MaterialTheme.typography.labelMedium)
+            ArticleParagraph(claim, references, actions, ids, body) { cited = it }
+            if (index == 0) claim.verification?.let { VerificationLine(it, references) }
+            if (open || focus) FlowRow {
+                TextButton({ marked = if (index in marked) marked - index else marked + index }) {
+                    Text(tr(if (index in marked) R.string.studio_unmark else R.string.studio_mark) + " · ${index+1}")
+                }
+                if (actions != null && claim.sources.isNotEmpty() && claim.sources.all { references[it]?.aiEligible == true }) {
+                    TextButton({ actions.draft(quotePrompt(prompt, claim.text)) }) { Text(prompt) }
+                }
             }
         }
     }
