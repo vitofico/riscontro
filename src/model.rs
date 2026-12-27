@@ -137,10 +137,25 @@ fn request(event: &Event, lang: &str, route: &str) -> Value {
 
 // Base is operator configured. Never accept a destination from the reader.
 pub(crate) async fn dispatch(base: &str, token: &str, body: Value) -> Result<Value, &'static str> {
+    router_request(base, token, body, "chat/completions").await
+}
+
+pub(crate) async fn router_request(
+    base: &str,
+    token: &str,
+    body: Value,
+    endpoint: &str,
+) -> Result<Value, &'static str> {
     const CONFIG: &str = "invalid_connection";
     const DOWN: &str = "model_unavailable";
-    let url = Url::parse(&format!("{}/chat/completions", base.trim_end_matches('/')))
-        .map_err(|_| CONFIG)?;
+    let base = base.trim_end_matches('/');
+    let anthropic = endpoint == "anthropic/v1/messages";
+    let root = if anthropic {
+        base.strip_suffix("/v1").ok_or(CONFIG)?
+    } else {
+        base
+    };
+    let url = Url::parse(&format!("{root}/{endpoint}")).map_err(|_| CONFIG)?;
     let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     // Cluster operators must opt in to an exact trusted internal HTTP origin.
     let trusted = std::env::var("SVINCOLO_TRUSTED_ORIGIN")
@@ -168,15 +183,16 @@ pub(crate) async fn dispatch(base: &str, token: &str, body: Value) -> Result<Val
         .timeout(Duration::from_secs(60))
         .build()
         .map_err(|_| CONFIG)?;
-    let mut response = client
+    let mut request = client
         .post(url)
         .bearer_auth(token)
         .header("x-svincolo-no-retry", "true")
         .header("content-type", "application/json")
-        .body(bytes)
-        .send()
-        .await
-        .map_err(|_| DOWN)?;
+        .body(bytes);
+    if anthropic {
+        request = request.header("anthropic-version", "2023-06-01");
+    }
+    let mut response = request.send().await.map_err(|_| DOWN)?;
     match response.status() {
         StatusCode::OK => (),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err("model_unauthorized"),

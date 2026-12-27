@@ -103,6 +103,9 @@ pub struct CitedPassage {
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Claim {
+    // Kept with cached claims, moved into response.background on delivery.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub web_sources: Vec<Source>,
     // Preserve the full reading in the existing per-reader result cache.
     // The response assembler moves supplementary claims into their sections.
     #[serde(default, skip_serializing_if = "Option::is_none")]
