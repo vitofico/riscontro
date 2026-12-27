@@ -31,9 +31,24 @@ internal class Answer(val id: String, val version: Int, val language: String, va
 }
 
 internal data class Screen(
-    val snapshot: Snapshot = Snapshot(), val ready: Boolean = false, val busy: Boolean = false,
-    val problem: Int? = null, val across: Across? = null, val answer: Answer? = null
-)
+    val snapshot: Snapshot = Snapshot(), val ready: Boolean = false, val foreground: Boolean = false,
+    val problem: Int? = null, val across: Across? = null, val answer: Answer? = null,
+    val generating: Boolean = false
+) {
+    val busy get() = foreground || generating
+}
+
+// A tap can arrive while a quiet profile sync holds the reader mutex.
+// Reserve immediately, before the coroutine waits, so two taps cannot queue.
+internal fun MutableStateFlow<Screen>.startGeneration(start: () -> Job): Job {
+    val previous = getAndUpdate { if (it.busy) it else it.copy(generating = true) }
+    if (previous.busy) return Job().apply { complete() }
+    return start().also { job ->
+        job.invokeOnCompletion { update { it.copy(generating = false) } }
+    }
+}
+
+internal fun Array<out Edit>.needsForeground() = any { it.field != "read" }
 
 internal val Screen.locked get() = problem == R.string.unlock_failed || problem == R.string.vault_key_missing
 
@@ -101,8 +116,8 @@ internal class Reader(private val app: Application) {
         ready.await()
         lock.withLock {
             if (ui.value.locked) {
-                ui.update { it.copy(busy = true) }
-                try { restore() } finally { ui.update { it.copy(busy = false) } }
+                ui.update { it.copy(foreground = true) }
+                try { restore() } finally { ui.update { it.copy(foreground = false) } }
             }
         }
     }
@@ -153,7 +168,7 @@ internal class Reader(private val app: Application) {
         }
     }
 
-    private suspend fun guarded(block: () -> Unit): Boolean {
+    private suspend fun guarded(foreground: Boolean = true, block: () -> Unit): Boolean {
         ready.await()
         return lock.withLock {
             if (ui.value.locked) return@withLock false
@@ -165,7 +180,7 @@ internal class Reader(private val app: Application) {
                 clear(R.string.expired)
                 return@withLock false
             }
-            ui.update { it.copy(busy = true) }
+            if (foreground) ui.update { it.copy(foreground = true) }
             try {
                 block()
                 true
@@ -187,17 +202,17 @@ internal class Reader(private val app: Application) {
                 }
                 ui.update { it.copy(problem = error) }
                 false
-            } finally { ui.update { it.copy(busy = false) } }
+            } finally { if (foreground) ui.update { it.copy(foreground = false) } }
         }
     }
 
     // Discard delayed taps and lifecycle callbacks if the account changed while queued.
-    private fun action(block: () -> Unit): Job {
+    private fun action(foreground: Boolean = true, block: () -> Unit): Job {
         val session = data.session?.id
         return scope.launch {
-            guarded {
+            guarded(foreground) {
                 if (data.session?.id == session) {
-                    ui.update { it.copy(problem = null) }
+                    if (foreground) ui.update { it.copy(problem = null) }
                     block()
                 }
             }
@@ -290,7 +305,7 @@ internal class Reader(private val app: Application) {
     }
 
     fun refresh() = action { synchronize() }
-    fun edit(vararg edits: Edit) = action {
+    fun edit(vararg edits: Edit) = action(foreground = edits.needsForeground()) {
         if (data.session == null) return@action
         val next = edits.fold(data) { snapshot, edit -> snapshot.edit(edit) }
         persist(if (next.profile.saved == data.profile.saved) next
@@ -298,13 +313,13 @@ internal class Reader(private val app: Application) {
         enqueueSync()
         scheduleEdits()
     }
-    fun skipped(session: String?, ids: Set<String>) = action {
+    fun skipped(session: String?, ids: Set<String>) = action(foreground = false) {
         if (session == null || data.session?.id != session) return@action
         val learned = data.learnFromSkips(ids, System.currentTimeMillis())
         if (learned !== data) persist(learned)
     }
 
-    fun dwell(session: String?, topic: String, seconds: Long) = action {
+    fun dwell(session: String?, topic: String, seconds: Long) = action(foreground = false) {
         if (session == null || data.session?.id != session) return@action
         if (data.session == null || data.profile.paused || seconds < 3) return@action
         val now = System.currentTimeMillis()
@@ -321,7 +336,7 @@ internal class Reader(private val app: Application) {
                 .setInitialDelay(15, TimeUnit.SECONDS).build())
     }
 
-    suspend fun flushEdits() = guarded {
+    suspend fun flushEdits() = guarded(foreground = false) {
         if (data.session != null && data.edits.isNotEmpty()) synchronize(editsOnly = true)
     }
 
@@ -330,7 +345,7 @@ internal class Reader(private val app: Application) {
         val expectedSession = data.session?.id ?: return
         debounce = scope.launch {
             delay(700)
-            guarded {
+            guarded(foreground = false) {
                 if (data.session?.id == expectedSession) {
                     debounce = null
                     if (data.edits.isNotEmpty()) synchronize(editsOnly = true)
@@ -431,26 +446,28 @@ internal class Reader(private val app: Application) {
     private fun generate(story: Story, question: String?, token: String, article: ArticleRequest? = null, web: Boolean = false): Job {
         val requested = data
         val language = requested.editionLanguage
-        return action {
-            val session = data.session ?: return@action
-            val edition = data.edition ?: return@action
-            val temporary = question != null && story.id.startsWith("research-") && story.hasAiSource
-            require(!story.insufficient && data.canDispatch(requested) && (temporary || edition.events.any {
-                it.id == story.id && it.version == story.version && (!edition.live || it.hasAiSource)
-            }))
-            val previous = ui.value.answer?.takeIf {
-                article == null && question != null && it.matches(story, language)
-            }?.turns().orEmpty().takeLast(9)
-            val result = Api(session.origin, session).generate(story, language, question, token,
-                readingOptions(article, previous, web))
-            val events = edition.events.map {
-                if (it.id == story.id && question == null) it.copy(claims = result.claims) else it
+        return ui.startGeneration {
+            action {
+                val session = data.session ?: return@action
+                val edition = data.edition ?: return@action
+                val temporary = question != null && story.id.startsWith("research-") && story.hasAiSource
+                require(!story.insufficient && data.canDispatch(requested) && (temporary || edition.events.any {
+                    it.id == story.id && it.version == story.version && (!edition.live || it.hasAiSource)
+                }))
+                val previous = ui.value.answer?.takeIf {
+                    article == null && question != null && it.matches(story, language)
+                }?.turns().orEmpty().takeLast(9)
+                val result = Api(session.origin, session).generate(story, language, question, token,
+                    readingOptions(article, previous, web))
+                val events = edition.events.map {
+                    if (it.id == story.id && question == null) it.copy(claims = result.claims) else it
+                }
+                val next = data.withLocalEdition(edition.copy(budget = result.budget, events = events))
+                persist(if (!temporary && !result.insufficient && article != null && result.claims.isNotEmpty()) next.learnStyle(story, article) else next)
+                ui.update { if (question == null) it else it.copy(answer = Answer(story.id, story.version, language, question, result.claims, previous, result.background.takeIf { web && !(temporary && article != null && it.isEmpty()) },
+                    result.reading_fallback, result.source_reading, article = article != null,
+                    sections = result.sections, coverage = result.coverage, insufficient = result.insufficient)) }
             }
-            val next = data.withLocalEdition(edition.copy(budget = result.budget, events = events))
-            persist(if (!temporary && !result.insufficient && article != null && result.claims.isNotEmpty()) next.learnStyle(story, article) else next)
-            ui.update { if (question == null) it else it.copy(answer = Answer(story.id, story.version, language, question, result.claims, previous, result.background.takeIf { web && !(temporary && article != null && it.isEmpty()) },
-                result.reading_fallback, result.source_reading, article = article != null,
-                sections = result.sections, coverage = result.coverage, insufficient = result.insufficient)) }
         }
     }
 
@@ -509,7 +526,7 @@ internal class Reader(private val app: Application) {
         return true
     }
 
-    suspend fun background() = guarded {
+    suspend fun background() = guarded(foreground = false) {
         if (!data.notifications || data.session == null) return@guarded
         if (data.quiet.contains(java.time.LocalTime.now().hour)) return@guarded
         synchronize()
