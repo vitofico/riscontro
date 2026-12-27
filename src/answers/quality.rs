@@ -19,7 +19,32 @@ fn statements(text: &str) -> impl Iterator<Item = &str> {
     let bytes = text.as_bytes();
     let mut start = 0;
     (0..=bytes.len()).filter_map(move |i| {
-        let end = match bytes.get(i) {
+        if i < start {
+            return None;
+        }
+        let mut end = match bytes.get(i) {
+            Some(b'.')
+                if text[start..i]
+                    .split_whitespace()
+                    .next_back()
+                    .is_some_and(|s| {
+                        matches!(
+                            s,
+                            "Dr" | "Dott"
+                                | "Prof"
+                                | "Mr"
+                                | "Mrs"
+                                | "Ms"
+                                | "Sr"
+                                | "Sra"
+                                | "Mme"
+                                | "Sig"
+                                | "Dra"
+                        )
+                    }) =>
+            {
+                return None;
+            }
             None => i,
             Some(b'.')
                 if i > 0
@@ -28,9 +53,15 @@ fn statements(text: &str) -> impl Iterator<Item = &str> {
             {
                 return None;
             }
-            Some(b'.' | b'!' | b'?' | b';' | b'\n') => i + 1,
+            Some(b'.' | b'!' | b'?' | b'\n') => i + 1,
             _ => return None,
         };
+        for c in text[end..]
+            .chars()
+            .take_while(|c| matches!(c, '”' | '’' | '»' | '"' | ')'))
+        {
+            end += c.len_utf8();
+        }
         let sentence = &text[start..end];
         start = end;
         (!sentence.is_empty()).then_some(sentence)
@@ -59,8 +90,12 @@ impl Detail {
         let text = text.split('…').next().unwrap_or_default();
         let clipped = text.len() != clean.len();
         for sentence in statements(text) {
-            let sentence = sentence.trim();
-            if clipped && !sentence.ends_with(['.', '!', '?', ';']) {
+            let sentence = facts_before_cta(sentence.trim());
+            if clipped
+                && !sentence
+                    .trim_end_matches(['”', '’', '»', '"', ')'])
+                    .ends_with(['.', '!', '?'])
+            {
                 continue;
             }
             if !quotable(sentence) || teaser(sentence) {
@@ -99,9 +134,34 @@ impl Detail {
     }
 }
 
+fn facts_before_cta(s: &str) -> &str {
+    [
+        " Subscribe now",
+        " Read more",
+        " Leggi tutto",
+        " Suscríbete",
+        " Abonnez-vous",
+        " Jetzt abonnieren",
+    ]
+    .iter()
+    .filter_map(|button| s.find(button))
+    .min()
+    .map(|end| s[..end].trim_end_matches([' ', '·', '|', '—']))
+    .unwrap_or(s)
+}
 fn teaser(sentence: &str) -> bool {
     let lower = sentence.to_lowercase().replace('’', "'");
-    if lower.starts_with("subscribe ")
+    if [
+        "foto:",
+        "bild:",
+        "bildquelle:",
+        "fotonachweis:",
+        "aufnahme:",
+        "symbolfoto:",
+    ]
+    .iter()
+    .any(|label| lower.starts_with(label))
+        || lower.starts_with("subscribe ")
         || lower.contains("subscribe now")
         || lower.contains("subscribe to our")
         || lower.contains("our newsletter")
@@ -275,4 +335,15 @@ fn distinguish_subscription_coverage_from_promotions() {
     assert!(!teaser("Twelve thousand readers subscribed last year."));
     assert!(teaser("Subscribe now for details."));
     assert!(teaser("Bildnachweis: Redaktion."));
+}
+
+#[test]
+fn attribution_and_enumerations_keep_sentence_boundaries() {
+    let sentence = "Dr. Rossi said “One, two; three.”";
+    assert_eq!(statements(sentence).collect::<Vec<_>>(), [sentence]);
+    assert!(teaser("Bildquelle: Deutsche Presse Agentur"));
+    assert_eq!(
+        facts_before_cta("The town voted today | Subscribe now"),
+        "The town voted today"
+    );
 }

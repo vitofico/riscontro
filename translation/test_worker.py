@@ -14,6 +14,17 @@ class WorkerTest(unittest.TestCase):
         self.assertFalse(worker.faithful("OpenData approved", "OpenDoor ha approvato"))
         self.assertFalse(worker.faithful("10.2", "102"))
 
+    @patch("worker.engine")
+    def test_restore_length_bucket_order(self, engine):
+        processor, translator = unittest.mock.Mock(), unittest.mock.Mock()
+        processor.encode.side_effect = lambda text, out_type: list(text)
+        processor.decode.side_effect = lambda tokens: "".join(tokens)
+        engine.return_value = processor, translator
+        translator.translate_batch.side_effect = lambda batch, **options: [
+            unittest.mock.Mock(hypotheses=[tokens]) for tokens in batch]
+        self.assertEqual(worker.translate("it_en", ["longer", "a", "cat"]), ["longer", "a", "cat"])
+        self.assertEqual(translator.translate_batch.call_args.args[0][0], ["a"])
+
     def test_incomplete_update_leaves_active_bundle(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -35,6 +46,7 @@ class WorkerTest(unittest.TestCase):
     @patch("worker.engine")
     def test_never_return_truncated_decoder_output(self, engine):
         processor, translator = unittest.mock.Mock(), unittest.mock.Mock()
+        processor.encode.side_effect = lambda text, out_type: list(text)
         processor.decode.return_value = "complete"
         engine.return_value = processor, translator
         translator.translate_batch.return_value = [

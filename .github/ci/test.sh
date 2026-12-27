@@ -27,6 +27,7 @@ rust_pid=$!
 python3 scripts/review-feeds.test.py
 python3 -B scripts/test_catalogue_review.py
 python3 -B scripts/test_compare_replays.py
+python3 -B scripts/test_publisher_report.py
 python3 -B translation/test_worker.py
 python3 -B scripts/catalogue_review.py | diff -u docs/feed-usage.csv -
 

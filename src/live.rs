@@ -146,6 +146,11 @@ pub(crate) fn agency(title: &str, text: &str) -> Option<&'static str> {
 struct Intake {
     status: &'static str,
     received: usize,
+    missing_title: usize,
+    invalid_destination: usize,
+    bytes: usize,
+    phase: &'static str,
+    cache: &'static str,
     rejected: usize,
     duplicate: usize,
     expired: usize,
@@ -294,6 +299,13 @@ fn market_day(feed: &Feed) -> bool {
 }
 
 fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
+    let language = e
+        .language
+        .as_deref()
+        .and_then(|s| s.split('-').next())
+        .map(str::to_ascii_lowercase)
+        .filter(|s| crate::LANGUAGES.contains(&s.as_str()))
+        .unwrap_or_else(|| feed.lang.clone());
     let alternate = |link: &feed_rs::model::Link| {
         link.rel
             .as_deref()
@@ -313,7 +325,7 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
             l.href_lang.as_deref().is_none_or(|lang| {
                 lang.split('-')
                     .next()
-                    .is_some_and(|s| s.eq_ignore_ascii_case(&feed.lang))
+                    .is_some_and(|s| s.eq_ignore_ascii_case(&language))
             })
         })
         .filter_map(|l| {
@@ -348,13 +360,8 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
     // RSS description / Atom summary only. Never fall back to content:encoded.
     let mut text = if feed.summary {
         let preview = excerpt(&title, e.summary.as_ref().map(|s| s.content.as_str()), None);
-        let suffix = match feed.outlet.as_str() {
-            "El Mundo" => " Leer",
-            "taz" => " mehr...",
-            _ => "",
-        };
-        let clean = preview.strip_suffix(suffix).unwrap_or(&preview).trim();
-        if clean == title || matches!(clean, "Leer" | "mehr..." | "Read more") {
+        let clean = without_teaser(&feed.outlet, &preview);
+        if clean == title || matches!(clean, "Leer" | "mehr..." | "mehr…" | "Read more") {
             String::new()
         } else {
             clean.to_owned()
@@ -369,14 +376,19 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
             e.summary.as_ref().map(|s| s.content.as_str()),
             e.content.as_ref().and_then(|c| c.body.as_deref()),
         );
+        let mut credited = HashSet::new();
         let authors = e
             .authors
             .iter()
             .map(|author| visible(&author.name, 80))
             .filter(|name| !name.is_empty() && !name.contains('@'))
-            .take(3)
+            .filter(|name| credited.insert(name.to_lowercase()))
+            .take(4)
             .collect::<Vec<_>>();
-        byline = authors.join(", ");
+        byline = authors[..authors.len().min(3)].join(", ");
+        if authors.len() > 3 {
+            byline.push_str(" …");
+        }
     }
     let published = e.published.or(e.updated)?;
     let timestamp = |dt: DateTime<Utc>| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
@@ -450,7 +462,7 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
         origin,
         date: published.date_naive().to_string(),
         outlet: feed.outlet.clone(),
-        lang: feed.lang.clone(),
+        lang: language,
         social: false,
         private_preview: String::new(),
         local_only: false,
@@ -465,7 +477,9 @@ fn parse_reports(
     today: Option<NaiveDate>,
 ) -> Option<Vec<Source>> {
     // IDs synthesized by the library are not publisher-supplied GUIDs.
-    let mut parser = feed_rs::parser::Builder::new().id_generator(|_, _, _| String::new());
+    let mut parser = feed_rs::parser::Builder::new()
+        .base_uri(Some(&feed.url))
+        .id_generator(|_, _, _| String::new());
     if market_day(feed) {
         parser = parser.timestamp_parser(|value| {
             let time =
@@ -484,6 +498,20 @@ fn parse_reports(
         };
         if today.is_some_and(|day| !(0..=14).contains(&(day - published.date_naive()).num_days())) {
             intake.expired += 1;
+            continue;
+        }
+        if entry
+            .title
+            .as_ref()
+            .is_none_or(|t| visible(&t.content, 220).is_empty())
+        {
+            intake.missing_title += 1;
+            intake.rejected += 1;
+            continue;
+        }
+        if !entry.links.iter().any(|l| article(&l.href, feed).is_some()) {
+            intake.invalid_destination += 1;
+            intake.rejected += 1;
             continue;
         }
         let Some(row) = report(feed, entry) else {
@@ -636,7 +664,21 @@ fn retry_window_is_bounded() {
     assert_eq!(retry_delay("later", now), None);
 }
 
+// Share the resolved client only for the lifetime of a single refresh.
+struct Host {
+    client: tokio::sync::OnceCell<Client>,
+    permit: tokio::sync::Semaphore,
+}
+impl Default for Host {
+    fn default() -> Self {
+        Self {
+            client: Default::default(),
+            permit: tokio::sync::Semaphore::new(2),
+        }
+    }
+}
 async fn poll(
+    pool: &Host,
     feed: &Feed,
     db: Option<&tokio_postgres::Client>,
     intake: &mut Intake,
@@ -653,6 +695,8 @@ async fn poll(
     {
         return None;
     }
+    intake.phase = "queue";
+    let _slot = pool.permit.acquire().await.ok()?;
     if THROTTLED
         .lock()
         .ok()?
@@ -663,23 +707,32 @@ async fn poll(
         return None;
     }
     intake.status = "transport";
-    let addresses: Vec<_> = tokio::net::lookup_host((host, 443))
+    intake.phase = "lookup";
+    let client = pool
+        .client
+        .get_or_try_init(|| async {
+            let addresses: Vec<_> = tokio::net::lookup_host((host, 443))
+                .await
+                .map_err(|_| ())?
+                .filter(|addr| internet(addr.ip()))
+                .collect();
+            if addresses.is_empty() {
+                return Err(());
+            }
+            Client::builder()
+                .no_proxy()
+                .resolve_to_addrs(host, &addresses)
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .user_agent("Riscontro/0.1 (personal RSS reader)")
+                .build()
+                .map_err(|_| ())
+        })
         .await
-        .ok()?
-        .filter(|addr| internet(addr.ip()))
-        .collect();
-    if addresses.is_empty() {
-        return None;
-    }
-    let client = Client::builder()
-        .no_proxy()
-        .resolve_to_addrs(host, &addresses)
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
-        .user_agent("Riscontro/0.1 (personal RSS reader)")
-        .build()
         .ok()?;
-    let prior = validators::read(db, feed).await;
+    intake.phase = "cache";
+    let prior = validators::lookup(db, feed, &mut intake.cache).await;
+    intake.phase = "headers";
     let mut request = client.get(u.clone());
     if let Some(snapshot) = &prior {
         request = snapshot.conditional(request);
@@ -716,21 +769,28 @@ async fn poll(
     }
     const MAX: usize = 2_500_000;
     if r.status() != 200 {
-        intake.status = "http";
+        intake.status = match r.status().as_u16() {
+            410 => "gone",
+            301 | 302 | 303 | 307 | 308 => "redirect",
+            _ => "http",
+        };
         return None;
     }
+    intake.phase = "body";
     if r.content_length().is_some_and(|n| n > MAX as u64) {
         intake.status = "oversize";
         return None;
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = r.chunk().await.ok()? {
+        intake.bytes += chunk.len();
         if bytes.len() + chunk.len() > MAX {
             intake.status = "oversize";
             return None;
         }
         bytes.extend_from_slice(&chunk);
     }
+    intake.phase = "parse";
     intake.status = "parse";
     let rows = if feed.social {
         let rows = leads(feed, &bytes, intake)?;
@@ -770,8 +830,20 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
     let today = now.date_naive();
     let social_deadline = std::sync::OnceLock::new();
     let deadline = &social_deadline;
-    let mut batches = stream::iter(feeds.into_iter().enumerate())
-        .map(|(index, feed)| async move {
+    let mut pools = std::collections::HashMap::<String, (std::sync::Arc<Host>, usize)>::new();
+    let mut queue = Vec::new();
+    for (index, feed) in feeds.into_iter().enumerate() {
+        let host = Url::parse(&feed.url)
+            .ok()
+            .and_then(|u| u.domain().map(str::to_owned))
+            .unwrap_or_default();
+        let (pool, round) = pools.entry(host).or_default();
+        queue.push((feed.social, *round, index, feed, pool.clone()));
+        *round += 1;
+    }
+    queue.sort_by_key(|row| (row.0, row.1, row.2));
+    let mut batches = stream::iter(queue)
+        .map(|(_, _, index, feed, pool)| async move {
             let mut intake = Intake::default();
             let limit = tokio::time::Instant::now() + Duration::from_secs(10);
             let until = if feed.social {
@@ -784,7 +856,7 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
                     intake.status = "timeout";
                     return None;
                 }
-                poll(&feed, db, &mut intake, today).await
+                poll(&pool, &feed, db, &mut intake, today).await
             })
             .await
             {
@@ -845,6 +917,9 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
             "stats":{
                 "outlet":feed.outlet,"lang":feed.lang,"status":intake.status,
                 "fingerprint":digest(serde_json::to_vec(&rows).expect("serializable news")),
+                "missingTitle":intake.missing_title,"invalidDestination":intake.invalid_destination,
+                "receivedBytes":intake.bytes,"nearLimit":intake.bytes>=2_000_000,
+                "phase":intake.phase,"cache":intake.cache,
                 "received":intake.received,"accepted":accepted,"today":current,
                 "expired":intake.expired,"duplicate":intake.duplicate,"rejected":intake.rejected,
                 "capped":intake.overflow>0,"overflow":intake.overflow,"oldest":oldest,
@@ -927,7 +1002,7 @@ fn alias(word: &str) -> &str {
         "cdm" => "cabinet",
         "visita" => "visit",
         "profesorado" | "docenti" | "insegnanti" => "teachers",
-        "rome" => "roma",
+        "rome" | "rom" => "roma",
         "bruselas" | "brussels" => "bruxelles",
         "milan" => "milano",
         "cataluna" | "catalonia" => "catalunya",
@@ -2022,4 +2097,36 @@ pub(crate) fn retrospective(title: &str) -> bool {
     ]
     .iter()
     .any(|w| s.contains(w))
+}
+
+const TEASERS: &[(&str, &str)] = &[
+    ("El Mundo", " Leer"),
+    ("taz", " mehr..."),
+    ("taz", " mehr…"),
+];
+fn without_teaser<'a>(outlet: &str, text: &'a str) -> &'a str {
+    TEASERS
+        .iter()
+        .filter(|(name, _)| *name == outlet)
+        .find_map(|(_, suffix)| text.strip_suffix(suffix))
+        .unwrap_or(text)
+        .trim()
+}
+#[test]
+fn teaser_rules_are_terminal_and_publisher_scoped() {
+    for (name, suffix) in TEASERS {
+        assert_eq!(without_teaser(name, &format!("News{suffix}")), "News");
+        let phrase = format!("News{suffix} tomorrow");
+        assert_eq!(without_teaser(name, &phrase), phrase);
+        let title = format!("News{suffix}");
+        assert_eq!(without_teaser("unrelated", &title), title);
+    }
+    assert_eq!(
+        excerpt(
+            "Vote today",
+            Some("Vote today. The debate continues."),
+            None
+        ),
+        "The debate continues."
+    );
 }

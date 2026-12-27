@@ -219,11 +219,24 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
             super::replay::record("thread", &cards[j].sources, &cards[i].sources, "selected");
             neighbors[i].push((j, reason));
             neighbors[j].push((i, reason));
+        } else {
+            // Navigation only. Never count overflow links as evidence or follows.
+            for (from, to) in [(i, j), (j, i)] {
+                if cards[from].more_history.len() < 24 {
+                    let id = cards[to].id.clone();
+                    cards[from].more_history.push(id);
+                }
+            }
         }
     }
     for (i, mut neighbors) in neighbors.into_iter().enumerate() {
-        neighbors
-            .sort_unstable_by_key(|&(j, _)| (&cards[j].date, &cards[j].sources[0].published_at, j));
+        neighbors.sort_unstable_by_key(|&(j, _)| {
+            (
+                &cards[j].date,
+                &cards[j].sources[0].published_at,
+                &cards[j].id,
+            )
+        });
         for (j, reason) in neighbors {
             let order = cards[i].date.cmp(&cards[j].date).then_with(|| {
                 let a = &cards[i].sources[0];
@@ -236,8 +249,11 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
             });
             let id = cards[j].id.clone();
             cards[i].timeline.push(id.clone());
-            let historical =
-                super::retrospective(&cards[i].title) || super::retrospective(&cards[j].title);
+            let historical = cards[i]
+                .sources
+                .iter()
+                .chain(&cards[j].sources)
+                .any(|s| super::retrospective(&s.title));
             cards[i].links.push(Link {
                 id,
                 reason: reason.into(),

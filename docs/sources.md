@@ -107,3 +107,22 @@ permitted but its excerpt is restricted, verify the saved-source withdrawal test
 in web/src/offline.test.ts. The new export retains a citation stub and removes
 the restricted text. A fully removed outlet must disappear entirely. A prior
 download remains a detached file and cannot be recalled remotely.
+
+### Weekly review
+
+Run python3 scripts/publisher_report.py week.json on a local annotated sample.
+The test in scripts/test_publisher_report.py illustrates the fields. Supply
+start as an ISO date and observations with day, endpoint, canonical article URL,
+outlet, topic and distribution language (language). Use originalLanguage and
+reportingRegion only when verified by an editor. The optional access field
+records free, registration, blocked or unknown. Include hasSummary only for
+feeds where collecting a summary is expected. Use origin for verified agency
+credit. The report lists weekday gaps for investigation. It cannot infer an
+outage from quiet days. Run on a finance-only subset for market comparisons.
+
+Optional before and after inventories contain publisher, owner and endpoint.
+For candidate ranking supply candidates (endpoint, topics, kind), covered
+topics, asOf and a decisions map keyed by endpoint. Record declined as true
+with reason and reconsider date. Ranking does not approve any feed.
+Finance section names in feed-usage.csv refer to the channel titles from the
+[publisher directory](https://it.investing.com/webmaster-tools/rss).

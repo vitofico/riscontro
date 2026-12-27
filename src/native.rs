@@ -113,6 +113,23 @@ pub async fn read(
 // This is a diversity threshold, not a finding of independent corroboration.
 // Different pages or subdomains of one publisher are not enough. Compare
 // pairs so a duplicate wire story cannot count as a second contribution.
+pub(crate) fn every_claim_plural(claims: &[Claim]) -> bool {
+    let Some(first) = claims.first() else {
+        return false;
+    };
+    claims.iter().all(|c| {
+        let referenced = first
+            .web_sources
+            .iter()
+            .filter(|s| c.sources.contains(&s.id))
+            .cloned()
+            .collect();
+        plural(&[Claim {
+            web_sources: referenced,
+            ..Default::default()
+        }])
+    })
+}
 pub(crate) fn plural(claims: &[Claim]) -> bool {
     let Some(lead) = claims.first() else {
         return false;
@@ -165,6 +182,22 @@ struct Article {
     ids: Vec<String>,
 }
 
+fn citation_title(title: &str) -> String {
+    let total = title.chars().count();
+    if total <= 340 {
+        return title.into();
+    }
+    let mut label: String = title.chars().take(240).collect();
+    label.push('…');
+    label.extend(title.chars().skip(total - 99));
+    label
+}
+#[test]
+fn preserve_citation_suffix() {
+    let label = citation_title(&format!("{} • Milano 2026", "é".repeat(420)));
+    assert_eq!(label.chars().count(), 340);
+    assert!(label.ends_with("Milano 2026"));
+}
 impl Article {
     fn cite(&mut self, c: &Value) -> Option<()> {
         let raw = c["url"].as_str()?;
@@ -207,7 +240,7 @@ impl Article {
                 let normalized = title.split_whitespace().collect::<Vec<_>>().join(" ");
                 if !prior
                     .title
-                    .eq_ignore_ascii_case(&normalized.chars().take(340).collect::<String>())
+                    .eq_ignore_ascii_case(&citation_title(&normalized))
                 {
                     return None;
                 }
@@ -229,7 +262,7 @@ impl Article {
                 origin: origin(domain, &title),
                 outlet: domain.to_owned(),
                 id: id.clone(),
-                title: title.chars().take(340).collect(),
+                title: citation_title(&title),
                 url: url.into(),
                 // Only provider-supplied evidence. Never parse an excerpt from generated prose.
                 text: c["snippet"]
@@ -254,7 +287,7 @@ impl Article {
             && self.ids.is_empty()
             && self.text.trim().starts_with("**")
             && self.text.trim().ends_with("**")
-            && self.text.len() < 240
+            && self.text.chars().count() < 240
         {
             self.text.clear();
             return Some(());
@@ -265,7 +298,7 @@ impl Article {
             return self.ids.is_empty().then_some(());
         }
         if self.ids.is_empty()
-            || text.len() > 4000
+            || text.chars().count() > 4000
             || text.contains("://")
             || text.contains(['<', '>', '[', ']'])
             || text.contains("www.")
@@ -399,6 +432,19 @@ mod tests {
         let block = json!({"type":"text","text":paragraph(),"citations":[{"type":"web_search_result_location","url":URL}]});
         json!({"stop_reason":"end_turn","content":[{"type":"web_search_tool_result","content":[{"type":"web_search_result","url":URL,"title":"Report"}]},block,{"type":"text","text":"\n\n"},block]})
     }
+    #[test]
+    fn matching_provider_adapters_preserve_claim_assignment() {
+        let one = parse(&luna(), true).unwrap();
+        let other = parse(&haiku(), false).unwrap();
+        let normalize = |claims: Vec<Claim>| {
+            claims
+                .into_iter()
+                .map(|c| (c.kind, c.text, c.sources))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(normalize(one), normalize(other));
+    }
+
     #[test]
     fn citation_integrity_and_cache() {
         for (reply, primary) in [(luna(), true), (haiku(), false)] {
@@ -551,6 +597,7 @@ mod tests {
         let rows = run(luna(), diverse_haiku(), true).await;
         assert!(plural(&rows));
         assert_ne!(rows[0].sources, rows[1].sources);
+        assert!(!every_claim_plural(&rows));
         let mut single = luna();
         single["output"][1]["content"][0]["annotations"][0]["title"] = json!("First reading");
         // The same URL has two conflicting titles until the second annotation is fixed.

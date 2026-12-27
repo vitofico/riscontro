@@ -15,7 +15,7 @@ pub(crate) async fn record_polls(
             DELETE FROM feed_status WHERE feed_key NOT IN (SELECT key FROM batch)
         )
         INSERT INTO feed_status AS f (feed_key, stats, ids, last_success, snapshot_at)
-        SELECT key, stats, ids, CASE WHEN success THEN now() END, CASE WHEN success THEN now() END FROM batch
+        SELECT key, stats || jsonb_build_object('lastPayload', CASE WHEN stats->>'status'='ok' THEN stats->'receivedBytes' END), ids, CASE WHEN success THEN now() END, CASE WHEN success THEN now() END FROM batch
         ON CONFLICT(feed_key) DO UPDATE SET polled=now(),
             last_success=COALESCE(excluded.last_success,f.last_success),
             snapshot_at=CASE WHEN excluded.last_success IS NOT NULL AND (
@@ -23,7 +23,12 @@ pub(crate) async fn record_polls(
                 excluded.stats->>'fingerprint' IS DISTINCT FROM f.stats->>'fingerprint'
             ) THEN now() ELSE f.snapshot_at END,
             ids=CASE WHEN excluded.last_success IS NULL THEN f.ids ELSE excluded.ids END,
-            stats=excluded.stats || CASE WHEN excluded.stats->>'status'='unchanged' THEN
+            stats=excluded.stats || jsonb_build_object(
+                'retirementReview',excluded.stats->>'status'='gone' AND f.stats->>'status'='gone',
+                'lastPayload',CASE WHEN excluded.stats->>'status'='ok' THEN excluded.stats->'receivedBytes' ELSE f.stats->'lastPayload' END,
+                'estimatedSaved',CASE WHEN excluded.stats->>'status'='unchanged' THEN f.stats->'lastPayload' END,
+                'sameContent',excluded.stats->>'status'='ok' AND excluded.stats->>'fingerprint'=f.stats->>'fingerprint'
+            ) || CASE WHEN excluded.stats->>'status'='unchanged' THEN
                 jsonb_build_object('capped',f.stats->'capped','overflow',f.stats->'overflow')
                 ELSE '{}'::jsonb END || jsonb_build_object('overlap',
                 CASE WHEN excluded.last_success IS NOT NULL AND jsonb_array_length(f.ids)>0

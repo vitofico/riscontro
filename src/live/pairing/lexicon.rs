@@ -70,6 +70,7 @@ fn phrase(words: &[&str]) -> Option<(&'static str, usize)> {
         ["etats", "unis", ..] | ["vereinigte" | "vereinigten", "staaten", ..] => {
             Some(("america", 2))
         }
+        ["san", "antonio", ..] => Some(("sanantonio", 2)),
         ["via", "libera", ..] => Some(("approves", 2)),
         ["votes", "to", "approve", ..] => Some(("approves", 3)),
         ["consiglio", "dei", "ministri", ..] => Some(("cabinet", 3)),
@@ -197,6 +198,37 @@ pub(super) fn tokens(title: &str) -> Terms {
             keys.insert(concept.to_owned());
         }
         rest = tail;
+    }
+    if keys.contains("sumar")
+        && !title
+            .split(|c: char| !c.is_alphabetic())
+            .any(|s| matches!(s, "Sumar" | "SUMAR"))
+    {
+        keys.remove("sumar");
+    }
+    if keys.contains("georgia") {
+        if words
+            .iter()
+            .any(|w| matches!(*w, "atlanta" | "savannah" | "american" | "usa" | "state"))
+        {
+            keys.insert("georgia_us".into());
+        }
+        if words
+            .iter()
+            .any(|w| matches!(*w, "tbilisi" | "caucasus" | "caucaso" | "batumi"))
+        {
+            keys.insert("georgia_country".into());
+        }
+    }
+    if words
+        .iter()
+        .any(|w| matches!(*w, "station" | "estacion" | "stazione" | "bahnhof" | "gare"))
+    {
+        for name in ["atocha", "chamartin", "sol"] {
+            if words.contains(&name) {
+                keys.insert(format!("station:{name}"));
+            }
+        }
     }
     if keys.contains("ceasefire") && words.iter().any(|w| matches!(*w, "accord" | "abkommen")) {
         keys.insert("deal".into());

@@ -1,0 +1,38 @@
+import unittest
+from datetime import date
+from publisher_report import weekly, changes, rank
+
+
+class Review(unittest.TestCase):
+    def test_week(self):
+        day = date(2026, 12, 21)
+        entry = dict(day=str(day), outlet="A", canonical="1", endpoint="a", topic="stocks",
+                     origin="wire", originalLanguage="es", language="en", reportingRegion="EC")
+        data = weekly([entry, entry, dict(entry,outlet="B",endpoint="b"),
+                       dict(entry,canonical="2",topic="environment",hasSummary=False),
+                       dict(entry,day="2026-12-28",canonical="3")],day)
+        self.assertEqual(data["lostVolume"],1)
+        self.assertEqual(data["lostTopics"],["environment"])
+        self.assertEqual(data["sharedOrigins"],{"wire":["A","B"]})
+        self.assertEqual(data["reportingRegions"],{"EC":2})
+        self.assertEqual(data["languageFlows"][0]["count"],2)
+        top = data["channels"][0]
+        self.assertEqual((top["endpoint"],top["unique"]),("a",1))
+        self.assertEqual(top["lostTopics"],["environment"])
+        self.assertEqual(len(top["quietWeekdays"]),4)
+        self.assertEqual(top["summaries"][str(day)]["empty"],1)
+
+    def test_review(self):
+        before = [dict(endpoint=e, publisher="desk",owner="old") for e in "abc"]
+        diff = changes(before,[dict(before[0],owner="new"),before[1],dict(before[2],endpoint="d")])
+        self.assertEqual(diff,dict(added=["d"],removed=["c"],review=["a","b","d"]))
+        queue = rank([dict(endpoint="a",topics=["old"]),dict(endpoint="b",topics=["new"],kind="primary"),
+                      dict(endpoint="c",topics=["new"])],
+                     {"c":dict(declined=True,reason="duplicate",reconsider="2027-01-01")},
+                     {"old"},date(2026,12,21))
+        self.assertEqual([r["endpoint"] for r in queue],["b","a","c"])
+        self.assertTrue(queue[-1]["deferred"])
+
+
+if __name__ == "__main__":
+    unittest.main()

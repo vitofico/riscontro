@@ -83,6 +83,14 @@ private fun Map<String, List<Voice>>.choices(): VoiceChoices = mapValues { (_, o
     options.map { AudioVoice(it.name, it.locale.toLanguageTag(), it.quality) }
 }
 
+// Late focus and TTS callbacks belong only to the playback that registered them.
+internal class SpeechRun {
+    var generation = 0
+        private set
+    fun cancel() { generation++ }
+    fun accepts(token: Int) = token == generation
+}
+
 private class Speaker(
     private val found: (VoiceChoices) -> Unit,
     private val progress: (Int) -> Unit,
@@ -91,7 +99,7 @@ private class Speaker(
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var engine: TextToSpeech? = null
-    private var generation = 0
+    private val playback = SpeechRun()
     private var release: (() -> Unit)? = null
     private fun guarded(operation: () -> Unit) {
         try {
@@ -103,7 +111,7 @@ private class Speaker(
     }
 
     fun stop() {
-        generation++
+        playback.cancel()
         handler.removeCallbacksAndMessages(null)
         runCatching { engine?.stop() }
         runCatching { engine?.shutdown() }
@@ -115,12 +123,12 @@ private class Speaker(
     // Enumerate on demand without acquiring audio focus or submitting text.
     fun inspect(context: Context) {
         stop()
-        val run = generation
-        handler.postDelayed({ if (run == generation) stop() }, 15_000)
+        val run = playback.generation
+        handler.postDelayed({ if (playback.accepts(run)) stop() }, 15_000)
         try {
             engine = TextToSpeech(context.applicationContext) { status ->
                 handler.post {
-                    if (run != generation) return@post
+                    if (!playback.accepts(run)) return@post
                     if (status == TextToSpeech.SUCCESS) {
                         runCatching { engine?.localVoices()?.choices() }.getOrNull()?.let(found)
                     }
@@ -134,9 +142,9 @@ private class Speaker(
 
     fun play(context: Context, items: List<Segment>, start: Int, partial: Boolean, rate: Float, preferredVoices: Map<String, String>) {
         stop()
-        val run = generation
+        val run = playback.generation
         fun finish(success: Boolean) {
-            if (generation == run) {
+            if (playback.accepts(run)) {
                 stop()
                 complete(success)
             }
@@ -164,7 +172,7 @@ private class Speaker(
             handler.postDelayed(timeout, 15_000)
             engine = TextToSpeech(context.applicationContext) { status ->
                 handler.post {
-                    if (run != generation) return@post
+                    if (!playback.accepts(run)) return@post
                     val tts = engine
                     if (status != TextToSpeech.SUCCESS || tts == null) {
                         finish(false)
@@ -189,7 +197,7 @@ private class Speaker(
                         }
                         var current = -1
                         fun next(from: Int) {
-                            if (run != generation) return
+                            if (!playback.accepts(run)) return
                             val index = (from until items.size).firstOrNull { items[it].language in voices } ?: return finish(true)
                             current = index
                             progress(index)

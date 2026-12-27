@@ -23,7 +23,45 @@ pub(crate) fn searchable(s: &Source) -> bool {
         && !s.title.trim().is_empty()
 }
 
+#[test]
+fn distinctive_search_terms() {
+    assert_eq!(
+        keywords("Decision of European Central Bank"),
+        ["european", "central", "bank"]
+    );
+    assert_ne!(
+        keywords("Bill 124 on housing"),
+        keywords("Bill 125 on housing")
+    );
+}
 pub(super) fn keywords(title: &str) -> Vec<String> {
+    let lower = title.to_lowercase();
+    let tokens: Vec<_> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    for phrase in [
+        "european central bank",
+        "banca centrale europea",
+        "banco central europeo",
+        "banque centrale europeenne",
+        "united nations",
+    ] {
+        let words: Vec<_> = phrase.split_whitespace().collect();
+        if tokens.windows(words.len()).any(|w| w == words) {
+            return words.into_iter().map(str::to_owned).collect();
+        }
+    }
+    for pair in tokens.windows(2) {
+        if matches!(
+            pair[0],
+            "bill" | "ddl" | "legge" | "ley" | "decreto" | "loi"
+        ) && pair[1].len() <= 8
+            && pair[1].chars().all(|c| c.is_ascii_digit())
+        {
+            return pair.iter().map(|s| s.to_string()).collect();
+        }
+    }
     let mut ranked = Vec::new();
     for (i, w) in title
         .split(|c: char| !c.is_alphanumeric())
@@ -124,7 +162,7 @@ impl Provider<'_> {
         let mut url = match self {
             Self::Wiki(lang) if crate::LANGUAGES.contains(&lang) => Url::parse(&format!(
                 "https://{lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=1\
-                &prop=extracts%7Cpageprops&ppprop=disambiguation&explaintext=1&exchars=1200\
+                &prop=extracts%7Cpageprops%7Cinfo&ppprop=disambiguation&explaintext=1&exchars=1200\
                 &format=json&formatversion=2"
             )).ok()?,
             Self::Wiki(_) => return None,
@@ -153,8 +191,12 @@ impl Provider<'_> {
                 "Wikipedia",
                 lang,
                 format!(
-                    "https://{lang}.wikipedia.org/?curid={}",
-                    row["pageid"].as_u64()?
+                    "https://{lang}.wikipedia.org/?curid={}{}",
+                    row["pageid"].as_u64()?,
+                    row["lastrevid"]
+                        .as_u64()
+                        .map(|rev| format!("&oldid={rev}"))
+                        .unwrap_or_default()
                 ),
                 row["extract"].as_str()?,
                 "",
@@ -459,10 +501,34 @@ fn public_matches(event: &Event, edition: &[Event], seeds: &[Headline]) -> Vec<S
     ranked.sort_by_key(|(score, excerpt, _)| {
         std::cmp::Reverse((*excerpt && *score * 2 >= best, *score))
     });
+    if let Some(index) = ranked
+        .iter()
+        .position(|(score, _, s)| s.primary && *score * 2 >= best)
+        && index >= 3
+    {
+        let official = ranked.remove(index);
+        ranked.insert(2, official);
+    }
+    let mut excerpts = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut current: Vec<_> = ranked
         .into_iter()
-        .filter(|(_, _, s)| seen.insert(s.outlet.to_lowercase()))
+        .filter(|(_, _, s)| {
+            if seen.contains(&s.outlet.to_lowercase()) {
+                return false;
+            }
+            let words = coverage_terms(&s.text);
+            if words.len() >= 10
+                && !s.primary
+                && excerpts.iter().any(|prior: &TitleTerms| {
+                    prior.intersection(&words).count() * 10 >= 9 * prior.len().max(words.len())
+                })
+            {
+                return false;
+            }
+            excerpts.push(words);
+            seen.insert(s.outlet.to_lowercase())
+        })
         .take(3)
         .map(|(_, _, s)| s.clone())
         .collect();

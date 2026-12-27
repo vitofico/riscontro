@@ -625,6 +625,7 @@ async fn ask(
             .await;
         let (mut claims, fallback) = reading_result(true, result)?;
         let single = !fallback && !native::plural(&claims);
+        let mixed = !fallback && !single && !native::every_claim_plural(&claims);
         let links = claims
             .first_mut()
             .map(|c| std::mem::take(&mut c.web_sources))
@@ -634,6 +635,9 @@ async fn ask(
             .await?;
         response.0.reading_fallback = fallback;
         response.0.background = links;
+        if mixed {
+            response.0.coverage = Some("limited");
+        }
         if single {
             response.0.coverage = Some("single");
         }
@@ -879,7 +883,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                     }
                 };
                 let elapsed=started.elapsed();
-                let next=if delay==1800 { Duration::from_secs(1800).saturating_sub(elapsed) }else{ Duration::from_secs(delay) };
+                let next=if delay==1800 { Duration::from_secs(1800 + u64::from(uuid::Uuid::new_v4().as_bytes()[0]%61)).saturating_sub(elapsed) }else{ Duration::from_secs(delay) };
                 eprintln!("Refresh took {}ms, next attempt in {}s",elapsed.as_millis(),next.as_secs());
                 tokio::time::sleep(next).await;
             }

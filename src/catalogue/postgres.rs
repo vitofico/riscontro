@@ -111,8 +111,7 @@ async fn source_isolation() {
 
 async fn collection(db: &Database, reader: &str, other: &str) {
     let mut client = db.connect().await.unwrap();
-    let poll =
-        json!({"key":"test","ids":["a"],"success":true,"stats":{"outlet":"DIRE","status":"ok"}});
+    let poll = json!({"key":"test","ids":["a"],"success":true,"stats":{"outlet":"DIRE","status":"ok","receivedBytes":1234}});
     record_polls(&client, std::slice::from_ref(&poll))
         .await
         .unwrap();
@@ -134,6 +133,25 @@ async fn collection(db: &Database, reader: &str, other: &str) {
     );
     assert!(stats["feeds"][0]["snapshotAt"].is_string());
     assert_eq!(db.usage_stats(reader).await.unwrap()["feeds"], json!([]));
+    assert_eq!(
+        client
+            .query_one(
+                "SELECT stats->>'estimatedSaved' FROM feed_status WHERE feed_key='test'",
+                &[]
+            )
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        "1234"
+    );
+    let gone =
+        json!({"key":"test","ids":[],"success":false,"stats":{"outlet":"DIRE","status":"gone"}});
+    for expected in [false, true] {
+        record_polls(&client, std::slice::from_ref(&gone))
+            .await
+            .unwrap();
+        assert_eq!(client.query_one("SELECT (stats->>'retirementReview')::boolean FROM feed_status WHERE feed_key='test'",&[]).await.unwrap().get::<_,bool>(0),expected);
+    }
     let failure = json!({"key":"test","ids":[],"success":false,"stats":{"outlet":"DIRE","status":"transport"}});
     record_polls(&client, &[failure]).await.unwrap();
     let failed = db.usage_stats(other).await.unwrap();

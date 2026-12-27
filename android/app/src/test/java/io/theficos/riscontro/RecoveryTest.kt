@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecoveryTest {
+    @Test fun reconnectCannotResumeAnInterruptedSpeechRun() {
+        val playback = SpeechRun()
+        val beforeDisconnect = playback.generation
+        playback.cancel()
+        assertFalse(playback.accepts(beforeDisconnect))
+        // Reconnecting produces no new play request. Even after an explicit
+        // new run, delayed utterance callbacks from the old run stay stale.
+        val next = playback.generation
+        assertTrue(playback.accepts(next))
+        assertFalse(playback.accepts(beforeDisconnect))
+    }
+
     @Test fun distinguishStorageFromIncompatibleData() {
         assertEquals(R.string.storage_unavailable, unlockProblem(java.io.IOException()))
         assertEquals(R.string.incompatible_snapshot, unlockProblem(kotlinx.serialization.SerializationException("invalid")))

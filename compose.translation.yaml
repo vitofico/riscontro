@@ -4,6 +4,10 @@ services:
       RISCONTRO_LOCAL_TRANSLATION: "true"
   translation:
     build: .
+    environment:
+      TRANSLATION_ENGINES: ${TRANSLATION_ENGINES:-2}
+      TRANSLATION_PREWARM: ${TRANSLATION_PREWARM:-}
+      TRANSLATION_TIMINGS: ${TRANSLATION_TIMINGS:-0}
     network_mode: service:app
     entrypoint: ["python", "-B", "/app/translation/worker.py"]
     read_only: true

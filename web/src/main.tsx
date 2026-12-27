@@ -1239,6 +1239,18 @@ function App({ access }: { access: Access }) {
                   </small>
                 </div>
               )}
+              {scope === "saved" && edition && profile.saved.filter(id=>!events.some(e=>storyIds(e).includes(id))).map(id=>{
+                const last=profile.read[id];
+                return <div key={id} className="brief-note"><small>{({
+                  it:"Notizia salvata assente da questa edizione. Il titolo precedente potrebbe essere scaduto o escluso dalle fonti selezionate.",
+                  en:"Saved story unavailable in this edition. The previous headline may have expired or a source may be filtered out.",
+                  es:"Noticia guardada no disponible. El titular anterior puede haber caducado o la fuente puede estar filtrada.",
+                  de:"Gespeicherte Meldung fehlt in dieser Ausgabe. Die frühere Überschrift ist eventuell abgelaufen oder die Quelle ausgeblendet.",
+                  fr:"Article enregistré indisponible. Le titre précédent a pu expirer ou la source être filtrée."
+                })[lang]} {last && <span>{last.date} · #{last.version}</span>}</small>
+                  {successors(events,id).map(e=><button key={e.id} onClick={()=>choose(e.id)}>{e.title}</button>)}
+                </div>
+              })}
               {scope === "saved" && (
                 <div hidden={!feed.length} className="brief-note">
                   <ExportSaved
@@ -1767,6 +1779,11 @@ function App({ access }: { access: Access }) {
                         title={story.title}
                       />
                     )}
+                    {tab==="history" && !!story.more_history?.length &&
+                      <details><summary>{({en:"More related stories",it:"Altre notizie correlate",es:"Más noticias relacionadas",de:"Weitere Meldungen",fr:"Autres articles liés"})[lang]}</summary>
+                        {events.filter(e=>story.more_history?.includes(e.id)).map(e=>
+                          <button key={e.id} className="event" onClick={()=>choose(e.id)}>{e.title}</button>)}
+                      </details>}
                     {tab === "history" &&
                       (thread.length > 1 ? (
                         <ol className="reader-list" role="list">

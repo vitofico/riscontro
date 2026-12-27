@@ -58,6 +58,33 @@ pub(crate) fn anchored(passage: &str, quote: &str) -> bool {
         if clipped(before, &quote) || clipped(&quote, after) {
             return false;
         }
+        // The text inside quotation marks alone can omit who actually spoke.
+        // Require attributed speech to retain the introducing clause.
+        let prefix = before
+            .trim_end()
+            .trim_end_matches(['“', '«', '"', '„'])
+            .trim_end_matches([' ', ':', ',']);
+        if before.trim_end().ends_with(['“', '«', '"', '„'])
+            && !prefix.is_empty()
+            && prefix.rsplit(['.', '!', '?']).next().is_some_and(|s| {
+                s.split_whitespace().any(|w| {
+                    matches!(
+                        w.to_lowercase().as_str(),
+                        "said"
+                            | "says"
+                            | "dijo"
+                            | "disse"
+                            | "detto"
+                            | "dichiarato"
+                            | "dit"
+                            | "erklart"
+                            | "sagte"
+                    )
+                })
+            })
+        {
+            return false;
+        }
         let previous = before
             .split_whitespace()
             .next_back()
@@ -281,4 +308,11 @@ fn agreement_on_dates_cannot_support_effects() {
     assert!(effects("All reports agree on the effects of the vote"));
     assert!(!effects("The vote is on Thursday"));
     assert!(effects("Le conseguenze del voto"));
+}
+
+#[test]
+fn keep_introduced_speech_attributed() {
+    let statement = "The minister quoted her opponent, who said: “We should resign.”";
+    assert!(!anchored(statement, "We should resign."));
+    assert!(anchored(statement, statement));
 }

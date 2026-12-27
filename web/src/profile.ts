@@ -65,11 +65,11 @@ export function storyIds(story: Story) {
 }
 export function successors(events: Story[], id: string) {
   const exact=events.find(e=>e.id===id);
-  return exact ? [exact] : events.filter(e=>e.aliases?.includes(id));
+  return exact ? [exact] : events.filter(e=>e.aliases?.includes(id)||e.possible_predecessors?.includes(id));
 }
 export function linkedStory(events:Story[], id:string) {
   const candidates=successors(events,id);
-  return candidates.length===1 ? candidates[0] : undefined;
+  return candidates.length===1 && storyIds(candidates[0]).includes(id) ? candidates[0] : undefined;
 }
 export function bookmarked(profile: Profile, story: Story) {
   return storyIds(story).some((id) => profile.saved.includes(id));

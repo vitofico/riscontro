@@ -117,7 +117,7 @@ pub async fn run(path: &str) -> Result<(), String> {
     let base = base.as_deref();
     let checks = stream::iter(feeds.into_iter().enumerate()).map(|(index, feed)| async move {
         let mut intake = Intake::default();
-        let response = tokio::time::timeout(Duration::from_secs(10), poll(&feed, None, &mut intake, today)).await;
+        let response = tokio::time::timeout(Duration::from_secs(10), poll(&super::Host::default(),&feed, None, &mut intake, today)).await;
         let mut results=None;
         let (status, count, latest) = match response {
             Err(_) => ("timeout", 0, None),
@@ -137,7 +137,7 @@ pub async fn run(path: &str) -> Result<(), String> {
                 (status, count, latest)
             }
         };
-        json!({"index":index, "status":status, "recent":count, "latest":latest.map(|d| d.to_string()), "shadow":results})
+        json!({"index":index, "status":status, "collector":intake.status,"phase":intake.phase,"receivedBytes":intake.bytes,"missingTitle":intake.missing_title,"invalidDestination":intake.invalid_destination, "recent":count, "latest":latest.map(|d| d.to_string()), "shadow":results})
     }).buffered(4).collect::<Vec<Value>>().await;
     let usable = checks.iter().all(|check| check["status"] == "usable");
     let hash: String = Sha256::digest(&bytes)

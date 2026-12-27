@@ -33,25 +33,29 @@ async fn translations(events: &[Event], lang: &str) -> Option<Texts> {
     if std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() != Ok("true") || !supported(lang) {
         return None;
     }
-    let entries = distinct_inputs(
-        events
-            .iter()
-            .flat_map(|e| &e.sources)
-            .filter(|s| !s.social && supported(&s.lang) && s.lang != lang)
-            .flat_map(|s| {
-                let context = if s.local_only && s.text.is_empty() {
-                    &s.private_preview
-                } else {
-                    &s.text
-                };
-                [&s.title, context]
-                    .into_iter()
-                    .map(move |t| (s.lang.as_str(), lang, t.as_str()))
-            })
-            .filter(|(_, _, text)| !text.trim().is_empty() && text.chars().count() <= 1024),
-        5000,
-    );
-    lookup(entries).await
+    let eligible = events
+        .iter()
+        .flat_map(|e| &e.sources)
+        .filter(|s| !s.social && supported(&s.lang) && s.lang != lang);
+    let titles = eligible
+        .clone()
+        .map(|s| (s.lang.as_str(), lang, s.title.as_str()));
+    let details = eligible.map(|s| {
+        let context = if s.local_only && s.text.is_empty() {
+            &s.private_preview
+        } else {
+            &s.text
+        };
+        (s.lang.as_str(), lang, context.as_str())
+    });
+    let mut seen = BTreeSet::new();
+    let entries = titles
+        .chain(details)
+        .filter(|(_, _, text)| !text.trim().is_empty() && text.chars().count() <= 1024)
+        .filter(|item| seen.insert(*item))
+        .take(5000)
+        .collect();
+    ordered_lookup(entries).await
 }
 
 // Match on the public headline only. Keep successful translations through a
@@ -186,6 +190,9 @@ fn translated_posts_preserve_links_and_drop_missing_translations() {
 }
 
 async fn lookup(entries: BTreeSet<(&str, &str, &str)>) -> Option<Texts> {
+    ordered_lookup(entries.into_iter().collect()).await
+}
+async fn ordered_lookup(entries: Vec<(&str, &str, &str)>) -> Option<Texts> {
     if entries.is_empty() {
         return None;
     }
@@ -656,11 +663,15 @@ mod italian_edition {
 // Prepare all five presentations from the shared public feed. Per-reader
 // rendering still reconstructs context solely from the visible source set.
 pub async fn warm(db: crate::store::Database) {
+    let mut offset = 0;
     loop {
         if let Ok(mut events) = db.events("en").await
             && !events.is_empty()
         {
             compact_previews(&mut events);
+            offset %= events.len();
+            events.rotate_left(offset);
+            offset += 1;
             for target in crate::LANGUAGES {
                 let _ = translations(&events, target).await;
             }

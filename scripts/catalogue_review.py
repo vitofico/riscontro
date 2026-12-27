@@ -11,10 +11,18 @@ ROOT = Path(__file__).resolve().parents[1]
 USES = ("summary", "translation", "inference", "embedding", "offlineExport")
 
 
+# Channel metadata checked against the publisher feeds on 2026-12-27.
+SECTIONS = {1:"Foreign exchange",11:"Commodities",25:"Stocks",95:"Economic indicators",
+            301:"Cryptocurrency",356:"Companies",1062:"Earnings"}
+
+
 def inventory(feeds, candidates, decisions, mode):
     for feed in feeds:
         url = feed["url"]
         host = urlsplit(url).hostname
+        section = ""
+        if host == "it.investing.com" and url.startswith("https://it.investing.com/rss/news_"):
+            section = SECTIONS.get(int(url.split("_")[-1].split(".")[0]), "")
         matches = [c["id"] for c in candidates if not feed.get("social")
                    and c["lang"] == feed["lang"] and c["kind"] == feed.get("kind", "news")
                    and (host == c["domain"] or host.endswith("." + c["domain"]))]
@@ -28,7 +36,7 @@ def inventory(feeds, candidates, decisions, mode):
         current = bool(reviewed and basis and record.get("mode") == mode
                        and record.get("collection") == collection
                        and record.get("outlet") == feed["outlet"])
-        row = dict(outlet=feed["outlet"], language=feed["lang"], endpoint=url,
+        row = dict(publisher=host.removeprefix("www."), section=section, outlet=feed["outlet"], language=feed["lang"], endpoint=url,
                    candidates=" ".join(matches), collection=collection, mode=mode,
                    reviewed=reviewed, evidence=basis)
         for use in USES:

@@ -288,6 +288,25 @@ async fn primary(source: &Source, words: &[String]) -> Option<Source> {
     statement(path, &get(statement_url(path)?).await?, source)
 }
 
+async fn optional_pair<A, B>(
+    limit: Duration,
+    first: impl Future<Output = Option<A>>,
+    second: impl Future<Output = Option<B>>,
+) -> (Option<A>, Option<B>) {
+    let (a, b) = tokio::join!(
+        tokio::time::timeout(limit, first),
+        tokio::time::timeout(limit, second)
+    );
+    (a.ok().flatten(), b.ok().flatten())
+}
+
+#[tokio::test]
+async fn optional_stall_preserves_the_other_result() {
+    let missing = std::future::pending::<Option<u8>>();
+    let result = optional_pair(Duration::from_millis(12), async { Some(17) }, missing).await;
+    assert_eq!(result, (Some(17), None));
+}
+
 pub(super) async fn search(source: &Source) -> Vec<Source> {
     let Some((lang, words)) = query(source) else {
         return vec![];
@@ -296,20 +315,15 @@ pub(super) async fn search(source: &Source) -> Vec<Source> {
         return vec![];
     };
     let limit = Duration::from_secs(5);
-    let (feed, statement) = tokio::join!(
-        tokio::time::timeout(limit, download(url)),
-        tokio::time::timeout(limit, primary(source, &words))
-    );
+    let (feed, statement) = optional_pair(limit, download(url), primary(source, &words)).await;
     let mut items = feed
-        .ok()
-        .flatten()
         .and_then(|b| news(&b, &lang, &words, Some(&source.date)))
         .unwrap_or_default();
     items.retain(|r| r.date < source.date);
     for report in &mut items {
         report.context_only = true;
     }
-    items.extend(statement.ok().flatten());
+    items.extend(statement);
     items
 }
 

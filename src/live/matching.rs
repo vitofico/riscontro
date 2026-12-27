@@ -275,7 +275,37 @@ pub(super) fn different_years(a: &Terms, b: &Terms) -> bool {
 }
 
 pub(super) fn different_place(a: &Terms, b: &Terms) -> bool {
-    disjoint(a, b, COUNTRIES)
+    let sides = |t: &Terms| {
+        COUNTRIES
+            .iter()
+            .copied()
+            .filter(|w| t.contains(*w))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let bilateral = |t: &Terms| {
+        any(
+            t,
+            &[
+                "summit",
+                "bilateral",
+                "vertice",
+                "cumbre",
+                "gipfel",
+                "sommet",
+            ],
+        )
+    };
+    let summit_conflict = if bilateral(a) && bilateral(b) {
+        let x = sides(a);
+        let y = sides(b);
+        x.len() == 2 && y.len() == 2 && x != y
+    } else {
+        false
+    };
+    summit_conflict
+        || disjoint(a, b, COUNTRIES)
+        || disjoint(a, b, &["georgia_country", "georgia_us"])
+        || distinct_values(a, b, "station:")
         || disjoint(a, b, CITIES)
         || disjoint(a, b, SCOPES)
         || disjoint(a, b, &["atlantic", "pacific"])
@@ -517,4 +547,36 @@ fn jurisdiction_actor_and_economic_guards() {
         &h("Inflation 4% unemployment 3%"),
         &h("Unemployment 4% inflation 3%")
     ));
+}
+
+#[test]
+fn explicit_geographic_context() {
+    use super::pairing::headline as h;
+    assert!(different_place(
+        &h("Georgia election in Atlanta"),
+        &h("Georgia election in Tbilisi")
+    ));
+    assert!(!different_place(
+        &h("Italy Spain summit"),
+        &h("Spain Italy summit")
+    ));
+    assert!(different_place(
+        &h("Italy Spain summit"),
+        &h("Italy France summit")
+    ));
+    assert!(different_place(
+        &h("Madrid estación de Atocha"),
+        &h("Madrid Chamartín station")
+    ));
+    for (a, b) in [
+        ("Rome", "Roma"),
+        ("Rom", "Roma"),
+        ("San Antonio", "Sanantonio"),
+        ("Kiev", "Kyiv"),
+    ] {
+        assert!(common_city(&h(a), &h(b)), "{a} {b}");
+    }
+    assert!(!common_city(&h("Antonio"), &h("San Antonio")));
+    assert!(!h("hay que sumar dos votos").contains("sumar"));
+    assert!(h("Sumar propone").contains("sumar"));
 }

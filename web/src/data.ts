@@ -74,6 +74,8 @@ export type Story = ReadingDetails & {
   regions?: string[];
   directory?: string;
   aliases?: string[];
+  possible_predecessors?: string[];
+  more_history?: string[];
   tags?: string[];
   topic_key?: string;
   tag_keys?: string[];
@@ -125,7 +127,7 @@ export function timeline(events: Story[], story: Story) {
     .filter(
       (event) => story.timeline.includes(event.id) || story.id === event.id,
     )
-    .sort((a, b) => published(a) - published(b));
+    .sort((a, b) => published(a) - published(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 const dateFormats = new Map<Language, Intl.DateTimeFormat>();
 export function date(text: string, lang: Language) {

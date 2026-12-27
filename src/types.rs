@@ -129,6 +129,10 @@ pub struct Event {
     pub places: Vec<String>,
     #[serde(default)]
     pub aliases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub possible_predecessors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_history: Vec<String>,
     #[serde(default)]
     pub topic_key: String,
     #[serde(default)]

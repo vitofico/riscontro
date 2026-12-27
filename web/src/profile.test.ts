@@ -109,5 +109,8 @@ it("offers multiple alias owners without opening one by accident",()=>{
   const owners=fixtures.slice(0,2).map(s=>({...s,aliases:["old"]}));
   expect(linkedStory(owners,"old")).toBeUndefined();
   expect(successors(owners,"old")).toEqual(owners);
+  const unresolved=[{...owners[0],aliases:[],possible_predecessors:["old"]}];
+  expect(successors(unresolved,"old")).toEqual(unresolved);
+  expect(linkedStory(unresolved,"old")).toBeUndefined();
   expect(linkedStory(owners,owners[0].id)).toBe(owners[0]);
 });

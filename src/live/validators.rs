@@ -7,6 +7,7 @@ use tokio_postgres::Client;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Snapshot {
+    channel: String,
     etag: Option<String>,
     modified: Option<String>,
     rows: Vec<Source>,
@@ -16,6 +17,7 @@ pub(super) fn key(feed: &Feed) -> String {
     // Change the revision on parser changes to force a fresh representation.
     digest(
         serde_json::to_vec(&(
+            "item-language-v1",
             if super::market_day(feed) {
                 "rss-market-day-v2"
             } else if feed.excerpt {
@@ -70,7 +72,7 @@ pub(super) fn storable(headers: &HeaderMap) -> bool {
 }
 
 impl Snapshot {
-    fn new(headers: &HeaderMap, rows: &[Source]) -> Option<Self> {
+    fn new(feed: &Feed, headers: &HeaderMap, rows: &[Source]) -> Option<Self> {
         if rows.is_empty() || rows.len() > 28 || !storable(headers) {
             return None;
         }
@@ -88,6 +90,7 @@ impl Snapshot {
             return None;
         }
         Some(Self {
+            channel: key(feed),
             etag,
             modified,
             rows: rows.to_vec(),
@@ -96,6 +99,7 @@ impl Snapshot {
 
     fn valid(&self, feed: &Feed) -> bool {
         !feed.social
+            && self.channel == key(feed)
             && (self.etag.is_some() || self.modified.is_some())
             && self.etag.as_deref().is_none_or(etag)
             && self.modified.as_deref().is_none_or(modified)
@@ -104,7 +108,7 @@ impl Snapshot {
                 !row.social
                     && row.primary == (feed.kind == "primary")
                     && row.outlet == feed.outlet
-                    && row.lang == feed.lang
+                    && (row.lang == feed.lang || crate::LANGUAGES.contains(&row.lang.as_str()))
                     && row.id == digest(&row.url)
                     && article(&row.url, feed).as_deref() == Some(row.url.as_str())
             })
@@ -172,19 +176,40 @@ pub(super) async fn prune(db: &Client, feeds: &[Feed]) {
     }
 }
 
+#[cfg(test)]
 pub(super) async fn read(db: Option<&Client>, feed: &Feed) -> Option<Snapshot> {
+    lookup(db, feed, &mut "").await
+}
+pub(super) async fn lookup(
+    db: Option<&Client>,
+    feed: &Feed,
+    status: &mut &'static str,
+) -> Option<Snapshot> {
+    *status = "disabled";
     if feed.social {
         return None;
     }
-    let row = db?
+    let db = db?;
+    *status = "unavailable";
+    let channel = key(feed);
+    // Stable per-feed early expiry spreads reloads without extending retention.
+    let advance = i32::from_str_radix(&channel[..4], 16).unwrap_or_default() % 3600;
+    let row = db
         .query_opt(
-            "SELECT payload FROM rss_cache WHERE feed_key=$1 AND fetched>now()-interval '24 hours'",
-            &[&key(feed)],
+            "SELECT payload FROM rss_cache WHERE feed_key=$1 AND fetched>now()-interval '24 hours'+make_interval(secs=>$2::int)",
+            &[&channel,&advance],
         )
         .await
-        .ok()??;
+        .ok()?;
+    *status = "miss";
+    let row = row?;
+    *status = "incompatible";
     let snapshot: Snapshot = serde_json::from_value(row.get(0)).ok()?;
-    snapshot.valid(feed).then_some(snapshot)
+    if !snapshot.valid(feed) {
+        return None;
+    }
+    *status = "hit";
+    Some(snapshot)
 }
 
 pub(super) async fn save(db: Option<&Client>, feed: &Feed, headers: &HeaderMap, rows: &[Source]) {
@@ -194,9 +219,15 @@ pub(super) async fn save(db: Option<&Client>, feed: &Feed, headers: &HeaderMap, 
     if feed.social {
         return;
     }
-    let payload = Snapshot::new(headers, rows)
+    let payload = Snapshot::new(feed, headers, rows)
         .and_then(|entry| serde_json::to_value(entry).ok())
-        .filter(|value| value.to_string().len() < 160 * 1024);
+        .filter(|value| {
+            let fits = value.to_string().len() < 160 * 1024;
+            if !fits {
+                eprintln!("RSS snapshot exceeds cache size limit for {}", feed.outlet);
+            }
+            fits
+        });
     let result = if let Some(value) = payload {
         db.execute(
             "INSERT INTO rss_cache(feed_key,payload) VALUES ($1,$2)
@@ -254,7 +285,7 @@ mod tests {
         source.outlet = feed.outlet.clone();
         let mut headers = HeaderMap::new();
         headers.insert(ETAG, HeaderValue::from_static("\"one\""));
-        let snapshot = Snapshot::new(&headers, &[source]).unwrap();
+        let snapshot = Snapshot::new(&feed, &headers, &[source]).unwrap();
         let mut metadata = HeaderMap::new();
         metadata.insert(
             LAST_MODIFIED,
@@ -343,6 +374,17 @@ mod intake_tests {
             json!({"outlet":"Test","url":"https://news.example.org/feed","lang":"en"}),
         )
         .unwrap()
+    }
+    #[test]
+    fn explicit_supported_item_language_selects_the_right_alternate() {
+        let xml=br#"<feed xmlns="http://www.w3.org/2005/Atom"><title>x</title>
+          <entry><title>Una noticia local</title><id>urn:item:10</id>
+          <updated>2026-03-01T10:00:00Z</updated><content xml:lang="es-MX">Una noticia local</content>
+          <link rel="alternate" hreflang="es" href="https://news.example.org/es"/>
+          <link rel="alternate" hreflang="en" href="https://news.example.org/en"/></entry></feed>"#;
+        let rows = parse_reports(&feed(), xml, &mut Intake::default(), None).unwrap();
+        assert_eq!(rows[0].lang, "es");
+        assert_eq!(rows[0].url, "https://news.example.org/es");
     }
     #[test]
     fn atom_language_links_and_summary_only() {
@@ -449,4 +491,21 @@ mod intake_tests {
             linked_article(&post("https://other.example.org/story"), "news.example.org").is_none()
         );
     }
+}
+
+#[test]
+fn relative_links_and_rejection_reasons() {
+    let feed:super::Feed=serde_json::from_value(serde_json::json!({"outlet":"Test","url":"https://news.example.org/rss/index.xml","lang":"en","excerpt":true})).unwrap();
+    let xml=br#"<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://news.example.org/A/">
+ <entry><title>Heading</title><link href="B/news"/><updated>2026-03-01T10:00:00Z</updated>
+ <author><name>Alpha</name></author><author><name>Alpha</name></author><author><name>Bravo</name></author>
+ <author><name>Charlie</name></author><author><name>Delta</name></author></entry>
+ <entry><link href="B/other"/><updated>2026-03-01T10:00:00Z</updated></entry>
+ <entry><title>Other</title><link href="https://other.example.org/b"/><updated>2026-03-01T10:00:00Z</updated></entry>
+ </feed>"#;
+    let mut intake = super::Intake::default();
+    let rows = super::parse_reports(&feed, xml, &mut intake, None).unwrap();
+    assert_eq!((intake.missing_title, intake.invalid_destination), (1, 1));
+    assert_eq!(rows[0].url, "https://news.example.org/A/B/news");
+    assert_eq!(rows[0].byline, "Alpha, Bravo, Charlie …");
 }

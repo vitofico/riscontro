@@ -17,6 +17,15 @@ fn extracts_keep_attributed_context_without_unfinished_claims() {
     });
     let result = provider.result(&row, &words).unwrap();
     assert_eq!(result.url, "https://it.wikipedia.org/?curid=42");
+    row["lastrevid"] = json!(518);
+    assert!(
+        provider
+            .result(&row, &words)
+            .unwrap()
+            .url
+            .ends_with("&oldid=518")
+    );
+    row["lastrevid"] = Value::Null;
     assert_eq!(
         result.text,
         "Riccardo Pizzuti, attore italiano. Ha recitato con Bud Spencer e Terence Hill."

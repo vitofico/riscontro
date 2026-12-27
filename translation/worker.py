@@ -14,10 +14,15 @@ import os
 import shutil
 import sys
 import time
+import unicodedata
 from tempfile import TemporaryDirectory
 
 ROOT = Path(os.environ.get("MODEL_DIR", "/models"))
 LANGUAGES = {"en", "es", "de", "fr", "it"}
+ENGINE_LIMIT = int(os.environ.get("TRANSLATION_ENGINES", "2"))
+if not 1 <= ENGINE_LIMIT <= 8:
+    raise ValueError("TRANSLATION_ENGINES must be between 1 and 8")
+BUNDLE = sha256(Path(__file__).with_name("models.sha256").read_bytes()).hexdigest()
 CACHE = OrderedDict()
 LAST_CLEAR = time.monotonic()
 LOCK = Lock()
@@ -76,7 +81,7 @@ def install():
         BUNDLES[pair] = dest
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=ENGINE_LIMIT)
 def engine(pair):
     import ctranslate2
     import sentencepiece
@@ -97,26 +102,31 @@ def faithful(source, target):
         "could would proposed proposes proposal conditional potrebbe sarebbe propone proposto proposta podria propone propuesto propuesta vorgeschlagen pourrait serait propose",
     )
     def flags(text):
-        import unicodedata
         words = set(re.findall(r"\w+", "".join(c for c in unicodedata.normalize("NFD", text.lower())
                                                 if not unicodedata.combining(c))))
         return [bool(words.intersection(group.split())) for group in markers]
     return flags(source) == flags(target) and re.findall(r"\d+", source) == re.findall(r"\d+", target)
 
 
-def translate(pair, texts):
+def translate(pair, texts, beam=1):
     processor, translator = engine(pair)
     tokens = [processor.encode(text, out_type=str) for text in texts]
-    predictions = translator.translate_batch(tokens, beam_size=1, max_batch_size=16,
+    order = sorted(range(len(tokens)), key=lambda i: len(tokens[i]))
+    predictions = translator.translate_batch([tokens[i] for i in order], beam_size=beam, max_batch_size=16,
                                              max_decoding_length=200, repetition_penalty=1.1)
     decoded = [processor.decode(pred.hypotheses[0]).replace("▁", " ").strip()
             if len(pred.hypotheses[0]) < 200 else "" for pred in predictions]
-    return [value if faithful(text, value) else "" for text, value in zip(texts, decoded, strict=True)]
+    restored = [""] * len(texts)
+    for index, value in zip(order, decoded, strict=True):
+        if faithful(texts[index], value):
+            restored[index] = value
+    return restored
 
 
 def work():
     while True:
-        task = QUEUE.get()
+        queued, task = QUEUE.get()
+        started = time.monotonic()
         try:
             groups = defaultdict(list)
             for source, target, text in task:
@@ -143,6 +153,10 @@ def work():
         finally:
             with LOCK:
                 PENDING.discard(task)
+            if os.environ.get("TRANSLATION_TIMINGS") == "1":
+                print(json.dumps(dict(queue_ms=round(1000*(started-queued)),
+                                      execution_ms=round(1000*(time.monotonic()-started)),
+                                      engines=engine.cache_info()._asdict())), flush=True)
             QUEUE.task_done()
 
 
@@ -174,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
                 LAST_CLEAR = time.monotonic()
             if task not in PENDING and any(key not in CACHE for key in task):
                 try:
-                    QUEUE.put_nowait(task)
+                    QUEUE.put_nowait((time.monotonic(), task))
                     PENDING.add(task)
                 except Full:
                     pass
@@ -187,6 +201,7 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             body = json.dumps([CACHE.get(key) for key in task], ensure_ascii=False).encode()
         self.send_response(200)
+        self.send_header("X-Model-Bundle", BUNDLE)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -195,6 +210,14 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     install()
+    for pair, path in BUNDLES.items():
+        if not (path / "sentencepiece.model").is_file() or not (path / "model/model.bin").is_file():
+            raise RuntimeError("Unavailable translation route " + pair)
+    prewarm = os.environ.get("TRANSLATION_PREWARM")
+    if prewarm:
+        if prewarm not in BUNDLES:
+            raise ValueError("Unavailable TRANSLATION_PREWARM route")
+        engine(prewarm)
     if "--test" in sys.argv:
         for code in sorted(LANGUAGES - {"en"}):
             result = translate("en_" + code, ["The city council approved the new housing plan."])

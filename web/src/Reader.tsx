@@ -470,7 +470,7 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
         anchor?.focus();
       }}>← {translate(lang)("returnClaim")}</button>}
       {[...excerpts].map(([text, translated]) => <figure key={text} className="cited-passage">
-        <figcaption>{labels.quote} · {source.outlet}
+        <figcaption>{labels.quote} · {source.outlet}{source.date && " · " + source.date}
           {translated && " · " + readingCopy[lang].translatedItem}
         </figcaption>
         {translated ? <>
@@ -480,6 +480,10 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
             <blockquote lang={source.lang} data-passage="original">{text}</blockquote>
           </details>
         </> : <blockquote lang={source.lang} data-passage="original">{text}</blockquote>}
+        {source.text && source.text!==text && source.text.includes(text) && source.text.indexOf(text)===source.text.lastIndexOf(text) &&
+          <details><summary>{translate(lang)("original")}</summary><blockquote lang={source.lang}>
+            {source.text.slice(0,source.text.indexOf(text))}<mark>{text}</mark>{source.text.slice(source.text.indexOf(text)+text.length)}
+          </blockquote></details>}
       </figure>)}
       <Evidence compact s={source} lang={lang} index={index} />
     </div>;
@@ -748,7 +752,7 @@ export function Ask({
       {answer && (
         <>
           <h3 ref={answerHeading} className="submitted-question" data-article={generated} tabIndex={-1} id={prefix + "story-answer"}>
-            {insufficient ? labels[coverage ?? "limited"] : generated ? [ui.articleTitle, coverage && (coverage==="single" || !answer.claims[0]?.verification) && labels[coverage]].filter(Boolean).join(" · ") :
+            {insufficient ? labels[coverage ?? "limited"] : generated ? [ui.articleTitle, coverage && (coverage==="single" || coverage==="limited" || !answer.claims[0]?.verification) && labels[coverage]].filter(Boolean).join(" · ") :
               answer.reading_fallback || digest ? copy.sourceReading : answers.length===1 ? answer.question : t("answer")+" · "+(selected+1)+"/"+answers.length}
           </h3>
           {!generated && answers.length>1 && <blockquote>{answer.question}</blockquote>}

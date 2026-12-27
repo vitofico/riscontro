@@ -113,6 +113,8 @@ impl Selection {
                 changed.insert(event.id.clone());
                 event.links.clear();
                 event.aliases.clear();
+                event.possible_predecessors.clear();
+                event.more_history.clear();
                 event.timeline.clear();
                 if let Some(earliest) = event.sources.iter().map(|s| &s.date).min() {
                     event.date.clone_from(earliest);
@@ -127,6 +129,9 @@ impl Selection {
         });
         let ids: BTreeSet<_> = events.iter().map(|e| e.id.clone()).collect();
         for event in events {
+            event
+                .more_history
+                .retain(|id| ids.contains(id) && !changed.contains(id));
             event
                 .timeline
                 .retain(|id| ids.contains(id) && !changed.contains(id));
