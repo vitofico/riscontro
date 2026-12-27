@@ -45,3 +45,10 @@ it("keeps compact excerpts folded and blocks unsafe links in each edition langua
     expect(html).not.toContain("password");
   }
 });
+
+it("orders reports without moving missing timestamps first and scopes text lookup",()=>{
+ expect(reportRows(refs,4,"",{...initialReports,oldest:true}).matches.map(s=>s.id)).toEqual(["original","new","unknown"]);
+ expect(reportRows(refs,4,"",{...initialReports,cited:true,query:"Ana"},["original"]).matches).toEqual([original]);
+ expect(reportRows(refs,4,"",{...initialReports,query:"extracto"}).matches).toEqual([]);
+ expect(reportRows(refs,4,"",{...initialReports,query:"extracto",excerpts:true}).matches).toHaveLength(2);
+});

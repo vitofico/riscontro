@@ -1,11 +1,25 @@
 #!/usr/bin/env bash
 # Run from the repository root. Only this process's database is removed.
 set -euo pipefail
+start=$SECONDS
+rustc -Vv
+cargo -V
+cc --version
 export POSTGRES_PASSWORD
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 db=$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_USER=riscontro -e POSTGRES_PASSWORD \
-  --tmpfs /var/lib/postgresql/data postgres:17-alpine)
-trap 'docker rm -f "$db" >/dev/null' EXIT
+  -e TZ=Europe/Madrid --tmpfs /var/lib/postgresql/data postgres:17-alpine)
+work=$(mktemp -d)
+cleanup(){
+  trap - EXIT
+  for child in $(jobs -pr); do kill "$child" 2>/dev/null || true; done
+  wait || true
+  docker rm -f "$db" >/dev/null
+  rm -f "$work/reader.log" "$work/shell"
+  rmdir "$work"
+}
+trap cleanup EXIT
+smoke(){ python3 .github/ci/timed.py node "$1"; }
 
 web() {
   npm ci --prefix web --prefer-offline --no-audit
@@ -34,10 +48,18 @@ python3 -B scripts/catalogue_review.py | diff -u docs/feed-usage.csv -
 port=$(docker port "$db" 5432/tcp | cut -d: -f2)
 [[ $port =~ ^[0-9]+$ ]]
 base="postgres://riscontro:$POSTGRES_PASSWORD@127.0.0.1:$port"
+ready=false
 for _ in {1..60}; do
-  if docker exec "$db" pg_isready -h 127.0.0.1 -U riscontro >/dev/null; then break; fi
+  if docker exec "$db" pg_isready -h 127.0.0.1 -U riscontro >/dev/null; then ready=true; break; fi
   sleep 0.5
 done
+if ! "$ready"; then
+  echo "PostgreSQL readiness exhausted" >&2
+  docker logs --tail 12 "$db" 2>&1 | cut -c1-200
+  exit 1
+fi
+echo "PostgreSQL ready after $((SECONDS-start))s"
+seed=$SECONDS
 docker exec -i "$db" psql -v ON_ERROR_STOP=1 -U riscontro <<'SQL'
 CREATE DATABASE cataloguedb;
 CREATE DATABASE authdb;
@@ -53,18 +75,32 @@ CREATE TABLE riscontro_demo.readers (
 INSERT INTO riscontro_demo.readers VALUES ('00000000-0000-4000-8000-000000000001',37,42);
 SQL
 
+echo "SQL setup $((SECONDS-seed))s"
 reader() (
   export DATABASE_URL="$base/riscontro"
-  ./target/debug/riscontro &
+  BIND=127.0.0.1:0 ./target/debug/riscontro >"$work/reader.log" 2>&1 &
   server=$!
-  trap 'kill "$server" 2>/dev/null || true' EXIT
-  curl --retry 15 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3917/readyz
-  kill -0 "$server"
+  trap 'kill "$server" 2>/dev/null || true; wait "$server" || true' EXIT
+  export SMOKE_ORIGIN
+  local serving=false
+  for _ in {1..90}; do
+    kill -0 "$server" 2>/dev/null || break
+    SMOKE_ORIGIN=$(sed -n 's/^Riscontro listening on \(127\.0\.0\.1:[0-9]*\)$/http:\/\/\1/p' "$work/reader.log")
+    if [[ -n $SMOKE_ORIGIN ]] && curl --max-time 2 -fsS "$SMOKE_ORIGIN/readyz"; then serving=true; break; fi
+    sleep .25
+  done
+  if ! "$serving"; then
+    echo "Reader readiness exhausted" >&2
+    tail -15 "$work/reader.log" | cut -c1-200 | sed -E 's#postgres[^ ]*://[^ ]+#<database>#g'
+    exit 1
+  fi
+  curl -fsS "$SMOKE_ORIGIN/" >"$work/shell"
+  cmp web/dist/index.html "$work/shell"
   cargo test --locked ledger -- --ignored
-  node web/smoke.mjs
-  node web/smoke-a11y.mjs
-  node web/smoke-shell.mjs
-  node web/smoke-settings.mjs
+  smoke web/smoke.mjs
+  smoke web/smoke-a11y.mjs
+  smoke web/smoke-shell.mjs
+  smoke web/smoke-settings.mjs
 )
 
 catalogue() {
@@ -76,20 +112,33 @@ catalogue() {
 # Keep the real browser checks behind the web build. Each identity suite
 # bootstraps its own owner and uses an ephemeral server port.
 wait "$web_pid"
-node web/smoke-live.mjs & live_pid=$!
-node web/smoke-auth.mjs & signin_pid=$!
-node web/smoke-appearance.mjs & appearance_pid=$!
+smoke web/smoke-live.mjs & live_pid=$!
+smoke web/smoke-auth.mjs & signin_pid=$!
+smoke web/smoke-appearance.mjs & appearance_pid=$!
 wait "$rust_pid"
 bash .github/ci/restore.sh "$db" "$base"
 catalogue & catalogue_pid=$!
 export RISCONTRO_TEST_PASSWORD
 RISCONTRO_TEST_PASSWORD=$(openssl rand -hex 32)
-DATABASE_URL="$base/oidcdb" node scripts/oidc-smoke.mjs & oidc_pid=$!
-DATABASE_URL="$base/askdb" node scripts/ask-smoke.mjs & ask_pid=$!
+DATABASE_URL="$base/oidcdb" smoke scripts/oidc-smoke.mjs & oidc_pid=$!
+DATABASE_URL="$base/askdb" smoke scripts/ask-smoke.mjs & ask_pid=$!
 reader & reader_pid=$!
-RISCONTRO_TEST_LEGACY=true DATABASE_URL="$base/authdb" node scripts/local-auth-smoke.mjs & auth_pid=$!
+RISCONTRO_TEST_LEGACY=true DATABASE_URL="$base/authdb" smoke scripts/local-auth-smoke.mjs & auth_pid=$!
 result=0
 for pid in "$live_pid" "$signin_pid" "$appearance_pid" "$catalogue_pid" "$oidc_pid" "$ask_pid" "$reader_pid" "$auth_pid"; do
-  wait "$pid" || result=1
+  case "$pid" in
+    "$live_pid") name=live ;;
+    "$signin_pid") name=signin ;;
+    "$appearance_pid") name=appearance ;;
+    "$catalogue_pid") name=catalogue ;;
+    "$oidc_pid") name=oidc ;;
+    "$ask_pid") name=ask ;;
+    "$reader_pid") name=reader ;;
+    "$auth_pid") name=local-auth ;;
+  esac
+  status=0
+  wait "$pid" || status=$?
+  echo "Suite $name exited $status"
+  if (( status )); then result=1; fi
 done
 exit "$result"

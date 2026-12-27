@@ -87,3 +87,12 @@ it("filters market desks by stable key without losing Economy or doubling counts
   }
   expect(refineEdition(items, empty, {...initialRefinements, topic:"Commodities"})).toEqual([]);
 });
+
+it("unions topics while requiring independent filter conditions",()=>{
+  const base=[story,other];
+  const f={...initialRefinements,topic:story.topic,extraTopics:[other.topic]};
+  expect(refineEdition(base,empty,f)).toEqual(base);
+  const translated={...other,sources:[...other.sources,{...story.sources[0],id:"b",lang:"es",primary:true}]};
+  expect(refineEdition([...base,translated],empty,{...f,primary:true,multilingual:true})).toEqual([translated]);
+  expect(refineEdition([{...translated,sources:translated.sources.map(s=>({...s,context_only:true}))}],empty,{...f,primary:true})).toEqual([]);
+});

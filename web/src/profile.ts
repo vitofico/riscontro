@@ -83,7 +83,7 @@ export function lastRead(profile: Profile, story: Story) {
   return storyIds(story)
     .map((id) => profile.read[id])
     .filter(Boolean)
-    .sort((a, b) => b.at - a.at)[0];
+    .sort((a, b) => b.at - a.at || b.version - a.version)[0];
 }
 // A contextual link, such as a separate decree in a budget liveblog,
 // remains navigable without opting the reader into the other thread.

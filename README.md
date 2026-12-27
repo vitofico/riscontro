@@ -145,3 +145,9 @@ release. This creates a disposable demo database, checks packaged revisions,
 restarts PostgreSQL, runs the previous release against the resulting schema
 and verifies the saved reference and debit count. It never uses DATABASE_URL
 from the host.
+
+Run riscontro preview-defaults with DEFAULT_COUNTRIES set to inspect the two
+effective country pins before starting the server. Codes are case insensitive.
+Coverage version 2 keeps the original byDate counter order. Read details using
+additionalFields. The largest-origin count counts a story once per known
+non-primary origin. Stories may contribute to several origins.

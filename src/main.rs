@@ -781,6 +781,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if let Some(command) = env::args().nth(1) {
+        if command == "preview-defaults" {
+            println!("{}", json!({"defaultCountries":briefing::defaults()}));
+            return Ok(());
+        }
         let db = database(String::new())?;
         if matches!(command.as_str(), "migrate" | "migrate-check") {
             if env::args().nth(2).is_some() {
@@ -809,6 +813,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 
     let managed = managed_token()?;
     let schedule_enabled = operator_flag("SCHEDULE_ENABLED")?;
+    let _ = briefing::defaults();
     let auto_migrate = operator_flag("RISCONTRO_AUTO_MIGRATE")?;
     if managed.is_some() && connection.is_none() {
         return Err("Managed inference requires a route".into());

@@ -620,7 +620,7 @@ try {
     await searchSaved.clear();
     const options = page.locator(".export-saved details").last();
     await options.locator("summary").click();
-    const noLinks = options.locator("input").nth(1);
+    const noLinks = options.locator("input[name=noUrls]");
     await noLinks.check();
     await openSearch();
     await field.fill("noresultfortesting");

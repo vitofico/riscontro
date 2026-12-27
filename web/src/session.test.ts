@@ -189,3 +189,10 @@ it("offers both changed follow expiries, including removal",()=>{
   expect(merge(base,mine,server,[],{news:""}).rules).toBeUndefined();
   expect(merge(base,mine,server,[],{news:"2027-01-09"}).rules).toEqual(mine.rules);
 });
+
+it("keeps a local pin reorder when the other edit is an unrelated save",()=>{
+ const base=preferences({...empty,pins:["ES","IT"]},"en");
+ const result=merge(base,{...base,pins:["IT","ES"]},{...base,saved:["a"]});
+ expect(result.pins).toEqual(["IT","ES"]);
+ expect(result.saved).toEqual(["a"]);
+});

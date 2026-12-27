@@ -13,7 +13,7 @@ try {
     page.on("response", (r) => {
       if (r.status() >= 400) errors.push(r.url() + " " + r.status());
     });
-    await page.goto("http://127.0.0.1:3917");
+    await page.goto(process.env.SMOKE_ORIGIN || "http://127.0.0.1:3917");
     await page.locator(".open-more").click();
     await page.waitForSelector(".prep-tools .prep:enabled");
     assert.equal(await page.locator(".card").count(), 7);
@@ -55,7 +55,7 @@ try {
     await page.locator("[name=limit]").fill("16");
     await page.locator("dialog .primary").click();
     await page.locator("dialog").waitFor({ state: "hidden" });
-    await page.goto("http://127.0.0.1:3917/");
+    await page.goto(process.env.SMOKE_ORIGIN || "http://127.0.0.1:3917/");
     await page.locator(".open-more").click();
     await page.waitForSelector(".prep-tools .prep:enabled");
     await page.locator(".tools .budget-open").click();

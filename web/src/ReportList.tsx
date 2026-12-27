@@ -5,7 +5,7 @@ import { indexReports } from "./readerEvidence";
 import { normalize } from "./signals";
 import "./reports.css";
 
-export const initialReports = { query: "", language: "", only: false, newest: false };
+export const initialReports = { query: "", language: "", only: false, newest: false, oldest:false, revised:false, excerpts:false, cited:false, families:false };
 
 export function reportTime(source: Article) {
   const published = Date.parse(source.published_at ?? "");
@@ -15,7 +15,7 @@ export function reportTime(source: Article) {
 }
 
 // Keep original indexes even for timeline citations and sorted reports.
-export function reportRows(refs: Article[], count: number, citation: string, filter: typeof initialReports) {
+export function reportRows(refs: Article[], count: number, citation: string, filter: typeof initialReports, used:string[] = []) {
   const index = indexReports(refs);
   const reports = refs.slice(0, count).filter((s, i) => index.get(s.id) === i);
   const originals = reports.filter(s => !s.social);
@@ -23,16 +23,20 @@ export function reportRows(refs: Article[], count: number, citation: string, fil
   const matches = originals.filter(s =>
     (!filter.language || s.lang === filter.language) &&
     (!filter.only || s.text.trim()) &&
-    terms.every(term => normalize(s.outlet + " " + s.title).includes(term))
+    (!filter.cited || used.includes(s.id)) &&
+    terms.every(term => normalize([s.outlet,s.title,s.byline,filter.excerpts&&!s.local_only?s.text:""].join(" ")).includes(term))
   );
   if (filter.newest) matches.sort((a, b) => reportTime(b) - reportTime(a));
+  if(filter.oldest)matches.sort((a,b)=>(Number.isFinite(reportTime(a))?reportTime(a):Infinity)-(Number.isFinite(reportTime(b))?reportTime(b):Infinity));
+  if(filter.revised)matches.sort((a,b)=>(Date.parse(b.updated_at??"")||reportTime(b))-(Date.parse(a.updated_at??"")||reportTime(a)));
   const rows = [...matches, ...reports.filter(s => s.social)];
   const pinned = citation && !rows.some(s => s.id === citation)
     ? refs.find(s => s.id === citation) : undefined;
   return { index, originals, matches, rows, pinned };
 }
 
-export function ReportList({ refs, count, citation, lang, children }: {
+export function ReportList({ refs, count, citation, lang, children,used=[] }: {
+  used?:string[];
   refs: Article[];
   count: number;
   citation: string;
@@ -40,10 +44,22 @@ export function ReportList({ refs, count, citation, lang, children }: {
   children: (source: Article, index: number) => ReactNode;
 }) {
   const [filter, set] = useState(initialReports);
-  const { index, originals, matches, rows, pinned } = reportRows(refs, count, citation, filter);
+  const { index, originals, matches, rows, pinned } = reportRows(refs, count, citation, filter,used);
   const languages = [...new Set(originals.map(s => s.lang).filter(Boolean))].sort();
   if (filter.language && !languages.includes(filter.language)) languages.push(filter.language);
-  const active = filter.query || filter.only || filter.language || filter.newest;
+  const active = Object.values(filter).some(Boolean);
+  const names={
+    en:["Search excerpts","Cited only","Oldest first","Last revised","Group by origin"],
+    it:["Cerca negli estratti","Solo citati","Prima i meno recenti","Ultima modifica","Raggruppa per origine"],
+    es:["Buscar en extractos","Solo citados","Más antiguos primero","Última revisión","Agrupar por origen"],
+    de:["Auszüge durchsuchen","Nur zitierte","Älteste zuerst","Zuletzt geändert","Nach Ursprung gruppieren"],
+    fr:["Rechercher dans les extraits","Cités seulement","Les plus anciens","Dernière révision","Grouper par origine"]
+  }[lang];
+  const groups=new Map<string,Article[]>();
+  if(filter.families)for(const report of matches){
+    const name=report.origin && report.origin!=="unknown"?report.origin:report.outlet;
+    groups.set(name,[...(groups.get(name)??[]),report]);
+  }
   const t = reportCopy(lang);
   return <>
     {originals.length > 0 && <div className="report-tools">
@@ -61,7 +77,12 @@ export function ReportList({ refs, count, citation, lang, children }: {
           <label><input type="checkbox" checked={filter.only}
             onChange={e => set({ ...filter, only: e.target.checked })}/>{t("only")}</label>
           <label><input type="checkbox" checked={filter.newest}
-            onChange={e => set({ ...filter, newest: e.target.checked })}/>{t("newest")}</label>
+            onChange={e => set({ ...filter, newest: e.target.checked,oldest:false,revised:false })}/>{t("newest")}</label>
+          {(["excerpts","cited","oldest","revised","families"] as const).map((field,i)=>
+            <label key={field}><input type="checkbox" checked={filter[field]}
+              disabled={field==="cited" && !used.length && !filter.cited}
+              onChange={e=>set({...filter,...(field==="oldest"||field==="revised"?{newest:false,oldest:false,revised:false}:{}),[field]:e.target.checked})}/>{names[i]}</label>)}
+
         </div>
       </details>
       {!matches.length && <span role="status">{t("empty")}</span>}
@@ -71,7 +92,9 @@ export function ReportList({ refs, count, citation, lang, children }: {
       <small>{t("pinned")}</small>
       {children(pinned, index.get(pinned.id)!)}
     </>}
-    {matches.map(s => children(s, index.get(s.id)!))}
+    {filter.families?[...groups].map(([name,reports])=><details key={name} open={reports.some(s=>s.id===citation)}>
+      <summary>{name} · {reports.length}</summary>{reports.map(s=>children(s,index.get(s.id)!))}
+    </details>):matches.map(s=>children(s,index.get(s.id)!))}
     {rows.length>matches.length && <section>
       <h3>{({en:"Social leads",it:"Segnalazioni social",es:"Pistas de redes sociales",fr:"Pistes des réseaux sociaux",de:"Soziale Medien"})[lang]} · {rows.length-matches.length}</h3>
       {rows.slice(matches.length).map(s=>children(s,index.get(s.id)!))}

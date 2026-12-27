@@ -123,3 +123,11 @@ it("rehearses a saved source withdrawal across a refreshed export",()=>{
   expect(document).toContain(retired.outlet);
   expect(document).toContain(retired.id);
 });
+
+it("links to the first saved item and escapes custom titles for print",()=>{
+ const html=offlineEdition([saved],[saved],"en",true,now,{editionTitle:"Title <img>",printPages:true});
+ expect(html).toContain("<title>Title &lt;img&gt;</title>");
+ expect(html).toContain("break-before:page");
+ expect(html.indexOf('href="#story-')).toBeLessThan(html.indexOf('<nav'));
+ expect(html).toContain("Snapshot.");
+});

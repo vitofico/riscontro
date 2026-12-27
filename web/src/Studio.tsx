@@ -1,12 +1,12 @@
 import {createPortal} from "react-dom";
-import {useState, type ReactNode} from "react";
+import {useEffect,useState, type ReactNode} from "react";
 import {normalize} from "./query";
 import {originCount,originLink, type Article, type Claim, type Language} from "./data";
 import {readingCopy} from "./reading";
 import {studio} from "./studioCopy";
 import {BookOpen, Check, Copy, Bookmark, ChevronRight, ChevronLeft} from "lucide-react";
 
-export const filters = ["all","figures","single","multi","independent","marked"] as const;
+export const filters = ["all","figures","measure","disputed","single","multi","independent","marked"] as const;
 
 export function copyIssue(claims:Claim[],sources:Article[]) {
   const refs=claims.flatMap(c=>c.sources.map(id=>sources.find(s=>s.id===id)));
@@ -14,22 +14,28 @@ export function copyIssue(claims:Claim[],sources:Article[]) {
   return refs.some(s=>s?.social || s?.local_only) ? "restricted" : undefined;
 }
 
-export function citedText(claims:Claim[], sources:Article[]) {
+export function citedText(claims:Claim[], sources:Article[], markdown=false, revision="") {
+  if(!claims.length)return "";
   const ids = [...new Set(claims.flatMap(c=>c.sources))];
   const reports = ids.map(id=>sources.find(s=>s.id===id && !s.social && !s.local_only));
   if (reports.some(s=>!s) || claims.some(c=>!c.sources.length)) return "";
-  return claims.map(c=>c.text+" "+[...new Set(c.sources)].map(id=>"["+(ids.indexOf(id)+1)+"]").join(" ")).join("\n\n")
-    +"\n\n"+reports.map((s,i)=>"["+(i+1)+"] "+s!.outlet+" · "+s!.title+" "+(originLink(s!.url)??"")).join("\n");
+  const literal=(s:string)=>markdown?s.replace(/[\\*_<>[\]#\x60]/gu,"\\$&"):s;
+  return (revision?literal(revision)+"\n\n":"")+claims.map(c=>literal(c.text)+" "+[...new Set(c.sources)].map(id=>"["+(ids.indexOf(id)+1)+"]").join(" ")).join("\n\n")
+    +"\n\n"+reports.map((s,i)=>(markdown?"- ":"")+"["+(i+1)+"] "+literal(s!.outlet+" · "+s!.title+(s!.date?" · "+s!.date:""))+" "+(originLink(s!.url)??"")).join("\n");
 }
 
 export function matchText(c:Claim, query:string, source:string, filter:typeof filters[number], marked:boolean, sources:Article[]=[]) {
   const count = new Set(c.sources).size;
   return (!source || c.sources.includes(source)) && normalize(c.text).includes(normalize(query.trim())) &&
-    ({all:true,figures:/\p{N}/u.test(c.text),single:count===1,multi:count>1,
+    ({all:true,measure:/\p{N}/u.test(c.text.replace(/\b(?:19|20)\d{2}(?:-\d{2}-\d{2})?\b(?!\s*(?:%|€|USD|EUR))/gu,"")),disputed:c.kind==="disputed",figures:/\p{N}/u.test(c.text),single:count===1,multi:count>1,
       independent:filter==="independent" && originCount({sources:sources.filter(s=>c.sources.includes(s.id) && s.origin && s.outlet && !s.context_only)})>1,marked})[filter];
 }
 
-export function Studio({claims,sources,lang,busy,explain,children,toolSlot}:{
+function layout(){
+  try{return localStorage.getItem("riscontro.studio.layout")??"";}catch{return "";}
+}
+export function Studio({version,claims,sources,lang,busy,explain,children,toolSlot}:{
+  version:number;
   toolSlot: HTMLDivElement | null;
   claims:Claim[]; sources:Article[]; lang:Language; busy:boolean; explain?:(text:string)=>void;
   children:(claims:Claim[],actions?: (claim:Claim)=>ReactNode)=>ReactNode;
@@ -38,8 +44,14 @@ export function Studio({claims,sources,lang,busy,explain,children,toolSlot}:{
   const [query,find]=useState("");
   const [filter,pick]=useState<typeof filters[number]>("all");
   const [source,limit]=useState("");
-  const [large,enlarge]=useState(false);
-  const [space,spread]=useState(false);
+  const [large,enlarge]=useState(()=>layout().includes("L"));
+  const [space,spread]=useState(()=>layout().includes("S"));
+  useEffect(()=>{
+    try{localStorage.setItem("riscontro.studio.layout",(large?"L":"")+(space?"S":""));}catch{/* Storage optional */}
+  },[large,space]);
+  const [undo,setUndo]=useState<Map<string,string>>();
+  const [markdown,setMarkdown]=useState(false);
+  const [header,setHeader]=useState(false);
   const [focus,guide]=useState(false);
   const [open,expand]=useState(false);
   const [page,go]=useState(0);
@@ -53,13 +65,20 @@ export function Studio({claims,sources,lang,busy,explain,children,toolSlot}:{
   const matches=claims.filter(c=>matchText(c,query,source,filter,marked(c),sources));
   const pos=Math.max(0,Math.min(matches.length-1,page));
   const shown=focus?matches.slice(pos,pos+1):matches;
-  const text=citedText(shown,sources);
+  const text=citedText(shown,sources,markdown,header?l.version+" "+version:"");
+  function refine(q:string,s:string,f:typeof filter){
+    const next=claims.filter(c=>matchText(c,q,s,f,marked(c),sources));
+    go(Math.max(0,next.indexOf(matches[pos])));
+    find(q);limit(s);pick(f);
+  }
   const issue=copyIssue(shown,sources);
   return <div className={"studio"+(large?" large":"")+(space?" spacious":"")}>
     {(source||query||filter!=="all") && <button className="prep" onClick={()=>{limit("");find("");pick("all");go(0)}}>
       {l.clear} · {matches.length}/{claims.length}</button>}
+    {undo && <button className="prep" onClick={()=>{mark(undo);setUndo(undefined)}}>{l.undo}</button>}
     {!shown.length && <p role="status">{l.empty}</p>}
     {focus && matches.length>0 && <>
+      <small>{l.paragraph} · {claims.indexOf(matches[pos])+1}/{claims.length}</small>
       <progress value={pos+1} max={matches.length} aria-label={l.paragraph}/>
       <div className="studio-row">
         <button disabled={pos===0} onClick={()=>go(pos-1)} aria-label={l.prev}><ChevronLeft/></button>
@@ -70,6 +89,7 @@ export function Studio({claims,sources,lang,busy,explain,children,toolSlot}:{
     {children(shown,open||focus ? c=><div className="studio-row">
       <button aria-pressed={marked(c)} onClick={()=>{
         const next=new Map(marks);
+        setUndo(marked(c)?marks:undefined);
         if(marked(c)) next.delete(identity(c)); else next.set(identity(c),c.text);
         mark(next);
       }}><Bookmark size={15}/>{marked(c)?l.unmark:l.mark} · {claims.indexOf(c)+1}</button>
@@ -85,11 +105,11 @@ export function Studio({claims,sources,lang,busy,explain,children,toolSlot}:{
         de:"Ein markierter Absatz wurde geändert. Prüfe ihn vor dem erneuten Markieren."
       })[lang]}</small>}
       <input type="search" value={query} placeholder={l.find} aria-label={l.find}
-        onChange={e=>{find(e.target.value);go(0)}}/>
+        onChange={e=>{refine(e.target.value,source,filter)}}/>
       <div className="studio-row">{filters.map(id=><button key={id} aria-pressed={id===filter}
-        onClick={()=>{pick(id);go(0)}}>{l[id]}{" · "+claims.filter(c=>matchText(c,query,source,id,marked(c),sources)).length}</button>)}</div>
+        onClick={()=>{refine(query,source,id)}}>{l[id]}{" · "+claims.filter(c=>matchText(c,query,source,id,marked(c),sources)).length}</button>)}</div>
       <label>{l.source}
-        <select value={source} onChange={e=>{limit(e.target.value);go(0)}}>
+        <select value={source} onChange={e=>{refine(query,e.target.value,filter)}}>
           <option value="">{l.all} · {ids.length}</option>
           {ids.map(id=>{const s=sources.find(r=>r.id===id);return s && <option key={id} value={id}>{s.outlet} · {s.title}</option>})}
         </select>
@@ -98,6 +118,9 @@ export function Studio({claims,sources,lang,busy,explain,children,toolSlot}:{
         <button aria-pressed={large} onClick={()=>enlarge(!large)}>{l.larger}</button>
         <button aria-pressed={space} onClick={()=>spread(!space)}>{l.spacing}</button>
         <button aria-pressed={focus} onClick={()=>{guide(!focus);go(0)}}>{l.focus}</button>
+        {(large||space)&&<button onClick={()=>{spread(false);enlarge(false)}}>{l.typography}</button>}
+        <button aria-pressed={markdown} onClick={()=>setMarkdown(!markdown)}>Markdown</button>
+        <button aria-pressed={header} onClick={()=>setHeader(!header)}>{l.version} {version}</button>
         <button disabled={!text} onClick={async()=>{
           try {await navigator.clipboard.writeText(text);confirm(text);fallback("")} catch {fallback(text)}
         }}>{text && copied===text?<><Check size={16}/>{l.copied}</>:<><Copy size={16}/>{l.copy}</>}</button>

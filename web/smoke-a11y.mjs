@@ -16,11 +16,14 @@ try {
     [320, "it", "frasi monitorate"],
     [390, "es", "frases seguidas"],
     [1280, "en", "watched phrases"],
+    [320, "fr", "expressions"],
+    [320, "de", "Suchbegriffe"],
+    [640, "en", "watched phrases"],
   ]) {
     const page = await browser.newPage({
-      viewport: { width, height: 800 },
+      viewport: { width, height: width===640?300:800 },
       serviceWorkers: "block",
-      reducedMotion: "reduce",
+      reducedMotion: width===640||lang==="fr"?"no-preference":"reduce",
     });
     page.setDefaultTimeout(4500);
     const errors = [];
@@ -142,6 +145,33 @@ try {
     await focused(".skip-reader");
     await page.keyboard.press("Enter");
     await focused("#collection-title");
+    if(width===640)await page.addStyleTag({content:"html {font-size:150%!important}"});
+    const nav=q(".regions");
+    if(await nav.isVisible()){
+      const buttons=nav.locator(":scope > button:enabled:visible");
+      const total=await buttons.count();
+      assert.ok(total>2);
+      await buttons.first().focus();
+      for(let i=1;i<=total;i++){
+        await page.keyboard.press("ArrowRight");
+        assert.ok(await buttons.nth(i%total).evaluate(b=>b===document.activeElement));
+      }
+      await nav.evaluate(n=>{
+        n.dir="rtl";
+        n.querySelectorAll("button")[1].style.visibility="hidden";
+      });
+      await page.keyboard.press("ArrowLeft");
+      assert.ok(await nav.evaluate(n=>document.activeElement===n.querySelectorAll("button")[2]));
+      await nav.evaluate(n=>{
+        n.removeAttribute("dir");
+        n.querySelectorAll("button")[1].style.visibility="";
+        n.setAttribute("aria-orientation","vertical");
+      });
+      await page.keyboard.press("ArrowUp");
+      assert.ok(await buttons.nth(1).evaluate(b=>b===document.activeElement));
+      await nav.evaluate(n=>n.removeAttribute("aria-orientation"));
+      await q("#collection-title").focus();
+    }
     await q(".account-open").press("Enter");
     const sheet = q(".account-sheet");
     await sheet.locator("summary").last().click();

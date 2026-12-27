@@ -31,11 +31,23 @@ export function chosenVoices(
 
 export function passages(text: string) {
   const chunks: string[] = [];
-  for (const sentence of text.trim().split(/(?<=[.!?…])\s+/u)) {
+  const spoken=text.replace(/\n+/gu,"\n").replace(/https?:\/\/[^\s]+/gu,raw=>{
+    try{return new URL(raw).hostname;}catch{return "";}
+  });
+  for (const sentence of spoken.trim().split(/\n|(?<=[.!?…])[^\S\n]+/u)) {
     let rest = [...sentence];
     while (rest.length > 180) {
       const boundary = rest.lastIndexOf(" ", 180);
-      const length = boundary > 0 ? boundary : 180;
+      let length = boundary > 0 ? boundary : 180;
+      for(let i=length;i>=110;i--){
+        if(rest[i]===" " && /[,;:—]/u.test(rest[i-1])){length=i;break;}
+      }
+      const left=rest.slice(0,length).join(""),right=rest.slice(length).join("").trimStart();
+      if((/\d$/u.test(left)&&/^(?:USD|EUR|GBP|CAD|CHF|€|\$|£)(?:\s|[.,;]|$)/iu.test(right))||
+         (/(?:USD|EUR|GBP|CAD|CHF|€|\$|£)$/iu.test(left)&&/^\d/u.test(right))){
+        const previous=left.lastIndexOf(" ");
+        if(previous>0)length=previous;
+      }
       chunks.push(rest.splice(0, length).join(""));
       if (rest[0] === " ") rest.shift();
     }
@@ -43,6 +55,22 @@ export function passages(text: string) {
   }
   return chunks;
 }
+export function fitQueue<T extends {text:string}>(items:T[], minutes:number, rate:number) {
+  if(!minutes)return items;
+  let words=0;
+  const end=items.findIndex(item=>{
+    words+=item.text.trim().split(/\s+/u).length;
+    return words>150*rate*minutes;
+  });
+  return end<0?items:items.slice(0,end);
+}
+
+export function regionalVoice<V extends Voice>(voices:V[], language:string) {
+  const tag=language.toLowerCase().replace(/_/g,"-");
+  const group=voiceGroups(voices).get(tag.split("-")[0]);
+  return group?.find(v=>v.lang.toLowerCase().replace(/_/g,"-")===tag)??group?.[0];
+}
+
 function join(parts: string[]) {
   return parts
     .map((part) => part.trim())
@@ -132,12 +160,12 @@ export function narration<V extends Voice>(
         (s) =>
           !s.social &&
           s.title.trim() &&
-          local.has(s.lang) &&
+          regionalVoice(voices,s.lang) &&
           (!single || s.lang === lang),
       )
       .sort((a, b) => score(a) - score(b))[0];
     if (!source) continue;
-    const voice = local.get(source.lang);
+    const voice = regionalVoice(voices,source.lang);
     if (!voice) continue;
     const language = ["it", "es", "en", "fr", "de"].includes(source.lang)
       ? (source.lang as Language)
@@ -177,7 +205,7 @@ export function narration<V extends Voice>(
 export function narrationSeconds(items: { text: string }[], rate: number) {
   return Math.ceil(
     (items.reduce(
-      (sum, item) => sum + item.text.trim().split(/\s+/u).length,
+      (sum, item) => sum + (item.text.trim()?item.text.trim().split(/\s+/u).length:0),
       0,
     ) *
       60) /

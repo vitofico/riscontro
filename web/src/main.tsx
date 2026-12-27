@@ -1,3 +1,4 @@
+import { diagnostics, suggestions } from "./query";
 import { ReadingBar } from "./ReadingBar";
 import { focusRegion, moveFocus } from "./navigation";
 import { EditionFilters, CardStatus } from "./EditionFilters";
@@ -208,6 +209,7 @@ function App({ access }: { access: Access }) {
   const topics = useMemo(() => topicLabels(events), [events]);
   const [scope, setScope] = useState<Scope>("all");
   const [query, setQuery] = useState("");
+  const issues=diagnostics(query);
   const queryInput = useRef<HTMLInputElement>(null);
   const [refinements, refine] = useState(initialRefinements);
   const ux = editionCopy(lang);
@@ -312,6 +314,7 @@ function App({ access }: { access: Access }) {
     profile,
     discoveries,
   );
+  const hints=tips?suggestions(events):null;
   const compareView = !!edition?.live && scope === "all";
   const coverage = coverageSelection(
     matches,
@@ -905,7 +908,7 @@ function App({ access }: { access: Access }) {
                 openRef={accountPanel}
                 lang={lang}
                 access={access}
-                syncing={sync.syncing}
+                syncing={sync.syncing} acknowledged={sync.acknowledged}
                 failed={sync.failed}
                 importData={guest ? importPrevious : undefined}
               />
@@ -1013,15 +1016,21 @@ function App({ access }: { access: Access }) {
             </div>
             <div className="search-help" hidden={!tips || (panel !== "search" && !query)} id="query-tips">
               <p>{readerCopy(lang)("tipsSearch")}</p>
-              <div>{['"Roma centro"', 'Roma OR Milano', '-calcio', 'host:example.org', 'origin:ANSA'].map(value =>
+              {query && <div style={{overflowWrap:"anywhere"}}><code>{issues.preview}</code>
+                <button onClick={()=>navigator.clipboard?.writeText(query).catch(()=>queryInput.current?.select())}>{({en:"Copy query",it:"Copia ricerca",es:"Copiar búsqueda",de:"Suche kopieren",fr:"Copier la recherche"})[lang]}</button></div>}
+              <div>{hints?.values.map(value =>
                 <button key={value} onClick={() => {
                   clear();
                   setQuery([query.trim(), value].filter(Boolean).join(" "));
                   showTips(false);
                   queryInput.current?.focus();
                 }}><code>{value}</code></button>)}</div>
+              <div>{hints?.origins.filter(([origin])=>origin.startsWith(query.toLowerCase().match(/origin:([^ ]*)$/)?.[1]??"")).slice(0,5).map(([origin,count])=>
+                <button key={origin} onClick={()=>{setQuery(query.replace(/origin:[^ ]*$/i,"").trimEnd()+' origin:"'+origin+'"');queryInput.current?.focus();}}>{origin} · {count}</button>)}</div>
               <small>{ux("keyboard")}</small>
             </div>
+            {issues.quote && <button onClick={()=>{setQuery(query+'"');queryInput.current?.focus()}}>{({en:"Close quotation",it:"Chiudi virgolette",es:"Cerrar comillas",fr:"Fermer les guillemets",de:"Anführungszeichen schließen"})[lang]}</button>}
+            {issues.host && <small role="alert">{({en:"Enter a domain only",it:"Inserisci solo il dominio",es:"Introduce solo el dominio",fr:"Indiquez le domaine seul",de:"Nur Domain eingeben"})[lang]} · host:example.org</small>}
           </div>
         )}
         {edition && <>
@@ -1748,7 +1757,7 @@ function App({ access }: { access: Access }) {
                       <ReferenceDirectory story={story} lang={lang} />
                     )}
                     {tab === "sources" && (
-                      <ReportList key={story.id} refs={refs} count={story.sources.length} citation={citation} lang={lang}>
+                      <ReportList key={story.id} used={story.claims.flatMap(c=>c.sources)} refs={refs} count={story.sources.length} citation={citation} lang={lang}>
                         {(s, i) => (
                           <Evidence
                             key={s.id}

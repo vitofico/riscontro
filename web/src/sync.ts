@@ -188,7 +188,7 @@ export function merge(
     saved: edits(before.saved, mine.saved, remote.saved),
     following,
     watch,
-    pins: edits(before.pins, mine.pins, remote.pins),
+    pins: same(mine.pins,before.pins)?remote.pins:edits(before.pins,remote.pins,mine.pins),
     read,
     initialized:
       mine.initialized !== before.initialized

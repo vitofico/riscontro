@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Download } from "lucide-react";
-import { downloadSaved, type ExportOptions } from "./offline";
+import { offlineEdition, downloadSaved, type ExportOptions } from "./offline";
 import { readerCopy } from "./readerCopy";
 import { translate } from "./i18n";
 import { sensitive, type Language, type Story } from "./data";
@@ -57,18 +57,31 @@ export function ExportSaved({
     setFailed(false);
   }, [revision]);
   const [selection, setIds] = useState<Set<string>>();
+  useEffect(()=>{measureSize(undefined);remember(undefined)},[revision]);
   const ids = selection ?? new Set(stories.map(s => s.id));
+  const [previous,remember]=useState<Set<string>>();
+  const [language,chooseLanguage]=useState("");
+  const [size,measureSize]=useState<number>();
+  const extra={
+    en:["Undo","Hidden selections","Estimate size","Edition title","One story per page","Language"],
+    it:["Annulla","Selezioni nascoste","Stima dimensioni","Titolo edizione","Una notizia per pagina","Lingua"],
+    es:["Deshacer","Selecciones ocultas","Estimar tamaño","Título de edición","Una noticia por página","Idioma"],
+    fr:["Annuler","Sélections masquées","Estimer la taille","Titre de l’édition","Un article par page","Langue"],
+    de:["Rückgängig","Ausgeblendete Auswahl","Größe schätzen","Ausgabetitel","Ein Artikel pro Seite","Sprache"]
+  }[lang];
   const [query, search] = useState("");
   const [choose, placeholder, include, exclude, fresh, reports] = labels[lang];
   const selected = stories.filter(s => ids.has(s.id));
   const title = (s: Story) => soften && sensitive(s) ? t("clipWatch") : s.title;
-  const matches = stories.filter(s => matchesExport(title(s), s, query));
+  const matches = stories.filter(s => (!language || s.sources.some(a=>!a.social&&a.lang===language)) && matchesExport(title(s), s, query));
   const matchedCount = matches.filter(s => ids.has(s.id)).length;
   function invalidate() {
+    measureSize(undefined);
     setFile(undefined);
     setFailed(false);
   }
   function select(next: Set<string>) {
+    remember(ids);
     setIds(next);
     invalidate();
   }
@@ -108,13 +121,19 @@ export function ExportSaved({
         <summary>{choose} · {selected.length}/{stories.length}</summary>
         <input type="search" aria-label={placeholder} placeholder={placeholder}
           value={query} onChange={e => search(e.target.value)} />
-        {query.trim() && <small role="status">
-          {t("matchesCount")} · {matches.length} · {choose} · {matchedCount}/{selected.length}
+        <label>{extra[5]}<select value={language} onChange={e=>chooseLanguage(e.target.value)}>
+          <option value="">—</option>
+          {[...new Set(stories.flatMap(s=>s.sources.filter(a=>!a.social).map(a=>a.lang)))].sort().map(code=>
+            <option key={code} value={code}>{code.toUpperCase()}</option>)}
+        </select></label>
+        {(query.trim()||language) && <small role="status">
+          {t("matchesCount")} · {matches.length} · {choose} · {matchedCount}/{selected.length} · {extra[1]} · {selected.length-matchedCount}
         </small>}
         <div className="bulk">
           <button disabled={!matches.length} onClick={() => select(changeSelection(ids, matches, true))}>{include}</button>
           <button disabled={!matches.length} onClick={() => select(changeSelection(ids, matches, false))}>{exclude}</button>
-          {query.trim() && <button disabled={!matches.length}
+          {previous && <button onClick={()=>{setIds(previous);remember(undefined);invalidate()}}>{extra[0]}</button>}
+          {(query.trim()||language) && <button disabled={!matches.length}
             onClick={() => select(new Set(matches.map(s => s.id)))}>
             {r("onlyResults")}
           </button>}
@@ -134,11 +153,19 @@ export function ExportSaved({
       </details>
       <details>
         <summary>{r("options")}</summary>
+        <label>{extra[3]}<input maxLength={120} value={options.editionTitle??""} onChange={e=>{invalidate();setOptions({...options,editionTitle:e.target.value})}}/></label>
+        <label><input type="checkbox" checked={!!options.printPages} onChange={e=>{invalidate();setOptions({...options,printPages:e.target.checked})}}/>{extra[4]}</label>
+        <button disabled={!selected.length} onClick={()=>{
+          const { typeface, measure } = document.documentElement.dataset;
+          const html=offlineEdition(selected,events,lang,live,new Date(),{...options,sans:appearance&&typeface==="sans",narrow:appearance&&measure==="narrow"});
+          measureSize(new Blob([html]).size);
+        }}>{extra[2]} {size!==undefined && Math.ceil(size/1024)+" KiB"}</button>
         {(["current", "noUrls", "noTime", "neutral", "revisit"] as const).map(
           (key) => (
             <label key={key}>
               <input
                 type="checkbox"
+                name={key}
                 checked={!!options[key]}
                 disabled={key === "revisit" && options.noUrls}
                 onChange={(e) => {

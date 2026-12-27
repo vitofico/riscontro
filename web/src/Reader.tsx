@@ -775,7 +775,7 @@ export function Ask({
           {insufficient && reset}
           {!insufficient && !generated && !answer.reading_fallback && !digest && <small>{r("answer")}</small>}
           {answer.claims.length ? (
-            <Studio key={selected+"-"+answers.length+"-"+answer.question} claims={answer.claims}
+            <Studio version={event.version} key={selected+"-"+answers.length+"-"+answer.question} claims={answer.claims}
               sources={allSources} lang={lang} busy={busy} toolSlot={toolSlot}
               explain={!canAsk ? undefined : text=>suggest(copy.explain+" «"+text+"»")}>
               {(shown,actions)=><>

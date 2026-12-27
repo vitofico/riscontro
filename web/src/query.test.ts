@@ -127,3 +127,23 @@ it("prioritizes different reporting origins without promoting wire copies or ins
   ]);
   expect(coverageSelection(rows, "all").stories).toBe(rows);
 });
+
+import { diagnostics, suggestions } from "./query";
+it("applies a shared source to grouped alternatives",()=>{
+  expect(find("origin:ansa (Fuerte OR Roma)")).toEqual([story]);
+  expect(find("origin:other (Fuerte OR Roma)")).toEqual([]);
+  expect(find("origin:ansa (Madrid OR (Paris OR Roma))")).toEqual([story]);
+});
+it("distinguishes headlines, whole words and publication windows",()=>{
+  expect(find("word:rom")).toEqual([]);
+  expect(find("word:roma")).toEqual([story]);
+  expect(find("headline:fuerte")).toEqual([]);
+  expect(find("headline:affitto")).toEqual([story]);
+  expect(find("date:2026-01-01..2026-01-03")).toEqual([story]);
+  expect(find("date:2026-01-02..2026-01-04")).toEqual([]);
+  expect(find("date:2026-02-31")).toEqual([]);
+  expect(diagnostics('host:https://example.org "abc')).toMatchObject({host:true,quote:true});
+  for(const q of suggestions([story]).values)expect(find(q)).toEqual([story]);
+  expect(suggestions([story]).origins).toEqual([["ansa",1]]);
+  expect(search([{...story,title:"Price -12%"}],"all",'"-12%"',empty,new Set())).toHaveLength(1);
+});

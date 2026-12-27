@@ -139,3 +139,7 @@
 .layout .reader-list .card strong { text-wrap:pretty; margin-block:.55rem .4rem; }
 .layout .reader-list .card-excerpt { color:var(--ink); font-size:calc(.94rem * var(--reading-scale)); }
 .layout .reader-list .card small .signal.single { font-size:inherit; font-weight:500; color:inherit; }
+
+:is(#reading,#story-title,#collection-title,#evidence,#story-question,[id^="claim-ref-"]) {
+  scroll-margin-block-start: min(6rem, 22vh);
+}
