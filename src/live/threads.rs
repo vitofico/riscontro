@@ -74,6 +74,25 @@ fn relation(a: &Terms, b: &Terms, same_day: bool, score: f32) -> Option<(usize, 
     Some((rank, reason))
 }
 
+fn intraday(a: &str, b: &str) -> std::cmp::Ordering {
+    match (
+        chrono::DateTime::parse_from_rfc3339(a),
+        chrono::DateTime::parse_from_rfc3339(b),
+    ) {
+        (Ok(a), Ok(b)) => a.cmp(&b),
+        _ => std::cmp::Ordering::Equal,
+    }
+}
+
+#[test]
+fn same_day_direction_needs_two_known_times() {
+    let early = "2026-03-01T10:00:00+02:00";
+    let late = "2026-03-01T09:00:00Z";
+    assert!(intraday(early, late).is_lt());
+    assert!(intraday(late, early).is_gt());
+    assert!(intraday(early, "").is_eq());
+}
+
 fn kind(source: &Terms, target: &Terms, reason: &str, order: std::cmp::Ordering) -> &'static str {
     if target.contains("phonecall") && reason == "truce" {
         return "reaction";
@@ -177,7 +196,12 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
         neighbors
             .sort_unstable_by_key(|&(j, _)| (&cards[j].date, &cards[j].sources[0].published_at, j));
         for (j, reason) in neighbors {
-            let order = cards[i].date.cmp(&cards[j].date);
+            let order = cards[i].date.cmp(&cards[j].date).then_with(|| {
+                intraday(
+                    &cards[i].sources[0].published_at,
+                    &cards[j].sources[0].published_at,
+                )
+            });
             let id = cards[j].id.clone();
             cards[i].timeline.push(id.clone());
             cards[i].links.push(Link {

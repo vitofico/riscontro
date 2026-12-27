@@ -41,3 +41,10 @@ test("sort by publication time with a day fallback, invalid dates last and feed 
   expect(ids({ order: "oldest" })).toEqual(["c", "a", "b", "d"]);
   expect(posts.map((post) => post.id)).toEqual(["a", "b", "c", "d"]);
 });
+
+test("resolve unambiguous aliases once, preferring current IDs",()=>{
+  const story={...events[0],id:"new",aliases:["available","missing"]};
+  expect(filterLeads([base],[story],defaultFilters)[0].links).toEqual([story]);
+  expect(filterLeads([base],[story,{...story,id:"other"}],defaultFilters)[0].links).toEqual([]);
+  expect(filterLeads([base],[story,...events],defaultFilters)[0].links).toEqual([story,...events]);
+});

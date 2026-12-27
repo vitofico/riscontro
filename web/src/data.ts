@@ -36,6 +36,7 @@ export type Claim = {
   sources: string[];
 };
 export type Article = {
+  context_only?: boolean;
   keywords?: string;
   related?: string[];
   id: string;

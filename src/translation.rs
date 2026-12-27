@@ -12,27 +12,45 @@ fn supported(lang: &str) -> bool {
     crate::LANGUAGES.contains(&lang)
 }
 
+fn distinct_inputs<T: Ord>(items: impl Iterator<Item = T>, limit: usize) -> BTreeSet<T> {
+    let mut entries = BTreeSet::new();
+    for item in items {
+        if entries.len() == limit {
+            break;
+        }
+        entries.insert(item);
+    }
+    entries
+}
+
+#[test]
+fn repeated_titles_dont_exhaust_translation_budget() {
+    let items = std::iter::repeat_n("wire", 5000).chain(["new", "extra"]);
+    assert_eq!(distinct_inputs(items, 2), BTreeSet::from(["wire", "new"]));
+}
+
 async fn translations(events: &[Event], lang: &str) -> Option<Texts> {
     if std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() != Ok("true") || !supported(lang) {
         return None;
     }
-    let entries: BTreeSet<_> = events
-        .iter()
-        .flat_map(|e| &e.sources)
-        .filter(|s| !s.social && supported(&s.lang) && s.lang != lang)
-        .flat_map(|s| {
-            let context = if s.local_only && s.text.is_empty() {
-                &s.private_preview
-            } else {
-                &s.text
-            };
-            [&s.title, context]
-                .into_iter()
-                .map(move |t| (s.lang.as_str(), lang, t.as_str()))
-        })
-        .filter(|(_, _, text)| !text.trim().is_empty() && text.chars().count() <= 1024)
-        .take(5000)
-        .collect();
+    let entries = distinct_inputs(
+        events
+            .iter()
+            .flat_map(|e| &e.sources)
+            .filter(|s| !s.social && supported(&s.lang) && s.lang != lang)
+            .flat_map(|s| {
+                let context = if s.local_only && s.text.is_empty() {
+                    &s.private_preview
+                } else {
+                    &s.text
+                };
+                [&s.title, context]
+                    .into_iter()
+                    .map(move |t| (s.lang.as_str(), lang, t.as_str()))
+            })
+            .filter(|(_, _, text)| !text.trim().is_empty() && text.chars().count() <= 1024),
+        5000,
+    );
     lookup(entries).await
 }
 

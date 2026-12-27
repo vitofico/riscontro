@@ -17,6 +17,7 @@ import {
   originCount,
   headlineOnly,
   type Story,
+  type Language,
 } from "./data";
 
 export type Scope =
@@ -34,7 +35,7 @@ export type Correction = "wrongCountry" | "duplicate" | "fewerVideos";
 export type Profile = {
   rules?: Record<string, FollowRule>;
   soften?: boolean;
-  exports?: Record<string, number>;
+  exports?: Record<string, number | Partial<Record<Language, number>>>;
   corrections?: Record<string, Correction>;
   initialized?: boolean;
   saved: string[];
@@ -467,7 +468,7 @@ function localChoices(id?: string) {
           (v === "duplicate" || v === "wrongCountry" || v === "fewerVideos"),
       ),
     ) as Record<string, Correction>;
-    const exports: Record<string, number> = {};
+    const exports: NonNullable<Profile["exports"]> = {};
     for (const [key, value] of Object.entries(saved.exports ?? {})) {
       if (
         typeof value === "number" &&
@@ -476,6 +477,11 @@ function localChoices(id?: string) {
         !Object.hasOwn(Object.prototype, key)
       )
         exports[key] = value;
+      else if (value && typeof value === "object" && !Object.hasOwn(Object.prototype,key)) {
+        const versions = Object.entries(value).filter(([lang,n]) =>
+          ["it","en","es","fr","de"].includes(lang) && typeof n === "number" && Number.isSafeInteger(n) && n >= 0);
+        if (versions.length) exports[key] = Object.fromEntries(versions);
+      }
     }
     return { soften: saved.soften === true, corrections, exports };
   } catch {

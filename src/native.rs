@@ -47,6 +47,7 @@ pub async fn read(
 ) -> Result<Vec<Claim>, String> {
     // Keep an otherwise sound first reading until a better cited one is available.
     // Never splice the second model's links into the first model's claims.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(45);
     let mut first = None;
     for luna in [true, false] {
         let path = if luna {
@@ -54,8 +55,9 @@ pub async fn read(
         } else {
             "anthropic/v1/messages"
         };
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
+        let attempt = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        let result = tokio::time::timeout_at(
+            deadline.min(attempt),
             model::router_request(base, token, payload(luna, lang, topic, reading), path),
         )
         .await

@@ -99,6 +99,7 @@ import "./briefing.css";
 import "./navigation.css";
 import { AccountButton, AuthGate, type Access } from "./Auth";
 import { WatchSettings, AskEdition } from "./coverageTools";
+import { WatchConflict } from "./WatchConflict";
 import { watched, matchWatches } from "./watch";
 import { authText } from "./authCopy";
 import {
@@ -918,7 +919,9 @@ function App({ access }: { access: Access }) {
             {settingsNotice}
           </p>
         )}
-        {sync.failed && (
+        {sync.conflict && <WatchConflict key={JSON.stringify(sync.conflict.choices)}
+          choices={sync.conflict.choices} lang={lang} disabled={sync.syncing} resolve={sync.resolve}/>}
+        {sync.failed && !sync.conflict && (
           <div className="sync-warning" role="alert">
             {a("syncError")} <button onClick={sync.retry}>{t("retry")}</button>
           </div>
@@ -1235,7 +1238,7 @@ function App({ access }: { access: Access }) {
                     onDownload={(downloaded) => {
                       setProfile((p) => ({
                         ...p,
-                        exports: recordExport(p, downloaded),
+                        exports: recordExport(p, downloaded, lang),
                       }));
                     }}
                   />
@@ -1269,11 +1272,12 @@ function App({ access }: { access: Access }) {
                           {countryName(e, lang)} <i /> {e.topic}
                           <time dateTime={storyDay(e)}>{date(storyDay(e), lang)}</time>
                         </div>
-                        {scope === "saved" && needsExport(e, profile.exports) &&
+                        {scope === "saved" && needsExport(e, profile.exports, lang) &&
                           storyIds(e).some(
-                            (id) =>
-                              profile.exports?.[id] !== undefined &&
-                              profile.exports[id] !== e.version,
+                            (id) => {
+                              const history = profile.exports?.[id];
+                              return typeof history === "object" && history[lang] !== undefined && history[lang] !== e.version;
+                            },
                           ) && <b>{t("freshVersion")}</b>}
                         {scope === "updates" && (
                           <b>

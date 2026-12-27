@@ -1,4 +1,4 @@
-import type { Story } from "./data";
+import type { Language, Story } from "./data";
 import { storyIds, type Profile } from "./profile";
 import { normalize } from "./signals";
 
@@ -16,18 +16,22 @@ export function changeSelection(current: Set<string>, matches: Story[], include:
   return next;
 }
 
-export function needsExport(story: Story, history: Profile["exports"]) {
-  return !storyIds(story).some(id => history?.[id] === story.version);
+export function needsExport(story: Story, history: Profile["exports"], lang: Language) {
+  return !storyIds(story).some(id => {
+    const item = history?.[id];
+    return typeof item === "object" && item[lang] === story.version;
+  });
 }
 
-export function recordExport(profile: Profile, downloaded: Story[]) {
+export function recordExport(profile: Profile, downloaded: Story[], lang: Language) {
   const saved = new Set(profile.saved);
   const versions = new Map(Object.entries(profile.exports ?? {}).filter(([id]) => saved.has(id)));
   for (const story of downloaded) {
     for (const id of storyIds(story)) {
       if (!saved.has(id)) continue;
+      const prior = versions.get(id);
       versions.delete(id);
-      versions.set(id, story.version);
+      versions.set(id, { ...(typeof prior === "object" ? prior : {}), [lang]:story.version });
     }
   }
   return Object.fromEntries([...versions].slice(-500));

@@ -20,13 +20,18 @@ export function filterLeads(
   filters: typeof defaultFilters,
 ) {
   const byId = new Map(events.map((story) => [story.id, story]));
+  const aliases = new Map<string, Story | null>();
+  for (const story of events) {
+    for (const id of new Set(story.aliases ?? []))
+      aliases.set(id, aliases.has(id) ? null : story);
+  }
   const terms = normalize(filters.query).split(" ");
   const results = posts.flatMap((post) => {
     if (filters.account && post.outlet !== filters.account) return [];
     if (filters.language && post.lang !== filters.language) return [];
     const text = normalize(post.outlet + " " + post.title);
     if (!terms.every((term) => text.includes(term))) return [];
-    const links = [...new Set(post.related)].flatMap((id) => byId.get(id) ?? []);
+    const links = [...new Set((post.related ?? []).flatMap(id => byId.get(id) ?? aliases.get(id) ?? []))];
     if (filters.related === "linked" && !links.length) return [];
     if (filters.related === "unlinked" && links.length) return [];
     return [{ post, links }];

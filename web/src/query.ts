@@ -13,7 +13,7 @@ const countries: Record<Story["country"], string[]> = {
   ],
   WORLD: ["Mondo", "Mundo", "World", "Monde", "Welt"],
 };
-const normalize = (text: string) =>
+export const normalize = (text: string) =>
   text
     .normalize("NFKD")
     .replace(/[‘’ʼ]/g, "'")

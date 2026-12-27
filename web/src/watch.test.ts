@@ -119,3 +119,16 @@ it("reports concurrent watch overflow instead of acknowledging a dropped phrase"
   expect(() => merge(base, {...base, watch: [...watch, "cats"]},
     {...base, watch: [...watch, "dogs"]})).toThrow("watch_limit");
 });
+
+it("lets readers resolve watch overflow while retaining unrelated edits",()=>{
+  const base=preferences({watch:[]},"it");
+  const phrases=Array.from({length:60},(_,i)=>"word"+i);
+  const mine={...base,watch:phrases.slice(0,30),saved:["local"]};
+  const remote={...base,watch:phrases.slice(30),following:["remote"]};
+  const chosen=phrases.filter((_,i)=>i%2===0);
+  const result=merge(base,mine,remote,chosen);
+  expect(new Set(result.watch)).toEqual(new Set(chosen));
+  expect(result.saved).toEqual(["local"]);
+  expect(result.following).toEqual(["remote"]);
+  expect(()=>merge(base,mine,remote,phrases)).toThrow("watch_limit");
+});

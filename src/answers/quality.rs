@@ -14,6 +14,40 @@ struct Detail {
     statements: usize,
 }
 
+// Keep decimal points and digit grouping inside a statement.
+fn statements(text: &str) -> impl Iterator<Item = &str> {
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    (0..=bytes.len()).filter_map(move |i| {
+        let end = match bytes.get(i) {
+            None => i,
+            Some(b'.')
+                if i > 0
+                    && bytes[i - 1].is_ascii_digit()
+                    && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) =>
+            {
+                return None;
+            }
+            Some(b'.' | b'!' | b'?' | b';' | b'\n') => i + 1,
+            _ => return None,
+        };
+        let sentence = &text[start..end];
+        start = end;
+        (!sentence.is_empty()).then_some(sentence)
+    })
+}
+
+#[test]
+fn decimal_statements() {
+    for number in ["3.5", "3,5", "1.234,56"] {
+        let s = format!("È aumentato del {number} per cento. Fine!");
+        assert_eq!(
+            statements(&s).collect::<Vec<_>>(),
+            [&s[..s.len() - 6], " Fine!"]
+        );
+    }
+}
+
 impl Detail {
     fn from(p: &Passage<'_>) -> Self {
         let title = terms(p.title);
@@ -23,7 +57,7 @@ impl Detail {
         let text = p.text.split("...").next().unwrap_or_default();
         let text = text.split('…').next().unwrap_or_default();
         let clipped = text.len() != p.text.len();
-        for sentence in text.split_inclusive(['.', '!', '?', ';', '\n']) {
+        for sentence in statements(text) {
             let sentence = sentence.trim();
             if clipped && !sentence.ends_with(['.', '!', '?', ';']) {
                 continue;

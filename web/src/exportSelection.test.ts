@@ -35,9 +35,13 @@ it("changes only matches and counts distinct current reports", () => {
 
 it("records downloads against saved aliases and preserves excluded versions", () => {
   const profile = { ...empty, saved: ["before", "two"], exports: { before: 1, two: 3, removed: 1 } };
-  expect(needsExport(story, undefined)).toBe(true);
-  expect(needsExport(story, profile.exports)).toBe(true);
-  const versions = recordExport(profile, [story]);
-  expect(versions).toEqual({ before: 2, two: 3 });
-  expect(needsExport(story, versions)).toBe(false);
+  expect(needsExport(story, undefined,"it")).toBe(true);
+  expect(needsExport(story, profile.exports,"it")).toBe(true);
+  const versions = recordExport(profile, [story],"it");
+  expect(versions).toEqual({ before: {it:2}, two: 3 });
+  expect(needsExport(story, versions,"it")).toBe(false);
+  expect(needsExport(story, versions,"es")).toBe(true);
+  const both = recordExport({...profile,exports:versions},[story],"es");
+  expect(needsExport(story,both,"it")).toBe(false);
+  expect(needsExport(story,both,"es")).toBe(false);
 });

@@ -134,15 +134,22 @@ function edits(before: string[], mine: string[], remote: string[]) {
     ]),
   );
 }
+export function watchChoices(before: Preferences, mine: Preferences, remote: Preferences) {
+  return watched(edits(before.watch, mine.watch, remote.watch), 2 * watchLimit);
+}
+
 export function merge(
   before: Preferences,
   mine: Preferences,
   remote: Preferences,
+  selected?: string[],
 ) {
   // Leave local edits pending and surface the existing sync failure state
   // when combining concurrent additions exceeds the server limit.
-  const watch = watched(edits(before.watch, mine.watch, remote.watch), watchLimit + 1);
-  if (watch.length > watchLimit) throw new Error("watch_limit");
+  const choices = watchChoices(before, mine, remote);
+  const watch = selected === undefined ? choices : choices.filter(item => selected.includes(item));
+  if (watch.length > watchLimit || (selected && watch.length !== selected.length))
+    throw new Error("watch_limit");
   const read = { ...remote.read };
   for (const id of Object.keys(before.read))
     if (!mine.read[id] && same(read[id], before.read[id])) delete read[id];
@@ -209,6 +216,7 @@ export function useSync(
   lang: Language,
   apply: (p: Preferences) => void,
 ) {
+  const [conflict, setConflict] = useState<{next: Revision; choices: string[]}>();
   const [failed, fail] = useState(false);
   const [syncing, status] = useState(false);
   const base = useRef(account?.initial.profile ?? preferences(null, lang));
@@ -223,11 +231,17 @@ export function useSync(
     current.current = pref;
     if (account && !same(base.current, pref)) void flush();
   }, [key]);
-  function accept(next: Revision) {
+  function accept(next: Revision, selected?:string[]) {
     const remote = next.profile ?? preferences(null, lang);
+    const choices = watchChoices(base.current, current.current, remote);
+    if (!selected && choices.length > watchLimit) {
+      setConflict({next, choices});
+      throw new Error("watch_limit");
+    }
+    setConflict(undefined);
     const combined = same(base.current, current.current)
       ? remote
-      : merge(base.current, current.current, remote);
+      : merge(base.current, current.current, remote, selected);
     base.current = remote;
     revision.current = next.revision;
     if (!same(current.current, combined)) {
@@ -287,5 +301,15 @@ export function useSync(
       clearInterval(timer);
     };
   }, []);
-  return { failed, syncing, retry: () => void flush(true) };
+  function resolve(selected: string[]) {
+    if (!conflict || pending.current || selected.length > watchLimit) return;
+    const choices = watchChoices(base.current, current.current, conflict.next.profile ?? preferences(null,lang));
+    if (!same(choices, conflict.choices)) {
+      void flush(true);
+      return;
+    }
+    accept(conflict.next, selected);
+    void flush();
+  }
+  return { conflict, resolve, failed, syncing, retry: () => void flush(true) };
 }

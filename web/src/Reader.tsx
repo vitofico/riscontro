@@ -701,6 +701,13 @@ export function Ask({
           onClick={()=>submit(true)}>
           <BookOpen size={19}/>{waiting ? l.loading : event.id.startsWith("research-") ? ui.details : copy.explore}
         </button>
+        {web && !found && !skipped.length && <small>{{
+          en:"Managed web search has 45 seconds across providers. Verification may take longer.",
+          it:"La ricerca web gestita ha 45 secondi totali per tutti i fornitori. La verifica può richiedere più tempo.",
+          es:"La búsqueda web gestionada tiene 45 segundos entre proveedores. La verificación puede tardar más.",
+          fr:"La recherche web gérée dispose de 45 secondes au total. La vérification peut durer plus longtemps.",
+          de:"Die verwaltete Websuche hat insgesamt 45 Sekunden. Die Prüfung kann länger dauern."
+        }[lang]}</small>}
         <details className="explore">
           <summary>{ui.options}</summary>
           <small>{ui.why}</small>

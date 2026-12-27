@@ -33,6 +33,22 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test Rust, web, feeds, database, reader and authentication
         run: bash .github/ci/test.sh
+  preview-image:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          push: false
+          cache-from: type=gha,scope=riscontro-image
   image:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

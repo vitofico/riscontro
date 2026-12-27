@@ -1,11 +1,12 @@
 import {createPortal} from "react-dom";
 import {useState, type ReactNode} from "react";
-import {originLink, type Article, type Claim, type Language} from "./data";
+import {normalize} from "./query";
+import {originCount,originLink, type Article, type Claim, type Language} from "./data";
 import {readingCopy} from "./reading";
 import {studio} from "./studioCopy";
 import {BookOpen, Check, Copy, Bookmark, ChevronRight, ChevronLeft} from "lucide-react";
 
-export const filters = ["all","figures","single","multi","marked"] as const;
+export const filters = ["all","figures","single","multi","independent","marked"] as const;
 
 export function citedText(claims:Claim[], sources:Article[]) {
   const ids = [...new Set(claims.flatMap(c=>c.sources))];
@@ -15,10 +16,11 @@ export function citedText(claims:Claim[], sources:Article[]) {
     +"\n\n"+reports.map((s,i)=>"["+(i+1)+"] "+s!.outlet+" · "+s!.title+" "+(originLink(s!.url)??"")).join("\n");
 }
 
-export function matchText(c:Claim, query:string, source:string, filter:typeof filters[number], marked:boolean) {
+export function matchText(c:Claim, query:string, source:string, filter:typeof filters[number], marked:boolean, sources:Article[]=[]) {
   const count = new Set(c.sources).size;
-  return (!source || c.sources.includes(source)) && c.text.toLowerCase().includes(query.trim().toLowerCase()) &&
-    ({all:true,figures:/\p{N}/u.test(c.text),single:count===1,multi:count>1,marked})[filter];
+  return (!source || c.sources.includes(source)) && normalize(c.text).includes(normalize(query.trim())) &&
+    ({all:true,figures:/\p{N}/u.test(c.text),single:count===1,multi:count>1,
+      independent:filter==="independent" && originCount({sources:sources.filter(s=>c.sources.includes(s.id) && s.origin && s.outlet && !s.context_only)})>1,marked})[filter];
 }
 
 export function Studio({claims,sources,lang,busy,explain,children,toolSlot}:{
@@ -39,7 +41,7 @@ export function Studio({claims,sources,lang,busy,explain,children,toolSlot}:{
   const [copied,confirm]=useState("");
   const [manual,fallback]=useState("");
   const ids=[...new Set(claims.flatMap(c=>c.sources))];
-  const matches=claims.filter(c=>matchText(c,query,source,filter,marks.has(c)));
+  const matches=claims.filter(c=>matchText(c,query,source,filter,marks.has(c),sources));
   const pos=Math.max(0,Math.min(matches.length-1,page));
   const shown=focus?matches.slice(pos,pos+1):matches;
   const text=citedText(shown,sources);

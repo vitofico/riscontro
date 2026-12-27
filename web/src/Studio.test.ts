@@ -28,3 +28,14 @@ describe("reading tools",()=>{
     }
   });
 });
+
+it("distinguishes publication counts from distinct reporting and folds accents",()=>{
+  const claim:Claim={kind:"overview",text:"Sánchez",sources:["x","y"]};
+  const first={id:"x",outlet:"One",origin:"Wire"} as Article;
+  const second={...first,id:"y",outlet:"Two"};
+  const eligible=(other:Article)=>matchText(claim,"sanchez","","independent",false,[first,other]);
+  expect(eligible(second)).toBe(false);
+  expect(eligible({...second,origin:"Desk"})).toBe(true);
+  expect(eligible({...second,origin:"Desk",primary:true})).toBe(false);
+  expect(matchText(claim,"sanchez","","multi",false)).toBe(true);
+});

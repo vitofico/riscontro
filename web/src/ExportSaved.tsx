@@ -28,7 +28,7 @@ export function ExportSaved({
   events: Story[];
   lang: Language;
   live: boolean;
-  history?: Record<string, number>;
+  history?: import("./profile").Profile["exports"];
   soften: boolean;
   onDownload: (downloaded: Story[]) => void;
 }) {
@@ -118,7 +118,7 @@ export function ExportSaved({
             onClick={() => select(new Set(matches.map(s => s.id)))}>
             {r("onlyResults")}
           </button>}
-          <button onClick={() => select(new Set(stories.filter(s => needsExport(s, history)).map(s => s.id)))}>{fresh}</button>
+          <button onClick={() => select(new Set(stories.filter(s => needsExport(s, history, lang)).map(s => s.id)))}>{fresh}</button>
         </div>
         <div className="choices">
           {!matches.length && <small>{t("emptyFeed")}</small>}

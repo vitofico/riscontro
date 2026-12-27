@@ -632,6 +632,20 @@ async fn poll(
     Some(rows)
 }
 
+fn plausible_publication(timestamp: &str, now: DateTime<Utc>) -> bool {
+    timestamp.is_empty()
+        || DateTime::parse_from_rfc3339(timestamp)
+            .is_ok_and(|at| at <= now + chrono::Duration::minutes(5))
+}
+
+#[test]
+fn quarantine_future_publications_until_near_release() {
+    let now = "2026-04-04T06:00:00Z".parse::<DateTime<Utc>>().unwrap();
+    assert!(!plausible_publication("2026-04-04T23:00:00Z", now));
+    assert!(plausible_publication("2026-04-04T08:05:00+02:00", now));
+    assert!(plausible_publication("", now));
+}
+
 pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, String> {
     let raw = crate::catalogue::feeds().map_err(|_| "invalid catalogue")?;
     let mut feeds: Vec<Feed> = serde_json::from_value(raw).map_err(|_| "invalid catalogue")?;
@@ -639,9 +653,10 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
     if let Some(db) = db {
         validators::prune(db, &feeds).await;
     }
-    let today = Utc::now().date_naive();
-    let batches = stream::iter(feeds)
-        .map(|feed| async move {
+    let now = Utc::now();
+    let today = now.date_naive();
+    let mut batches = stream::iter(feeds.into_iter().enumerate())
+        .map(|(index, feed)| async move {
             let mut intake = Intake::default();
             let rows = match tokio::time::timeout(
                 Duration::from_secs(10),
@@ -655,21 +670,23 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
                 }
                 Ok(rows) => rows.unwrap_or_default(),
             };
-            (feed, intake, rows)
+            (index, feed, intake, rows)
         })
-        .buffered(4)
+        .buffer_unordered(4)
         .collect::<Vec<_>>()
         .await;
+    // Completion order must never decide which duplicate wins.
+    batches.sort_unstable_by_key(|batch| batch.0);
     let mut seen = HashSet::new();
     let mut sources = Vec::new();
     let mut health = Vec::new();
     let today_label = today.to_string();
-    for (feed, mut intake, mut rows) in batches {
+    for (_, feed, mut intake, mut rows) in batches {
         rows.retain(|s| {
-            let fresh = s
-                .date
-                .parse::<NaiveDate>()
-                .is_ok_and(|d| (0..=14).contains(&(today - d).num_days()));
+            let fresh = plausible_publication(&s.published_at, now)
+                && s.date
+                    .parse::<NaiveDate>()
+                    .is_ok_and(|d| (0..=14).contains(&(today - d).num_days()));
             if !fresh {
                 intake.expired += 1;
             }
