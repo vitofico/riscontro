@@ -5,4 +5,6 @@
     <string name="size_preferences">Preferencias</string>
     <string name="speech_engine">Motor de voz</string>
     <string name="update_only">Fecha de actualización</string>
+    <string name="retrospective">Retrospectiva publicada</string>
+    <string name="refresh_recoveries">Recuperaciones por petición condicional desde el inicio</string>
 </resources>

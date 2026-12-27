@@ -168,7 +168,7 @@ internal fun StoryDateline(story: Story) {
     val locale = LocalReaderResources.current.configuration.locales[0]
     val section = listOf(localCountry(story.country), story.topic).filter(String::isNotBlank).distinct()
     val colors = MaterialTheme.colorScheme
-    val date = displayDay(story.localDay())
+    val date = story.reportDate()
     Text(buildAnnotatedString {
         if (section.isNotEmpty()) {
             withStyle(SpanStyle(color = colors.primary, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)) {
@@ -206,4 +206,16 @@ internal fun CardStatus(story: Story, profile: Profile) {
             withStyle(SpanStyle(color = colors.primary)) { append(" · " + status.joinToString(" · ")) }
         }
     }, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+}
+
+@Composable
+internal fun Story.reportDate(): String {
+    val reports = sources.filter { !it.social && it.date == date }
+    val day = displayDay(localDay())
+    return when {
+        reports.isEmpty() -> day
+        reports.all { it.retrospective } -> tr(R.string.retrospective) + " · " + day
+        reports.all { it.update_only || it.retrospective } -> tr(R.string.update_only) + " · " + day
+        else -> day
+    }
 }

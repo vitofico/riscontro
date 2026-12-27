@@ -91,6 +91,19 @@ internal class SpeechRun {
     fun accepts(token: Int) = token == generation
 }
 
+internal class SpeechInterruption(private val stop: () -> Unit) {
+    private var interrupted = false
+    fun focus(change: Int) { if (change < 0) disconnected() }
+    fun disconnected() {
+        if (interrupted) return
+        interrupted = true
+        stop()
+    }
+}
+
+internal fun speechLatency(requested: Long, initialized: Long, started: Long) =
+    (initialized - requested) to (started - initialized)
+
 private class Speaker(
     private val found: (VoiceChoices) -> Unit,
     private val progress: (Int) -> Unit,
@@ -164,13 +177,14 @@ private class Speaker(
             val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
             val audio = context.getSystemService(AudioManager::class.java)
+            val interruption = SpeechInterruption { finish(false) }
             val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(attributes).setWillPauseWhenDucked(true)
-                .setOnAudioFocusChangeListener({ if (it < 0) finish(false) }, handler).build()
+                .setOnAudioFocusChangeListener({ interruption.focus(it) }, handler).build()
             if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return@guarded finish(false)
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
-                    if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) finish(false)
+                    if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) interruption.disconnected()
                 }
             }
             release = {
@@ -228,8 +242,9 @@ private class Speaker(
                                 handler.post {
                                     if (playback.accepts(run) && !firstAudio && id?.toIntOrNull() == current) {
                                         firstAudio = true
-                                        android.util.Log.d("RiscontroSpeech", "setup_ms=" + (initialized - requested) +
-                                            " first_start_ms=" + (began - initialized))
+                                        val (setup, latency) = speechLatency(requested, initialized, began)
+                                        android.util.Log.d("RiscontroSpeech", "setup_ms=" + setup +
+                                            " first_start_ms=" + latency)
                                     }
                                 }
                             }
@@ -281,13 +296,16 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
     var quiet by remember { mutableStateOf(false) }
     val labels = if (extended) mapOf("correction" to tr(R.string.correction),
         "disputed" to tr(R.string.disputed), "uncertain" to tr(R.string.uncertain)) else emptyMap()
-    var shorter by remember(stories, language) { mutableStateOf(false) }
-    val all = remember(stories, language, live, labels, shorter) {
-        listeningPassages(narration(stories, language, live, labels), if (shorter) 80 else 180)
+    val all = remember(stories, language, live, labels) {
+        listeningPassages(narration(stories, language, live, labels))
     }
     if (all.isEmpty()) return
-    val segments = remember(all, single, language) { if (single) all.filter { it.language == language } else all }
-    key(segments) {
+    val base = remember(all, single, language) { if (single) all.filter { it.language == language } else all }
+    var shorter by remember(base) { mutableIntStateOf(-1) }
+    var retry by remember(base) { mutableStateOf(false) }
+    var enginePackage by remember { mutableStateOf<String?>(null) }
+    val segments = remember(base, shorter) { retryPassages(base, shorter) }
+    key(segments, shorter) {
         val groups = remember(segments) { segments.indices.groupBy { segments[it].story } }
         var playing by remember { mutableStateOf(false) }
         var startup by remember { mutableStateOf(false) }
@@ -305,7 +323,6 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
         LifecycleResumeEffect(Unit) {
             onPauseOrDispose { speaker.stop(); playing = false }
         }
-        var enginePackage by remember { mutableStateOf<String?>(null) }
         if (queue && !playing) {
             LifecycleResumeEffect(enginePackage) {
                 voices = emptyMap()
@@ -330,6 +347,12 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
             if (hold) return
             playing = true
             speaker.play(context, playbackQueue(segments, index, stopAfter), index, partial, rate, preferred, enginePackage)
+        }
+        LaunchedEffect(shorter) {
+            if (retry && shorter in segments.indices) {
+                retry = false
+                play(shorter)
+            }
         }
         fun step(position: Int) = play(position, skipping, hold = !playing && !failed && missing.isEmpty())
         val story = segments.getOrNull(index)?.story
@@ -382,7 +405,7 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
                 }
             }
             if (failed || missing.isNotEmpty()) {
-                if (failed && !startup && !shorter) TextButton({ shorter = true }) { Text(tr(R.string.short_retry)) }
+                if (failed && !startup && shorter < 0 && index in base.indices && base[index].text.length > 80) TextButton({ retry = true; shorter = index }) { Text(tr(R.string.short_retry)) }
                 Text(if (startup) tr(R.string.speech_init) else if (failed) tr(R.string.voice_failed) else tr(R.string.voice_missing, missing.joinToString()),
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
                 if (missing.isNotEmpty()) {
@@ -480,3 +503,7 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
         )
     }
 }
+
+// Keep every completed passage in place so the old index starts the retry.
+internal fun retryPassages(base: List<Segment>, index: Int) =
+    if (index !in base.indices) base else base.take(index) + listeningPassages(base.drop(index), 80)

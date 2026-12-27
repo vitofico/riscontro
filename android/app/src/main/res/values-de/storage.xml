@@ -5,4 +5,6 @@
     <string name="size_preferences">Einstellungen</string>
     <string name="speech_engine">Sprachsynthese</string>
     <string name="update_only">Aktualisierungsdatum</string>
+    <string name="retrospective">Rückblick veröffentlicht</string>
+    <string name="refresh_recoveries">Wiederholungen je bedingter Anfrage seit Start</string>
 </resources>

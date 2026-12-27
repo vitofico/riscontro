@@ -230,7 +230,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             }
             TextButton({ open(other.id) }, Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(displayDay(other.localDay()) + " · " + tr(relation), style = MaterialTheme.typography.labelMedium)
+                    Text(other.reportDate() + " · " + tr(relation), style = MaterialTheme.typography.labelMedium)
                     Text(other.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 }
             }

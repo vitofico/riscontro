@@ -4,6 +4,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ListeningTest {
+    @Test fun shorterRetryStartsAtFailure() {
+        val base = listOf(Segment("en","a ".repeat(70),1),Segment("en","word ".repeat(28),2))
+        val retry = retryPassages(base,1)
+        assertSame(base.first(),retry.first())
+        assertTrue(retry.size > 2)
+        assertEquals(2,retry[1].story)
+        assertTrue(retry.drop(1).all { it.text.length <= 80 })
+    }
+    @Test fun reconnectWaitsForDeliberatePlay() {
+        var stops=0
+        val playback=SpeechRun()
+        val run=playback.generation
+        val audio=SpeechInterruption { stops++; playback.cancel() }
+        audio.disconnected()
+        audio.focus(-1)
+        audio.focus(1)
+        assertEquals(1,stops)
+        assertFalse(playback.accepts(run))
+    }
+    @Test fun syntheticStartupAndFirstUtteranceUseSeparateClocks() {
+        assertEquals(220L to 30L, speechLatency(100,320,350))
+        assertEquals(20L to 230L, speechLatency(100,120,350))
+    }
+
     @Test fun shorterRetryRetainsWordsAndStory() {
         val segment = Segment("en", "spring ".repeat(42).trim(), 3)
         val short = listeningPassages(listOf(segment), 80)

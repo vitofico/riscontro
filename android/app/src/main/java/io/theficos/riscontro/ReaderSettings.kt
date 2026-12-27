@@ -306,6 +306,7 @@ private fun StorageEstimate(snapshot: Snapshot) {
     var requested by remember { mutableStateOf(false) }
     TextButton({ requested = !requested }, Modifier.expandedState(requested)) { Text(tr(R.string.storage_size)) }
     if (requested) {
+        Text(tr(R.string.refresh_recoveries) + " · " + recoveryCount.get() + " / " + conditionalCount.get())
         val sizes by produceState<List<Long>?>(null, snapshot) {
             value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { snapshot.retainedBytes() }
         }

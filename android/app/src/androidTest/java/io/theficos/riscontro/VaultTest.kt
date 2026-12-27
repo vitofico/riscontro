@@ -1,6 +1,7 @@
 package io.theficos.riscontro
 
 import androidx.room.Room
+import okhttp3.ResponseBody.Companion.toResponseBody
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
@@ -9,6 +10,43 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class VaultTest {
+    @Test fun nearLimitEditionMemory() {
+        val item=Story("a",1,"Report","2026-03-01","Local","IT",emptyList(),summary="x".repeat(22000))
+        val encoded = json.encodeToString(Edition.serializer(), Edition(
+            List(530){item.copy(id="report"+it)},Budget(1,10,50))).toByteArray()
+        assertTrue(encoded.size in (11*1024*1024)..EDITION_BYTES.toInt())
+        val api=Api("https://example.org")
+        val runtime=Runtime.getRuntime()
+        fun used()=runtime.totalMemory()-runtime.freeMemory()
+        fun sample(streaming:Boolean):Long {
+            val body=encoded.toResponseBody()
+            System.gc()
+            val base=used()
+            val active=java.util.concurrent.atomic.AtomicBoolean(true)
+            var peak=base
+            val sampler=kotlin.concurrent.thread {
+                while(active.get()) {
+                    peak=maxOf(peak,used())
+                    Thread.sleep(2)
+                }
+            }
+            try {
+                val parsed=if(streaming) api.streamEdition(body)
+                    else json.decodeFromString(Edition.serializer(),body.string())
+                assertEquals(530,parsed.events.size)
+                assertEquals(22000,parsed.events.last().summary.length)
+            } finally {
+                active.set(false)
+                sampler.join()
+                body.close()
+            }
+            return peak-base
+        }
+        val whole=sample(false)
+        val stream=sample(true)
+        android.util.Log.i("RiscontroBench","edition_bytes="+encoded.size+" whole_delta="+whole+" stream_delta="+stream)
+    }
+
     @android.annotation.SuppressLint("MissingPermission")
     @Test fun deliveredBeforeSnapshotCommit() {
         val registry = InstrumentationRegistry.getInstrumentation()

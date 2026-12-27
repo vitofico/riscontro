@@ -50,6 +50,7 @@ internal val defaultHttp = OkHttpClient.Builder()
 internal val inferenceHttp = defaultHttp.newBuilder()
     .readTimeout(70, TimeUnit.SECONDS).callTimeout(75, TimeUnit.SECONDS).build()
 
+internal val conditionalCount = java.util.concurrent.atomic.AtomicLong()
 internal val recoveryCount = java.util.concurrent.atomic.AtomicLong()
 
 internal class Api(
@@ -64,7 +65,7 @@ internal class Api(
     private class Reply(val first: String, val cookie: Cookie?, val tag: String?, val unchanged: Boolean = false, val edition: Edition? = null)
 
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-    private fun streamEdition(body: ResponseBody): Edition {
+    internal fun streamEdition(body: ResponseBody): Edition {
         val total = body.contentLength()
         var received = 0L
         var last = -2
@@ -96,6 +97,7 @@ internal class Api(
         val transport = if (inference && http === defaultHttp) inferenceHttp else http
         val editionRequest = path.startsWith("/api/v1/edition?")
         val call = transport.newCall(request.build())
+        if (editionRequest && tag != null) conditionalCount.incrementAndGet()
         if (editionRequest) active(call)
         try {
         call.execute().use { response ->

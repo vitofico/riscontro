@@ -120,7 +120,11 @@ class ApiTest {
                 it.response(edition, 200, "ETag", "\"new\"")
             }
         }
+        val before = recoveryCount.get()
+        val requests = conditionalCount.get()
         val (fresh, tag) = client.edition("en", snapshot)
+        assertEquals(before+1, recoveryCount.get())
+        assertEquals(requests+1, conditionalCount.get())
         assertEquals(2, count)
         assertEquals("\"new\"", tag)
         assertEquals(5, fresh.budget.limit)
@@ -149,6 +153,18 @@ class ApiTest {
             Api(host, null, http, active = { if (it != null) it.cancel() else cleared = true }).edition("en", Snapshot())
         }
         assertTrue(cleared)
+    }
+
+    @Test fun chunkedProgressNeverInventsAPercentage() {
+        val percentages = mutableListOf<Int>()
+        val body = object:ResponseBody() {
+            private val bytes=Buffer().writeUtf8(edition)
+            override fun contentType():MediaType? = null
+            override fun contentLength() = -1L
+            override fun source() = bytes
+        }
+        Api(host,progress={percentages.add(it)}).streamEdition(body)
+        assertEquals(listOf(-1),percentages)
     }
 
     @Test fun responseLimitsApplyBeforeDecodingAndPreserveCache() {

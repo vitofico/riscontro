@@ -22,7 +22,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val published_at: String = "", val updated_at: String = "", val format: String = "",
     val related: List<String> = emptyList(), val keywords: String = "",
     val byline: String = "", val social: Boolean = false, val local_only: Boolean = false,
-    val joint_agencies: List<String> = emptyList(), val update_only: Boolean = false
+    val joint_agencies: List<String> = emptyList(), val update_only: Boolean = false, val retrospective: Boolean = false
 ) {
     val credit get() = joint_agencies.joinToString(" · ").ifBlank { origin }
     val aiEligible get() = !local_only && !social && (title.isNotBlank() || text.isNotBlank())

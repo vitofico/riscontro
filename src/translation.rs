@@ -63,7 +63,41 @@ fn translation_preview_keeps_complete_sentences() {
     assert_eq!(preview(&s), "Price 1.25 today.");
     assert_eq!(preview(&"x".repeat(1025)), "");
 }
-async fn translations(events: &[Event], lang: &str) -> Option<Texts> {
+type Input<'a> = (&'a str, &'a str, &'a str);
+
+fn translation_page(entries: &[Input<'_>], round: usize) -> std::ops::Range<usize> {
+    // Match both limits enforced by the local worker, including JSON escaping.
+    let mut pages = Vec::new();
+    let mut start = 0;
+    let mut bytes = 2;
+    for (index, entry) in entries.iter().enumerate() {
+        let size = serde_json::to_vec(entry).expect("translation tuple").len();
+        if index - start >= 5000 || bytes + size + usize::from(index > start) > 3_000_000 {
+            pages.push(start..index);
+            start = index;
+            bytes = 2;
+        }
+        bytes += size + usize::from(index > start);
+    }
+    pages.push(start..entries.len());
+    pages[round % pages.len()].clone()
+}
+
+#[test]
+fn warm_cycle_advances_by_distinct_inputs_and_json_bytes() {
+    let mut entries = vec![("it", "en", "headline"); 5001];
+    entries[5000].2 = "late";
+    assert_eq!(translation_page(&entries, 0), 0..5000);
+    assert_eq!(translation_page(&entries, 1), 5000..5001);
+    let heavy = "界".repeat(1024);
+    let entries = vec![("it", "en", heavy.as_str()); 1200];
+    let first = translation_page(&entries, 0);
+    assert!(first.end < 1200);
+    assert_eq!(translation_page(&entries, 1), first.end..1200);
+    assert!(serde_json::to_vec(&entries[first]).unwrap().len() <= 3_000_000);
+}
+
+async fn translations(events: &[Event], lang: &str, warm: Option<usize>) -> Option<Texts> {
     if std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() != Ok("true") || !supported(lang) {
         return None;
     }
@@ -87,11 +121,37 @@ async fn translations(events: &[Event], lang: &str) -> Option<Texts> {
         .chain(details)
         .filter(|(_, _, text)| !text.trim().is_empty() && text.chars().count() <= 1024)
         .filter(|item| seen.insert(*item))
-        .take(5000)
-        .collect();
-    let entries: Vec<_> = entries;
+        .collect::<Vec<_>>();
     let total = entries.len();
-    let result = ordered_lookup(entries).await;
+    let page = translation_page(&entries, warm.unwrap_or(0));
+    // Keep interactive priority on the first page. Fetch already warm overflow
+    // without queueing extra translation work or extending the request deadline.
+    let cached = async {
+        let mut texts = Texts::new();
+        if warm.is_none() {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            let mut start = page.end;
+            while start < entries.len() {
+                let end = start + translation_page(&entries[start..], 0).end;
+                let Ok(Some(found)) = tokio::time::timeout_at(
+                    deadline,
+                    checked_lookup(entries[start..end].to_vec(), &mut BTreeSet::new(), true),
+                )
+                .await
+                else {
+                    break;
+                };
+                texts.extend(found);
+                start = end;
+            }
+        }
+        texts
+    };
+    let (mut result, overflow) =
+        tokio::join!(ordered_lookup(entries[page.clone()].to_vec()), cached);
+    if !overflow.is_empty() {
+        result.get_or_insert_with(Texts::new).extend(overflow);
+    }
     let translated = result.as_ref().map_or(0, Texts::len);
     eprintln!(
         "Edition translation target={lang} translated={translated} pending={} unsupported={}",
@@ -240,12 +300,13 @@ async fn lookup(entries: BTreeSet<(&str, &str, &str)>) -> Option<Texts> {
     ordered_lookup(entries.into_iter().collect()).await
 }
 async fn ordered_lookup(entries: Vec<(&str, &str, &str)>) -> Option<Texts> {
-    checked_lookup(entries, &mut BTreeSet::new()).await
+    checked_lookup(entries, &mut BTreeSet::new(), false).await
 }
 
 async fn checked_lookup(
     entries: Vec<(&str, &str, &str)>,
     rejected: &mut BTreeSet<(String, String)>,
+    cache_only: bool,
 ) -> Option<Texts> {
     if entries.is_empty() {
         return None;
@@ -287,12 +348,12 @@ async fn checked_lookup(
     }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     let (mut results, pending) =
-        tokio::time::timeout_at(deadline, request(&client, &entries, false))
+        tokio::time::timeout_at(deadline, request(&client, &entries, cache_only))
             .await
             .ok()??;
     // The worker continues translating after returning a partial response.
     // Retry only missing positions. Cache-only reads cannot enqueue duplicates.
-    if pending {
+    if pending && !cache_only {
         let missing: Vec<_> = results
             .iter()
             .enumerate()
@@ -646,7 +707,8 @@ pub(crate) async fn citations(
         48,
     );
     let mut rejected = BTreeSet::new();
-    let Some(translations) = checked_lookup(entries.into_iter().collect(), &mut rejected).await
+    let Some(translations) =
+        checked_lookup(entries.into_iter().collect(), &mut rejected, false).await
     else {
         return;
     };
@@ -674,7 +736,7 @@ fn compact_previews(events: &mut [Event]) {
 
 pub async fn present(events: &mut [Event], lang: &str) {
     compact_previews(events);
-    let texts = translations(events, lang).await.unwrap_or_default();
+    let texts = translations(events, lang, None).await.unwrap_or_default();
     apply(events, lang, &texts);
     // The Italian edition must not fill a missing translated excerpt with
     // a foreign preview. Source details still contain the original wording.
@@ -764,18 +826,16 @@ mod italian_edition {
 // Prepare all five presentations from the shared public feed. Per-reader
 // rendering still reconstructs context solely from the visible source set.
 pub async fn warm(db: crate::store::Database) {
-    let mut offset = 0;
+    let mut round: usize = 0;
     loop {
         if let Ok(mut events) = db.events("en").await
             && !events.is_empty()
         {
             compact_previews(&mut events);
-            offset %= events.len();
-            events.rotate_left(offset);
-            offset += 1;
             for target in crate::LANGUAGES {
-                let _ = translations(&events, target).await;
+                let _ = translations(&events, target, Some(round)).await;
             }
+            round = round.wrapping_add(1);
         }
         tokio::time::sleep(Duration::from_secs(90)).await;
     }

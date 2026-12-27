@@ -5,4 +5,6 @@
     <string name="size_preferences">Preferences</string>
     <string name="speech_engine">Speech engine</string>
     <string name="update_only">Update date</string>
+    <string name="retrospective">Retrospective published</string>
+    <string name="refresh_recoveries">Recoveries per conditional request since launch</string>
 </resources>
