@@ -146,3 +146,36 @@ it("discards a late response from a previous identity", async () => {
     name: "AbortError",
   });
 });
+
+import { upcomingRuns } from "./Settings";
+it("previews two scheduled UTC runs through Madrid daylight saving",()=>{
+  const runs=upcomingRuns(7,Date.parse("2026-03-28T06:00:00Z"));
+  const local=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Madrid",hour:"2-digit",minute:"2-digit"});
+  expect(runs.map(d=>local.format(d))).toEqual(["08:00","09:00"]);
+});
+
+it("prevents a future cursor from dominating a deliberate read",()=>{
+  const base=preferences(empty,"en");
+  const cursor={at:Date.now(),version:3,date:"2026-03-01",ids:["x"]};
+  const local={...base,read:{x:cursor}};
+  const remote={...base,read:{x:{...cursor,at:cursor.at+86400000,version:2}}};
+  expect(merge(base,local,remote).read.x.version).toBe(3);
+  expect(merge(base,remote,local).read.x.version).toBe(3);
+});
+it("retains concurrent changes through an acknowledged save and a retry",()=>{
+  const base=preferences(empty,"en");
+  const sent={...base,saved:["one"]};
+  const later={...sent,saved:["one","two"]};
+  const server={...sent,following:["remote"]};
+  expect(merge(sent,later,server)).toMatchObject({following:["remote"],saved:["one","two"]});
+  expect(merge(base,sent,sent)).toEqual(sent);
+});
+it("fails visibly on excessive explicit data and bounds tied multilingual cursors",()=>{
+  const base=preferences(empty,"de");
+  expect(()=>bounded({...base,saved:["語".repeat(40000)]})).toThrow("profile_size");
+  const records=Array.from({length:501},(_,i)=>["Über"+i,{at:1,version:1,ids:["語".repeat(100)],date:"2026-03-10"}]);
+  const pack=()=>bounded({...base,read:Object.fromEntries(records)});
+  const first=pack();records.reverse();
+  expect(pack()).toEqual(first);
+  expect(new TextEncoder().encode(JSON.stringify(first)).length).toBeLessThanOrEqual(94*1024);
+});

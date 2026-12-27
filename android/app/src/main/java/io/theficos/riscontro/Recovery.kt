@@ -59,3 +59,16 @@ internal inline fun persistSession(session: Session, persist: (Snapshot) -> Unit
         throw e
     }
 }
+
+// Carry receipts only to a single surviving alias at the same evidence version.
+internal fun Snapshot.currentReceipts(): Set<String> {
+    val stories = edition?.events.orEmpty()
+    val active = stories.map { it.id }.toSet()
+    val owners = stories.flatMap { it.aliases.distinct() }.groupingBy { it }.eachCount()
+    val receipts = announced.toMutableSet()
+    for (story in stories) {
+        if (story.aliases.any { it !in active && owners[it] == 1 && "$it:${story.version}" in announced })
+            receipts.add("${story.id}:${story.version}")
+    }
+    return receipts
+}

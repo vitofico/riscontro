@@ -151,10 +151,13 @@ export function merge(
   if (watch.length > watchLimit || (selected && watch.length !== selected.length))
     throw new Error("watch_limit");
   const read = { ...remote.read };
+  // Do not let a clock set far ahead win against a later deliberate read.
+  const ceiling = Date.now()+300000;
+  const time = (stamp:number) => stamp>ceiling ? 0 : stamp;
   for (const id of Object.keys(before.read))
     if (!mine.read[id] && same(read[id], before.read[id])) delete read[id];
   for (const [id, value] of Object.entries(mine.read)) {
-    if (!same(value, before.read[id]) && (!read[id] || read[id].at <= value.at))
+    if (!same(value, before.read[id]) && (!read[id] || time(read[id].at) <= time(value.at)))
       read[id] = value;
   }
   const following = edits(before.following, mine.following, remote.following);
@@ -195,7 +198,7 @@ export function merge(
 }
 export function bounded(p: Preferences) {
   const read = Object.entries(p.read)
-    .sort((a, b) => b[1].at - a[1].at)
+    .sort((a, b) => b[1].at - a[1].at || (a[0]<b[0] ? -1 : a[0]>b[0] ? 1 : 0))
     .slice(0, 500);
   const packed = { ...p, read: Object.fromEntries(read) };
   // Prefer trimming the oldest cursors over losing explicit bookmarks or follows.
@@ -217,7 +220,10 @@ export function useSync(
   apply: (p: Preferences) => void,
 ) {
   const [conflict, setConflict] = useState<{next: Revision; choices: string[]}>();
-  const [failed, fail] = useState(false);
+  const [failure, fail] = useState<"conflict" | "size" | "network">();
+  const active = useRef(true);
+  const retryCount = useRef(0);
+  const [acknowledged, setAcknowledged] = useState<number>();
   const [syncing, status] = useState(false);
   const base = useRef(account?.initial.profile ?? preferences(null, lang));
   const revision = useRef(account?.initial.revision ?? 0);
@@ -232,6 +238,7 @@ export function useSync(
     if (account && !same(base.current, pref)) void flush();
   }, [key]);
   function accept(next: Revision, selected?:string[]) {
+    if (!active.current) return;
     const remote = next.profile ?? preferences(null, lang);
     const choices = watchChoices(base.current, current.current, remote);
     if (!selected && choices.length > watchLimit) {
@@ -257,7 +264,7 @@ export function useSync(
     const task = (async () => {
       if (refresh) accept(await fetchProfile(api));
       let retries = 0;
-      while (!same(base.current, current.current)) {
+      while (active.current && !same(base.current, current.current)) {
         const sent = current.current;
         try {
           const payload = bounded(sent);
@@ -276,12 +283,22 @@ export function useSync(
             ++retries > 2
           )
             throw error;
-          accept(await fetchProfile(api));
+          if (!active.current) return;
+          await new Promise(resolve=>setTimeout(resolve,50+Math.random()*150));
+          if (active.current) accept(await fetchProfile(api));
         }
       }
-      fail(false);
+      retryCount.current=0;
+      if (active.current) {
+        setAcknowledged(Date.now());
+        fail(undefined);
+      }
     })()
-      .catch(() => fail(true))
+      .catch(error => {
+        retryCount.current++;
+        const code = error instanceof Error ? error.message : "";
+        fail(code==="conflict" || code==="watch_limit" ? "conflict" : code==="profile_size" ? "size" : "network");
+      })
       .finally(() => {
         pending.current = null;
         status(false);
@@ -294,11 +311,22 @@ export function useSync(
     const refresh = () => {
       if (!document.hidden) void flush(true);
     };
+    active.current=true;
     window.addEventListener("focus", refresh);
-    const timer = setInterval(refresh, 60000);
+    window.addEventListener("online", refresh);
+    let timer:number;
+    function schedule(){
+      timer=window.setTimeout(async()=>{
+        if (!document.hidden) await flush(true);
+        if (active.current) schedule();
+      },60000*2**Math.min(4,retryCount.current));
+    }
+    schedule();
     return () => {
+      active.current=false;
       window.removeEventListener("focus", refresh);
-      clearInterval(timer);
+      window.removeEventListener("online", refresh);
+      window.clearTimeout(timer);
     };
   }, []);
   function resolve(selected: string[]) {
@@ -311,5 +339,5 @@ export function useSync(
     accept(conflict.next, selected);
     void flush();
   }
-  return { conflict, resolve, failed, syncing, retry: () => void flush(true) };
+  return { acknowledged, conflict, resolve, failure, failed:!!failure, syncing, retry: () => void flush(true) };
 }

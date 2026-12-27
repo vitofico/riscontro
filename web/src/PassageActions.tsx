@@ -30,8 +30,21 @@ function selectedPassage(article: HTMLElement): Passage | undefined {
 export function passageDraft(text: string, lang: Language, action: number) {
   const prefix = action === 2 ? "" : labels[lang][action + 3] + " ";
   const chars = Array.from(text);
-  const room = 1000 - Array.from(prefix).length - 3;
-  const excerpt = chars.length > room ? chars.slice(0, room - 1).join("") + "…" : text;
+  const room = (action===2 ? 840 : 1000) - Array.from(prefix).length - 3;
+  let excerpt=text;
+  if(chars.length>room){
+    const segments=new Intl.Segmenter(lang,{granularity:"grapheme"});
+    let length=0;
+    excerpt="";
+    for(const {segment} of segments.segment(text)){
+      length+=Array.from(segment).length;
+      if(length>=room) break;
+      excerpt+=segment;
+    }
+    const last=Math.max(...[". ","? ","! "].map(end=>excerpt.lastIndexOf(end)));
+    if(last>excerpt.length*.8) excerpt=excerpt.slice(0,last+1);
+    excerpt+="…";
+  }
   return prefix + "«" + excerpt + "» ";
 }
 
@@ -75,8 +88,11 @@ export function PassageActions({lang, suggest}: {
       <button key={text} type="button" onClick={() => {
         if (selection.node.dataset.passage && selection.node.isConnected && selection.node.getClientRects().length &&
             selection.node.textContent?.includes(selection.text)) {
+          const draft=passageDraft(selection.text,lang,action);
+          if(!draft.includes("«"+selection.text+"»") &&
+              !window.confirm(labels[lang][action]+" · "+draft+"\n\n"+selection.text.slice(draft.slice(draft.indexOf("«")+1,-3).length))) return;
           document.getSelection()?.removeAllRanges();
-          suggest(passageDraft(selection.text, lang, action));
+          suggest(draft);
         }
         setSelection(undefined);
       }}>{text}</button>)}

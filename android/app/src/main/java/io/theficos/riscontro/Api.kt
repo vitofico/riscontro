@@ -80,6 +80,7 @@ internal class Api(
                 path.startsWith("/api/v1/edition?") || inference -> EDITION_BYTES
                 else -> 512L * 1024
             }
+            if ((response.body?.contentLength() ?: -1L) > ceiling) throw ResponseTooLarge(ceiling)
             val source = response.body?.source()
             if (source?.request(ceiling + 1) == true) throw ResponseTooLarge(ceiling)
             val text = source?.readUtf8().orEmpty()

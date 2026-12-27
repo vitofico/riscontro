@@ -300,6 +300,40 @@ mod tests {
         db.schedule(&reader, "it", Some(hour)).await.unwrap();
         assert!(!db.still_due(&first).await.unwrap());
         assert!(!db.complete(&first).await.unwrap());
+        // Cancel after two valid scheduled admissions. A third candidate
+        // must fail even if the worker has already loaded the edition.
+        let interrupted = current().await;
+        let events = crate::ingest::events("it");
+        db.budget(
+            &reader,
+            Some(crate::Limits {
+                limit: 18,
+                automatic: 100,
+            }),
+        )
+        .await
+        .unwrap();
+        for story in &events[..2] {
+            db.admit(&reader, story, "it", Mode::Scheduled(&interrupted), true)
+                .await
+                .unwrap();
+        }
+        let spent = db.budget(&reader, None).await.unwrap().spent;
+        assert_eq!(spent, 2);
+        db.schedule(&reader, "it", None).await.unwrap();
+        assert!(matches!(
+            db.admit(
+                &reader,
+                &events[2],
+                "it",
+                Mode::Scheduled(&interrupted),
+                true
+            )
+            .await,
+            Err(Error("stale"))
+        ));
+        assert_eq!(db.budget(&reader, None).await.unwrap().spent, spent);
+        db.schedule(&reader, "it", Some(hour)).await.unwrap();
         let mut next = current().await;
         client
             .execute(
@@ -309,13 +343,13 @@ mod tests {
             .await
             .unwrap();
         assert!(!db.still_due(&next).await.unwrap());
-        let candidate = crate::ingest::events("it").remove(0);
+        let candidate = crate::ingest::events("it").remove(3);
         assert!(matches!(
             db.admit(&reader, &candidate, "it", Mode::Scheduled(&next), true)
                 .await,
             Err(Error("stale"))
         ));
-        assert_eq!(db.budget(&reader, None).await.unwrap().spent, 0);
+        assert_eq!(db.budget(&reader, None).await.unwrap().spent, spent);
         assert!(!db.complete(&next).await.unwrap());
         client
             .execute(

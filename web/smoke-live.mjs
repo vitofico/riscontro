@@ -362,7 +362,11 @@ try {
     await seek.nth(1).click();
     await chunks.last().click();
     assert.ok(await seek.last().isDisabled());
-    await page.evaluate(() => window.spoken[2].onend());
+    await page.evaluate(() => {
+      window.spoken[2].onend();
+      window.spoken[2].onerror();
+      window.spoken[0].onstart();
+    });
     assert.equal(await page.evaluate(() => window.spoken.length), 4);
     await fits();
     await page.evaluate(() => {

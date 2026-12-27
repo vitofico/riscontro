@@ -8,6 +8,12 @@ import {BookOpen, Check, Copy, Bookmark, ChevronRight, ChevronLeft} from "lucide
 
 export const filters = ["all","figures","single","multi","independent","marked"] as const;
 
+export function copyIssue(claims:Claim[],sources:Article[]) {
+  const refs=claims.flatMap(c=>c.sources.map(id=>sources.find(s=>s.id===id)));
+  if(claims.some(c=>!c.sources.length)||refs.some(s=>!s)) return "missing";
+  return refs.some(s=>s?.social || s?.local_only) ? "restricted" : undefined;
+}
+
 export function citedText(claims:Claim[], sources:Article[]) {
   const ids = [...new Set(claims.flatMap(c=>c.sources))];
   const reports = ids.map(id=>sources.find(s=>s.id===id && !s.social && !s.local_only));
@@ -37,14 +43,18 @@ export function Studio({claims,sources,lang,busy,explain,children,toolSlot}:{
   const [focus,guide]=useState(false);
   const [open,expand]=useState(false);
   const [page,go]=useState(0);
-  const [marks,mark]=useState(new Set<Claim>());
+  const [marks,mark]=useState(new Map<string,string>());
+  const identity=(c:Claim)=>JSON.stringify([claims.indexOf(c),c.kind,c.sources]);
+  const marked=(c:Claim)=>marks.get(identity(c))===c.text;
+  const changed=claims.some(c=>marks.has(identity(c)) && !marked(c));
   const [copied,confirm]=useState("");
   const [manual,fallback]=useState("");
   const ids=[...new Set(claims.flatMap(c=>c.sources))];
-  const matches=claims.filter(c=>matchText(c,query,source,filter,marks.has(c),sources));
+  const matches=claims.filter(c=>matchText(c,query,source,filter,marked(c),sources));
   const pos=Math.max(0,Math.min(matches.length-1,page));
   const shown=focus?matches.slice(pos,pos+1):matches;
   const text=citedText(shown,sources);
+  const issue=copyIssue(shown,sources);
   return <div className={"studio"+(large?" large":"")+(space?" spacious":"")}>
     {(source||query||filter!=="all") && <button className="prep" onClick={()=>{limit("");find("");pick("all");go(0)}}>
       {l.clear} · {matches.length}/{claims.length}</button>}
@@ -58,17 +68,26 @@ export function Studio({claims,sources,lang,busy,explain,children,toolSlot}:{
       </div>
     </>}
     {children(shown,open||focus ? c=><div className="studio-row">
-      <button aria-pressed={marks.has(c)} onClick={()=>{
-        const next=new Set(marks); if(next.has(c)) next.delete(c); else next.add(c);mark(next);
-      }}><Bookmark size={15}/>{marks.has(c)?l.unmark:l.mark} · {claims.indexOf(c)+1}</button>
+      <button aria-pressed={marked(c)} onClick={()=>{
+        const next=new Map(marks);
+        if(marked(c)) next.delete(identity(c)); else next.set(identity(c),c.text);
+        mark(next);
+      }}><Bookmark size={15}/>{marked(c)?l.unmark:l.mark} · {claims.indexOf(c)+1}</button>
       {explain && <button disabled={busy} onClick={()=>explain(c.text)}>{readingCopy[lang].explain}</button>}
     </div> : undefined)}
     {toolSlot && createPortal(<details className="studio-tools" onToggle={e=>expand(e.currentTarget.open)}>
       <summary><BookOpen size={16}/> {l.tools}</summary>
+      {changed && <small role="status">{({
+        en:"A marked paragraph changed. Review it before marking again.",
+        it:"Un paragrafo segnato è cambiato. Controllalo prima di segnarlo di nuovo.",
+        es:"Cambió un párrafo marcado. Revísalo antes de volver a marcarlo.",
+        fr:"Un paragraphe marqué a changé. Vérifiez-le avant de le marquer à nouveau.",
+        de:"Ein markierter Absatz wurde geändert. Prüfe ihn vor dem erneuten Markieren."
+      })[lang]}</small>}
       <input type="search" value={query} placeholder={l.find} aria-label={l.find}
         onChange={e=>{find(e.target.value);go(0)}}/>
       <div className="studio-row">{filters.map(id=><button key={id} aria-pressed={id===filter}
-        onClick={()=>{pick(id);go(0)}}>{l[id]}{id==="marked"?" · "+marks.size:""}</button>)}</div>
+        onClick={()=>{pick(id);go(0)}}>{l[id]}{" · "+claims.filter(c=>matchText(c,query,source,id,marked(c),sources)).length}</button>)}</div>
       <label>{l.source}
         <select value={source} onChange={e=>{limit(e.target.value);go(0)}}>
           <option value="">{l.all} · {ids.length}</option>
@@ -83,6 +102,7 @@ export function Studio({claims,sources,lang,busy,explain,children,toolSlot}:{
           try {await navigator.clipboard.writeText(text);confirm(text);fallback("")} catch {fallback(text)}
         }}>{text && copied===text?<><Check size={16}/>{l.copied}</>:<><Copy size={16}/>{l.copy}</>}</button>
       </div>
+      {issue && <small role="status">{l[issue]}</small>}
       {text && manual===text && <textarea readOnly aria-label={l.copy} value={text} onFocus={e=>e.target.select()}/>}
     </details>, toolSlot)}
   </div>

@@ -1,0 +1,5 @@
+<resources>
+    <string name="retry_preferences">Riprova a salvare</string>
+    <string name="export_locale_changed">Lingua cambiata. Controlla la rassegna e scegli di nuovo il file.</string>
+    <string name="export_selection_changed">Alcune notizie salvate sono cambiate o sono state rimosse. Controlla la selezione.</string>
+</resources>

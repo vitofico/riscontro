@@ -86,6 +86,11 @@ class MainActivity : ComponentActivity() {
                                 Text(tr(it), Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
                                     color = MaterialTheme.colorScheme.error)
                             }
+                            if (screen.retryEdits.isNotEmpty() && screen.snapshot.session != null) {
+                                Button({ reader.edit() }, enabled = !screen.busy, modifier = Modifier.padding(horizontal = 16.dp)) {
+                                    Text(tr(R.string.retry_preferences))
+                                }
+                            }
                             if (screen.ready) key(screen.snapshot.session?.id) {
                                 if (screen.locked) {
                                     var reset by remember { mutableStateOf(false) }

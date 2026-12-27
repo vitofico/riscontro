@@ -55,7 +55,13 @@ fn prioritize(events: &mut [Event], profile: &Value, defaults: &[String]) {
             .map(|id| &profile["read"][id])
             .max_by_key(|row| row["at"].as_i64())
             .unwrap_or(&Value::Null);
-        let unseen = if direct.is_null() {
+        let correction = event
+            .claims
+            .iter()
+            .any(|claim| claim.kind == "correction" && !claim.sources.is_empty());
+        let unseen = if direct.is_null() && correction {
+            true
+        } else if direct.is_null() {
             !event.timeline.iter().any(|id| {
                 let kind = event
                     .links

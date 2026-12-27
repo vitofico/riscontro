@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecoveryTest {
+    @Test fun oldOfflineSnapshotAndRenamedStoryStayReadable() {
+        val old = """{"edition":{"events":[{"id":"new","aliases":["old"],"version":2,
+          "title":"Headline","date":"2026-03-01","topic":"Local","country":"IT","sources":[]}],
+          "budget":{"spent":0,"limit":5,"automatic":50}},"announced":["old:2"]}"""
+        val state = json.decodeFromString(Snapshot.serializer(), old)
+        assertTrue(state.exportedVersions.isEmpty())
+        assertTrue("new:2" in state.currentReceipts())
+        assertFalse("new:2" in state.copy(announced=setOf("old:1")).currentReceipts())
+        val edition = state.edition!!
+        val split = edition.copy(events=edition.events + edition.events.first().copy(id="another"))
+        assertFalse("new:2" in state.copy(edition=split).currentReceipts())
+    }
+
     @Test fun previousItalianCacheHidesForeignCardsUntilTranslated() {
         val spanish = Source("r", "El Mundo", "es", "Noticias", "2026-12-25", text = "El presidente", local_only = true)
         val old = Story("es", 1, spanish.title, spanish.date, "Esteri", "WORLD", listOf(spanish))

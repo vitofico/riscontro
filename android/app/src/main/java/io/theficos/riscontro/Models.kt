@@ -89,7 +89,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     fun update(profile: Profile): Boolean {
         val last = lastCursor(profile)
         if (last?.version == version || !followed(profile, prior = last)) return false
-        if (last != null) return true
+        if (last != null || claims.any { it.kind == "correction" && it.sources.isNotEmpty() }) return true
         return thread.none { key ->
             val cursor = profile.read[key] ?: return@none false
             cursor.date > localDay() || (cursor.date == localDay() && links.any { it.id == key && it.kind == "follow-up" })

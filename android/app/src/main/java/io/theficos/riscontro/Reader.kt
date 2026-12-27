@@ -33,6 +33,7 @@ internal class Answer(val id: String, val version: Int, val language: String, va
 internal data class Screen(
     val snapshot: Snapshot = Snapshot(), val ready: Boolean = false, val foreground: Boolean = false,
     val problem: Int? = null, val across: Across? = null, val answer: Answer? = null,
+    val retryEdits: List<Edit> = emptyList(),
     val generating: Boolean = false
 ) {
     val busy get() = foreground || generating
@@ -292,7 +293,7 @@ internal class Reader(private val app: Application) {
             try {
                 val html = offlineEdition(stories, edition.events + current.archived, request.language, edition.live)
                 val output = app.contentResolver.openOutputStream(uri, "wt") ?: return@guarded
-                output.bufferedWriter(Charsets.UTF_8).use { it.write(html) }
+                writeExport(output, html)
             } catch (_: IOException) {
                 return@guarded
             } catch (_: SecurityException) {
@@ -307,9 +308,16 @@ internal class Reader(private val app: Application) {
     fun refresh() = action { synchronize() }
     fun edit(vararg edits: Edit) = action(foreground = edits.needsForeground()) {
         if (data.session == null) return@action
-        val next = edits.fold(data) { snapshot, edit -> snapshot.edit(edit) }
-        persist(if (next.profile.saved == data.profile.saved) next
-            else next.copy(archived = next.archived.filter { it.saved(next.profile) }))
+        val pending = ui.value.retryEdits + edits
+        val next = pending.fold(data) { snapshot, edit -> snapshot.edit(edit) }
+        try {
+            persist(if (next.profile.saved == data.profile.saved) next
+                else next.copy(archived = next.archived.filter { it.saved(next.profile) }))
+        } catch (failure: UnsavedSnapshot) {
+            ui.update { it.copy(retryEdits = pending) }
+            throw failure
+        }
+        ui.update { it.copy(retryEdits = emptyList()) }
         enqueueSync()
         scheduleEdits()
     }
@@ -533,7 +541,7 @@ internal class Reader(private val app: Application) {
         // A refresh may have crossed the start of quiet hours.
         if (data.quiet.contains(java.time.LocalTime.now().hour)) return@guarded
         val updates = data.updates()
-        val announced = deliveredIds(data.announced, updates) { postDigest(updates.size, silent = false) }
+        val announced = deliveredIds(data.currentReceipts(), updates) { postDigest(updates.size, silent = false) }
         if (updates.isEmpty()) manager.cancel(1)
         if (data.announced != announced) persist(data.copy(announced = announced))
     }

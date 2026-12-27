@@ -71,6 +71,10 @@ export function ReportList({ refs, count, citation, lang, children }: {
       <small>{t("pinned")}</small>
       {children(pinned, index.get(pinned.id)!)}
     </>}
-    {rows.map(s => children(s, index.get(s.id)!))}
+    {matches.map(s => children(s, index.get(s.id)!))}
+    {rows.length>matches.length && <section>
+      <h3>{({en:"Social leads",it:"Segnalazioni social",es:"Pistas de redes sociales",fr:"Pistes des réseaux sociaux",de:"Soziale Medien"})[lang]} · {rows.length-matches.length}</h3>
+      {rows.slice(matches.length).map(s=>children(s,index.get(s.id)!))}
+    </section>}
   </>;
 }

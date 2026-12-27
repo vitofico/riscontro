@@ -132,6 +132,7 @@ export function updated(profile: Profile, story: Story, now = Date.now()) {
   )
     return false;
   if (last) return last.version !== story.version;
+  if (story.claims.some(c=>c.kind==="correction" && c.sources.length)) return follows(profile, story, now);
   return (
     follows(profile, story, now) &&
     !threadIds(story).some((id) => {

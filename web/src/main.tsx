@@ -923,7 +923,19 @@ function App({ access }: { access: Access }) {
           choices={sync.conflict.choices} lang={lang} disabled={sync.syncing} resolve={sync.resolve}/>}
         {sync.failed && !sync.conflict && (
           <div className="sync-warning" role="alert">
-            {a("syncError")} <button onClick={sync.retry}>{t("retry")}</button>
+            {sync.failure==="size" ? ({
+              en:"Too many saved items to sync. Reduce saved stories or follows and retry.",
+              it:"Troppi elementi da sincronizzare. Riduci i salvataggi o i seguiti e riprova.",
+              es:"Demasiados elementos. Reduce los guardados o seguimientos y vuelve a intentarlo.",
+              fr:"Trop d’éléments. Réduisez les favoris ou les suivis et réessayez.",
+              de:"Zu viele Einträge. Reduziere gespeicherte oder verfolgte Artikel und versuche es erneut."
+            })[lang] : sync.failure==="conflict" ? ({
+              en:"Another device changed your profile. Retry to merge your edits.",
+              it:"Profilo cambiato su un altro dispositivo. Riprova per unire le modifiche.",
+              es:"Otro dispositivo cambió el perfil. Reintenta para combinar los cambios.",
+              fr:"Profil modifié sur un autre appareil. Réessayez pour fusionner les changements.",
+              de:"Profil auf einem anderen Gerät geändert. Versuche die Zusammenführung erneut."
+            })[lang] : a("syncError")} <button onClick={sync.retry}>{t("retry")}</button>
           </div>
         )}
         {edition && (

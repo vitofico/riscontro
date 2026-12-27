@@ -1,0 +1,5 @@
+<resources>
+    <string name="retry_preferences">Réessayer l’enregistrement</string>
+    <string name="export_locale_changed">Langue modifiée. Vérifiez l’édition et choisissez à nouveau le fichier.</string>
+    <string name="export_selection_changed">Des articles ont changé ou ont été supprimés. Vérifiez la sélection.</string>
+</resources>

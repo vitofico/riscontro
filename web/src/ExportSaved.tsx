@@ -173,7 +173,13 @@ export function ExportSaved({
           ? <>{r("failed")} <button className="prep" onClick={start}>{t("retry")}</button></>
           : file && (
               <>
-                {r("started")} ·{" "}
+                {r("started")} · {({
+                  en:"Check your downloads to confirm the file was saved.",
+                  it:"Controlla i download per verificare il salvataggio.",
+                  es:"Comprueba en Descargas si se guardó el archivo.",
+                  fr:"Vérifiez que le fichier figure dans vos téléchargements.",
+                  de:"Prüfe in den Downloads, ob die Datei gespeichert wurde."
+                })[lang]}{" "}
                 <a href={file.url} download={file.filename}>
                   {r("manual")}
                 </a>

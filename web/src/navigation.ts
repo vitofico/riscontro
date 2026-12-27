@@ -16,9 +16,12 @@ export function moveFocus(event: KeyboardEvent<HTMLElement>) {
   }
 }
 
+let request = 0;
 export function focusRegion(id: string) {
+  const current = ++request;
   requestAnimationFrame(() => {
-    const target = document.getElementById(id);
+    if (current !== request) return;
+    const target = document.getElementById(id) ?? document.getElementById("reading");
     target?.focus({preventScroll: true});
     target?.scrollIntoView({block: "start"});
   });

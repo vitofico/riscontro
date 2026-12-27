@@ -1,0 +1,5 @@
+<resources>
+    <string name="retry_preferences">Reintentar guardar cambios</string>
+    <string name="export_locale_changed">Cambió el idioma. Revisa la edición y elige de nuevo el archivo.</string>
+    <string name="export_selection_changed">Algunas noticias guardadas cambiaron o se eliminaron. Revisa la selección.</string>
+</resources>

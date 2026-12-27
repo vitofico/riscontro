@@ -98,6 +98,19 @@ class ApiTest {
         assertEquals(5, fresh.budget.limit)
     }
 
+    @Test fun evictedBodyUsesUnconditionalReadEvenWithStaleTag() {
+        var requests = 0
+        val client = api {
+            requests++
+            assertNull(it.header("If-None-Match"))
+            it.response(edition, 200, "ETag", "\"new\"")
+        }
+        val (fresh, tag) = client.edition("it", Snapshot(editionTag = "\"old\"", editionLanguage = "it"))
+        assertEquals(1, requests)
+        assertEquals(5, fresh.budget.limit)
+        assertEquals("\"new\"", tag)
+    }
+
     @Test fun responseLimitsApplyBeforeDecodingAndPreserveCache() {
         val snapshot = Snapshot(edition = Edition(emptyList(), Budget(0, 9, 0)))
         val client = api { it.response("x".repeat(EDITION_BYTES.toInt() + 1)) }

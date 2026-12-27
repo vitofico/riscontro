@@ -1,0 +1,5 @@
+<resources>
+    <string name="retry_preferences">Speichern erneut versuchen</string>
+    <string name="export_locale_changed">Sprache geändert. Prüfe die Ausgabe und wähle die Datei erneut.</string>
+    <string name="export_selection_changed">Beiträge wurden geändert oder entfernt. Prüfe deine Auswahl.</string>
+</resources>
