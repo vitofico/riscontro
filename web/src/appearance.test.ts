@@ -131,3 +131,15 @@ it("keeps reversible, bounded edits for only the current appearance session", ()
   expect(state.past).toHaveLength(32);
   expect(state.start).toEqual(defaults);
 });
+
+it("keeps high contrast text, controls and icons distinct on both surfaces",()=>{
+  for(const dark of [true,false]){
+    const p=colors({...defaults,contrast:"high"},dark);
+    for(const bg of [p.paper,p.raised,p.sunken,p["accent-soft"]])
+      for(const fg of [p.ink,p.accent,p.field,p.mark,p.danger,p["ink-2"]])
+        expect(contrast(bg,fg)).toBeGreaterThanOrEqual(7);
+  }
+  expect(parseAppearance('{"spacing":"spaced","targets":"generous","density":"compact","typeface":"device"}')).toMatchObject({
+    spacing:"spaced", targets:"generous",density:"compact",typeface:"device"
+  });
+});

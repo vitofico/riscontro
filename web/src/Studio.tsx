@@ -72,6 +72,14 @@ export function Studio({version,claims,sources,lang,busy,explain,children,toolSl
     find(q);limit(s);pick(f);
   }
   const issue=copyIssue(shown,sources);
+  const subset=issue?shown.filter(c=>!copyIssue([c],sources)):[];
+  const excluded=shown.filter(c=>!subset.includes(c));
+  const approved=citedText(subset,sources,markdown,header?l.version+" "+version:"");
+  const [nextMark,omit]={
+    en:["Next mark","Excluded paragraphs"],it:["Segno successivo","Paragrafi esclusi"],
+    es:["Siguiente marca","Párrafos excluidos"],fr:["Repère suivant","Paragraphes exclus"],
+    de:["Nächste Markierung","Ausgeschlossene Absätze"]
+  }[lang];
   return <div className={"studio"+(large?" large":"")+(space?" spacious":"")}>
     {(source||query||filter!=="all") && <button className="prep" onClick={()=>{limit("");find("");pick("all");go(0)}}>
       {l.clear} · {matches.length}/{claims.length}</button>}
@@ -93,6 +101,14 @@ export function Studio({version,claims,sources,lang,busy,explain,children,toolSl
         if(marked(c)) next.delete(identity(c)); else next.set(identity(c),c.text);
         mark(next);
       }}><Bookmark size={15}/>{marked(c)?l.unmark:l.mark} · {claims.indexOf(c)+1}</button>
+      {!focus&&matches.some(marked)&&<button onClick={e=>{
+        const current=matches.indexOf(c);
+        const next=matches.findIndex((claim,i)=>i>current&&marked(claim));
+        const target=e.currentTarget.closest(".studio")?.querySelectorAll<HTMLElement>("[data-claim]")[next<0?matches.findIndex(marked):next];
+        if(target){target.tabIndex=-1;target.focus({preventScroll:true});target.scrollIntoView({block:"center"});}
+      }}>{nextMark}</button>}
+      {focus&&<details><summary>{l.source}</summary>{sources.filter(s=>c.sources.includes(s.id)&&!s.local_only&&!s.social).map(s=>
+        <p key={s.id} lang={s.lang}>{s.outlet} · {s.title}<br/>{s.text}</p>)}</details>}
       {explain && <button disabled={busy} onClick={()=>explain(c.text)}>{readingCopy[lang].explain}</button>}
     </div> : undefined)}
     {toolSlot && createPortal(<details className="studio-tools" onToggle={e=>expand(e.currentTarget.open)}>
@@ -126,6 +142,14 @@ export function Studio({version,claims,sources,lang,busy,explain,children,toolSl
         }}>{text && copied===text?<><Check size={16}/>{l.copied}</>:<><Copy size={16}/>{l.copy}</>}</button>
       </div>
       {issue && <small role="status">{l[issue]}</small>}
+      {approved&&<details key={JSON.stringify([shown.map(identity),approved])}>
+        <summary>{l.copy} · {subset.length}/{shown.length}</summary>
+        <strong>{omit} · {excluded.map(c=>claims.indexOf(c)+1).join(", ")}</strong>
+        <textarea readOnly value={approved} aria-label={l.copy} onFocus={e=>e.target.select()}/>
+        <button onClick={async()=>{try{await navigator.clipboard.writeText(approved);confirm(approved)}catch{fallback(approved)}}}>
+          {copied===approved?l.copied:l.copy} · {subset.length}
+        </button>
+      </details>}
       {text && manual===text && <textarea readOnly aria-label={l.copy} value={text} onFocus={e=>e.target.select()}/>}
     </details>, toolSlot)}
   </div>

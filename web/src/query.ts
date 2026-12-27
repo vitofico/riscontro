@@ -224,3 +224,33 @@ export function suggestions(events:Story[]){
   return {values:values.filter((s):s is string=>!!s&&!!compileQuery(s)?.(example)),
           origins:[...counts].sort((a,b)=>b[1]-a[1])};
 }
+
+// Show an actual contributing term, preserving the publisher’s spelling.
+// Do not display private excerpts or social leads in search explanations.
+export function searchHit(story:Story,query:string) {
+  const values=tokenize(query).filter(w=>!alternative.has(w)&&!w.startsWith("-")&&!["(",")"].includes(w));
+  const articles=story.sources.filter(a=>!a.social&&!a.local_only);
+  const fields=[
+    ...(!story.sources.some(a=>a.local_only)?[{text:story.title,title:true},{text:story.summary,title:false}]:[]),
+    ...articles.map(a=>({text:a.title,title:true,outlet:a.outlet})),
+    ...articles.map(a=>({text:a.text,title:false,outlet:a.outlet}))
+  ].sort((a,b)=>Number(b.title)-Number(a.title));
+  for(const field of fields){
+    if(!field.text)continue;
+    const tokens=[...field.text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)];
+    for(const input of values){
+      if(input.includes(":")||input.startsWith('"'))continue;
+      const key=normalize(input);
+      const matched=tokens.find(m=>normalize(m[0])===key) ??
+        tokens.find(m=>equivalents.get(key)?.includes(normalize(m[0])));
+      if(!matched)continue;
+      const at=matched.index!;
+      return {
+        title:field.title, label:"outlet" in field?String(field.outlet):"",
+        synonym:normalize(matched[0])!==key?input:"",
+        before:(at>36?"…":"")+field.text.slice(Math.max(0,at-36),at),
+        word:matched[0], after:field.text.slice(at+matched[0].length,at+matched[0].length+48)
+      };
+    }
+  }
+}

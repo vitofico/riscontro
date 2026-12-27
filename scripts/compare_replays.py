@@ -35,7 +35,10 @@ def compare(old, new):
     if first.keys() != second.keys() or any(first[k][0] != second[k][0] for k in first):
         raise ValueError("Use the same labelled snapshot for both routes")
     baseline, candidate = errors(first), errors(second)
+    changed=[dict(left=a,right=b,before=first[a,b][1],after=second[a,b][1]) for a,b in sorted(first)
+             if (first[a,b][1] in CLUSTER)!=(second[a,b][1] in CLUSTER)]
     return dict(pairs=len(first), baseline=baseline, candidate=candidate,
+                models=[old.get("model"),new.get("model")],regrouped=changed,
                 delta={key: candidate[key] - value for key, value in baseline.items()})
 
 

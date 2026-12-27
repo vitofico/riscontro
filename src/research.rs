@@ -703,19 +703,78 @@ async fn related_public(event: &Event, events: &[Event], seeds: &[Headline]) -> 
     distinct(event, candidates)
 }
 
+type SharedLookup = tokio::sync::OnceCell<Vec<Source>>;
+type Flights = std::collections::HashMap<String, std::sync::Weak<SharedLookup>>;
+fn flight(key: &str) -> std::sync::Arc<SharedLookup> {
+    static REQUESTS: std::sync::LazyLock<Mutex<Flights>> =
+        std::sync::LazyLock::new(Default::default);
+    let mut requests = REQUESTS.lock().unwrap();
+    requests.retain(|_, v| v.strong_count() > 0);
+    if let Some(active) = requests.get(key).and_then(|v| v.upgrade()) {
+        return active;
+    }
+    let active = std::sync::Arc::new(SharedLookup::new());
+    requests.insert(key.into(), std::sync::Arc::downgrade(&active));
+    active
+}
+fn cache_lifetime(empty: bool) -> Duration {
+    Duration::from_secs(if empty { 60 } else { 1800 })
+}
+fn external_key(event: &Event, source: &Source) -> String {
+    live::digest(
+        serde_json::to_string(&(
+            &event.id,
+            event.version,
+            &event.date,
+            &source.id,
+            &source.lang,
+            &source.date,
+            &source.outlet,
+            &source.title,
+        ))
+        .expect("serializable key"),
+    )
+}
+
+#[tokio::test]
+async fn simultaneous_public_lookups_share_only_the_same_revision() {
+    let source = Source::default();
+    let mut event = Event::default();
+    let first = flight(&external_key(&event, &source));
+    let second = flight(&external_key(&event, &source));
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let load = || async {
+        calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        tokio::task::yield_now().await;
+        vec![]
+    };
+    tokio::join!(first.get_or_init(load), second.get_or_init(load));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    event.version += 1;
+    assert!(!std::sync::Arc::ptr_eq(
+        &first,
+        &flight(&external_key(&event, &source))
+    ));
+    assert!(cache_lifetime(true) < cache_lifetime(false));
+}
+
 async fn external(event: &Event) -> Vec<Source> {
     let Some(source) = eligible(event) else {
         return vec![];
     };
-    let key = live::digest(format!(
-        "{}:{}:{}:{}:{}",
-        source.lang, event.date, source.date, source.outlet, source.title
-    ));
+    let key = external_key(event, source);
+    let shared = flight(&key);
+    shared
+        .get_or_init(|| fetch_external(event, source, key))
+        .await
+        .clone()
+}
+async fn fetch_external(event: &Event, source: &Source, key: String) -> Vec<Source> {
     if let Some((_, _, results)) = CACHE
         .lock()
         .unwrap()
         .iter()
-        .find(|(k, at, _)| k == &key && at.elapsed() < Duration::from_secs(1800))
+        .find(|(k, at, rows)| k == &key && at.elapsed() < cache_lifetime(rows.is_empty()))
     {
         return results.clone();
     }
@@ -747,6 +806,18 @@ async fn external(event: &Event) -> Vec<Source> {
         history::search(source),
         space::search(source)
     );
+    // Only cache an empty response when a news integration actually replied.
+    let replied = news.is_some() || additional.is_some();
+    eprintln!(
+        "Public lookup reference={} government={} science={} local_news={:?} alternate_news={:?} earlier={} space={}",
+        a.is_some(),
+        b.is_some(),
+        c.is_some(),
+        news.as_ref().map(Vec::len),
+        additional.as_ref().map(Vec::len),
+        earlier.len(),
+        primary.len()
+    );
     let mut found: Vec<_> = primary
         .into_iter()
         .chain([a, b, c].into_iter().flatten())
@@ -770,11 +841,15 @@ async fn external(event: &Event) -> Vec<Source> {
             .collect(),
     );
     found.extend(reports);
-    if found.is_empty() {
+    eprintln!(
+        "Public lookup retained={} news_replied={replied}",
+        found.len()
+    );
+    if found.is_empty() && !replied {
         return found;
     }
     let mut cache = CACHE.lock().unwrap();
-    cache.retain(|(k, t, _)| k != &key && t.elapsed() < Duration::from_secs(1800));
+    cache.retain(|(k, t, rows)| k != &key && t.elapsed() < cache_lifetime(rows.is_empty()));
     if cache.len() >= 128 {
         cache.remove(0);
     }

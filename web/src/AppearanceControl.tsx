@@ -53,6 +53,14 @@ const words = {
   light: ["Chiara", "Claro", "Light", "Clair", "Hell"],
   dark: ["Scura", "Oscuro", "Dark", "Sombre", "Dunkel"],
   oled: ["OLED", "OLED", "OLED", "OLED", "OLED"],
+  contrast:["Contrasto","Contraste","Contrast","Contraste","Kontrast"],
+  high:["Alto","Alto","High","Élevé","Hoch"],
+  standard:["Normale","Normal","Standard","Standard","Standard"],
+  spacing:["Spazio tra paragrafi","Espacio entre párrafos","Paragraph spacing","Espacement des paragraphes","Absatzabstand"],
+  spaced:["Ampio","Amplio","Wide","Large","Weit"],
+  targets:["Area di tocco","Área táctil","Touch targets","Zones tactiles","Berührungsflächen"],
+  generous:["Grande","Grande","Larger","Grandes","Größer"],
+  device:["Di sistema","Del sistema","Device font","Police système","Systemschrift"],
   typeface: ["Carattere", "Tipografía", "Typeface", "Police", "Schriftart"],
   editorial: [
     "Editoriale",
@@ -122,7 +130,7 @@ const words = {
   headline: ["Riapre la biblioteca sul fiume", "Reabre la biblioteca junto al río", "Riverside library reopens", "La bibliothèque du quai rouvre", "Bibliothek am Fluss öffnet wieder"],
   meta: ["Cultura · 2 min", "Cultura · 2 min", "Culture · 2 min", "Culture · 2 min", "Kultur · 2 Min."],
   paragraph: ["Dalle nuove sale di lettura al primo piano si vedono il ponte e i giardini sulla riva opposta.", "Las nuevas salas de lectura de la primera planta dan al puente y a los jardines de la otra orilla.", "The new reading rooms on the first floor overlook the bridge and the gardens on the opposite bank.", "Les nouvelles salles de lecture du premier étage donnent sur le pont et les jardins de l’autre rive.", "Von den neuen Lesesälen im ersten Stock aus sieht man die Brücke und die Gärten am anderen Ufer."],
-  device: [
+  deviceNotice: [
     "Solo su questo dispositivo",
     "Solo en este dispositivo",
     "On this device only",
@@ -203,7 +211,7 @@ export function AppearanceControl({ lang, openRef }: { lang: Language; openRef?:
   const preset = matchedStyle(theme);
   const changed = !sameLook(start, theme);
   const originalColors = resetColors(theme);
-  const originalText = { ...theme, ...typography(defaults) };
+  const originalText = { ...theme, ...typography(defaults),spacing:defaults.spacing,targets:defaults.targets };
   const paletteName = (id: string) =>
     id.startsWith("aegean-") ? "Aegean" : id[0].toUpperCase() + id.slice(1);
   return (
@@ -236,7 +244,7 @@ export function AppearanceControl({ lang, openRef }: { lang: Language; openRef?:
                 <X size={20} />
               </button>
             </div>
-            <small>{t("device")}</small>
+            <small>{t("deviceNotice")}</small>
             {sessionOnly && <small role="status">{settingsText(lang)("sessionOnly")}</small>}
             <fieldset>
               <legend>{t("presets")} <small>{t(preset ?? "custom")}</small></legend>
@@ -341,7 +349,7 @@ export function AppearanceControl({ lang, openRef }: { lang: Language; openRef?:
                 style={{
                   color: paper.ink, backgroundColor: paper.paper,
                   borderColor: paper.rule, borderLeftColor: paper.accent,
-                  fontFamily: preview.typeface === "sans" ? "var(--body-face)" : "var(--serif)",
+                  fontFamily: preview.typeface==="device"?"system-ui":preview.typeface === "sans" ? "var(--body-face)" : "var(--serif)",
                   fontSize: { small: 16, normal: 17, large: 20 }[preview.scale],
                   paddingBlock: preview.density === "compact" ? 9 : 16,
                 }}>
@@ -349,6 +357,14 @@ export function AppearanceControl({ lang, openRef }: { lang: Language; openRef?:
                   <small style={{ color: paper.accent }}>{t("meta")}</small>
                   <strong>{t("headline")}</strong>
                   {t("paragraph")}
+                  <details style={{marginBlockStart:preview.spacing==="spaced"?"2em":".6em"}}>
+                    <summary>IT · ES · EN · FR · DE</summary>
+                    <p lang="it">La città riapre il ponte sui binari</p>
+                    <p lang="es">Mañana vuelven los trenes regionales</p>
+                    <p lang="en">Night trains return to the coast</p>
+                    <p lang="fr">Le réseau s’étend jusqu’à la frontière</p>
+                    <p lang="de">Neue Fahrpläne für den Fernverkehr</p>
+                  </details>
                   <small style={{ color: paper["ink-2"] }}>
                     {paletteName(paper.palette)} · {t(preview.mode === "oled" ? "oled" : paper.scheme)}
                   </small>

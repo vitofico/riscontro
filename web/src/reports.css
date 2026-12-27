@@ -60,3 +60,8 @@
   align-items: center;
   gap: .4rem;
 }
+
+.compare-originals > div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:1rem}
+.compare-originals section {min-width:0;overflow-wrap:anywhere}
+.compare-originals select {width:100%;min-height:44px}
+.compare-originals small,.search-hit {display:block;margin-block:.6rem;overflow-wrap:anywhere}

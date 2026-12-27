@@ -196,12 +196,28 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
         {
             chosen.push(first);
         }
-        for candidate in candidates {
+        for &candidate in &candidates {
             if chosen.len() == limit {
                 break;
             }
             if !chosen.contains(&candidate) {
                 chosen.push(candidate);
+            }
+        }
+        #[cfg(test)]
+        for &(rank, j, reason) in &candidates {
+            if !chosen.contains(&(rank, j, reason)) {
+                super::replay::edge(
+                    &cards[i],
+                    &cards[j],
+                    rank,
+                    reason,
+                    if rank < 130 {
+                        "not-reserved"
+                    } else {
+                        "branch-cap"
+                    },
+                );
             }
         }
         for (rank, j, reason) in chosen {
@@ -213,7 +229,19 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
     // early, weaker connections cannot crowd out a later strong update.
     edges.sort_unstable_by(|a, b| b.cmp(a));
     let mut neighbors = vec![vec![]; cards.len()];
-    for (_, i, j, reason) in edges {
+    for (_rank, i, j, reason) in edges {
+        #[cfg(test)]
+        super::replay::edge(
+            &cards[i],
+            &cards[j],
+            _rank,
+            reason,
+            if neighbors[i].len() < 6 && neighbors[j].len() < 6 {
+                "selected"
+            } else {
+                "endpoint-cap"
+            },
+        );
         if neighbors[i].len() < 6 && neighbors[j].len() < 6 {
             #[cfg(test)]
             super::replay::record("thread", &cards[j].sources, &cards[i].sources, "selected");

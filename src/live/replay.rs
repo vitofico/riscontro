@@ -24,11 +24,22 @@ use std::collections::BTreeMap;
 
 type Trace = BTreeMap<(&'static str, String, String), &'static str>;
 thread_local! {
+    static LINKS: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
     static TRACE: RefCell<Option<Trace>> = const { RefCell::new(None) };
 }
 
 fn pair<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
     (a.min(b), a.max(b))
+}
+
+pub(super) fn edge(a: &Event, b: &Event, rank: usize, reason: &str, status: &str) {
+    LINKS.with_borrow_mut(|entries| {
+        if let Some(list) = entries {
+            list.push(
+                json!({"left":a.id,"right":b.id,"rank":rank,"reason":reason,"status":status}),
+            );
+        }
+    });
 }
 
 pub(super) fn record(stage: &'static str, lhs: &[Source], rhs: &[Source], status: &'static str) {
@@ -53,7 +64,9 @@ pub(super) struct Label {
 
 pub(super) fn run(build: impl FnOnce() -> Vec<Event>, labels: Vec<Label>) -> Value {
     TRACE.with(|s| s.replace(Some(Trace::new())));
+    LINKS.with(|s| s.replace(Some(Vec::new())));
     let cards = build();
+    let edges = LINKS.with(|s| s.take().unwrap());
     let trace = TRACE.with(|s| s.take().unwrap());
     let mut counters = BTreeMap::new();
     let mut samples = BTreeMap::<String, Vec<Value>>::new();
@@ -124,5 +137,5 @@ pub(super) fn run(build: impl FnOnce() -> Vec<Event>, labels: Vec<Label>) -> Val
         scored
             .push(json!({"left":a,"right":b,"expected":expected,"actual":actual,"stages":states}));
     }
-    json!({"cards":cards,"counters":counters,"samples":samples,"labels":scored,"confusion":confusion})
+    json!({"edges":edges,"model":std::env::var("RISCONTRO_REPLAY_MODEL").unwrap_or_else(|_|"unspecified".into()),"cards":cards,"counters":counters,"samples":samples,"labels":scored,"confusion":confusion})
 }

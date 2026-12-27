@@ -86,6 +86,12 @@ try {
     await palette("vespro");
     await choose("night", "fondale");
     await choose("scale", "large");
+    await choose("contrast","high");
+    await choose("spacing","spaced");
+    await choose("targets","generous");
+    await choose("typeface","device");
+    assert.equal(await preview.locator("p[lang]").count(),5);
+    await choose("contrast","standard");
     await choose("density", "compact");
     await choose("typeface", "sans");
     await choose("measure", "narrow");

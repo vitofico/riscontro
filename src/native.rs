@@ -45,6 +45,36 @@ pub fn topic(event: &Event) -> Option<Value> {
             rest.push(s);
         }
     }
+    // Preserve the most recent report. Later slots favor distinct
+    // languages and explicit incident anchors among independent desks.
+    if seeds.len() > 1 {
+        let first = &seeds[0].lang.clone();
+        let specificity = |s: &&Source| {
+            let title = s.title.to_lowercase();
+            let places = event
+                .places
+                .iter()
+                .filter(|p| title.contains(&p.to_lowercase()))
+                .count();
+            let numbered = title
+                .split_whitespace()
+                .any(|w| w.chars().any(|c| c.is_ascii_digit()));
+            std::cmp::Reverse((places, numbered))
+        };
+        seeds[1..].sort_by_key(specificity);
+        if let Some(i) = seeds.iter().position(|s| &s.lang != first) {
+            seeds[1..=i].rotate_right(1);
+        }
+        if seeds.len() > 3 {
+            let second = &seeds[1].lang.clone();
+            if let Some(i) = seeds
+                .iter()
+                .position(|s| &s.lang != first && &s.lang != second)
+            {
+                seeds[2..=i].rotate_right(1);
+            }
+        }
+    }
     let titles: Vec<_> = seeds
         .into_iter()
         .chain(rest)
@@ -94,6 +124,14 @@ pub async fn read(
         .await
         .unwrap_or(Err("model_unavailable"))
         .and_then(|v| parse(&v, luna).ok_or(INVALID));
+        if !luna {
+            eprintln!(
+                "Native fallback prior_valid={} fallback_valid={} plural_gain={}",
+                first.is_some(),
+                result.is_ok(),
+                result.as_ref().is_ok_and(|claims| plural(claims))
+            );
+        }
         match result {
             Ok(claims) if reading.single_provider => return Ok(claims),
             Err(error) if reading.single_provider => return Err(error.into()),
@@ -247,6 +285,7 @@ impl Article {
             }
         } else {
             if self.links.len() >= 16 {
+                eprintln!("Native refusal citation_limit");
                 return None;
             }
             let title = c["title"]
@@ -297,8 +336,11 @@ impl Article {
         if text.is_empty() {
             return self.ids.is_empty().then_some(());
         }
+        if text.chars().count() > 4000 {
+            eprintln!("Native refusal paragraph_length");
+            return None;
+        }
         if self.ids.is_empty()
-            || text.chars().count() > 4000
             || text.contains("://")
             || text.contains(['<', '>', '[', ']'])
             || text.contains("www.")
@@ -401,13 +443,17 @@ fn parse(v: &Value, luna: bool) -> Option<Vec<Claim>> {
             a.finish()?;
         }
     }
-    if !(2..=8).contains(&a.rows.len())
-        || a.rows
-            .iter()
-            .map(|r| r.text.split_whitespace().count())
-            .sum::<usize>()
-            < 50
+    if !(2..=8).contains(&a.rows.len()) {
+        eprintln!("Native refusal paragraph_count");
+        return None;
+    }
+    if a.rows
+        .iter()
+        .map(|r| r.text.split_whitespace().count())
+        .sum::<usize>()
+        < 50
     {
+        eprintln!("Native refusal word_count");
         return None;
     }
     a.rows[0].web_sources = a.links;
@@ -536,6 +582,32 @@ mod tests {
         assert_eq!(result[1]["headline"], "Local desk story");
         event.sources.reverse();
         assert_eq!(topic(&event).unwrap(), result);
+    }
+    #[test]
+    fn minority_seed_supplies_an_incident_anchor() {
+        let event = Event {
+            places: vec!["Roma".into()],
+            sources: [
+                "General election latest updates",
+                "More on election today",
+                "Officials announce 12 seats in Roma",
+                "Resultados finales de hoy",
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, title)| Source {
+                id: i.to_string(),
+                origin: i.to_string(),
+                title: title.into(),
+                lang: if i == 3 { "es".into() } else { "it".into() },
+                ..Default::default()
+            })
+            .collect(),
+            ..Default::default()
+        };
+        let result = topic(&event).unwrap();
+        assert_eq!(result[1]["headline"], "Resultados finales de hoy");
+        assert_eq!(result[2]["headline"], "Officials announce 12 seats in Roma");
     }
     #[test]
     fn publisher_and_syndication_are_not_link_counts() {

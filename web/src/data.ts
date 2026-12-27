@@ -110,6 +110,7 @@ export type Edition = {
   schedule: { lang: Language; hour: number; active?: boolean } | null;
   social: Article[];
   socialNext?:string|null;
+  skipped?:{id:string;reason:"busy"|"previous_attempt"|"invalid_evidence"|"exhausted"|"unsupported"}[];
   live: boolean;
   managed: boolean;
   events: Story[];

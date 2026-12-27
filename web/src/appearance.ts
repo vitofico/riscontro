@@ -6,7 +6,10 @@ export const choices = {
   mode: ["system", "light", "dark", "oled"],
   day: ["edicola", "riviera", "aegean-light"],
   night: ["vespro", "fondale", "aegean-dark"],
-  typeface: ["editorial", "sans"],
+  typeface: ["editorial", "sans", "device"],
+  contrast:["standard","high"],
+  spacing:["standard","spaced"],
+  targets:["standard","generous"],
   scale: ["small", "normal", "large"],
   measure: ["narrow", "regular", "wide"],
   density: ["relaxed", "compact"],
@@ -17,6 +20,7 @@ export type Appearance = {
 };
 export const defaults: Appearance = {
   day: "edicola",
+  contrast:"standard", spacing:"standard", targets:"standard",
   night: "vespro",
   mode: "system",
   typeface: "editorial",
@@ -41,6 +45,7 @@ export function parseAppearance(raw: string | null): Appearance {
       : defaults[key];
   }
   return {
+    contrast:read("contrast"), spacing:read("spacing"), targets:read("targets"),
     day: read("day"),
     night: read("night"),
     mode: read("mode"),
@@ -71,7 +76,16 @@ export function colors(theme: Appearance, prefersDark: boolean) {
         ? "dark"
         : theme.mode;
   const palette = scheme === "dark" ? theme.night : theme.day;
-  const roles = palettes[palette];
+  const dark=scheme==="dark";
+  const bg=dark?"#000000":"#FFFFFF";
+  const ink=dark?"#FFFFFF":"#000000";
+  const accent=dark?"#68FFE2":"#002D65";
+  const roles = theme.contrast==="high"?{
+    ...palettes[palette],paper:bg,raised:bg,sunken:bg,ink,"ink-2":ink,accent,
+    "secondary-accent":accent,"on-accent":bg,"accent-soft":dark?"#00332E":"#E4F0FF",
+    "on-accent-soft":ink,"accent-strong":accent,rule:ink,"rule-strong":ink,field:ink,
+    mark:accent,danger:dark?"#FFBDBD":"#650000"
+  }:palettes[palette];
   return {
     ...roles,
     palette,
@@ -132,7 +146,7 @@ export function matchedStyle(theme: Appearance) {
 }
 
 export function resetColors(theme: Appearance) {
-  return { ...defaults, ...typography(theme) };
+  return { ...defaults, ...typography(theme),spacing:theme.spacing,targets:theme.targets };
 }
 
 export function sameLook(a: Appearance, b: Appearance) {

@@ -172,3 +172,9 @@ headlines sent per refresh. Zero or malformed values disable new requests.
 The default has no title quota. The 90 second deadline remains in effect.
 Deferred titles use lexical matching until a later refresh. Inspect vector
 refresh and cache logs for counts, rejected rows and elapsed request times.
+
+The live feed status retains 35 UTC days of aggregate poll, usable response
+and accepted item counts per active endpoint. Run **scripts/feed-health.sql**
+with the live schema in the search path for a seven-day comparison and up to
+four previous matching weekdays. Feed country describes the outlet scope.
+Headline history retains at most 64 earlier titles per article for seven days.

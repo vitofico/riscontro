@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { Article, Language } from "./data";
+import {originLink,type Article,type Language} from "./data";
 import { reportCopy } from "./reportCopy";
 import { indexReports } from "./readerEvidence";
 import { normalize } from "./signals";
@@ -44,6 +44,8 @@ export function ReportList({ refs, count, citation, lang, children,used=[] }: {
   children: (source: Article, index: number) => ReactNode;
 }) {
   const [filter, set] = useState(initialReports);
+  const [pair,pick]=useState(["",""]);
+  const compare={en:"Compare originals",es:"Comparar originales",it:"Confronta originali",fr:"Comparer les originaux",de:"Originale vergleichen"}[lang];
   const { index, originals, matches, rows, pinned } = reportRows(refs, count, citation, filter,used);
   const languages = [...new Set(originals.map(s => s.lang).filter(Boolean))].sort();
   if (filter.language && !languages.includes(filter.language)) languages.push(filter.language);
@@ -88,8 +90,32 @@ export function ReportList({ refs, count, citation, lang, children,used=[] }: {
       {!matches.length && <span role="status">{t("empty")}</span>}
       {active && <button className="prep" type="button" onClick={() => set(initialReports)}>{t("reset")}</button>}
     </div>}
+    {originals.length>1&&<details className="compare-originals">
+      <summary>{compare}</summary>
+      <div>{pair.map((id,i)=>{
+        const source=originals.find(a=>a.id===id);
+        const url=source&&originLink(source.url);
+        return <section key={i}>
+          <select aria-label={compare+" "+(i+1)} value={source?id:""} onChange={e=>pick(pair.map((v,j)=>j===i?e.target.value:v))}>
+            <option value="">—</option>
+            {originals.map(a=><option key={a.id} disabled={a.id===pair[1-i]} value={a.id}>{a.outlet} · {a.title}</option>)}
+          </select>
+          {source&&<div lang={source.lang}>
+            <small>{source.lang.toUpperCase()} · {source.date}</small>
+            <strong>{source.title}</strong>
+            <p>{source.text}</p>
+            {url&&<a href={url} target="_blank" rel="noopener noreferrer">{source.outlet} ↗</a>}
+          </div>}
+        </section>;
+      })}</div>
+    </details>}
     {pinned && <>
-      <small>{t("pinned")}</small>
+      <small>{t("pinned")} · {[
+        filter.language&&filter.language!==pinned.lang?t("all")+" × "+filter.language:"",
+        filter.only&&!pinned.text.trim()?t("only"):"",
+        filter.cited&&!used.includes(pinned.id)?names[1]:"",
+        filter.query&&!reportRows([pinned],1,"",{...initialReports,query:filter.query,excerpts:filter.excerpts}).matches.length?t("query")+" × "+filter.query:""
+      ].filter(Boolean).join(" · ")}</small>
       {children(pinned, index.get(pinned.id)!)}
     </>}
     {filter.families?[...groups].map(([name,reports])=><details key={name} open={reports.some(s=>s.id===citation)}>

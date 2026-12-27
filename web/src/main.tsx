@@ -1,4 +1,4 @@
-import { diagnostics, suggestions } from "./query";
+import { diagnostics, suggestions, searchHit } from "./query";
 import { ReadingBar } from "./ReadingBar";
 import { focusRegion, moveFocus } from "./navigation";
 import { EditionFilters, CardStatus } from "./EditionFilters";
@@ -210,6 +210,8 @@ function App({ access }: { access: Access }) {
   const [scope, setScope] = useState<Scope>("all");
   const [query, setQuery] = useState("");
   const issues=diagnostics(query);
+  const [relevance,setRelevance]=useState(false);
+  const titleFirst={en:"Title matches first",it:"Prima i titoli",es:"Primero los títulos",fr:"Titres en premier",de:"Titel zuerst"}[lang];
   const queryInput = useRef<HTMLInputElement>(null);
   const [refinements, refine] = useState(initialRefinements);
   const ux = editionCopy(lang);
@@ -329,8 +331,22 @@ function App({ access }: { access: Access }) {
   const filtered = coverage.stories;
   const daily =
     scope === "briefing" ? timedBriefing(filtered, snapshot, minutes) : null;
-  const feed = daily ? daily.stories
+  const baseFeed = daily ? daily.stories
     : scope === "all" ? refineEdition(filtered, profile, refinements) : filtered;
+  const feed=useMemo(()=>{
+    if(!relevance||!query.trim())return baseFeed;
+    const scores=new Map(baseFeed.map(s=>[s,Number(!!searchHit(s,query)?.title)]));
+    return [...baseFeed].sort((a,b)=>scores.get(b)!-scores.get(a)!);
+  },[relevance,query,baseFeed]);
+  function whyMatched(event:Story){
+    if(!query.trim()||profile.soften&&sensitive(event))return;
+    const hit=searchHit(event,query);
+    if(!hit||hit.title&&!hit.synonym&&!hit.label)return;
+    return <small className="search-hit">
+      {hit.label&&hit.label+" · "}{hit.synonym&&hit.synonym+" → "}
+      {hit.before}<mark>{hit.word}</mark>{hit.after}
+    </small>;
+  }
   const story = detail
     ? linkedStory(events,selected)
     : feed[0];
@@ -400,13 +416,15 @@ function App({ access }: { access: Access }) {
   const modelSources = (e: Story) =>
     e.sources.filter((s) => !s.social && !s.local_only);
   const localOnly = story && !modelSources(story).length;
-  const toPrepare = live ? feed
+  const [cap,capPreparation]=useState(5);
+  const preparationList = live ? feed
     .filter(
       (e) =>
         originCount({ sources: modelSources(e) }) >= 2 &&
         (scope !== "all" || storyDay(e) === day),
     )
     .slice(0, 5) : events.slice(0, 3);
+  const toPrepare=preparationList.slice(0,cap);
   const followedId =
     story && threadIds(story).find((id) => profile.following.includes(id));
   const rule = followedId ? profile.rules?.[followedId] : undefined;
@@ -749,7 +767,7 @@ function App({ access }: { access: Access }) {
         "events/" + encodeURIComponent(event.id) + "/syntheses",
         { lang, version: event.version, token: needsToken ? token : undefined },
       );
-      markUnsupported(result.claims.length ? "" : event.id);
+      markUnsupported(result.claims.length ? "" : JSON.stringify([event.id,event.version]));
       setEdition(
         (old) =>
           old && {
@@ -786,12 +804,20 @@ function App({ access }: { access: Access }) {
     }
     focusRegion("collection-title");
   }
+  const relax=scope==="all"&&!feed.length&&filtered.length&&!detail?
+    (["saved","updated","unread","followed","short","corrections","multilingual","primary","language","topic"] as const).flatMap(field=>{
+      if(!refinements[field])return [];
+      const next={...refinements,[field]:initialRefinements[field]};
+      const count=refineEdition(filtered,profile,next).length;
+      return count?[{field,next,count}]:[];
+    }).sort((a,b)=>b.count-a.count)[0]:undefined;
   const emptyResults = !feed.length && !detail && (
     <div className="empty recovery">
       <p>{!events.length ? t("noFeeds") : constrained ? t("emptyFeed") :
         scope === "saved" ? ux("noSaves") : scope === "recent" ? (profile.paused ? t("pausedNote") : ux("noHistory")) :
         scope === "updates" ? t(profile.following.length || profile.watch.length ? "caughtUp" : "followPrompt") :
         t("emptyFeed")}</p>
+      {relax&&<button onClick={()=>{refine(relax.next);focusRegion("collection-title")}}>× {ux(relax.field)} · {relax.count}</button>}
       {constrained ? <button onClick={resetResults}>{ux("clearAll")}</button> :
         daily && mode !== "today" ? <button onClick={() => setWindowMode("today")}>{t("today")}</button> :
         scope !== "all" ? <button onClick={() => {
@@ -803,9 +829,15 @@ function App({ access }: { access: Access }) {
   );
   const CollectionHeading = detail ? "h2" : "h1";
   const alert = prepared ? (
-    <p className="notice" role="status">
+    <div className="notice" role="status">
       {t("done")} {prepared}
-    </p>
+      {edition?.skipped?.map(({id,reason})=>{
+        const item=events.find(e=>e.id===id);
+        if(!item||item.claims.length)return null;
+        const prior={en:"Previously attempted",it:"Già tentato",es:"Intento anterior",fr:"Déjà essayé",de:"Bereits versucht"}[lang];
+        return <p key={id}>{profile.soften&&sensitive(item)?t("clipWatch"):item.title} · {reason==="previous_attempt"?prior:t(reason==="invalid_evidence"?"unsupported":reason)}</p>;
+      })}
+    </div>
   ) : (
     error && (
       <p className="alert" role="alert">
@@ -831,6 +863,10 @@ function App({ access }: { access: Access }) {
       </button>
       <details>
         <summary>{t("howPrep")}</summary>
+        {live&&preparationList.length>1&&<label>{t("ready")}
+          <select disabled={busy} value={toPrepare.length} onChange={e=>capPreparation(Number(e.target.value))}>
+            {preparationList.map((item,i)=><option value={i+1} key={item.id}>{i+1}</option>)}
+          </select></label>}
         <small id="prep-guidance">{t("prepNote")}</small>
       </details>
     </div>
@@ -1016,6 +1052,7 @@ function App({ access }: { access: Access }) {
             </div>
             <div className="search-help" hidden={!tips || (panel !== "search" && !query)} id="query-tips">
               <p>{readerCopy(lang)("tipsSearch")}</p>
+              <label><input type="checkbox" checked={relevance} onChange={e=>setRelevance(e.target.checked)}/>{titleFirst}</label>
               {query && <div style={{overflowWrap:"anywhere"}}><code>{issues.preview}</code>
                 <button onClick={()=>navigator.clipboard?.writeText(query).catch(()=>queryInput.current?.select())}>{({en:"Copy query",it:"Copia ricerca",es:"Copiar búsqueda",de:"Suche kopieren",fr:"Copier la recherche"})[lang]}</button></div>}
               <div>{hints?.values.map(value =>
@@ -1350,6 +1387,7 @@ function App({ access }: { access: Access }) {
                               {preview(e.summary)}
                             </span>
                           )}
+                        {whyMatched(e)}
                         <small id={"card-meta-" + index}>
                           {live ? (
                             <CardFacts story={e} lang={lang} />
@@ -1731,7 +1769,7 @@ function App({ access }: { access: Access }) {
                         <section>
                           <p>
                             {t(
-                              unsupported === story.id
+                              unsupported === JSON.stringify([story.id,story.version])
                                 ? "unsupported"
                                 : noAI
                                   ? "noAi"

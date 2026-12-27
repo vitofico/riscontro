@@ -201,6 +201,8 @@ struct EditionResponse {
     social: Vec<Value>,
     social_unavailable: bool,
     social_next: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    skipped: Vec<Value>,
     schedule: Option<Value>,
 }
 
@@ -241,6 +243,7 @@ impl App {
             social_unavailable: unavailable,
             social: leads,
             social_next,
+            skipped: Vec::new(),
             schedule: schedule?,
         })
     }
@@ -527,7 +530,13 @@ async fn prepare(
 ) -> Result<Json<EditionResponse>> {
     let events = app.db.for_reader(&owner, &req.lang).await?;
     let selected = preparation_targets(&events, &req, app.db.live)?;
+    let mut skipped = Vec::new();
+    let mut exhausted = false;
     for event in selected {
+        if exhausted {
+            skipped.push(serde_json::json!({"id":event.id,"reason":"exhausted"}));
+            continue;
+        }
         app.check_revision(&owner, &req.lang, event, None).await?;
         match app
             .generate(
@@ -539,12 +548,22 @@ async fn prepare(
             )
             .await
         {
-            Ok(_) | Err(Error("busy" | "previous_attempt" | "invalid_evidence")) => (),
-            Err(Error("exhausted")) => break,
+            Ok(claims) if claims.is_empty() => {
+                skipped.push(serde_json::json!({"id":event.id,"reason":"unsupported"}))
+            }
+            Ok(_) => (),
+            Err(Error(
+                reason @ ("busy" | "previous_attempt" | "invalid_evidence" | "exhausted"),
+            )) => {
+                exhausted = reason == "exhausted";
+                skipped.push(serde_json::json!({"id":event.id,"reason":reason}));
+            }
             Err(e) => return Err(e),
         }
     }
-    Ok(Json(app.edition(&owner, &req.lang).await?))
+    let mut result = app.edition(&owner, &req.lang).await?;
+    result.skipped = skipped;
+    Ok(Json(result))
 }
 #[derive(Deserialize)]
 struct Schedule {

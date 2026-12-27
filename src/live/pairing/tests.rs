@@ -256,9 +256,35 @@ fn replay_catalogue() {
         .unwrap_or_default();
     let result = crate::live::replay::run(
         || {
-            crate::live::DayCache::default()
-                .build_with_pivot(&sources, &vectors, &[], &pivot)
-                .edition("it")
+            let catalogue =
+                crate::live::DayCache::default().build_with_pivot(&sources, &vectors, &[], &pivot);
+            let membership = |events: Vec<Event>| {
+                events
+                    .into_iter()
+                    .map(|event| {
+                        (
+                            event.id,
+                            (
+                                event.aliases,
+                                event
+                                    .sources
+                                    .into_iter()
+                                    .map(|s| s.id)
+                                    .collect::<std::collections::BTreeSet<_>>(),
+                            ),
+                        )
+                    })
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            };
+            let canonical = membership(catalogue.edition("it"));
+            for lang in crate::LANGUAGES {
+                assert_eq!(
+                    membership(catalogue.edition(lang)),
+                    canonical,
+                    "Edition mismatch for {lang}"
+                );
+            }
+            catalogue.edition("it")
         },
         labels,
     );

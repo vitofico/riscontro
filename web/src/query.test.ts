@@ -147,3 +147,10 @@ it("distinguishes headlines, whole words and publication windows",()=>{
   expect(suggestions([story]).origins).toEqual([["ansa",1]]);
   expect(search([{...story,title:"Price -12%"}],"all",'"-12%"',empty,new Set())).toHaveLength(1);
 });
+
+import {searchHit} from "./query";
+it("identifies body matches, expansions and hidden material",()=>{
+  expect(searchHit(story,"banco")?.title).toBe(false);
+  expect(searchHit(story,"rent")?.synonym).toBe("rent");
+  expect(searchHit({...story,sources:[{...report,local_only:true}]},"banco")).toBeUndefined();
+});
