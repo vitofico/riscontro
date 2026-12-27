@@ -27,7 +27,7 @@ struct Feed {
     #[serde(default)]
     excerpt: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    private_preview: bool,
+    summary: bool,
     #[serde(default)]
     country: String,
     #[serde(default)]
@@ -75,6 +75,28 @@ fn article(href: &str, feed: &Feed) -> Option<String> {
         _ => host,
     };
     canonical_article(href, destination)
+}
+
+// Retired ingestion flags may remain in the seven-day article cache.
+// Re-enable only known feed destinations. Never promote old private text.
+pub(crate) fn upgrade_article(mut source: Source) -> Source {
+    if source.local_only && !source.social {
+        static FEEDS: std::sync::OnceLock<Vec<Feed>> = std::sync::OnceLock::new();
+        let feeds = FEEDS.get_or_init(|| {
+            serde_json::from_str(include_str!("../sources.json")).expect("built-in feeds")
+        });
+        if feeds.iter().any(|f| {
+            f.summary
+                && f.outlet == source.outlet
+                && f.lang == source.lang
+                && article(&source.url, f).is_some()
+        }) {
+            source.private_preview.clear();
+            source.text.clear();
+            source.local_only = false;
+        }
+    }
+    source
 }
 
 fn canonical_article(href: &str, host: &str) -> Option<String> {
@@ -282,8 +304,7 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
         return None;
     }
     // RSS description / Atom summary only. Never fall back to content:encoded.
-    let private_preview = if feed.private_preview && crate::catalogue::personal_outlet(&feed.outlet)
-    {
+    let mut text = if feed.summary {
         let preview = excerpt(&title, e.summary.as_ref().map(|s| s.content.as_str()), None);
         let suffix = match feed.outlet.as_str() {
             "El Mundo" => " Leer",
@@ -299,7 +320,6 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
     } else {
         String::new()
     };
-    let mut text = String::new();
     let mut byline = String::new();
     if feed.excerpt {
         text = public_excerpt(
@@ -370,8 +390,8 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
         outlet: feed.outlet.clone(),
         lang: feed.lang.clone(),
         social: false,
-        private_preview,
-        local_only: crate::catalogue::personal_outlet(&feed.outlet),
+        private_preview: String::new(),
+        local_only: false,
         primary: feed.kind == "primary",
     })
 }
@@ -1472,7 +1492,7 @@ mod tests {
 
     #[test]
     fn dedicated_rss_domains_only_link_to_the_reviewed_publisher() {
-        let feeds: Vec<Feed> = serde_json::from_str(include_str!("newspapers.json")).unwrap();
+        let feeds: Vec<Feed> = serde_json::from_str(include_str!("../sources.json")).unwrap();
         for (rss, host) in [
             ("feeds.elpais.com", "elpais.com"),
             ("rss.sueddeutsche.de", "www.sueddeutsche.de"),
@@ -1484,6 +1504,30 @@ mod tests {
             else {
                 continue;
             };
+            let old = Source {
+                id: "legacy".into(),
+                outlet: feed.outlet.clone(),
+                lang: feed.lang.clone(),
+                url: format!("https://{host}/news"),
+                local_only: true,
+                private_preview: "old".into(),
+                text: "private".into(),
+                ..Default::default()
+            };
+            let migrated = upgrade_article(old.clone());
+            assert_eq!(migrated.id, "legacy");
+            assert!(
+                !migrated.local_only
+                    && migrated.private_preview.is_empty()
+                    && migrated.text.is_empty()
+            );
+            assert!(
+                upgrade_article(Source {
+                    url: "https://other.invalid/news".into(),
+                    ..old
+                })
+                .local_only
+            );
             assert!(article(&format!("https://{host}/news"), feed).is_some());
             for target in [
                 format!("{host}.invalid"),
@@ -1496,29 +1540,17 @@ mod tests {
         }
         let feed = feeds.iter().find(|f| f.outlet == "Le Monde").unwrap();
         let test=br#"<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>Test</title><link>https://www.lemonde.fr</link><description>Test</description><item><title>New report</title><dc:creator>AFP</dc:creator><description>Private body</description><link>https://www.lemonde.fr/article/x</link><pubDate>Mon, 21 Dec 2026 12:00:00 GMT</pubDate></item></channel></rss>"#;
-        let mut item = reports(feed, test).unwrap().remove(0);
-        assert!(item.text.is_empty() && item.byline.is_empty());
+        let item = reports(feed, test).unwrap().remove(0);
         assert_eq!(item.origin, "AFP");
-        assert!(item.private_preview.is_empty());
-        let mut private = feed.clone();
-        private.private_preview = true;
-        assert_ne!(validators::key(feed), validators::key(&private));
-        let with_preview = reports(&private, test).unwrap().remove(0);
-        assert!(with_preview.text.is_empty());
-        assert_eq!(with_preview.private_preview, "Private body");
-        assert_eq!(
-            crate::types::evidence_version(&[item.clone()]),
-            crate::types::evidence_version(&[with_preview])
-        );
+        assert!(item.private_preview.is_empty() && !item.local_only());
+        assert_eq!(item.text, "Private body");
         let body_only = String::from_utf8_lossy(test)
             .replace("<description>Private body</description>", r#"<content:encoded xmlns:content="http://purl.org/rss/1.0/modules/content/">Full article</content:encoded>"#);
         assert!(
-            reports(&private, body_only.as_bytes()).unwrap()[0]
-                .private_preview
+            reports(feed, body_only.as_bytes()).unwrap()[0]
+                .text
                 .is_empty()
         );
-        item.outlet = "Renamed".into();
-        assert!(item.local_only());
         let titles = Pivot::from([(item.id.clone(), "Localized title".into())]);
         let rows = [item];
         assert_ne!(
@@ -1708,7 +1740,15 @@ fn bluesky_accounts_are_pinned_and_exclude_replies_reposts_and_labels() {
     use serde_json::json;
     let feeds: Vec<Feed> = serde_json::from_str(include_str!("../sources.json")).unwrap();
     let social: Vec<_> = feeds.iter().filter(|f| f.social).collect();
-    assert_eq!(social.len(), 12);
+    assert_eq!(social.len(), 20);
+    assert_eq!(
+        social
+            .iter()
+            .map(|f| &f.did)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        social.len()
+    );
     for f in social {
         let handle = f.outlet.strip_prefix('@').unwrap();
         assert!(f.did.starts_with("did:plc:"));

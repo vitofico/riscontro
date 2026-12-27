@@ -635,7 +635,7 @@ mod tests {
         mixed.sources[1].outlet = "Second desk".into();
         mixed.sources[1].origin = "Other agency".into();
         assert!(can_use(&mixed));
-        mixed.sources[1].outlet = "Le Monde".into();
+        mixed.sources[1].local_only = true;
         mixed.sources[1].title = "local-headline-only".into();
         mixed.sources[1].private_preview = "private-description".into();
         assert!(mixed.comparable());

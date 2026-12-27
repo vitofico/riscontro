@@ -122,36 +122,6 @@ fn phase(title: &str) -> Option<i8> {
     }
 }
 
-pub(super) fn restricted_outlet(outlet: &str) -> bool {
-    if crate::catalogue::personal_outlet(outlet) {
-        return true;
-    }
-    let lower = outlet.to_lowercase().replace('í', "i").replace('ü', "u");
-    let normalized: String = lower.chars().filter(|c| c.is_alphanumeric()).collect();
-    [
-        "lemonde",
-        "taz",
-        "derspiegel",
-        "spiegelde",
-        "theindianexpress",
-        "indianexpress",
-        "derstandard",
-        "diewelt",
-        "weltde",
-        "suddeutschezeitung",
-        "suddeutschede",
-        "thestraitstimes",
-        "straitstimes",
-        "elpais",
-        "elmundo",
-        "ilfattoquotidiano",
-        "openonline",
-    ]
-    .iter()
-    .any(|name| normalized.starts_with(name))
-        || normalized == "open"
-}
-
 pub(super) fn attack(terms: &TitleTerms) -> bool {
     [
         "attack",

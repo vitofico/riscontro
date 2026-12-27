@@ -213,14 +213,14 @@ impl App {
         );
         let social = social.ok().and_then(Result::ok);
         let budget = budget?;
-        if self.db.live {
-            translation::present(&mut events, lang).await;
-            translation::retain_readable(&mut events, lang);
-        }
         let unavailable = social.is_none();
         let mut leads = social.unwrap_or_default();
-        if self.db.live && lang == "it" {
-            leads.retain(|post| post["lang"] == lang);
+        if self.db.live {
+            tokio::join!(
+                translation::present(&mut events, lang),
+                translation::present_leads(&mut leads, lang)
+            );
+            translation::retain_readable(&mut events, lang);
         }
         social::relate(&mut leads, &events);
         Ok(EditionResponse {

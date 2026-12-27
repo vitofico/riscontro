@@ -291,12 +291,7 @@ pub(super) fn matches(seed: &Source, report: &Source) -> Option<bool> {
 }
 
 pub(super) fn lookup(seed: &Source) -> Option<impl Future<Output = Option<Source>> + '_> {
-    if seed.local_only()
-        || seed.original_only()
-        || seed.social
-        || seed.context_only
-        || !seed.private_preview.is_empty()
-    {
+    if seed.local_only() || seed.social || seed.context_only || !seed.private_preview.is_empty() {
         return None;
     }
     let incident = Incident::from(seed)?;

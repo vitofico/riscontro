@@ -19,7 +19,7 @@ async fn translations(events: &[Event], lang: &str) -> Option<Texts> {
     let entries: BTreeSet<_> = events
         .iter()
         .flat_map(|e| &e.sources)
-        .filter(|s| !s.social && !s.original_only() && supported(&s.lang) && s.lang != lang)
+        .filter(|s| !s.social && supported(&s.lang) && s.lang != lang)
         .flat_map(|s| {
             let context = if s.local_only && s.text.is_empty() {
                 &s.private_preview
@@ -49,7 +49,6 @@ impl HeadlineCache {
             .iter()
             .filter(|s| {
                 !s.social
-                    && !s.original_only()
                     && supported(&s.lang)
                     && s.lang != "en"
                     && !s.title.is_empty()
@@ -69,9 +68,6 @@ impl HeadlineCache {
         sources
             .iter()
             .filter_map(|s| {
-                if s.original_only() {
-                    return None;
-                }
                 let value = self.0.get(&(s.lang.clone(), s.title.clone()))?;
                 Some((s.id.clone(), value.clone()))
             })
@@ -91,7 +87,6 @@ pub(crate) async fn matching_titles(event: &Event, lang: &str) -> Vec<String> {
         .filter(|s| {
             s.local_only()
                 && !s.social
-                && !s.original_only()
                 && supported(&s.lang)
                 && s.lang != lang
                 && !s.title.is_empty()
@@ -105,6 +100,71 @@ pub(crate) async fn matching_titles(event: &Event, lang: &str) -> Vec<String> {
         .unwrap_or_default()
         .into_values()
         .collect()
+}
+
+pub(crate) async fn present_leads(posts: &mut Vec<serde_json::Value>, lang: &str) {
+    if lang != "it" {
+        return;
+    }
+    let texts = if std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() == Ok("true") {
+        let entries = posts
+            .iter()
+            .filter_map(|p| Some((p["lang"].as_str()?, lang, p["title"].as_str()?)))
+            .filter(|(from, _, title)| {
+                supported(from)
+                    && *from != lang
+                    && !title.is_empty()
+                    && title.chars().count() <= 1024
+            })
+            .collect();
+        lookup(entries).await.unwrap_or_default()
+    } else {
+        Texts::new()
+    };
+    italian_leads(posts, &texts);
+}
+
+fn italian_leads(posts: &mut Vec<serde_json::Value>, texts: &Texts) {
+    posts.retain_mut(|p| {
+        if p["lang"] == "it" {
+            return true;
+        }
+        let (Some(from), Some(title)) = (p["lang"].as_str(), p["title"].as_str()) else {
+            return false;
+        };
+        let Some(value) = texts.get(&(from.into(), title.into())) else {
+            return false;
+        };
+        if value.trim().is_empty() || value.trim() == title.trim() {
+            return false;
+        }
+        p["original_lang"] = from.into();
+        p["lang"] = "it".into();
+        p["title"] = value.clone().into();
+        true
+    });
+}
+#[test]
+fn translated_posts_preserve_links_and_drop_missing_translations() {
+    use serde_json::json;
+    let mut posts = vec![
+        json!({"lang":"it","title":"Notizia"}),
+        json!({"lang":"en","title":"New study","url":"post"}),
+        json!({"lang":"es","title":"Sin cambios"}),
+        json!({"lang":"fr","title":"Absent"}),
+    ];
+    italian_leads(
+        &mut posts,
+        &Texts::from([
+            (("en".into(), "New study".into()), "Nuovo studio".into()),
+            (("es".into(), "Sin cambios".into()), "Sin cambios".into()),
+        ]),
+    );
+    assert_eq!(posts.len(), 2);
+    assert_eq!(
+        posts[1],
+        json!({"lang":"it","original_lang":"en","title":"Nuovo studio","url":"post"})
+    );
 }
 
 async fn lookup(entries: BTreeSet<(&str, &str, &str)>) -> Option<Texts> {
@@ -174,7 +234,7 @@ pub(crate) async fn source_reading<'a>(
     lang: &str,
 ) -> Vec<ReadingItem> {
     let mut choices: Vec<_> = sources
-        .filter(|s| !s.social && !s.local_only() && !s.original_only())
+        .filter(|s| !s.social && !s.local_only())
         .filter_map(|s| {
             let headline = s.text.trim().is_empty()
                 || s.text.split_whitespace().eq(s.title.split_whitespace());
@@ -321,9 +381,6 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
         .iter()
         .filter_map(|e| {
             let first = e.sources.first()?;
-            if first.original_only() && first.lang != lang {
-                return None;
-            }
             Some((
                 e.id.clone(),
                 (
@@ -344,11 +401,7 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
         e.title.clone_from(title);
         e.display_lang = lang.into();
         let excerpt = e.sources.iter().enumerate().find_map(|(i, s)| {
-            if s.social
-                || (s.original_only() && s.lang != lang)
-                || s.text.trim().is_empty()
-                || s.text.trim() == s.title.trim()
-            {
+            if s.social || s.text.trim().is_empty() || s.text.trim() == s.title.trim() {
                 return None;
             }
             let text = translated(&s.lang, &s.text)?;
@@ -366,7 +419,7 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
             e.sources
                 .iter()
                 .skip(1)
-                .filter(|s| !s.social && !s.original_only())
+                .filter(|s| !s.social)
                 .find_map(|s| {
                     let headline = translated(&s.lang, &s.title)?;
                     (headline != e.title).then(|| {
@@ -454,13 +507,7 @@ pub(crate) async fn citations(
     let langs: HashMap<_, _> = std::iter::once(event)
         .chain(context)
         .flat_map(|e| &e.sources)
-        .filter(|s| {
-            !s.social
-                && !s.local_only()
-                && !s.original_only()
-                && s.lang != lang
-                && supported(&s.lang)
-        })
+        .filter(|s| !s.social && !s.local_only() && s.lang != lang && supported(&s.lang))
         .map(|s| (&s.id, s.lang.as_str()))
         .collect();
     let entries = claims
@@ -560,11 +607,13 @@ mod italian_edition {
         ]);
         apply(&mut cards, "it", &texts);
         retain_readable(&mut cards, "it");
-        assert_eq!(cards.len(), 2);
-        assert_eq!(cards[0].timeline, ["Flights resume"]);
-        assert_eq!(cards[1].title, "Riprendono i voli");
-        assert!(!cards[1].summary.contains("presidente"));
-        assert_eq!(cards[1].sources[0].title, "Flights resume");
+        assert_eq!(cards.len(), 3);
+        assert_eq!(cards[0].timeline, ["Finlandia convoca", "Flights resume"]);
+        assert_eq!(cards[1].title, "Finlandia");
+        assert_eq!(cards[1].sources[0].title, "Finlandia convoca");
+        assert_eq!(cards[2].title, "Riprendono i voli");
+        assert!(!cards[2].summary.contains("presidente"));
+        assert_eq!(cards[2].sources[0].title, "Flights resume");
     }
 
     #[tokio::test]
@@ -681,7 +730,10 @@ mod tests {
             ("fr".into(), preview.into()),
             "Il ponte apre domani.".into(),
         )]);
-        for (outlet, expected) in [("Le Monde", "Il ponte apre domani."), ("EL PAÍS", preview)] {
+        for (outlet, expected) in [
+            ("Le Monde", "Il ponte apre domani."),
+            ("EL PAÍS", "Il ponte apre domani."),
+        ] {
             let mut events = [Event {
                 title: "Ponte".into(),
                 sources: vec![
@@ -705,15 +757,12 @@ mod tests {
             assert_eq!(events[0].sources[1].text, preview);
             assert!(events[0].summary.contains(expected));
             assert!(events[0].summary.contains(outlet));
-            assert_eq!(
-                events[0].summary.contains("Traduzione automatica"),
-                outlet == "Le Monde"
-            );
+            assert!(events[0].summary.contains("Traduzione automatica"));
         }
     }
 
     #[test]
-    fn original_only_ignores_even_an_identical_cached_headline() {
+    fn newspaper_uses_the_same_translation_cache() {
         let mut events = [Event {
             title: "Noticias".into(),
             sources: vec![Source {
@@ -729,8 +778,8 @@ mod tests {
             "en",
             &Texts::from([(("es".into(), "Noticias".into()), "News".into())]),
         );
-        assert_eq!(events[0].title, "Noticias");
-        assert!(events[0].display_lang.is_empty());
+        assert_eq!(events[0].title, "News");
+        assert_eq!(events[0].display_lang, "en");
     }
     #[test]
     fn presentation_preserves_sources_versions_and_labels_related_headlines() {

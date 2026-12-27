@@ -18,7 +18,6 @@ pub(crate) fn searchable(s: &Source) -> bool {
     !s.social
         && !s.context_only
         && !s.local_only()
-        && !s.original_only()
         && s.private_preview.is_empty()
         && crate::LANGUAGES.contains(&s.lang.as_str())
         && !s.title.trim().is_empty()
@@ -709,6 +708,7 @@ mod tests {
             event.sources.push(Source {
                 lang: "es".into(),
                 title: "Private title".into(),
+                local_only: true,
                 outlet: name.into(),
                 ..Default::default()
             });
@@ -890,13 +890,7 @@ fn news(bytes: &[u8], lang: &str, words: &[String], date: Option<&str>) -> Optio
                     || url.as_str().len() > 2048
                     || title.chars().count() < 8
                     || outlet.is_empty()
-                    || expansion::restricted_outlet(&outlet)
                     || [
-                        "open",
-                        "il fatto quotidiano",
-                        "el país",
-                        "el pais",
-                        "el mundo",
                         "bluesky",
                         "facebook",
                         "instagram",
@@ -1292,7 +1286,7 @@ mod discovery_tests {
             (link, "Solar energy - Example", 1),
             ("https://example.org", "Solar energy - Example", 0),
             (link, "Solar eclipse - Example", 0),
-            (link, "Solar energy - EL PAÍS", 0),
+            (link, "Solar energy - EL PAÍS", 1),
         ] {
             assert_eq!(
                 news(rss(url, title).as_bytes(), "en", &words, None)

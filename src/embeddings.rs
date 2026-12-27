@@ -326,7 +326,7 @@ mod tests {
         let mut personal = sources[0].clone();
         personal.id = "local-only".into();
         personal.title = "Local headline, never send".into();
-        personal.outlet = "Le Monde".into();
+        personal.local_only = true;
         sources.push(personal);
         let mut vectors = Vectors::new();
         let mut revisions = Revisions::new();

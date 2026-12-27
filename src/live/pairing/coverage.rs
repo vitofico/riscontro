@@ -90,9 +90,7 @@ impl Signature {
             .cloned()
             .collect();
         let mut terms = headline(&s.title);
-        let english = if s.original_only() {
-            Terms::new()
-        } else if s.lang == "en" {
+        let english = if s.lang == "en" {
             terms.clone()
         } else {
             pivot.map(|t| headline(t)).unwrap_or_default()

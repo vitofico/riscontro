@@ -72,7 +72,7 @@ You can also [look for public coverage](docs/api.md#exploring-a-topic-outside-th
 
 With [local translation](docs/operations.md#local-translation), you can read headlines and available context in your language while checking the original wording in the evidence. If translation fails or changes a number, the original stays visible.
 
-Private, noncommercial installations can enable [personal newspaper feeds](docs/sources.md#personal-newspaper-feeds). Riscontro reads RSS metadata and leaves the full article on the publisher’s site. Personal previews stay out of hosted AI requests and HTML exports.
+[Newspapers](docs/sources.md#newspaper-feeds) use the standard catalogue. The collector reads RSS metadata and leaves the full article on the publisher’s site.
 
 ### Markets and finance
 
