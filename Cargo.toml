@@ -24,6 +24,7 @@ futures = "0.3"
 scraper = "0.24"
 argon2 = "0.5"
 openidconnect = { version = "4", default-features = false, features = ["reqwest", "rustls-tls"] }
+psl = "2"
 
 [profile.release]
 opt-level = 2
