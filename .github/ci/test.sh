@@ -25,6 +25,9 @@ web_pid=$!
 rust &
 rust_pid=$!
 python3 scripts/review-feeds.test.py
+python3 -B scripts/test_catalogue_review.py
+python3 -B translation/test_worker.py
+python3 -B scripts/catalogue_review.py | diff -u docs/feed-usage.csv -
 
 port=$(docker port "$db" 5432/tcp | cut -d: -f2)
 [[ $port =~ ^[0-9]+$ ]]

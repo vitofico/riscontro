@@ -106,7 +106,8 @@ impl<'a> Passage<'a> {
             text = "";
         }
         Self {
-            context_only: s.context_only,
+            context_only: s.context_only
+                || matches!(s.outlet.as_str(), "Wikipedia" | "Europe PMC" | "GOV.UK"),
             event: &event.id,
             id: &s.id,
             outlet: &s.outlet,
@@ -449,6 +450,7 @@ fn validate(
         let mut witnesses: HashMap<String, crate::types::Reporting> = HashMap::new();
         let mut events = HashSet::new();
         let mut correction = false;
+        let mut direct = false;
         let mut stated_approval = HashSet::new();
         for reference in evidence {
             let source = *aliases.get(reference.source.as_str()).ok_or(INVALID)?;
@@ -465,7 +467,8 @@ fn validate(
                 });
             }
             events.insert(report.event);
-            correction |= explicit_correction(quote);
+            direct |= !report.context_only;
+            correction |= !report.context_only && explicit_correction(quote);
             stated_approval.extend(approval(quote));
             let origin = report.origin.trim().to_lowercase();
             let numbers_in_quote = numbers(quote, report.language);
@@ -487,7 +490,8 @@ fn validate(
             if !article && !report.date.is_empty() && guards::publication_date(text, report.date) {
                 local.insert(report.date.to_string());
             }
-            if report.event != "web-background"
+            if !report.context_only
+                && report.event != "web-background"
                 && !report.event.starts_with("research-")
                 && !report.primary
                 && !origin.is_empty()
@@ -518,6 +522,7 @@ fn validate(
             numbers(text, lang)
         };
         if sources.is_empty()
+            || (!direct && approval(text).is_some())
             || (kind == "correction" && !correction)
             || approval(text)
                 .is_some_and(|p| stated_approval.contains(&!p) && !stated_approval.contains(&p))

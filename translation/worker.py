@@ -13,6 +13,7 @@ import os
 import shutil
 import sys
 import time
+from tempfile import TemporaryDirectory
 
 ROOT = Path(os.environ.get("MODEL_DIR", "/models"))
 LANGUAGES = {"en", "es", "de", "fr", "it"}
@@ -23,13 +24,39 @@ QUEUE = Queue(maxsize=8)
 PENDING = set()
 
 
+def unpack(archive, dest):
+    # Paths are immutable per bundle. Never overwrite the live model.
+    with TemporaryDirectory(dir=dest.parent) as tmp:
+        stage = Path(tmp)
+        (stage / "model").mkdir()
+        with ZipFile(archive) as model:
+            for file in model.namelist():
+                relative = file.partition("/")[2]
+                if relative in ("sentencepiece.model", "model/model.bin", "model/config.json",
+                                "model/shared_vocabulary.txt", "model/shared_vocabulary.json"):
+                    with model.open(file) as src, (stage / relative).open("wb") as out:
+                        shutil.copyfileobj(src, out)
+        for required in ("sentencepiece.model", "model/model.bin", "model/config.json"):
+            if not (stage / required).stat().st_size:
+                raise ValueError("Incomplete translation model")
+        stage.rename(dest)
+
+
+BUNDLES = {}
+
+
 def install():
     ROOT.mkdir(exist_ok=True, parents=True)
     for line in Path(__file__).with_name("models.sha256").read_text().splitlines():
         expected, filename = line.split()
         pair = filename.split("-")[1]
-        dest = ROOT / pair
-        if (dest / ("v2-" + expected)).is_file():
+        dest = ROOT / (pair + "-" + expected)
+        if dest.is_dir():
+            BUNDLES[pair] = dest
+            continue
+        legacy = ROOT / pair
+        if (legacy / ("v2-" + expected)).is_file():
+            BUNDLES[pair] = legacy
             continue
         archive = ROOT / filename
         if not archive.is_file():
@@ -44,22 +71,15 @@ def install():
         if digest.hexdigest() != expected:
             archive.unlink()
             raise ValueError("Unexpected translation package " + pair)
-        (dest / "model").mkdir(exist_ok=True, parents=True)
-        with ZipFile(archive) as model:
-            for file in model.namelist():
-                relative = file.partition("/")[2]
-                if relative in ("sentencepiece.model", "model/model.bin", "model/config.json",
-                               "model/shared_vocabulary.txt", "model/shared_vocabulary.json"):
-                    with model.open(file) as src, (dest / relative).open("wb") as out:
-                        shutil.copyfileobj(src, out)
-        (dest / ("v2-" + expected)).touch()
+        unpack(archive, dest)
+        BUNDLES[pair] = dest
 
 
 @lru_cache(maxsize=2)
 def engine(pair):
     import ctranslate2
     import sentencepiece
-    path = ROOT / pair
+    path = BUNDLES[pair]
     processor = sentencepiece.SentencePieceProcessor(model_file=str(path / "sentencepiece.model"))
     translator = ctranslate2.Translator(str(path / "model"), device="cpu", compute_type="int8",
                                        inter_threads=1, intra_threads=2)

@@ -63,6 +63,14 @@ export function toggle(values: string[], id: string) {
 export function storyIds(story: Story) {
   return [story.id, ...(story.aliases ?? [])];
 }
+export function successors(events: Story[], id: string) {
+  const exact=events.find(e=>e.id===id);
+  return exact ? [exact] : events.filter(e=>e.aliases?.includes(id));
+}
+export function linkedStory(events:Story[], id:string) {
+  const candidates=successors(events,id);
+  return candidates.length===1 ? candidates[0] : undefined;
+}
 export function bookmarked(profile: Profile, story: Story) {
   return storyIds(story).some((id) => profile.saved.includes(id));
 }

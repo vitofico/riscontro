@@ -222,6 +222,7 @@ impl Provider<'_> {
             lang: lang.into(),
             outlet: outlet.into(),
             origin: outlet.into(),
+            context_only: true,
             primary: matches!(self, Self::Government),
             date: date.into(),
             ..Default::default()
@@ -434,9 +435,15 @@ fn public_matches(event: &Event, edition: &[Event], seeds: &[Headline]) -> Vec<S
             }
         }
     }
-    // Every candidate already passed the date and topic checks. Prefer
-    // quotable reporting over a closer headline that only repeats the seed.
-    ranked.sort_by_key(|(score, excerpt, _)| std::cmp::Reverse((*excerpt, *score)));
+    // Require at least half the strongest overlap before preferring usable text.
+    let best = ranked
+        .iter()
+        .map(|(score, _, _)| *score)
+        .max()
+        .unwrap_or_default();
+    ranked.sort_by_key(|(score, excerpt, _)| {
+        std::cmp::Reverse((*excerpt && *score * 2 >= best, *score))
+    });
     let mut seen = std::collections::HashSet::new();
     let mut current: Vec<_> = ranked
         .into_iter()

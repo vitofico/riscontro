@@ -5,7 +5,15 @@ use std::collections::HashSet;
 fn currency(token: &str) -> Option<&'static str> {
     match token {
         "€" | "eur" | "euro" | "euros" => Some("EUR"),
-        "$" | "usd" | "dollar" | "dollars" | "dólar" | "dólares" | "dollaro" | "dollari" => {
+        "usd" => Some("USD"),
+        "cad" => Some("CAD"),
+        "aud" => Some("AUD"),
+        "nzd" => Some("NZD"),
+        "hkd" => Some("HKD"),
+        "sgd" => Some("SGD"),
+        "jpy" | "yen" => Some("JPY"),
+        "cny" | "rmb" | "yuan" => Some("CNY"),
+        "$" | "dollar" | "dollars" | "dólar" | "dólares" | "dollaro" | "dollari" => {
             Some("dollar")
         }
         "£" | "gbp" | "sterlina" | "sterline" | "libra" | "libras" | "pound" | "pounds" => {
@@ -59,6 +67,16 @@ fn unit(words: &[&str]) -> &'static str {
             | "feriti" | "ferite" | "blessés" | "verletzte",
             ..,
         ] => "injuries",
+        [
+            "evacuated" | "evacuados" | "evacuadas" | "evacuati" | "evacuate" | "évacués"
+            | "evakuiert",
+            ..,
+        ] => "evacuated",
+        [
+            "displaced" | "desplazados" | "desplazadas" | "sfollati" | "sfollate" | "déplacés"
+            | "vertriebene",
+            ..,
+        ] => "displaced",
         _ => "",
     }
 }
@@ -93,7 +111,11 @@ fn measure(number: &str, before: &str, after: &str, lang: &str) -> String {
         .next_back()
         .and_then(|c| currency(&c.to_string()))
         .or_else(|| currency(prefix));
-    let right = after.trim_start();
+    let right = after.trim_start().trim_start_matches(['‑', '‐']);
+    let right = right
+        .strip_prefix('-')
+        .filter(|s| s.starts_with(char::is_alphabetic))
+        .unwrap_or(right);
     let words: Vec<_> = right.split(|c: char| !c.is_alphabetic()).take(6).collect();
     let (scale, tail) = match words.as_slice() {
         ["mil", "millones", tail @ ..] => ("1e9", tail),
@@ -132,7 +154,42 @@ fn measure(number: &str, before: &str, after: &str, lang: &str) -> String {
         ] => rest,
         x => x,
     };
-    let role = if right.starts_with('%') {
+    let temperature = right.starts_with('°')
+        || matches!(
+            tail,
+            [
+                "degrees" | "degree" | "gradi" | "grados" | "degrés" | "grad",
+                ..
+            ]
+        );
+    let role = if temperature {
+        let recent = left.split_whitespace().rev().take(5);
+        if recent.into_iter().any(|w| {
+            matches!(
+                w,
+                "increase"
+                    | "decrease"
+                    | "up"
+                    | "down"
+                    | "rise"
+                    | "rose"
+                    | "fell"
+                    | "by"
+                    | "aumento"
+                    | "aumentó"
+                    | "subió"
+                    | "calo"
+                    | "hausse"
+                    | "baisse"
+                    | "gestiegen"
+                    | "gesunken"
+            )
+        }) {
+            "temperature-change"
+        } else {
+            "temperature"
+        }
+    } else if right.starts_with('%') {
         "%"
     } else {
         unit(tail)
@@ -156,8 +213,65 @@ fn measure(number: &str, before: &str, after: &str, lang: &str) -> String {
     } else {
         ""
     };
+    let bound = if [
+        "at least",
+        "almeno",
+        "al menos",
+        "au moins",
+        "mindestens",
+        "≥",
+    ]
+    .iter()
+    .any(|p| left.ends_with(p))
+    {
+        "≥"
+    } else if [
+        "at most",
+        "al massimo",
+        "como máximo",
+        "au plus",
+        "höchstens",
+        "≤",
+    ]
+    .iter()
+    .any(|p| left.ends_with(p))
+    {
+        "≤"
+    } else if ["more than", "oltre", "más de", "plus de", "mehr als", ">"]
+        .iter()
+        .any(|p| left.ends_with(p))
+    {
+        ">"
+    } else if [
+        "less than",
+        "meno di",
+        "menos de",
+        "moins de",
+        "weniger als",
+        "<",
+    ]
+    .iter()
+    .any(|p| left.ends_with(p))
+    {
+        "<"
+    } else {
+        ""
+    };
+    let per = match words.as_slice() {
+        [
+            "per" | "por" | "par" | "pro",
+            "thousand" | "mille" | "mil" | "tausend",
+            ..,
+        ] => "/1000",
+        [
+            "per" | "por" | "par" | "pro",
+            "million" | "milione" | "millón",
+            ..,
+        ] => "/1000000",
+        _ => "",
+    };
     format!(
-        "{sign}{value}{scale}{}{role}",
+        "{bound}{sign}{value}{scale}{}{role}{per}",
         money.or(suffix).unwrap_or_default()
     )
 }
@@ -204,10 +318,14 @@ pub(crate) fn numbers(text: &str, lang: &str) -> HashSet<String> {
         while let Some(&(_, next)) = chars.peek() {
             if next.is_numeric() {
                 number.push(next);
-            } else if matches!(next, '.' | ',' | '/' | '-' | ':' | '–')
+            } else if matches!(next, '.' | ',' | '/' | '-' | ':' | '–' | '—')
                 && chars.clone().nth(1).is_some_and(|(_, v)| v.is_numeric())
             {
-                number.push(if next == '–' { '-' } else { next });
+                number.push(if matches!(next, '–' | '—') {
+                    '-'
+                } else {
+                    next
+                });
             } else if matches!(next, '\u{202f}' | '\u{a0}')
                 && chars
                     .clone()

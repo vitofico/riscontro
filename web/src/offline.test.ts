@@ -111,3 +111,15 @@ it("excludes claims citing personal reports and unverifiable related summaries",
   const related = { ...saved, summary_kind: "related", summary: "Private summary" };
   expect(offlineEdition([related], [related], "en", true, now)).not.toContain("Private summary");
 });
+
+it("rehearses a saved source withdrawal across a refreshed export",()=>{
+  const retired={...report,title:"Retired heading",text:"Retired paragraph"};
+  const old={...saved,sources:[retired],summary:retired.text};
+  expect(offlineEdition([old],[old],"en",true,now)).toContain(retired.text);
+  const refreshed={...old,sources:[{...retired,local_only:true}],claims:[]};
+  const document=offlineEdition([refreshed],[refreshed],"en",true,now);
+  expect(document).not.toContain(retired.text);
+  expect(document).not.toContain(retired.title);
+  expect(document).toContain(retired.outlet);
+  expect(document).toContain(retired.id);
+});

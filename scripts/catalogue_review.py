@@ -1,0 +1,57 @@
+"""Generate a usage review queue from local catalogue and operator decisions."""
+import argparse
+import csv
+from datetime import date
+import json
+from pathlib import Path
+import sys
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+USES = ("summary", "translation", "inference", "embedding", "offlineExport")
+
+
+def inventory(feeds, candidates, decisions, mode):
+    for feed in feeds:
+        url = feed["url"]
+        host = urlsplit(url).hostname
+        matches = [c["id"] for c in candidates if not feed.get("social")
+                   and c["lang"] == feed["lang"] and c["kind"] == feed.get("kind", "news")
+                   and (host == c["domain"] or host.endswith("." + c["domain"]))]
+        collection = ("social" if feed.get("social") else "excerpt" if feed.get("excerpt")
+                      else "summary" if feed.get("summary") else "headline")
+        record = decisions.get(url, {})
+        reviewed = record.get("date", "")
+        if reviewed:
+            date.fromisoformat(reviewed)
+        basis = record.get("evidence", "")
+        current = bool(reviewed and basis and record.get("mode") == mode
+                       and record.get("collection") == collection
+                       and record.get("outlet") == feed["outlet"])
+        row = dict(outlet=feed["outlet"], language=feed["lang"], endpoint=url,
+                   candidates=" ".join(matches), collection=collection, mode=mode,
+                   reviewed=reviewed, evidence=basis)
+        for use in USES:
+            decision = record.get(use)
+            row[use] = decision if current and decision in ("allow", "deny") else "review"
+        row["pending"] = " ".join(use for use in USES if row[use] == "review")
+        yield row
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=["private", "hosted"], default="private")
+    parser.add_argument("--decisions", type=Path)
+    parser.add_argument("--pending", action="store_true")
+    args = parser.parse_args()
+    feeds = json.loads((ROOT / "sources.json").read_text())
+    candidates = json.loads((ROOT / "scripts/feed-candidates.json").read_text())
+    decisions = json.loads(args.decisions.read_text()) if args.decisions else {}
+    rows = list(inventory(feeds, candidates, decisions, args.mode))
+    writer = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(r for r in rows if not args.pending or r["pending"])
+
+
+if __name__ == "__main__":
+    main()

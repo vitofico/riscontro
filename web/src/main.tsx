@@ -67,7 +67,7 @@ import {
   threadIds,
   bookmarked,
   toggleSaved,
-  storyIds,
+  storyIds, successors, linkedStory,
   lastRead,
   useImpressions,
   useReading,
@@ -329,7 +329,7 @@ function App({ access }: { access: Access }) {
   const feed = daily ? daily.stories
     : scope === "all" ? refineEdition(filtered, profile, refinements) : filtered;
   const story = detail
-    ? events.find((e) => storyIds(e).includes(selected))
+    ? linkedStory(events,selected)
     : feed[0];
   const [watchHidden, setWatchHidden] = useState(false);
   const match =
@@ -549,7 +549,7 @@ function App({ access }: { access: Access }) {
       cite(state?.citation ?? "");
       setAnchor(state?.anchor ?? "");
       markCopied("");
-      const restored = events.find(e => storyIds(e).includes(linkId()));
+      const restored = linkedStory(events,linkId());
       setPrevious(restored ? lastRead(profile, restored) : undefined);
       setPanel(state?.tools ? "more" : null);
       if (linkId()) {
@@ -639,7 +639,7 @@ function App({ access }: { access: Access }) {
         });
       else rerank();
       setEdition(result);
-      const linked = result.events.find((e) => storyIds(e).includes(linkId()));
+      const linked = linkedStory(result.events,linkId());
       if (linked && lastRead(profile, linked)?.version !== linked.version) {
         setPrevious(lastRead(profile, linked));
         open(linked);
@@ -1158,6 +1158,8 @@ function App({ access }: { access: Access }) {
         {missing && (
           <p role="alert">
             {t("unknown")}{" "}
+            {successors(events,selected).map(candidate=>
+              <button key={candidate.id} onClick={()=>choose(candidate.id)}>{candidate.title}</button>)}
             <button disabled={busy} onClick={load}>
               {t("refresh")}
             </button>{" "}

@@ -399,3 +399,44 @@ fn headline_only_article_schema_limits_quotes_to_public_titles() {
     assert_eq!(catalog.quotes.len(), 1);
     assert_eq!(catalog.quotes[0].1, event.sources[0].title);
 }
+
+#[test]
+fn quantity_roles_survive_claim_validation() {
+    for (source, claim) in [
+        ("It cost CAD 15.", "It cost USD 15."),
+        ("It cost ¥250.", "It cost CNY 250."),
+        ("Fees of €20 and £10.", "Fees of £20 and €10."),
+        ("At least 40 attended.", "Exactly 40 attended."),
+        ("We recorded 10–15 cases.", "We recorded 25 cases."),
+        ("There were 3 per thousand.", "There were 3 per million."),
+        ("An increase of 2 degrees.", "The reading was 2 degrees."),
+        (
+            "4 displaced and 20 evacuated.",
+            "20 displaced and 4 evacuated.",
+        ),
+    ] {
+        assert!(
+            !supported(source, source, claim, "emphasis", "en", "en"),
+            "{source}"
+        );
+    }
+    for (source, claim, from, to) in [
+        ("Al menos 40 llegaron.", "At least 40 arrived.", "es", "en"),
+        ("Se gastó 1 billón.", "They spent 1 trillion.", "es", "en"),
+        ("An EUR250 grant.", "A 250 EUR grant.", "en", "en"),
+        ("A 5‑million grant.", "A 5 million grant.", "en", "en"),
+    ] {
+        assert!(
+            supported(source, source, claim, "emphasis", from, to),
+            "{source}"
+        );
+    }
+    assert!(!supported(
+        "Se gastó 1 billón.",
+        "Se gastó 1 billón.",
+        "They spent 1 billion.",
+        "emphasis",
+        "es",
+        "en"
+    ));
+}

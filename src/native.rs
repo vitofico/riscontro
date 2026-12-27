@@ -13,10 +13,41 @@ const LUNA: &str = "gpt-6-luna";
 const HAIKU: &str = "claude-haiku-5-5";
 
 pub fn topic(event: &Event) -> Option<Value> {
-    let titles: Vec<_> = event
+    let mut candidates: Vec<_> = event
         .sources
         .iter()
-        .filter(|s| crate::research::searchable(s) && s.title.split_whitespace().count() >= 3)
+        .filter(|s| {
+            crate::research::searchable(s)
+                && !s.clipped_title
+                && s.title.split_whitespace().count() >= 3
+        })
+        .collect();
+    candidates.sort_by_key(|s| {
+        (
+            std::cmp::Reverse(s.updated_at.as_str().max(&s.published_at)),
+            &s.id,
+        )
+    });
+    let mut seen = std::collections::HashSet::new();
+    candidates.retain(|s| seen.insert(&s.id));
+    let mut origins = std::collections::HashSet::new();
+    let mut seeds = Vec::new();
+    let mut rest = Vec::new();
+    for s in candidates {
+        let key = if s.origin.is_empty() || s.origin == "unknown" {
+            &s.outlet
+        } else {
+            &s.origin
+        };
+        if origins.insert(key.to_lowercase()) {
+            seeds.push(s);
+        } else {
+            rest.push(s);
+        }
+    }
+    let titles: Vec<_> = seeds
+        .into_iter()
+        .chain(rest)
         .take(3)
         .map(|s| json!({"headline":s.title.chars().take(360).collect::<String>(),"date":s.date}))
         .collect();
@@ -64,6 +95,8 @@ pub async fn read(
         .unwrap_or(Err("model_unavailable"))
         .and_then(|v| parse(&v, luna).ok_or(INVALID));
         match result {
+            Ok(claims) if reading.single_provider => return Ok(claims),
+            Err(error) if reading.single_provider => return Err(error.into()),
             Ok(claims) if plural(&claims) => return Ok(claims),
             Ok(claims) if luna => first = Some(claims),
             Ok(claims) => return Ok(first.unwrap_or(claims)),
@@ -162,7 +195,17 @@ impl Article {
             url.query_pairs_mut().extend_pairs(pairs);
         }
         let id = format!("web-{}", crate::live::digest(url.as_str()));
-        if !self.links.iter().any(|s| s.id == id) {
+        if let Some(prior) = self.links.iter().find(|s| s.id == id) {
+            if let Some(title) = c["title"].as_str() {
+                let normalized = title.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !prior
+                    .title
+                    .eq_ignore_ascii_case(&normalized.chars().take(340).collect::<String>())
+                {
+                    return None;
+                }
+            }
+        } else {
             if self.links.len() >= 16 {
                 return None;
             }
@@ -416,6 +459,32 @@ mod tests {
         assert!(payload.contains("public headline") && !payload.contains("Private"));
     }
     #[test]
+    fn topic_prefers_distinct_sources_and_revisions() {
+        let item = |id: &str, origin: &str, title: &str, day: &str| Source {
+            id: id.into(),
+            origin: origin.into(),
+            lang: "it".into(),
+            title: title.into(),
+            updated_at: day.into(),
+            ..Default::default()
+        };
+        let mut event = Event {
+            sources: vec![
+                item("a", "Wire", "Old figure withdrawn", "2026-03-01"),
+                item("a", "Wire", "Corrected figure today", "2026-03-02"),
+                item("b", "Wire", "Second wire story", "2026-03-01"),
+                item("c", "Wire", "Third wire story", "2026-03-01"),
+                item("d", "Local", "Local desk story", "2026-03-01"),
+            ],
+            ..Default::default()
+        };
+        let result = topic(&event).unwrap();
+        assert_eq!(result[0]["headline"], "Corrected figure today");
+        assert_eq!(result[1]["headline"], "Local desk story");
+        event.sources.reverse();
+        assert_eq!(topic(&event).unwrap(), result);
+    }
+    #[test]
     fn publisher_and_syndication_are_not_link_counts() {
         fn pair(a: (&str, &str), b: (&str, &str)) -> bool {
             let mut article = Article::default();
@@ -473,6 +542,9 @@ mod tests {
         assert_ne!(rows[0].sources, rows[1].sources);
         let mut single = luna();
         single["output"][1]["content"][0]["annotations"][0]["title"] = json!("First reading");
+        // The same URL has two conflicting titles until the second annotation is fixed.
+        assert!(parse(&single, true).is_none());
+        single["output"][1]["content"][1]["annotations"][0]["title"] = json!("First reading");
         for second in [haiku(), json!({"stop_reason":"max_tokens"})] {
             let saved = run(single.clone(), second, true).await;
             assert_eq!(saved[0].web_sources[0].title, "First reading");
@@ -503,6 +575,31 @@ mod tests {
         second_reply: Value,
         expect_fallback: bool,
     ) -> Vec<Claim> {
+        simulate(
+            first_reply,
+            second_reply,
+            expect_fallback,
+            Reading::default(),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn single_provider_never_uses_fallback() {
+        let reading = serde_json::from_value(
+            json!({"web":true,"single_provider":true,"article":{"style":"news","depth":"short"}}),
+        )
+        .unwrap();
+        let rows = simulate(luna(), diverse_haiku(), false, reading).await;
+        assert!(!plural(&rows));
+    }
+
+    async fn simulate(
+        first_reply: Value,
+        second_reply: Value,
+        expect_fallback: bool,
+        reading: Reading,
+    ) -> Vec<Claim> {
         use axum::{Json, Router, routing::post};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -532,7 +629,7 @@ mod tests {
                 }),
             );
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let rows = read(&base, "fixture", "it", &json!([]), &Reading::default())
+        let rows = read(&base, "fixture", "it", &json!([]), &reading)
             .await
             .unwrap();
         assert!(rows.len() >= 2);

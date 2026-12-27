@@ -1,0 +1,99 @@
+outlet,language,endpoint,candidates,collection,mode,reviewed,evidence,summary,translation,inference,embedding,offlineExport,pending
+DIRE,it,https://www.dire.it/category/politica/feed/,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Eunews,it,https://www.eunews.it/feed/,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Eunews,en,https://www.eunews.it/en/feed/,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+La Marea,es,https://www.lamarea.com/feed/,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+RaiNews,it,https://www.rainews.it/rss/politica,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+RaiNews,it,https://www.rainews.it/rss/esteri,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+elDiario.es,es,https://www.eldiario.es/rss/,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Common Dreams,en,https://www.commondreams.org/feeds/feed.rss,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Global Voices,it,https://it.globalvoices.org/feed/,,excerpt,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Global Voices,es,https://es.globalvoices.org/feed/,,excerpt,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Global Voices,en,https://globalvoices.org/feed/,,excerpt,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Pressenza,it,https://www.pressenza.com/it/feed/,,excerpt,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Pressenza,es,https://www.pressenza.com/es/feed/,,excerpt,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Pressenza,en,https://www.pressenza.com/feed/,,excerpt,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+RaiNews,it,https://www.rainews.it/rss/tutti,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+elDiario.es,es,https://www.eldiario.es/rss/internacional/,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+El Salto,es,https://www.elsaltodiario.com/general/feed,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+netzpolitik.org,de,https://netzpolitik.org/feed/,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Global Voices,fr,https://fr.globalvoices.org/feed/,,excerpt,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Pressenza,fr,https://www.pressenza.com/fr/feed/,,excerpt,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Pressenza,de,https://www.pressenza.com/de/feed/,,excerpt,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+elDiario.es,es,https://www.eldiario.es/rss/ballenablanca/,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+elDiario.es,es,https://www.eldiario.es/rss/ciencia/,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+elDiario.es,es,https://www.eldiario.es/rss/tecnologia/,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+elDiario.es,es,https://www.eldiario.es/rss/cultura/,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+RaiNews,it,https://www.rainews.it/rss/scienzaetecnologia,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+RaiNews,it,https://www.rainews.it/rss/ambiente,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Global Voices,en,https://globalvoices.org/-/topics/environment/feed/,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Global Voices,en,https://globalvoices.org/-/topics/technology/feed/,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Investing.com,it,https://it.investing.com/rss/news_1.rss,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Investing.com,it,https://it.investing.com/rss/news_11.rss,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Investing.com,it,https://it.investing.com/rss/news_25.rss,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Investing.com,it,https://it.investing.com/rss/news_95.rss,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Investing.com,it,https://it.investing.com/rss/news_301.rss,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Investing.com,it,https://it.investing.com/rss/news_356.rss,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Investing.com,it,https://it.investing.com/rss/news_1062.rss,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+elDiario.es,es,https://www.eldiario.es/rss/economia/,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+ECB,en,https://www.ecb.europa.eu/rss/press.html,eu-ecb,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+ECB,en,https://www.ecb.europa.eu/rss/statpress.html,eu-ecb,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+FinanzaOnline,it,https://www.finanzaonline.com/feed,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+PMI.it,it,https://www.pmi.it/feed,,headline,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Istat,it,https://www.istat.it/documenti/comunicato-stampa/feed/,it-istat,excerpt,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Istat,it,https://www.istat.it/tema/prezzi/feed/,it-istat,excerpt,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Federal Reserve,en,https://www.federalreserve.gov/feeds/press_all.xml,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Mongabay,en,https://news.mongabay.com/feed/,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Media INAF,it,https://www.media.inaf.it/category/news/feed/,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Ars Technica,en,https://arstechnica.com/feed/,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Eurostat,en,https://ec.europa.eu/eurostat/en/search?p_p_id=estatsearchportlet_WAR_estatsearchportlet&p_p_lifecycle=2&p_p_state=maximized&p_p_mode=view&p_p_resource_id=atom&_estatsearchportlet_WAR_estatsearchportlet_collection=CAT_PREREL,eu-commission,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Eurostat,en,https://ec.europa.eu/eurostat/en/search?p_p_id=estatsearchportlet_WAR_estatsearchportlet&p_p_lifecycle=2&p_p_state=maximized&p_p_mode=view&p_p_resource_id=atom&_estatsearchportlet_WAR_estatsearchportlet_collection=CAT_EURNEW,eu-commission,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Altreconomia,it,https://altreconomia.it/feed/,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Facta,it,https://www.facta.news/feed.xml,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Al Jazeera,en,https://www.aljazeera.com/xml/rss/all.xml,world-aljazeera,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@globalvoices.org,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=globalvoices.org&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@ilpost.it,it,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=ilpost.it&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@eldiario.es,es,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=eldiario.es&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@maldita.es,es,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=maldita.es&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@arstechnica.com,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=arstechnica.com&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@theverge.com,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=theverge.com&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@nature.com,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=nature.com&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@ecb.europa.eu,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=ecb.europa.eu&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@economist.com,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=economist.com&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@facta.news,it,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=facta.news&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@mongabay.com,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=mongabay.com&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@ourworldindata.org,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=ourworldindata.org&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@reuters.com,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=reuters.com&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@techcrunch.com,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=techcrunch.com&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@valigiablu.it,it,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=valigiablu.it&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@science.org,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=science.org&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@esa.int,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=esa.int&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@carbonbrief.org,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=carbonbrief.org&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@newscientist.com,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=newscientist.com&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+@theguardian.com,en,https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=theguardian.com&filter=posts_no_replies&limit=12,,social,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Le Monde,fr,https://www.lemonde.fr/international/rss_full.xml,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Le Monde,fr,https://www.lemonde.fr/rss/une.xml,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+taz,de,https://taz.de/!p4608;rss/,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Der Spiegel,de,https://www.spiegel.de/ausland/index.rss,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Le Monde,en,https://www.lemonde.fr/en/international/rss_full.xml,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+The Indian Express,en,https://indianexpress.com/section/world/feed/,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Der Standard,de,https://www.derstandard.at/rss/international,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Die Welt,de,https://www.welt.de/feeds/section/politik/ausland.rss,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+The Straits Times,en,https://www.straitstimes.com/news/world/rss.xml,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Il Fatto Quotidiano,it,https://www.ilfattoquotidiano.it/feed/,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Il Fatto Quotidiano,it,https://www.ilfattoquotidiano.it/category/mondo/feed/,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Open,it,https://www.open.online/feed/,it-open,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+EL PAÍS,es,https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/portada,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+El Mundo,es,https://e00-elmundo.uecdn.es/elmundo/rss/portada.xml,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+El Mundo,es,https://e00-elmundo.uecdn.es/elmundo/rss/internacional.xml,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Süddeutsche Zeitung,de,https://rss.sueddeutsche.de/rss/Politik,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Süddeutsche Zeitung,de,https://rss.sueddeutsche.de/rss/Topthemen,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Il Fatto Quotidiano,it,https://www.ilfattoquotidiano.it/category/cronaca/feed/,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+El Mundo,es,https://e00-elmundo.uecdn.es/elmundo/rss/espana.xml,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+EL PAÍS,es,https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/espana/portada,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+EL PAÍS,es,https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/internacional/portada,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Der Spiegel,de,https://www.spiegel.de/politik/deutschland/index.rss,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Die Welt,de,https://www.welt.de/feeds/section/politik/deutschland.rss,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Le Monde,fr,https://www.lemonde.fr/europe/rss_full.xml,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Le Monde,fr,https://www.lemonde.fr/politique/rss_full.xml,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport
+Der Spiegel,de,https://www.spiegel.de/schlagzeilen/index.rss,,summary,private,,,review,review,review,review,review,summary translation inference embedding offlineExport

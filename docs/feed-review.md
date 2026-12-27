@@ -122,3 +122,23 @@ cargo test --locked live::pairing::tests::replay_catalogue -- --ignored --exact
 The test emits cards, sample pairs, stage decisions and a confusion matrix. Keep the output private. Review rejected candidates as well as accepted joins and use held-out dates to estimate generalization. Passing hand-selected examples demonstrates regression coverage only.
 
 For a private replay, run the ignored `live_probe` with `RISCONTRO_PROBE_OUTPUT` set to a new file outside the repository. This saves the non-social reports only. Run the same collection through both builds with `RISCONTRO_REPLAY_SOURCES`. The updated matcher also accepts `RISCONTRO_REPLAY_PIVOT`, a JSON object mapping eligible source IDs to English translations of their matching headline revision. Keep snapshots private and inspect the new cross-publisher pairs before interpreting count changes.
+
+## Active channels and usage decisions
+
+[The built-in inventory](feed-usage.csv) lists every current endpoint. Candidate IDs
+match the domain, language and kind of a channel. Keep other channels open for
+separate review. Run the following after changing the catalogue.
+
+    python3 -B scripts/catalogue_review.py > docs/feed-usage.csv
+
+The collection column describes software behavior. The review columns describe
+documented decisions only. Unknown uses remain pending. The inventory does
+not grant rights or change runtime behavior.
+
+Keep a private JSON object keyed by exact feed URL. Each entry supplies the
+outlet, collection, mode (private or hosted), date (YYYY-MM-DD), evidence
+(reference to the dated review) and an allow or deny value for each use in the
+CSV. A different scope or collection policy reopens review. Check the full
+report for denied uses before enabling processing. Before a hosting change run
+
+    python3 -B scripts/catalogue_review.py --mode hosted --decisions decisions.json --pending

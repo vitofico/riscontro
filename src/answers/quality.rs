@@ -54,9 +54,10 @@ impl Detail {
         let mut detail = Self::default();
         // RSS descriptions often end mid-sentence or with a subscription
         // prompt. Never count that tail, even when repeated on other sites.
-        let text = p.text.split("...").next().unwrap_or_default();
+        let clean = p.text.replace("[…]", " ").replace("[...]", " ");
+        let text = clean.split("...").next().unwrap_or_default();
         let text = text.split('…').next().unwrap_or_default();
-        let clipped = text.len() != p.text.len();
+        let clipped = text.len() != clean.len();
         for sentence in statements(text) {
             let sentence = sentence.trim();
             if clipped && !sentence.ends_with(['.', '!', '?', ';']) {
@@ -100,13 +101,20 @@ impl Detail {
 
 fn teaser(sentence: &str) -> bool {
     let lower = sentence.to_lowercase().replace('’', "'");
+    if lower.starts_with("subscribe ")
+        || lower.contains("subscribe now")
+        || lower.contains("subscribe to our")
+        || lower.contains("our newsletter")
+        || lower.starts_with("newsletter:")
+    {
+        return true;
+    }
     [
         "read more",
         "find out more",
         "everything you need to know",
         "full article",
         "click here",
-        "subscribe",
         "sign up",
         "watch the video",
         "leggi anche",
@@ -128,7 +136,14 @@ fn teaser(sentence: &str) -> bool {
         "weiterlesen",
         "mehr erfahren",
         "abonnieren",
-        "newsletter",
+        "all rights reserved",
+        "terms and conditions",
+        "tutti i diritti riservati",
+        "todos los derechos reservados",
+        "tous droits réservés",
+        "alle rechte vorbehalten",
+        "bildnachweis",
+        "foto mit freundlicher genehmigung",
         "originally published",
         "image courtesy",
         "used with permission",
@@ -153,7 +168,7 @@ fn teaser(sentence: &str) -> bool {
 }
 
 fn reference(p: &Passage<'_>) -> bool {
-    p.context_only || matches!(p.outlet, "Wikipedia" | "Europe PMC" | "GOV.UK")
+    p.context_only
 }
 
 fn independent(a: &Passage<'_>, b: &Passage<'_>) -> bool {
@@ -250,4 +265,14 @@ pub(super) fn enough(items: &[Passage<'_>], current: &str) -> bool {
         }
     }
     false
+}
+
+#[test]
+fn distinguish_subscription_coverage_from_promotions() {
+    assert!(!teaser(
+        "The newsletter regulation passed after a public hearing."
+    ));
+    assert!(!teaser("Twelve thousand readers subscribed last year."));
+    assert!(teaser("Subscribe now for details."));
+    assert!(teaser("Bildnachweis: Redaktion."));
 }

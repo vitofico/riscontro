@@ -166,6 +166,25 @@ mod tests {
     }
 
     #[test]
+    fn saved_branch_survives_merge_refresh_and_split() {
+        let saved = "live-b";
+        let initial = [story("a", &["a"], &[]), story("b", &["b"], &[])];
+        let mut merged = [story("a", &["a", "b"], &[])];
+        retain_ids(&mut merged, &initial);
+        assert!(merged[0].aliases.iter().any(|id| id == saved));
+        let mut refreshed = [story("a", &["a", "b", "c"], &[])];
+        retain_ids(&mut refreshed, &merged);
+        let mut split = [story("a", &["a", "c"], &[]), story("b", &["b"], &[])];
+        retain_ids(&mut split, &refreshed);
+        let found: Vec<_> = split
+            .iter()
+            .filter(|e| e.id == saved || e.aliases.iter().any(|id| id == saved))
+            .collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].sources[0].id, "b");
+    }
+
+    #[test]
     fn ambiguous_and_expired_aliases_do_not_transfer() {
         let prior = [
             story("a", &["a"], &["shared"]),

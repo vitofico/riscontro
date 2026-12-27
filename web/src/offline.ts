@@ -218,7 +218,7 @@ export function offlineEdition(
           parent,
           `<li id="${anchor}" value="${n}"><small>[${n}] · ${title(story)}</small>
     <h4>${escape(s.outlet)} · <span lang="${escape(s.lang)}">${escape(s.title)}</span></h4>
-    <small>${date(s.date, lang)} · ${t(s.primary ? "institution" : "origin")} ${escape(s.origin)} · ${escape(s.id)} · ${t("storyVersion")} ${escape(String(parent.version))}</small>
+    <small>${s.update_only ? t("updatedSource")+" · " : ""}${date(s.date, lang)} · ${t(s.primary ? "institution" : "origin")} ${escape(s.joint_agencies?.join(" · ") || s.origin)} · ${escape(s.id)} · ${t("storyVersion")} ${escape(String(parent.version))}</small>
     <small>${blocks.length ? r("excerpt") : t("titleOnly")}</small>
     ${blocks.map((p) => `<p lang="${escape(s.lang)}">${escape(p)}</p>`).join("")}
     ${url ? `<a href="${escape(url)}" rel="noreferrer noopener">${t("original")} · ${r("online")} · ${escape(new URL(url).hostname)}</a>` : ""}

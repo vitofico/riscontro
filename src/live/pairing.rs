@@ -93,9 +93,9 @@ fn eligible(group: &[Source]) -> bool {
     let first = &group[0];
     !first.primary
         && !first.origin.is_empty()
-        && group
-            .iter()
-            .all(|s| !s.primary && s.origin == first.origin && s.outlet == first.outlet)
+        && group.iter().all(|s| {
+            !s.primary && !s.clipped_title && s.origin == first.origin && s.outlet == first.outlet
+        })
 }
 
 fn translation(
@@ -180,6 +180,11 @@ pub(super) fn translations(
                     for b in &group {
                         if a.lang == b.lang {
                             return None;
+                        }
+                        if a.translations.contains(&super::digest(&b.url))
+                            || b.translations.contains(&super::digest(&a.url))
+                        {
+                            continue;
                         }
                         rank =
                             rank.min(translation(a, b, &titles[&a.id], &titles[&b.id], vectors)?);

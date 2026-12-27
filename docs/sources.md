@@ -97,3 +97,13 @@ On 24 December 2026 the collector accepted the following sections under existing
 ## Coverage review of 27 December 2026
 
 Eight RSS feeds from seven publishers add Mongabay (nature), Media INAF (astronomy), Ars Technica (technology), Eurostat releases and news (statistics), Altreconomia (economics), Facta (fact checks) and Al Jazeera (international reporting). All eight passed the local importer and contributed 142 items with public summaries in one probe. The number varies by refresh. The two Eurostat feeds are one institutional origin. Media INAF is marked primary. Each feed uses only its supplied summary, limited to 240 characters. ECB and Federal Reserve feeds also accept a summary when available. Publisher social posts remain discovery leads.
+
+## Withdrawal rehearsal
+
+Use synthetic reports only. Save a story and export it before changing the source.
+Withdraw the outlet from the catalogue, refresh, then check the source selection
+test in src/catalogue.rs for removal of old claims and links. If a link is still
+permitted but its excerpt is restricted, verify the saved-source withdrawal test
+in web/src/offline.test.ts. The new export retains a citation stub and removes
+the restricted text. A fully removed outlet must disappear entirely. A prior
+download remains a detached file and cannot be recalled remotely.

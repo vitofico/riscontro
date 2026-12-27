@@ -38,6 +38,20 @@ fn clipped(left: &str, right: &str) -> bool {
 pub(super) fn anchored(passage: &str, quote: &str) -> bool {
     let passage: String = passage.nfc().collect();
     let quote: String = quote.nfc().collect();
+    // A repeated fragment cannot identify its speaker or subject.
+    if quote.is_empty()
+        || passage
+            .match_indices(&quote)
+            .filter(|(start, _)| {
+                !clipped(&passage[..*start], &quote)
+                    && !clipped(&quote, &passage[*start + quote.len()..])
+            })
+            .take(2)
+            .count()
+            != 1
+    {
+        return false;
+    }
     passage.match_indices(&quote).any(|(start, _)| {
         let before = &passage[..start];
         let after = &passage[start + quote.len()..];
@@ -67,40 +81,61 @@ pub(super) fn anchored(passage: &str, quote: &str) -> bool {
 }
 
 pub(super) fn explicit_correction(quote: &str) -> bool {
-    quote
-        .to_lowercase()
-        .split(|c: char| !c.is_alphabetic())
-        .any(|w| {
-            matches!(
-                w,
-                "correction"
-                    | "corrected"
-                    | "erratum"
-                    | "errata"
-                    | "retraction"
-                    | "retracted"
-                    | "correzione"
-                    | "corretto"
-                    | "corretta"
-                    | "rettifica"
-                    | "rettificato"
-                    | "rettificata"
-                    | "corrige"
-                    | "corrección"
-                    | "rectificación"
-                    | "rectifica"
-                    | "rectificó"
-                    | "corrigió"
-                    | "corregido"
-                    | "corregida"
-                    | "corrigé"
-                    | "corrigée"
-                    | "rectificatif"
-                    | "korrektur"
-                    | "berichtigt"
-                    | "korrigiert"
-            )
-        })
+    let lower = quote.to_lowercase();
+    if [
+        "demanded",
+        "demand for",
+        "demands",
+        "requested",
+        "requests",
+        "called for",
+        "asks for",
+        "seeks",
+        "no correction",
+        "no retraction",
+        "pide una",
+        "pidió una",
+        "chiede una",
+        "chiesto una",
+        "demande une",
+        "fordert eine",
+    ]
+    .iter()
+    .any(|p| lower.contains(p))
+    {
+        return false;
+    }
+    lower.split(|c: char| !c.is_alphabetic()).any(|w| {
+        matches!(
+            w,
+            "correction"
+                | "corrected"
+                | "erratum"
+                | "errata"
+                | "retraction"
+                | "retracted"
+                | "correzione"
+                | "corretto"
+                | "corretta"
+                | "rettifica"
+                | "rettificato"
+                | "rettificata"
+                | "corrige"
+                | "corrección"
+                | "rectificación"
+                | "rectifica"
+                | "rectificó"
+                | "corrigió"
+                | "corregido"
+                | "corregida"
+                | "corrigé"
+                | "corrigée"
+                | "rectificatif"
+                | "korrektur"
+                | "berichtigt"
+                | "korrigiert"
+        )
+    })
 }
 
 pub(super) fn consensus(text: &str) -> bool {
@@ -199,4 +234,23 @@ pub(super) fn publication_date(text: &str, date: &str) -> bool {
         found = true;
     }
     found
+}
+
+#[test]
+fn require_unambiguous_context() {
+    assert!(!anchored(
+        "He did not approve the motion.",
+        "approve the motion"
+    ));
+    assert!(!anchored(
+        "A said all agreed. B said all agreed.",
+        "said all agreed"
+    ));
+    assert!(anchored(
+        "A said all agreed. B said all agreed.",
+        "A said all agreed"
+    ));
+    assert!(!explicit_correction("The mayor demanded a correction."));
+    assert!(!explicit_correction("The editor called for a retraction."));
+    assert!(explicit_correction("Correction: the result was amended."));
 }

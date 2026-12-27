@@ -5,13 +5,22 @@ use super::Terms;
 
 const COUNTRIES: &[&str] = &[
     "italy", "spain", "france", "germany", "ukraine", "russia", "america", "israel", "iran",
-    "china", "peru", "mexico", "bosnia", "kosovo",
+    "china", "peru", "mexico", "bosnia", "kosovo", "ghana", "kenya", "ethiopia", "nigeria",
+    "senegal", "uganda", "tanzania", "algeria", "morocco", "tunisia", "egypt", "sudan", "rwanda",
+    "angola",
 ];
 const CITIES: &[&str] = &[
     "madrid",
     "bilbao",
     "toledo",
     "nairobi",
+    "accra",
+    "lagos",
+    "abuja",
+    "kampala",
+    "dakar",
+    "kigali",
+    "cairo",
     "geneva",
     "london",
     "berlin",
@@ -42,7 +51,7 @@ const INSTITUTIONS: &[&str] = &[
     "camera",
     "cabinet",
 ];
-const ACTORS: &[&str] = &[
+const PEOPLE: &[&str] = &[
     "sanchez",
     "meloni",
     "feijoo",
@@ -53,14 +62,8 @@ const ACTORS: &[&str] = &[
     "ayuso",
     "trump",
     "putin",
-    "fdi",
-    "psoe",
-    "vox",
-    "sumar",
-    "podemos",
-    "junts",
-    "lega",
 ];
+const PARTIES: &[&str] = &["fdi", "psoe", "vox", "sumar", "podemos", "junts", "lega"];
 const STAGES: &[&str] = &[
     "approves",
     "rejects",
@@ -146,7 +149,10 @@ pub(super) fn common_country(a: &Terms, b: &Terms) -> bool {
     COUNTRIES.iter().any(|&w| a.contains(w) && b.contains(w))
 }
 pub(super) fn common_actor(a: &Terms, b: &Terms) -> bool {
-    ACTORS.iter().any(|&w| a.contains(w) && b.contains(w))
+    PEOPLE
+        .iter()
+        .chain(PARTIES)
+        .any(|&w| a.contains(w) && b.contains(w))
 }
 pub(super) fn common_city(a: &Terms, b: &Terms) -> bool {
     CITIES.iter().any(|&w| a.contains(w) && b.contains(w))
@@ -199,9 +205,17 @@ fn content(word: &str) -> bool {
     !word.contains(':')
         && !MONTHS.contains(&word)
         && !word.chars().all(|c| c.is_ascii_digit())
-        && ![COUNTRIES, CITIES, INSTITUTIONS, ACTORS, STAGES, SCOPES]
-            .iter()
-            .any(|set| set.contains(&word))
+        && ![
+            COUNTRIES,
+            CITIES,
+            INSTITUTIONS,
+            PEOPLE,
+            PARTIES,
+            STAGES,
+            SCOPES,
+        ]
+        .iter()
+        .any(|set| set.contains(&word))
         && !matches!(
             word,
             "europe"
@@ -302,6 +316,15 @@ fn crossed_units(a: &Terms, b: &Terms) -> bool {
 // remaining normalized concepts agree. A movement verb can be omitted in
 // translation. Opposite movements have their own conflict check below.
 fn conflicting_rate(a: &Terms, b: &Terms) -> bool {
+    // Different reference periods in one release can legitimately disagree.
+    if disjoint(a, b, &["annual", "monthly", "quarterly"]) {
+        return false;
+    }
+    for metric in ["metric:inflation:", "metric:unemployment:"] {
+        if distinct_values(a, b, metric) {
+            return true;
+        }
+    }
     fn single_rate(terms: &Terms) -> Option<&str> {
         let mut rates = terms
             .iter()
@@ -348,7 +371,15 @@ pub(super) fn conflict(a: &Terms, b: &Terms) -> bool {
         || different_years(a, b)
         || conflicting_details(a, b)
         || disjoint(a, b, INSTITUTIONS)
-        || disjoint(a, b, ACTORS)
+        || disjoint(a, b, PEOPLE)
+        || disjoint(a, b, PARTIES)
+        || ((any(a, PEOPLE) && any(b, PARTIES) || any(b, PEOPLE) && any(a, PARTIES))
+            && !common_actor(a, b)
+            && !a
+                .intersection(b)
+                .any(|s| specific(s) && !TOPICS.contains(&s.as_str())))
+        || (a.contains("forecast") != b.contains("forecast")
+            && a.iter().chain(b).any(|s| s.starts_with("percent:")))
         || STAGES.iter().any(|k| a.contains(*k) != b.contains(*k))
         || ["negation", "phonecall", "question", "scheduled"]
             .iter()
@@ -414,7 +445,8 @@ pub(super) fn rank(a: &Terms, b: &Terms, score: f32, mode: Mode) -> Option<usize
         && !COUNTRIES
             .iter()
             .chain(CITIES)
-            .chain(ACTORS)
+            .chain(PEOPLE)
+            .chain(PARTIES)
             .any(|k| shared(k))
         && !shared("ceasefire")
         && a != b
@@ -445,7 +477,8 @@ pub(super) fn rank(a: &Terms, b: &Terms, score: f32, mode: Mode) -> Option<usize
         let w = k.as_str();
         COUNTRIES.contains(&w)
             || CITIES.contains(&w)
-            || ACTORS.contains(&w)
+            || PEOPLE.contains(&w)
+            || PARTIES.contains(&w)
             || w == "europe"
             || (content(w) && !TOPICS.contains(&w))
     });
@@ -464,4 +497,24 @@ pub(super) fn rank(a: &Terms, b: &Terms, score: f32, mode: Mode) -> Option<usize
         return None;
     }
     Some(overlap * 100 / longest + common * 5 + (score * 15.) as usize)
+}
+
+#[test]
+fn jurisdiction_actor_and_economic_guards() {
+    use super::pairing::headline as h;
+    assert!(conflict(
+        &h("Ghana election vote"),
+        &h("Kenya election vote")
+    ));
+    assert!(!different_place(&h("Kenya"), &h("Kenia")));
+    assert!(conflict(&h("Sanchez housing"), &h("PSOE housing")));
+    assert!(conflict(&h("Inflation forecast 3%"), &h("Inflation 3%")));
+    assert!(!conflicting_rate(
+        &h("Monthly inflation 1%"),
+        &h("Annual inflation 4%")
+    ));
+    assert!(conflicting_rate(
+        &h("Inflation 4% unemployment 3%"),
+        &h("Unemployment 4% inflation 3%")
+    ));
 }

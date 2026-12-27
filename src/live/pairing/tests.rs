@@ -728,3 +728,19 @@ fn matching_a_rare_phrase_requires_consistent_action_and_provenance() {
     super::add_source(&mut group, b);
     assert_eq!(group[0].origin, group[1].origin);
 }
+
+#[test]
+fn declared_translations_share_one_reporting_family() {
+    let mut a = row("one", "New test for bicycles", "en", 1);
+    let mut b = row("two", "Una prova per le biciclette", "it", 2);
+    a.url = "https://example.org/en".into();
+    b.url = "https://example.org/it".into();
+    a.translations.push(crate::live::digest(&b.url));
+    let cards = events("it", &[a.clone(), b.clone()]);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].sources.len(), 2);
+    assert_eq!(cards[0].reporting_origins(), 1);
+    b.clipped_title = true;
+    b.title.clone_from(&a.title);
+    assert_eq!(events("it", &[a, b]).len(), 2);
+}

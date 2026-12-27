@@ -528,13 +528,14 @@ pub(crate) async fn citations(
         .filter(|s| !s.social && !s.local_only() && s.lang != lang && supported(&s.lang))
         .map(|s| (&s.id, s.lang.as_str()))
         .collect();
-    let entries = claims
-        .iter()
-        .flat_map(|c| &c.passages)
-        .filter(|p| p.text.chars().count() <= 1024)
-        .filter_map(|p| Some((*langs.get(&p.source)?, lang, p.text.as_str())))
-        .take(48)
-        .collect();
+    let entries = distinct_inputs(
+        claims
+            .iter()
+            .flat_map(|c| &c.passages)
+            .filter(|p| p.text.chars().count() <= 1024)
+            .filter_map(|p| Some((*langs.get(&p.source)?, lang, p.text.as_str()))),
+        48,
+    );
     let Some(translations) = lookup(entries).await else {
         return;
     };

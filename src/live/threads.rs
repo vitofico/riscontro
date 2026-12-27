@@ -91,6 +91,10 @@ fn same_day_direction_needs_two_known_times() {
     assert!(intraday(early, late).is_lt());
     assert!(intraday(late, early).is_gt());
     assert!(intraday(early, "").is_eq());
+    assert_eq!(
+        kind(&Terms::new(), &Terms::new(), "topic", intraday(early, "")),
+        "related"
+    );
 }
 
 fn kind(source: &Terms, target: &Terms, reason: &str, order: std::cmp::Ordering) -> &'static str {
@@ -120,6 +124,24 @@ fn kind(source: &Terms, target: &Terms, reason: &str, order: std::cmp::Ordering)
 
 pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
     let mut index = Index::default();
+    let corrected: Vec<_> = cards
+        .iter()
+        .map(|card| {
+            card.sources.iter().any(|s| {
+                let lower = s.title.to_lowercase();
+                [
+                    "correction:",
+                    "rettifica:",
+                    "corrección:",
+                    "rectificatif:",
+                    "korrektur:",
+                    "erratum:",
+                ]
+                .iter()
+                .any(|prefix| lower.starts_with(prefix))
+            })
+        })
+        .collect();
     let mut edges = Vec::new();
     for (i, tokens) in terms.iter().enumerate() {
         let mut candidates = Vec::new();
@@ -147,7 +169,14 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
             ) {
                 #[cfg(test)]
                 super::replay::record("thread", &previous.sources, &cards[i].sources, "outranked");
-                candidates.push((rank, j, reason));
+                // Promote only already qualified relations. A correction label
+                // on its own must never link two otherwise unrelated stories.
+                let priority = if corrected[i] || corrected[j] {
+                    1000
+                } else {
+                    0
+                };
+                candidates.push((priority + rank, j, reason));
             }
         }
         candidates.sort_unstable_by(|a, b| b.cmp(a));
@@ -197,10 +226,13 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
             .sort_unstable_by_key(|&(j, _)| (&cards[j].date, &cards[j].sources[0].published_at, j));
         for (j, reason) in neighbors {
             let order = cards[i].date.cmp(&cards[j].date).then_with(|| {
-                intraday(
-                    &cards[i].sources[0].published_at,
-                    &cards[j].sources[0].published_at,
-                )
+                let a = &cards[i].sources[0];
+                let b = &cards[j].sources[0];
+                if a.update_only || b.update_only {
+                    std::cmp::Ordering::Equal
+                } else {
+                    intraday(&a.published_at, &b.published_at)
+                }
             });
             let id = cards[j].id.clone();
             cards[i].timeline.push(id.clone());

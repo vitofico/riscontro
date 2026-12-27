@@ -1,6 +1,14 @@
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Source {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub translations: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joint_agencies: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update_only: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clipped_title: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub context_only: bool,
     #[serde(default)]

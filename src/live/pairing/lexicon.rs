@@ -8,6 +8,17 @@ fn word(raw: &str) -> &str {
     match raw {
         "lagerhalle" | "lagerhaus" | "entrepôt" => "warehouse",
         "effondrement" | "effondre" | "effondree" | "eingestürzt" | "einsturz" => "collapse",
+        "kenia" => "kenya",
+        "etiopia" | "ethiopie" => "ethiopia",
+        "marocco" | "marruecos" | "maroc" => "morocco",
+        "algerie" | "argelia" => "algeria",
+        "egitto" | "egipto" | "egypte" => "egypt",
+        "annuale" | "anual" | "interanual" | "annuel" | "jahrlich" | "yearly" => "annual",
+        "mensile" | "mensual" | "mensuel" | "monatlich" => "monthly",
+        "trimestrale" | "trimestral" | "trimestriel" => "quarterly",
+        "previsioni" | "previsione" | "prevision" | "previsiones" | "forecast" | "forecasts"
+        | "prognose" => "forecast",
+        "disoccupazione" | "desempleo" | "paro" | "chomage" | "arbeitslosigkeit" => "unemployment",
         "mexique" | "mexiko" => "mexico",
         "kalifornien" | "californie" => "california",
         "morts" | "tote" | "toten" => "dead",
@@ -94,6 +105,7 @@ fn phrase(words: &[&str]) -> Option<(&'static str, usize)> {
 // 2.5% must not both create the unordered numeric anchors {2,5}.
 fn percentages(input: &str, keys: &mut Terms) -> String {
     let mut out = String::new();
+    let multiple = input.matches('%').count() > 1;
     let mut start = 0;
     for (end, _) in input.match_indices('%') {
         let prefix = input[start..end].trim_end();
@@ -118,6 +130,18 @@ fn percentages(input: &str, keys: &mut Terms) -> String {
             ""
         };
         keys.insert(format!("percent:{sign}{value}"));
+        if multiple {
+            let context = before.to_lowercase();
+            if let Some(metric) = context
+                .rsplit(|c: char| !c.is_alphabetic())
+                .filter(|w| !w.is_empty())
+                .take(4)
+                .map(word)
+                .find(|w| matches!(*w, "inflation" | "unemployment"))
+            {
+                keys.insert(format!("metric:{metric}:{sign}{value}"));
+            }
+        }
         out.push_str(before);
         out.push(' ');
         start = end + 1;

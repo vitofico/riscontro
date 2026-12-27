@@ -142,7 +142,7 @@ export function Evidence({
         ·{" "}
         {Number.isFinite(published) ? (
           <time dateTime={s.published_at}>
-            {r("published")} ·{" "}
+            {s.update_only ? t("updatedSource") : r("published")} ·{" "}
             {new Date(published).toLocaleString(lang, {
               dateStyle: "medium",
               timeStyle: "long",
@@ -155,7 +155,7 @@ export function Evidence({
       {!s.social && (
         <small>
           {t(s.primary ? "institution" : "origin")} ·{" "}
-          {s.origin || t("unknownOrigin")}
+          {s.joint_agencies?.join(" · ") || s.origin || t("unknownOrigin")}
         </small>
       )}
       {s.updated_at &&
@@ -565,6 +565,7 @@ export function Ask({
   }
   const topic = event.topic_key || event.topic;
   const [learned, setLearned] = useState(() => learnKey ? learnedChoice(learnKey,topic) : undefined);
+  const [singleProvider, setSingleProvider] = useState(false);
   const [webChoice, setWeb] = useState<boolean>();
   // A reply may finish after the reader has left and returned to this story.
   const web = webChoice ?? (event.id.startsWith("research-") || !answers.length || answers.at(-1)?.background !== undefined);
@@ -639,6 +640,7 @@ export function Ask({
             lang, version: event.version, token: token || undefined, question: prompt,
             reading: article || previous.length || web ? {
               ...(web && {web:true}),
+              ...(web && article && !found && !skipped.length && singleProvider && {single_provider:true}),
               ...(article ? {article:{style,depth,...(skipped.length>0 && {sources:eligible.map(s=>s.id)})}} : {history:historyFor(previous)}),
             } : undefined,
           },
@@ -711,6 +713,14 @@ export function Ask({
         <details className="explore">
           <summary>{ui.options}</summary>
           <small>{ui.why}</small>
+          {web && !found && !skipped.length && <label>
+            <input type="checkbox" checked={singleProvider} disabled={busy}
+              onChange={e=>setSingleProvider(e.target.checked)}/>
+            {{it:"Ricerca gestita senza secondo fornitore",en:"Use only the first provider for managed search",
+              es:"Usar solo el primer proveedor en la búsqueda gestionada",
+              fr:"Recherche gérée avec le premier fournisseur uniquement",
+              de:"Verwaltete Suche nur mit dem ersten Anbieter"}[lang]}
+          </label>}
           <div className="studio-row">
             {(["flash","short","medium"] as const).map(d=><button key={d} disabled={busy}
               aria-pressed={depth===d} onClick={()=>setDepth(d)}>{ui[d]}</button>)}
@@ -738,7 +748,7 @@ export function Ask({
       {answer && (
         <>
           <h3 ref={answerHeading} className="submitted-question" data-article={generated} tabIndex={-1} id={prefix + "story-answer"}>
-            {insufficient ? labels[coverage ?? "limited"] : generated ? [ui.articleTitle, !answer.claims[0]?.verification && coverage && labels[coverage]].filter(Boolean).join(" · ") :
+            {insufficient ? labels[coverage ?? "limited"] : generated ? [ui.articleTitle, coverage && (coverage==="single" || !answer.claims[0]?.verification) && labels[coverage]].filter(Boolean).join(" · ") :
               answer.reading_fallback || digest ? copy.sourceReading : answers.length===1 ? answer.question : t("answer")+" · "+(selected+1)+"/"+answers.length}
           </h3>
           {!generated && answers.length>1 && <blockquote>{answer.question}</blockquote>}

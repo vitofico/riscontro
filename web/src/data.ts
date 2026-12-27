@@ -37,6 +37,9 @@ export type Claim = {
 };
 export type Article = {
   context_only?: boolean;
+  joint_agencies?: string[];
+  update_only?: boolean;
+  clipped_title?: boolean;
   keywords?: string;
   related?: string[];
   id: string;

@@ -17,11 +17,11 @@ pub(super) fn key(feed: &Feed) -> String {
     digest(
         serde_json::to_vec(&(
             if super::market_day(feed) {
-                "rss-market-day-v1"
+                "rss-market-day-v2"
             } else if feed.excerpt {
-                "rss-excerpt-v3"
+                "rss-excerpt-v4"
             } else {
-                "rss-v2"
+                "rss-v3"
             },
             feed,
         ))
@@ -120,7 +120,7 @@ impl Snapshot {
         req
     }
 
-    pub(super) fn revalidated(self, headers: &HeaderMap) -> Option<Vec<Source>> {
+    pub(super) fn revalidated(mut self, headers: &HeaderMap) -> Option<Self> {
         if let (Some(sent), Some(received)) = (self.etag.as_deref(), headers.get(ETAG)) {
             let received = received.to_str().ok()?;
             if !etag(received) || sent.trim_start_matches("W/") != received.trim_start_matches("W/")
@@ -128,7 +128,40 @@ impl Snapshot {
                 return None;
             }
         }
-        Some(self.rows)
+        if let Some(value) = headers.get(ETAG) {
+            let raw = value.to_str().ok()?;
+            if !etag(raw) {
+                return None;
+            }
+            self.etag = Some(raw.to_owned());
+        }
+        if let Some(value) = headers.get(LAST_MODIFIED) {
+            let raw = value.to_str().ok()?;
+            if !modified(raw) {
+                return None;
+            }
+            self.modified = Some(raw.to_owned());
+        }
+        Some(self)
+    }
+
+    pub(super) async fn reuse(
+        self,
+        db: Option<&Client>,
+        feed: &Feed,
+        headers: &HeaderMap,
+    ) -> Vec<Source> {
+        if !storable(headers) {
+            save(db,feed,headers,&[]).await;
+        } else if let Some(db) = db
+            && (headers.contains_key(ETAG) || headers.contains_key(LAST_MODIFIED))
+            && let Ok(payload) = serde_json::to_value(&self)
+            && db.execute("UPDATE rss_cache SET payload=$2 WHERE feed_key=$1 AND payload->'rows'=$2::jsonb->'rows' AND payload IS DISTINCT FROM $2", &[&key(feed), &payload]).await.is_err()
+        {
+            eprintln!("Unable to update revalidated RSS metadata");
+        }
+        // Keep the original fetch time so the 24-hour expiry never slides.
+        self.rows
     }
 }
 
@@ -222,6 +255,17 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(ETAG, HeaderValue::from_static("\"one\""));
         let snapshot = Snapshot::new(&headers, &[source]).unwrap();
+        let mut metadata = HeaderMap::new();
+        metadata.insert(
+            LAST_MODIFIED,
+            HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT"),
+        );
+        let snapshot = snapshot.revalidated(&metadata).unwrap();
+        assert_eq!(
+            snapshot.modified.as_deref(),
+            Some("Wed, 21 Oct 2015 07:28:00 GMT")
+        );
+        assert_eq!(snapshot.etag.as_deref(), Some("\"one\""));
         assert!(snapshot.valid(&feed));
         let original = key(&feed);
         feed.lang = "es".into();
@@ -258,7 +302,10 @@ mod tests {
             .unwrap();
         assert_eq!(req.headers()[IF_NONE_MATCH], headers[ETAG]);
         assert_eq!(req.headers()[IF_MODIFIED_SINCE], headers[LAST_MODIFIED]);
-        assert_eq!(snapshot.revalidated(&headers).unwrap()[0].id, source.id);
+        assert_eq!(
+            snapshot.revalidated(&headers).unwrap().rows[0].id,
+            source.id
+        );
         db.execute(
             "UPDATE rss_cache SET fetched=now()-interval '25 hours'",
             &[],
@@ -283,6 +330,32 @@ mod intake_tests {
             json!({"outlet":"Test","url":"https://news.example.org/feed","lang":"en"}),
         )
         .unwrap()
+    }
+    #[test]
+    fn atom_language_links_and_summary_only() {
+        let xml=br#"<feed xmlns="http://www.w3.org/2005/Atom"><title>x</title>
+        <entry><title>A report</title><id>urn:item:42</id>
+        <link rel="enclosure" href="https://news.example.org/file.mp3"/>
+        <link rel="alternate" hreflang="it" href="https://news.example.org/it"/>
+        <link rel="alternate" hreflang="en" type="text/html" href="https://news.example.org/en"/>
+        <link rel="alternate" hreflang="fr" href="https://other.example.org/fr"/>
+        <updated>2026-03-01T10:00:00Z</updated><author><name>EFE / Reuters</name></author>
+        <summary>New facts about the local project.</summary><content>BODY_SENTINEL</content></entry>
+        </feed>"#;
+        let mut f = feed();
+        f.summary = true;
+        let rows = parse_reports(&f, xml, &mut Intake::default(), None).unwrap();
+        let s = &rows[0];
+        assert_eq!(s.url, "https://news.example.org/en");
+        assert_eq!(
+            s.translations,
+            [super::digest("https://news.example.org/it")]
+        );
+        assert!(s.update_only);
+        assert!(s.text.contains("local project"));
+        assert!(!serde_json::to_string(s).unwrap().contains("BODY_SENTINEL"));
+        assert_eq!(s.joint_agencies, ["EFE", "Reuters"]);
+        assert_eq!(s.origin, "unknown");
     }
     #[test]
     fn permitted_excerpt_byline_format_and_timezone() {

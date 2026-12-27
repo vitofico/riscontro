@@ -294,8 +294,50 @@ fn market_day(feed: &Feed) -> bool {
 }
 
 fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
-    let url = e.links.iter().find_map(|l| article(&l.href, feed))?;
-    let title = visible(&e.title?.content, 220);
+    let alternate = |link: &feed_rs::model::Link| {
+        link.rel
+            .as_deref()
+            .is_none_or(|rel| rel.eq_ignore_ascii_case("alternate"))
+            && link.media_type.as_deref().is_none_or(|value| {
+                matches!(
+                    value.split(';').next().unwrap_or("").trim(),
+                    "text/html" | "application/xhtml+xml"
+                )
+            })
+    };
+    let url = e
+        .links
+        .iter()
+        .filter(|l| alternate(l))
+        .filter(|l| {
+            l.href_lang.as_deref().is_none_or(|lang| {
+                lang.split('-')
+                    .next()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(&feed.lang))
+            })
+        })
+        .filter_map(|l| {
+            Some((
+                (l.rel.is_none(), l.media_type.is_none()),
+                article(&l.href, feed)?,
+            ))
+        })
+        .min_by_key(|(rank, _)| *rank)?
+        .1;
+    // Keep only identifiers. A declaration can join two already collected
+    // articles at this publisher, never introduce another fetch destination.
+    let translations = e
+        .links
+        .iter()
+        .filter(|l| alternate(l) && l.href_lang.is_some())
+        .filter_map(|l| article(&l.href, feed))
+        .filter(|other| other != &url)
+        .map(digest)
+        .take(16)
+        .collect();
+    let raw_title = e.title?.content;
+    let title = visible(&raw_title, 220);
+    let clipped_title = title.ends_with('…') && visible(&raw_title, 221) != title;
     if title.is_empty()
         || (market_day(feed) && title.to_ascii_lowercase().contains("investingpro"))
         || (feed.url.starts_with("https://www.istat.it/tema/")
@@ -340,12 +382,32 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
     let timestamp = |dt: DateTime<Utc>| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     // Even headline-only feeds may identify a wire in the author field.
     // Inspect the attribution without storing a byline or article body.
-    let wire = e.authors.iter().find_map(|author| agency(&author.name, ""));
+    let agencies = e
+        .authors
+        .iter()
+        .flat_map(|author| author.name.split(['/', ',', ';', '&', '+']))
+        .filter_map(|name| agency(name, ""))
+        .collect::<BTreeSet<_>>();
+    let joint_agencies = if agencies.len() > 1 {
+        agencies.iter().map(|name| name.to_string()).collect()
+    } else {
+        Vec::new()
+    };
+    // A joint dispatch cannot add independent corroboration to either wire.
+    let wire = if agencies.len() > 1 {
+        Some("unknown")
+    } else {
+        agencies.first().copied()
+    };
     let origin = wire
         .or_else(|| agency(&title, &text))
         .or_else(|| agency(&byline, ""))
         .map_or_else(|| feed.outlet.clone(), str::to_owned);
     Some(Source {
+        translations,
+        joint_agencies,
+        clipped_title,
+        update_only: e.published.is_none(),
         context_only: false,
         country_hint: if feed.outlet == "elDiario.es"
             && [
@@ -549,6 +611,31 @@ pub(crate) fn internet(ip: IpAddr) -> bool {
         }
     }
 }
+// Back off the affected host only. The table contains configured feed
+// hosts, never article URLs. Refreshes run in one worker per process.
+static THROTTLED: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn retry_delay(value: &str, now: DateTime<Utc>) -> Option<Duration> {
+    let seconds = value.trim().parse::<u64>().ok().or_else(|| {
+        let until = DateTime::parse_from_rfc2822(value).ok()?;
+        Some((until.timestamp() - now.timestamp()).max(0) as u64)
+    })?;
+    Some(Duration::from_secs(seconds.min(86400)))
+}
+
+#[test]
+fn retry_window_is_bounded() {
+    let now = "2026-03-01T10:00:00Z".parse().unwrap();
+    assert_eq!(retry_delay("999999", now), Some(Duration::from_secs(86400)));
+    assert_eq!(
+        retry_delay("Sun, 01 Mar 2026 10:01:00 GMT", now),
+        Some(Duration::from_secs(60))
+    );
+    assert_eq!(retry_delay("later", now), None);
+}
+
 async fn poll(
     feed: &Feed,
     db: Option<&tokio_postgres::Client>,
@@ -564,6 +651,15 @@ async fn poll(
         || u.password().is_some()
         || u.fragment().is_some()
     {
+        return None;
+    }
+    if THROTTLED
+        .lock()
+        .ok()?
+        .get(host)
+        .is_some_and(|until| *until > std::time::Instant::now())
+    {
+        intake.status = "throttled";
         return None;
     }
     intake.status = "transport";
@@ -584,22 +680,39 @@ async fn poll(
         .build()
         .ok()?;
     let prior = validators::read(db, feed).await;
-    let mut request = client.get(u);
+    let mut request = client.get(u.clone());
     if let Some(snapshot) = &prior {
         request = snapshot.conditional(request);
     }
     let mut r = request.send().await.ok()?;
     if r.status() == reqwest::StatusCode::NOT_MODIFIED {
         intake.status = "validator";
-        let rows = prior?.revalidated(r.headers());
-        if let Some(rows) = &rows {
+        if let Some(snapshot) = prior?.revalidated(r.headers()) {
+            let rows = snapshot.reuse(db, feed, r.headers()).await;
             intake.status = "unchanged";
             intake.received = rows.len();
+            return Some(rows);
         }
-        if rows.is_none() || !validators::storable(r.headers()) {
-            validators::save(db, feed, r.headers(), &[]).await;
+        validators::save(db, feed, r.headers(), &[]).await;
+        // One unconditional recovery inside the existing timeout.
+        r = client.get(u.clone()).send().await.ok()?;
+    }
+    if r.status() == 429 {
+        intake.status = "throttled";
+        if let Some(delay) = r
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| retry_delay(v.to_str().ok()?, Utc::now()))
+        {
+            let until = std::time::Instant::now() + delay;
+            THROTTLED
+                .lock()
+                .ok()?
+                .entry(host.to_owned())
+                .and_modify(|v| *v = (*v).max(until))
+                .or_insert(until);
         }
-        return rows;
+        return None;
     }
     const MAX: usize = 2_500_000;
     if r.status() != 200 {
@@ -655,13 +768,24 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
     }
     let now = Utc::now();
     let today = now.date_naive();
+    let social_deadline = std::sync::OnceLock::new();
+    let deadline = &social_deadline;
     let mut batches = stream::iter(feeds.into_iter().enumerate())
         .map(|(index, feed)| async move {
             let mut intake = Intake::default();
-            let rows = match tokio::time::timeout(
-                Duration::from_secs(10),
-                poll(&feed, db, &mut intake, today),
-            )
+            let limit = tokio::time::Instant::now() + Duration::from_secs(10);
+            let until = if feed.social {
+                *deadline.get_or_init(|| limit)
+            } else {
+                limit
+            };
+            let rows = match tokio::time::timeout_at(until, async {
+                if tokio::time::Instant::now() >= until {
+                    intake.status = "timeout";
+                    return None;
+                }
+                poll(&feed, db, &mut intake, today).await
+            })
             .await
             {
                 Err(_) => {
@@ -1129,7 +1253,11 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
                 let (headlines, group) = &groups[i];
                 #[cfg(test)]
                 replay::record("cluster", group, std::slice::from_ref(s), "vetoed");
-                if group[0].date != s.date || group.len() >= 8 {
+                if s.clipped_title
+                    || group[0].clipped_title
+                    || group[0].date != s.date
+                    || group.len() >= 8
+                {
                     return None;
                 }
                 // Compare against every member. A broad headline must not bridge

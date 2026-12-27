@@ -118,3 +118,11 @@ Article answers can carry a server-computed `verification` on their first claim.
 Only `scored` includes an ordinal `level`. Level 1 means matching reporting without identifiable direct evidence. Level 2 means one direct method. Level 3 requires distinct reporting origins indicating different direct methods. Level 4 requires an on-site account and a separate account explicitly identifying records or minutes examined. These are heuristics on reported methods, not authentication of footage, physical inspection or a probability of truth. They can miss paraphrases or misread attribution. Duplicate, agency, headline-only, social, context-only and local-only material cannot increase the score.
 
 `documented` links to an original act with a matching passage. Supported routes cover ECB and Federal Reserve monetary decisions, selected EUR-Lex Official Journal acts and Gazzetta Ufficiale records. Only the act itself is covered. `conflict`, `correction` and `unknown` withhold a number. The first sentence is the claim under review and a separate uncertainty note can highlight an unresolved detail. An unavailable or unsupported record, missing passage, uncertain claim or weak match can leave the result unassessed. No second inference is requested for this check.
+
+### Managed search budget
+
+For an article with web search and no source subset, setting reading.single_provider
+to true disables the second managed provider. The setting participates in the
+reading identity. Omission preserves normal fallback. Each provider has at most
+30 seconds and together they have 45 seconds. Citation verification follows this
+window. A valid first response survives an unsuccessful fallback.

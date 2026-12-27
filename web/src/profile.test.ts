@@ -1,5 +1,5 @@
 import { it, expect } from "vitest";
-import { empty, learn, rank, record, updated, search } from "./profile";
+import { successors, linkedStory, empty, learn, rank, record, updated, search } from "./profile";
 import { originLink, type Story } from "./data";
 const fixtures = Array.from(
   { length: 20 },
@@ -103,4 +103,11 @@ it("refreshes cached search text and resolves saved aliases on each revision", (
   expect(search(rows, "saved", "arbol", saved, new Set())).toEqual([original]);
   expect(search([revised], "saved", "arbol", saved, new Set())).toEqual([]);
   expect(search(rows, "saved", "arbol", empty, new Set())).toEqual([]);
+});
+
+it("offers multiple alias owners without opening one by accident",()=>{
+  const owners=fixtures.slice(0,2).map(s=>({...s,aliases:["old"]}));
+  expect(linkedStory(owners,"old")).toBeUndefined();
+  expect(successors(owners,"old")).toEqual(owners);
+  expect(linkedStory(owners,owners[0].id)).toBe(owners[0]);
 });
