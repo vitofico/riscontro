@@ -495,7 +495,8 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
         const anchor = document.getElementById(focus.anchor) ?? document.getElementById(prefix+"story-answer");
         const section = anchor?.closest("details");
         if (section) section.open = true;
-        anchor?.focus();
+        anchor?.focus({preventScroll:true});
+        anchor?.scrollIntoView({block:"center",behavior:"instant"});
       }}>← {translate(lang)("returnClaim")}</button>}
       {[...excerpts].map(([text, {translated,rejected,parts}]) => <figure key={text} className="cited-passage">
         <figcaption>{labels.quote} · {source.outlet}{source.date && " · " + source.date}
@@ -796,7 +797,7 @@ export function Ask({
         {answer && !insufficient && !answer.reading_fallback && (answer.claims.length ? t("answer") : t("unsupported"))}
       </div>
       {insufficient && <p className="notice" role="status">{labels.insufficient}</p>}
-      {!answer && eligible.length>0 && eligible.every(s=>!s.text.trim()) && <small>{{
+      {(!answer || insufficient) && eligible.length>0 && eligible.every(s=>!s.text.trim() || s.text.trim()===s.title.trim()) && <small>{{
         en:"Only headlines are available. A supported article needs a quotable passage.",
         it:"Sono disponibili solo i titoli. Serve un passaggio citabile per documentare l’articolo.",
         es:"Solo hay titulares. Para documentar el artículo hace falta un pasaje citable.",

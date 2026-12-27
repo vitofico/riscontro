@@ -61,3 +61,10 @@ internal fun Snapshot.week(today: LocalDate): List<Story> {
         else -> false
     }
 }
+
+internal fun QuietHours.delayUntilEnd(now: java.time.ZonedDateTime): Long? {
+    if (!contains(now.hour)) return null
+    val date = if (now.hour >= end) now.toLocalDate().plusDays(1) else now.toLocalDate()
+    val resume = date.atTime(end,0).atZone(now.zone).withLaterOffsetAtOverlap()
+    return java.time.Duration.between(now,resume).toMillis().coerceAtLeast(1L)
+}

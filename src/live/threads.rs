@@ -274,7 +274,23 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
             }
         }
         for (rank, j, reason) in chosen {
-            edges.push((rank, i, j, reason));
+            // Reserve the first qualified stage at the final, symmetric cap too.
+            // Corrections still take precedence over a branch reservation.
+            let initial = policy.len() > 1
+                && matches!(reason, "budget" | "decree")
+                && rank >= reservation
+                && candidates
+                    .iter()
+                    .filter(|x| x.2 == reason && x.0 >= reservation)
+                    .min_by_key(|x| {
+                        (
+                            &cards[x.1].date,
+                            &cards[x.1].sources[0].published_at,
+                            &cards[x.1].id,
+                        )
+                    })
+                    .is_some_and(|x| x.1 == j);
+            edges.push((rank + if initial { 100 } else { 0 }, i, j, reason));
         }
         index.insert(tokens, i);
     }
@@ -347,4 +363,49 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
             });
         }
     }
+}
+
+#[test]
+fn compound_and_milestone_survive_saturation() {
+    let mut cards = Vec::new();
+    let mut terms = Vec::new();
+    let mut add = |id: &str, words: &str| {
+        let date = format!("2026-03-{:02}", cards.len() + 1);
+        cards.push(Event {
+            id: id.into(),
+            date: date.clone(),
+            sources: vec![crate::types::Source {
+                id: id.into(),
+                date,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        terms.push(
+            words
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Terms>(),
+        );
+    };
+    add("origin", "budget irpef");
+    add("decree", "milleproroghe cabinet");
+    for i in 0..8 {
+        add(&format!("reaction{i}"), "budget irpef reaction");
+    }
+    add("effective", "budget irpef implementation");
+    add("compound", "budget camera approves milleproroghe");
+    connect(&mut cards, &terms, &Vectors::new());
+    let last = cards.last().unwrap();
+    for target in ["origin", "decree", "effective"] {
+        assert!(last.timeline.iter().any(|id| id == target), "{target}");
+    }
+    assert!(cards.iter().all(|e| e.timeline.len() <= 6));
+    assert!(
+        last.timeline
+            .iter()
+            .filter(|id| id.starts_with("reaction"))
+            .count()
+            <= 1
+    );
 }

@@ -100,7 +100,7 @@ def faithful(source, target):
     # Reject uncertain pivots before their errors propagate to the next leg.
     # Limit multiword preservation to recognizable brand suffixes. A pivot
     # can title-case ordinary words, such as Municipal Council Votes Bill.
-    proper = re.findall(r"\b(?:[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]{2,}\s+){1,3}(?:Robotics|Technologies|Systems|Motors|Airlines|Pharmaceuticals|Holdings|Software|Industries)\b",source)
+    proper = re.findall(r"\b(?:[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]{2,}\s+){1,3}(?:Robotics|Technologies|Systems|Motors|Airlines|Pharmaceuticals|Holdings|Software|Industries|Laboratories|Logistics|Networks|Biotech|Aerospace|Energy|Telecom|Semiconductors)\b",source)
     for name in proper:
         name = re.sub(r"^(The|Les|Die|Der|Das|Una|Los|Las)\s+", "", name)
         if " " in name and not re.search(r"\b"+re.escape(name)+r"\b", target):
@@ -109,16 +109,16 @@ def faithful(source, target):
     if any(name not in target.split() and not re.search(r"\b" + name + r"\b", target) for name in names):
         return False
     markers = (
-        "not never denies denied rejected refuses refused nicht nie abgelehnt bestreitet dementiert non mai negato nega smentisce respinto no nunca nego niega desmiente rechazado pas jamais refuse dement nie",
+        "not never denies denied rejected refuses refused denying denial retracts withdrew nicht nie abgelehnt bestreitet dementiert non mai negato nega smentisce respinto no nunca nego niega desmiente rechazado pas jamais refuse dement nie dementi dementent dementieren bestritten dementita smentito negato deniega desmintio",
         "could would conditional potrebbe sarebbe podria podrian pourraient pourrait serait",
-        "proposed proposes proposal propone proposto proposta propuesto propuesta proponen vorgeschlagen vorschlag propose proposition envisage",
+        "proposed proposes proposal proposing plans planned planning propone proposto proposta propuesto propuesta proponen previsto planea planteado vorgeschlagen vorschlag geplant plant propose proposition envisage prevu prevoit",
         "likely probable wahrscheinlich probabile probabilmente probablemente probablement",
         "confirmed confermato confermata confirmado confirmada confirme confirmee bestatigt",
     )
     def flags(text):
         words = set(re.findall(r"\w+", "".join(c for c in unicodedata.normalize("NFD", text.lower())
                                                 if not unicodedata.combining(c))))
-        modal=bool(re.search(r"\b(?:may|might|könnte|würde)\b",text))
+        modal=bool(words.intersection({"might","podria","pourrait"})) or bool(re.search(r"\b(?:may|würde|würden|könnte|könnten)\b",text))
         result=[bool(words.intersection(group.split())) for group in markers]
         result[1]=result[1] or modal
         return result

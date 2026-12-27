@@ -274,12 +274,20 @@ mod tests {
             )
             .await
             .unwrap();
-            assert!(
-                state
-                    .publish(&mut db, [2; 32], |_| edition("next"))
-                    .await
-                    .is_err()
-            );
+            let seed = edition("next").remove(0);
+            let refreshed = |_: &str| {
+                (0..500)
+                    .map(|i| {
+                        let mut event = seed.clone();
+                        event.id = format!("next-{i}");
+                        for source in &mut event.sources {
+                            source.id = format!("{i}-{}", source.id);
+                        }
+                        event
+                    })
+                    .collect()
+            };
+            assert!(state.publish(&mut db, [2; 32], refreshed).await.is_err());
             assert!(db.simple_query("SELECT 1").await.is_err());
             assert_eq!(state.published, Some(([1; 32], 5)));
         } else {

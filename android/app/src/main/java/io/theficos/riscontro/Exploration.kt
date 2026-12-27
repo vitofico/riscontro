@@ -145,6 +145,10 @@ internal fun Exploration(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val options = story.sources.filter { it.aiEligible }
         val eligible = options.filterNot { it.id in skipped }
+        if ((answer == null || answer.insufficient) && eligible.isNotEmpty() &&
+            eligible.all { it.text.isBlank() || it.text.trim() == it.title.trim() }) {
+            Text(tr(R.string.headline_preview), style = MaterialTheme.typography.bodyMedium)
+        }
         val label = tr(if (story.id.startsWith("research-")) R.string.one_details else R.string.deep_explore)
         if (answer == null) {
             Button({

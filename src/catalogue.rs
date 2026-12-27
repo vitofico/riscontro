@@ -115,6 +115,7 @@ impl Selection {
                 event.aliases.clear();
                 event.possible_predecessors.clear();
                 event.more_history.clear();
+                event.history_gap |= !event.timeline.is_empty();
                 event.timeline.clear();
                 if let Some(earliest) = event.sources.iter().map(|s| &s.date).min() {
                     event.date.clone_from(earliest);
@@ -132,6 +133,10 @@ impl Selection {
             event
                 .more_history
                 .retain(|id| ids.contains(id) && !changed.contains(id));
+            event.history_gap |= event
+                .timeline
+                .iter()
+                .any(|id| !ids.contains(id) || changed.contains(id));
             event
                 .timeline
                 .retain(|id| ids.contains(id) && !changed.contains(id));

@@ -17,6 +17,9 @@ class ListeningTest {
         val playback=SpeechRun()
         val run=playback.generation
         val audio=SpeechInterruption { stops++; playback.cancel() }
+        assertTrue(privateOutput(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+        assertTrue(privateOutput(android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES))
+        assertFalse(privateOutput(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
         audio.disconnected()
         audio.focus(-1)
         audio.focus(1)

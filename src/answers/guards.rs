@@ -354,9 +354,29 @@ pub(super) fn present_action(text: &str) -> bool {
 // A quoted critic and the official repeating the quote are different speakers.
 // Keep the role in the paraphrase even if the personal name is unavailable.
 pub(super) fn retains_opponent(quote: &str, claim: &str) -> bool {
-    let Some((intro, _)) = quote.split_once(['“', '«', '"', '„']) else {
+    let intro = quote
+        .split_once(['“', '«', '"', '„'])
+        .map(|p| p.0)
+        .unwrap_or(quote);
+    if intro == quote
+        && !quote.to_lowercase().split_whitespace().any(|w| {
+            matches!(
+                w,
+                "said"
+                    | "quoted"
+                    | "stated"
+                    | "disse"
+                    | "citato"
+                    | "dijo"
+                    | "citado"
+                    | "déclaré"
+                    | "sagte"
+                    | "zitiert"
+            )
+        })
+    {
         return true;
-    };
+    }
     let mentions = |s: &str| {
         s.split(|c: char| !c.is_alphabetic()).any(|word| {
             matches!(
@@ -376,5 +396,121 @@ pub(super) fn retains_opponent(quote: &str, claim: &str) -> bool {
             )
         })
     };
-    !mentions(intro) || mentions(claim)
+    let attribution = if mentions(intro) {
+        intro
+    } else if quote.contains(['“', '«', '"', '„'])
+        && mentions(quote)
+        && quote.split(['“', '«', '"', '„']).skip(1).any(|s| {
+            mentions(s)
+                && s.split_whitespace().any(|word| {
+                    matches!(
+                        word.trim_end_matches([',', ':']),
+                        "said" | "stated" | "disse" | "dijo" | "sagte" | "déclaré"
+                    )
+                })
+        })
+    {
+        quote
+    } else {
+        return true;
+    };
+    if !mentions(claim) {
+        return false;
+    }
+    // Keep an explicitly named critic, including when a minister quotes them indirectly.
+    let mut words = attribution.split_whitespace();
+    while let Some(w) = words.next() {
+        if mentions(w)
+            && let Some(name) = words.next()
+        {
+            let name = name.trim_matches(|c: char| !c.is_alphabetic());
+            if name.chars().next().is_some_and(char::is_uppercase)
+                && name.chars().count() > 1
+                && !claim
+                    .split(|c: char| !c.is_alphabetic())
+                    .any(|part| part == name)
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+// Government reference material remains background unless the quoted passage
+// itself records an issuance on the document date.
+pub(super) fn issued_order(quote: &str, day: &str) -> bool {
+    if day.len() != 10
+        || chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_err()
+        || !quote.contains(day)
+    {
+        return false;
+    }
+    let q = quote.to_lowercase();
+    ![
+        "not ",
+        "never ",
+        " no ",
+        "non ",
+        "pas ",
+        "nicht ",
+        "could ",
+        "would ",
+        "proposed ",
+        "example",
+        "if ",
+        "may ",
+        "?",
+    ]
+    .iter()
+    .any(|x| q.contains(x))
+        && [
+            "issued the order",
+            "issued an order",
+            "order was issued",
+            "emanato il decreto",
+            "emitió la orden",
+            "publié le décret",
+            "verordnung erlassen",
+        ]
+        .iter()
+        .any(|x| q.contains(x))
+}
+
+pub(super) fn current_assertion(text: &str) -> bool {
+    let s = crate::live::normalized_title(text);
+    s.split(|c: char| !c.is_alphabetic()).any(|w| {
+        matches!(
+            w,
+            "today"
+                | "oggi"
+                | "hoy"
+                | "heute"
+                | "tonight"
+                | "stamattina"
+                | "announced"
+                | "annunciato"
+                | "anuncio"
+                | "annonce"
+                | "angekundigt"
+                | "issued"
+                | "emanato"
+                | "emitio"
+                | "erlassen"
+                | "voted"
+                | "resigned"
+                | "dimesso"
+                | "dimitio"
+                | "demissionne"
+                | "zuruckgetreten"
+        )
+    })
+}
+
+// Preserve ordered numeric witnesses in each independently dated correction.
+// This also prevents a paraphrase from swapping old and new amounts.
+pub(super) fn ordered_figures(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .collect()
 }

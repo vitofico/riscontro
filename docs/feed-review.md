@@ -144,3 +144,9 @@ report for denied uses before enabling processing. Before a hosting change run
     python3 -B scripts/catalogue_review.py --mode hosted --decisions decisions.json --pending
 
 For a reservation sensitivity check, replay the identical private input and vectors with RISCONTRO_REPLAY_RESERVATION set to 125, 130 and 135. Compare selected edges and the number of cards retaining timeline context. Only the test target accepts the override. For regrouping studies set RISCONTRO_REPLAY_MODEL to the vector revision per run. Use python3 scripts/compare_replays.py --membership before.json after.json to compare source memberships without exporting headline text. The comparison rejects changed inputs and does not infer a cause from membership changes alone.
+
+## Transformation reviews
+
+Key each record by exact feed URL. Include outlet, language, collection and mode from the generated worksheet. In its reviews object, key each decision by summary, translation, inference, embedding or offlineExport. Each entry needs decision (allow or deny), reviewer, evidence and an ISO calendar date. A common date and evidence may also be supplied with the reviewer and decisions at record level when all uses were reviewed together. Changing scope or omitting evidence leaves a review pending. Run with --require-reviewed to fail on any pending use. This worksheet records editorial decisions and does not change runtime permissions.
+
+See [release experiments](release-experiments.md) for private observation and evaluation formats.

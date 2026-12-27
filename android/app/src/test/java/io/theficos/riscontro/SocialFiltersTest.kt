@@ -13,6 +13,15 @@ class SocialFiltersTest {
     private val posts = listOf(linked, missing, unlinked, third)
     private val stories = mapOf("s" to Story("s", 1, "Pluie", linked.date, "Weather", "ES", emptyList()))
 
+    @Test fun groupedAccountsResolveToOneCurrentLink() {
+        val available=mapOf("s" to stories.getValue("s").copy(aliases=listOf("old")))
+        val rows=LeadFilters(grouped=true).results(listOf(linked.copy(related=listOf("old")),
+            third.copy(related=listOf("s")), missing),available)
+        assertEquals(2,rows.size)
+        assertEquals("s",rows.first().stories.single().id)
+        assertEquals("@journal",rows.first().others.single().outlet)
+    }
+
     @Test fun combinesTextAccountAndFeedLanguage() {
         val filter = LeadFilters(query = "MALAGA meteo", language = "fr", account = "@météo")
         assertEquals(listOf(linked), filter.results(posts, stories).map { it.post })

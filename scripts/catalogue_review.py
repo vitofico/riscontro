@@ -33,7 +33,8 @@ def inventory(feeds, candidates, decisions, mode):
         if reviewed:
             date.fromisoformat(reviewed)
         basis = record.get("evidence", "")
-        current = bool(reviewed and basis and record.get("mode") == mode
+        current = bool(reviewed and basis.strip() and record.get("reviewer", "").strip()
+                       and record.get("language") == feed["lang"] and record.get("mode") == mode
                        and record.get("collection") == collection
                        and record.get("outlet") == feed["outlet"])
         row = dict(publisher=host.removeprefix("www."), section=section, outlet=feed["outlet"], language=feed["lang"], endpoint=url,
@@ -42,6 +43,20 @@ def inventory(feeds, candidates, decisions, mode):
         for use in USES:
             decision = record.get(use)
             row[use] = decision if current and decision in ("allow", "deny") else "review"
+        # A later translation review must not refresh an older inference decision.
+        for use in USES:
+            item = record.get("reviews", {}).get(use)
+            when, source, editor = reviewed, basis, record.get("reviewer", "")
+            if item is not None:
+                when, source, editor = (item.get(k, "").strip() for k in ("date","evidence","reviewer"))
+                scoped = (record.get("mode") == mode and record.get("collection") == collection
+                          and record.get("outlet") == feed["outlet"] and record.get("language") == feed["lang"])
+                accepted = (scoped and source and editor and when and date.fromisoformat(when) <= date.today()
+                            and item.get("decision") in {"allow","deny"})
+                row[use] = item["decision"] if accepted else "review"
+            if when and date.fromisoformat(when) > date.today():
+                row[use] = "review"
+            row[use+"Reviewed"],row[use+"Evidence"],row[use+"Reviewer"] = when,source,editor
         row["pending"] = " ".join(use for use in USES if row[use] == "review")
         yield row
 
@@ -51,6 +66,7 @@ def main():
     parser.add_argument("--mode", choices=["private", "hosted"], default="private")
     parser.add_argument("--decisions", type=Path)
     parser.add_argument("--pending", action="store_true")
+    parser.add_argument("--require-reviewed", action="store_true")
     args = parser.parse_args()
     feeds = json.loads((ROOT / "sources.json").read_text())
     candidates = json.loads((ROOT / "scripts/feed-candidates.json").read_text())
@@ -59,6 +75,8 @@ def main():
     writer = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator="\n")
     writer.writeheader()
     writer.writerows(r for r in rows if not args.pending or r["pending"])
+    if args.require_reviewed and any(r["pending"] for r in rows):
+        sys.exit("Unreviewed transformations remain")
 
 
 if __name__ == "__main__":

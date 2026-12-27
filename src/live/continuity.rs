@@ -45,6 +45,7 @@ pub fn retain_ids(current: &mut [Event], previous: &[Event]) {
         event.possible_predecessors.clear();
         for id in std::iter::once(&mut event.id)
             .chain(&mut event.timeline)
+            .chain(&mut event.more_history)
             .chain(event.links.iter_mut().map(|link| &mut link.id))
         {
             if let Some(old) = replacements.get(id) {
@@ -53,6 +54,20 @@ pub fn retain_ids(current: &mut [Event], previous: &[Event]) {
         }
     }
     retain_aliases(current, previous);
+    // Keep only the fact of a gap, never an expired publisher title or URL.
+    let available: HashSet<_> = current
+        .iter()
+        .flat_map(|e| std::iter::once(e.id.clone()).chain(e.aliases.iter().cloned()))
+        .collect();
+    let incomplete: HashSet<_> = previous
+        .iter()
+        .filter(|e| e.history_gap || e.timeline.iter().any(|id| !available.contains(id)))
+        .map(|e| e.id.as_str())
+        .collect();
+    for e in current {
+        e.history_gap |= incomplete.contains(e.id.as_str())
+            || e.aliases.iter().any(|a| incomplete.contains(a.as_str()));
+    }
 }
 
 // Redirect merged IDs only through surviving evidence. On a subsequent
@@ -137,6 +152,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn missing_stage_survives_refresh() {
+        let mut a = story("a", &["a"], &[]);
+        a.timeline.push("live-b".into());
+        let prior = [a, story("b", &["b"], &[])];
+        let mut next = [story("a", &["a"], &[])];
+        retain_ids(&mut next, &prior);
+        assert!(next[0].history_gap);
+        let mut later = [story("a", &["a"], &[])];
+        retain_ids(&mut later, &next);
+        assert!(later[0].history_gap);
+    }
     #[test]
     fn year_of_merges() {
         let mut current = [story("seed", &["seed"], &[])];

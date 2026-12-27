@@ -763,6 +763,8 @@ pub(crate) fn retain_readable(events: &mut Vec<Event>, lang: &str) {
     let visible: BTreeSet<_> = events.iter().map(|e| e.id.clone()).collect();
     for e in events {
         e.links.retain(|l| visible.contains(&l.id));
+        e.history_gap |= e.timeline.iter().any(|id| !visible.contains(id));
+        e.more_history.retain(|id| visible.contains(id));
         e.timeline.retain(|id| visible.contains(id));
     }
 }

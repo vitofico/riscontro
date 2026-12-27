@@ -13,4 +13,7 @@
     <string name="short_retry">Usa passaggi più brevi da capo</string>
     <string name="no_picker">Selettore file non disponibile. Leggi qui le notizie scelte.</string>
     <string name="withheld_translation">Traduzione non convalidata. Viene mostrato il testo originale.</string>
+    <string name="history_gap">Alcune notizie precedenti non sono disponibili.</string>
+    <string name="headline_preview">Sono disponibili solo titoli. Serve un passaggio citabile per un articolo.</string>
+    <string name="group_signals">Raggruppa i post per notizia</string>
 </resources>

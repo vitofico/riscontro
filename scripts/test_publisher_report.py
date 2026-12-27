@@ -22,6 +22,22 @@ class Review(unittest.TestCase):
         self.assertEqual(len(top["quietWeekdays"]),4)
         self.assertEqual(top["summaries"][str(day)]["empty"],1)
 
+    def test_full_week_and_originating_desk(self):
+        day=date(2026,12,21)
+        rows=[dict(day="2026-12-"+str(i),canonical=str(i),endpoint="general",outlet="News",
+                   reportingRegion="EC",subjectRegion="EC",originalLanguage="es",language="it",
+                   access="registration",topic="finance") for i in range(21,28)]
+        rows.extend([dict(rows[0],endpoint="specialist"),dict(rows[1],canonical="local",topic="climate",endpoint="specialist",reportingRegion="FR"),
+                     dict(rows[1],canonical="wire",reportingRegion=None)])
+        report=weekly(rows,day)
+        self.assertEqual(report["missingDays"],[])
+        self.assertEqual(report["reportingLocality"],dict(local=7,foreign=1,unknown=1))
+        general,special=report["channels"]
+        self.assertEqual(general["lostVolume"],7)
+        self.assertEqual(special["lostTopics"],["climate"])
+        self.assertEqual(special["retainedTopicFraction"],0.5)
+        self.assertEqual(general["sampledAccess"],dict(registration=8,free=0,blocked=0,unknown=0))
+
     def test_summary_loss(self):
         day = date(2026, 12, 21)
         rows = [dict(day=str(day.replace(day=d)), outlet="News", canonical=f"{d}/{i}", endpoint="a",

@@ -7,7 +7,7 @@ import json
 import re
 
 
-def audit(replay, prior=None):
+def audit(replay, prior=None, accepted=()):
     cards = replay["cards"]
     rows = {r["id"]:r for c in cards for r in c["sources"] if not r.get("social") and not r.get("local_only")}
     titles = Counter(r["title"] for r in rows.values() if 0 < len(r["title"].encode()) <= 8192 and r["title"].strip())
@@ -16,6 +16,14 @@ def audit(replay, prior=None):
     for c in cards:
         if len(c["sources"]) == 1 and not c["timeline"] and c["sources"][0]["id"] in rows:
             names.update(set(re.findall(r"\b[A-ZÀ-Þ][a-zà-ÿ]{2,}(?: [A-ZÀ-Þ][a-zà-ÿ]{2,})+\b", c["title"])))
+    known={n.casefold() for n in accepted}
+    previous_names=Counter()
+    for c in (prior or {}).get("cards",[]):
+        if len(c["sources"])==1 and not c["timeline"] and not any(c["sources"][0].get(k) for k in ("social","local_only")):
+            previous_names.update(set(re.findall(r"\b[A-ZÀ-Þ][a-zà-ÿ]{2,}(?: [A-ZÀ-Þ][a-zà-ÿ]{2,})+\b",c["title"])))
+    queue=sorted((dict(name=n,count=v,previous=previous_names[n],increase=v-previous_names[n])
+                  for n,v in names.items() if v>=3 and n.casefold() not in known),
+                 key=lambda row:(-row["increase"],-row["count"],row["name"]))[:30]
     ids = {c["id"] for c in cards}
     old = {c["id"] for c in (prior or {}).get("cards", [])}
     aliases = {a for c in cards for a in c.get("aliases", [])}
@@ -60,7 +68,7 @@ def audit(replay, prior=None):
                 eligible_for_reservation={t:sum(e["rank"]>=t for e in replay["edges"]) for t in (125,130,135)},
                 new_ids=len(ids-old) if prior else None, lost_ids=len(old-ids-aliases) if prior else None,
                 recovered_ids=len((old-ids)&aliases) if prior else None,
-                review_names=[(name,n) for name,n in names.most_common(30) if n>=3])
+                vocabulary=queue,review_names=[(r["name"],r["count"]) for r in queue])
 
 
 def shifts(baseline, candidate, threshold=.15):
@@ -85,12 +93,14 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("replays",nargs="+",type=argparse.FileType("r"))
     parser.add_argument("--vectors",action="store_true")
+    parser.add_argument("--accepted",type=argparse.FileType("r"),help="One approved name per line")
     args=parser.parse_args()
+    accepted=[line.strip() for line in args.accepted] if args.accepted else []
     prior=None
     for f in args.replays:
         current=json.load(f)
         if args.vectors and prior:
             print(json.dumps(shifts(prior,current)))
         elif not args.vectors:
-            print(json.dumps(audit(current,prior),ensure_ascii=False))
+            print(json.dumps(audit(current,prior,accepted),ensure_ascii=False))
         prior=current

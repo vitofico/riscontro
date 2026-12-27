@@ -215,6 +215,9 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             }
             if (!lookup && (edition.route == null || !available && answers == null)) ReadingSources(sources, actions, extras)
         }
+        if (story.history_gap || related.size < story.timeline.size) item(key="gap:"+story.id) {
+            Text(tr(R.string.history_gap), style=MaterialTheme.typography.bodyMedium)
+        }
         if (related.isNotEmpty()) item(key = "timeline:" + story.id) {
             TextButton({ showTimeline = !showTimeline }, Modifier.expandedState(showTimeline)) {
                 Text(tr(R.string.timeline) + " · " + related.size)
@@ -351,6 +354,7 @@ internal fun Report(source: Source, compact: Boolean = false, number: Int? = nul
     Column {
         if (number != null) ReportCredit(source, number)
         else if (!compact) SourceLabel(source)
+        if (source.lookup_terms.isNotEmpty()) Text("⌕ " + source.lookup_terms.joinToString(" · "), style=MaterialTheme.typography.labelSmall)
         val quotation = actions?.takeIf { source.aiEligible }
         val title = if (quotedHeadline) "«" + source.title + "»" else source.title
         ReadingText(passage(title, source.lang), quotation, Modifier.semantics { heading() },

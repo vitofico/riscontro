@@ -103,7 +103,11 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
     TextButton({ open = !open }, Modifier.expandedState(open).fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 4.dp)) {
         Text(tr(R.string.refine_edition), Modifier.weight(1f))
-        Text(tr(R.string.refine_results) + " · " + count, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        val result = tr(R.string.refine_results) + " · " + count
+        val spoken = if (count == 0 && base.isNotEmpty() && active > 0)
+            tr(if (filters.multiple && base.none { it.originCount >= 2 }) R.string.multi_none else R.string.refine_empty)
+            else result
+        Text(result, Modifier.semantics { liveRegion = LiveRegionMode.Polite; contentDescription = spoken },
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
         Spacer(Modifier.width(6.dp))
         DisclosureMark(open)
@@ -125,7 +129,7 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
             }
         }
         if (count == 0 && base.isNotEmpty()) {
-            Text(tr(if (filters.multiple && base.none { it.originCount >= 2 }) R.string.multi_none else R.string.refine_empty), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            Text(tr(if (filters.multiple && base.none { it.originCount >= 2 }) R.string.multi_none else R.string.refine_empty))
         }
     }
     if (!open) return
@@ -214,7 +218,10 @@ internal fun Story.reportDate(): String {
     val day = displayDay(localDay())
     return when {
         reports.isEmpty() -> day
-        reports.all { it.retrospective } -> tr(R.string.retrospective) + " · " + day
+        reports.all { it.retrospective } -> {
+            val incident = reports.map { it.occurrence_date }.filter { it.isNotBlank() }.distinct().singleOrNull()
+            (incident?.let { displayDay(it) + " · " } ?: "") + tr(R.string.retrospective) + " · " + day
+        }
         reports.all { it.update_only || it.retrospective } -> tr(R.string.update_only) + " · " + day
         else -> day
     }

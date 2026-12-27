@@ -47,6 +47,7 @@ export type Article = {
   joint_agencies?: string[];
   update_only?: boolean;
   retrospective?:boolean;
+  occurrence_date?:string;
   clipped_title?: boolean;
   keywords?: string;
   related?: string[];
@@ -86,6 +87,7 @@ export type Story = ReadingDetails & {
   aliases?: string[];
   possible_predecessors?: string[];
   more_history?: string[];
+  history_gap?: boolean;
   tags?: string[];
   topic_key?: string;
   tag_keys?: string[];
@@ -278,7 +280,9 @@ export function reportingDate(story:Story, lang:Language) {
   if (!sources.length) return day;
   if (sources.every(s=>s.retrospective)) {
     const label={en:"Retrospective published",it:"Retrospettiva pubblicata",es:"Retrospectiva publicada",fr:"Rétrospective publiée",de:"Rückblick veröffentlicht"}[lang];
-    return label+" · "+day;
+    const dates=[...new Set(sources.map(s=>s.occurrence_date).filter(Boolean))];
+    const incident={en:"Event",it:"Evento",es:"Suceso",fr:"Événement",de:"Ereignis"}[lang];
+    return (dates.length===1 ? incident+" · "+dates[0]+" · ":"")+label+" · "+day;
   }
   if (sources.every(s=>s.update_only||s.retrospective)) {
     const label={en:"Report updated",it:"Articolo aggiornato",es:"Artículo actualizado",fr:"Article mis à jour",de:"Bericht aktualisiert"}[lang];

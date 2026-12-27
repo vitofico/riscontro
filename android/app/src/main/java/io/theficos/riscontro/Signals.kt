@@ -87,13 +87,17 @@ internal fun SocialDesk(posts: List<Source>, stories: Map<String, Story>, explor
                 if (expanded) item { LeadOptions(posts, filters, ::update) }
                 item { Text(tr(R.string.signal_notice),style=MaterialTheme.typography.bodySmall) }
                 if (results.isEmpty()) item { Text(tr(R.string.signal_empty)) }
-                items(results, key = { it.post.id }) { (post, links) ->
+                items(results, key = { it.post.id }) { (post, links, others) ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp)) {
                             Text(post.outlet+" · "+displayDay(post.date),style=MaterialTheme.typography.labelLarge,
                                 color=MaterialTheme.colorScheme.primary)
                             Report(post,compact=true)
                             explore(post)
+                            others.forEach { other ->
+                                Text(other.outlet,style=MaterialTheme.typography.labelLarge)
+                                Report(other,compact=true)
+                            }
                             Text(tr(if (links.isEmpty()) R.string.signal_none else R.string.signal_related),
                                 style=MaterialTheme.typography.labelMedium)
                             links.forEach { story ->
@@ -132,6 +136,7 @@ private fun LeadOptions(posts: List<Source>, filters: LeadFilters, update: (Lead
     val accounts = remember(posts) { posts.map { it.outlet }.filter { it.isNotBlank() }.distinct().sorted() }
     val feeds = remember(posts) { posts.map { it.lang }.filter { it.isNotBlank() }.distinct().sorted() }
     Column(Modifier.fillMaxWidth()) {
+        SettingSwitch(tr(R.string.group_signals),filters.grouped,true) { update(filters.copy(grouped=it)) }
         LeadMenu(filters.account, listOf("" to tr(R.string.lead_account)) + accounts.map { it to it }) {
             update(filters.copy(account = it))
         }

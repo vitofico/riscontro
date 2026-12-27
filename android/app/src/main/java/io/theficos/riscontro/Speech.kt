@@ -187,10 +187,19 @@ private class Speaker(
                     if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) interruption.disconnected()
                 }
             }
+            // Some output devices disappear without a noisy broadcast.
+            // Reconnection deliberately has no callback that can restart speech.
+            val routes = object : AudioDeviceCallback() {
+                override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+                    if (removed.any { it.isSink && privateOutput(it.type) }) interruption.disconnected()
+                }
+            }
             release = {
+                runCatching { audio.unregisterAudioDeviceCallback(routes) }
                 runCatching { audio.abandonAudioFocusRequest(focus) }
                 runCatching { context.unregisterReceiver(receiver) }
             }
+            audio.registerAudioDeviceCallback(routes, handler)
             ContextCompat.registerReceiver(context, receiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
                 ContextCompat.RECEIVER_NOT_EXPORTED)
             handler.postDelayed(timeout, 15_000)
@@ -507,3 +516,11 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
 // Keep every completed passage in place so the old index starts the retry.
 internal fun retryPassages(base: List<Segment>, index: Int) =
     if (index !in base.indices) base else base.take(index) + listeningPassages(base.drop(index), 80)
+
+internal fun privateOutput(type: Int) = when (type) {
+    AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+    AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
+    AudioDeviceInfo.TYPE_HEARING_AID -> true
+    else -> false
+}

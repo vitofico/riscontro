@@ -59,13 +59,23 @@ internal class Vault(
     fun currentEdition(): Snapshot? {
         if (!current.isFile) return null
         return try {
+            val start=System.nanoTime()
             val revision = dao.revision() ?: return null
+            val fetched=System.nanoTime()
             val existing = store.getKey(alias, null) as? SecretKey ?: return null
             val bytes = current.readBytes()
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, existing, GCMParameterSpec(128, bytes, 0, 12))
             cipher.updateAAD(revision)
-            json.decodeFromString<Snapshot>(cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString())
+            val plain=cipher.doFinal(bytes, 12, bytes.size - 12)
+            val decoded=System.nanoTime()
+            val snapshot=json.decodeFromString<Snapshot>(plain.decodeToString())
+            val perfTag="RiscontroPerf"
+            if (android.util.Log.isLoggable(perfTag, android.util.Log.DEBUG)) {
+                android.util.Log.d(perfTag,"projection database_us="+(fetched-start)/1000+
+                    " read_decrypt_us="+(decoded-fetched)/1000+" decode_us="+(System.nanoTime()-decoded)/1000)
+            }
+            snapshot
         } catch (_: Exception) {
             null
         }

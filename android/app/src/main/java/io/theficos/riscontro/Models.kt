@@ -22,7 +22,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val published_at: String = "", val updated_at: String = "", val format: String = "",
     val related: List<String> = emptyList(), val keywords: String = "",
     val byline: String = "", val social: Boolean = false, val local_only: Boolean = false,
-    val joint_agencies: List<String> = emptyList(), val update_only: Boolean = false, val retrospective: Boolean = false
+    val lookup_terms: List<String> = emptyList(),
+    val joint_agencies: List<String> = emptyList(), val update_only: Boolean = false, val retrospective: Boolean = false, val occurrence_date: String = ""
 ) {
     val credit get() = joint_agencies.joinToString(" · ").ifBlank { origin }
     val aiEligible get() = !local_only && !social && (title.isNotBlank() || text.isNotBlank())
@@ -39,6 +40,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 @Serializable data class Story(
     val id: String, val version: Int, val title: String, val date: String, val topic: String,
     val country: String, val sources: List<Source>, val summary: String = "",
+    val history_gap: Boolean = false,
     val timeline: List<String> = emptyList(), val claims: List<Claim> = emptyList(),
     val tags: List<String> = emptyList(), val places: List<String> = emptyList(),
     val aliases: List<String> = emptyList(), val topic_key: String = "", val regions: List<String> = emptyList(),
