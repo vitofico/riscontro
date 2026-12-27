@@ -21,7 +21,7 @@ FROM scratch AS symbols
 COPY --from=backend /symbols/ /
 
 # Web assets are platform independent. Run esbuild on the builder CPU.
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS frontend
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS frontend
 WORKDIR /app
 COPY web/package*.json ./
 RUN npm ci
