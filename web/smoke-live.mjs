@@ -422,6 +422,23 @@ try {
     assert.equal(await listen.locator("progress").getAttribute("value"), "2");
     await seek.first().click();
     assert.equal(await listen.locator("progress").getAttribute("value"), "1");
+    const sleep = listen.locator('select:has(option[value="60"])');
+    await sleep.selectOption("5");
+    const beforeSleep = await page.evaluate(()=>window.spoken.length);
+    await page.evaluate(()=>{
+      const now=Date.now;
+      try {
+        Date.now=()=>now()+301000;
+        window.spoken.at(-1).onend();
+      } finally { Date.now=now; }
+    });
+    await listen.locator('.voice-passage[aria-current="step"]').waitFor();
+    await page.waitForFunction(()=>document.querySelector('.listen select:has(option[value="60"])')?.value==="0");
+    assert.equal(await sleep.inputValue(),"0");
+    assert.equal(await page.evaluate(()=>window.spoken.length),beforeSleep);
+    assert.equal(await chunks.nth(1).getAttribute("aria-current"),"step");
+    await toggle.click();
+    assert.equal(await page.evaluate(()=>window.spoken.length),beforeSleep+1);
     await listen.locator(":scope > button").last().click();
     await page.evaluate(() => window.spoken.at(-1).onend());
     assert.equal(await listen.locator("progress").count(), 0, "stale callback after stop");
