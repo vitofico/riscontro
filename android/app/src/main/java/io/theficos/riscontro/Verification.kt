@@ -1,0 +1,76 @@
+package io.theficos.riscontro
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+internal fun FactCheck.labelId(): Int = when (status) {
+    "documented" -> R.string.verify_documented
+    "conflict" -> R.string.verify_conflict
+    "correction" -> R.string.verify_correction
+    "scored" -> when (level) {
+        1 -> R.string.verify_one
+        2 -> R.string.verify_two
+        3 -> R.string.verify_three
+        4 -> R.string.verify_four
+        else -> R.string.verify_unknown
+    }
+    else -> R.string.verify_unknown
+}
+
+@Composable
+internal fun VerificationLine(check: FactCheck, references: Map<String, Source>) {
+    var open by remember(check) { mutableStateOf(false) }
+    val score = check.level?.takeIf { check.status == "scored" && it in 1..4 }
+    val label = tr(check.labelId()) + (score?.let { " · $it/4" } ?: "")
+    val style = MaterialTheme.typography.bodyMedium
+    Column {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextButton({ open = !open }, Modifier.expandedState(open), contentPadding = PaddingValues(0.dp)) {
+                Text(label)
+                Spacer(Modifier.width(6.dp))
+                DisclosureMark(open)
+            }
+            if (check.status == "documented") {
+                check.proofs.firstOrNull { it.basis == "document" }?.let { references[it.source] }
+                    ?.takeIf { it.aiEligible }?.let { OriginalLink(it, byline = true) }
+            }
+        }
+        if (check.detail.isNotBlank()) Text(tr(R.string.verify_detail) + " · " + check.detail, style = style)
+        if (open) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(check.fact, style = MaterialTheme.typography.titleMedium)
+            if (score != null) Text(tr(when (score) {
+                1 -> R.string.verify_why1
+                2 -> R.string.verify_why2
+                3 -> R.string.verify_why3
+                else -> R.string.verify_why4
+            }), style = style)
+            Text(tr(when (check.status) {
+                "documented" -> R.string.verify_limits
+                "unknown" -> R.string.verify_missing
+                else -> R.string.verify_why
+            }), style = style)
+            for (proof in check.proofs) {
+                val source = references[proof.source]?.takeIf { it.aiEligible } ?: continue
+                val basis = when (proof.basis) {
+                    "document" -> R.string.verify_document
+                    "records" -> R.string.verify_records
+                    "imagery" -> R.string.verify_imagery
+                    "video" -> R.string.verify_video
+                    "witness" -> R.string.verify_witness
+                    "correction" -> R.string.verify_correction
+                    "opposed" -> R.string.verify_opposed
+                    else -> R.string.verify_report
+                }
+                if (proof.basis != "document" || check.status != "documented") OriginalLink(source, byline = true)
+                Text(tr(basis) + if (proof.translated) " · " + tr(R.string.verify_translated) else "",
+                    style = MaterialTheme.typography.labelMedium)
+                Text(proof.passage, style = style)
+            }
+            if (check.checked_at.length >= 16) Text(check.checked_at.take(16).replace('T', ' ') + " UTC",
+                style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}

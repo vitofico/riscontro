@@ -29,7 +29,10 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 @Serializable data class StoryLink(val id: String, val kind: String, val reason: String)
 @Serializable data class EvidencePassage(val source: String, val text: String, val translation: String? = null)
 @Serializable data class Claim(val kind: String, val text: String, val sources: List<String>,
-    val passages: List<EvidencePassage> = emptyList())
+    val passages: List<EvidencePassage> = emptyList(), val verification: FactCheck? = null)
+@Serializable data class FactCheck(val status: String, val fact: String, val level: Int? = null,
+    val proofs: List<FactProof> = emptyList(), val detail: String = "", val checked_at: String = "")
+@Serializable data class FactProof(val source: String, val passage: String, val basis: String, val translated: Boolean = false)
 @Serializable data class ReadingSection(val kind: String, val title: String, val claims: List<Claim>)
 @Serializable data class Story(
     val id: String, val version: Int, val title: String, val date: String, val topic: String,

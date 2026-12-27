@@ -416,3 +416,13 @@ it.each(["it", "en", "es", "de", "fr"] as const)("keeps free evidence and hides 
     expect(html).not.toContain('class="ask-question"');
   }
 });
+
+it("shows a linked official record without a numeric score and keeps uncertain details separate",()=>{
+  const html=renderToStaticMarkup(<Claims t={translate("it")} lang="it" sources={[source]} jump={()=>{}}
+    claims={[{...claim,verification:{status:"documented",fact:"Atto",detail:"Effetti incerti",checked_at:"2026-12-27T15:00:00Z",
+      proofs:[{basis:"document",source:source.id,passage:"Decisione",translated:false}]}}]}/>);
+  expect(html).toContain("<summary>Documentato</summary>");
+  expect(html).toContain('href="https://example.org');
+  expect(html).toContain("Effetti incerti");
+  expect(html).not.toContain("/4");
+});

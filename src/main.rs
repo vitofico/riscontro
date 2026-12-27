@@ -21,6 +21,7 @@ mod store;
 mod survey;
 mod translation;
 mod types;
+mod verification;
 mod watch;
 
 use axum::{
@@ -605,20 +606,22 @@ async fn ask(
     {
         let key = answers::question_key("native-v2", &req.lang, &identity, &[])?;
         let result = app
-            .infer(
-                &owner,
-                event,
-                &key,
-                Mode::Manual,
-                token.is_some(),
-                native::read(
+            .infer(&owner, event, &key, Mode::Manual, token.is_some(), async {
+                let mut claims = native::read(
                     &c.0,
                     token.unwrap_or_default(),
                     &req.lang,
                     &topic,
                     &input.reading,
-                ),
-            )
+                )
+                .await?;
+                let links = claims
+                    .first()
+                    .map(|lead| lead.web_sources.clone())
+                    .unwrap_or_default();
+                verification::attach(&mut claims, event, &links, &req.lang, true).await;
+                Ok(claims)
+            })
             .await;
         let (mut claims, fallback) = reading_result(true, result)?;
         let single = !fallback && !native::plural(&claims);
@@ -676,7 +679,7 @@ async fn ask(
     let key = answers::question_key(input.reading.task(), &req.lang, &identity, &context)?;
     let claims = app
         .infer(&owner, event, &key, Mode::Manual, token.is_some(), async {
-            answers::ask(
+            let mut rows = answers::ask(
                 event,
                 &context,
                 &req.lang,
@@ -684,7 +687,12 @@ async fn ask(
                 &input.reading,
                 (&c.0, &c.1, token.unwrap_or_default()),
             )
-            .await
+            .await?;
+            if input.reading.is_article() {
+                verification::attach(&mut rows, event, &background, &req.lang, input.reading.web)
+                    .await;
+            }
+            Ok(rows)
         })
         .await;
     let (mut claims, fallback) = reading_result(input.reading.is_article(), claims)?;

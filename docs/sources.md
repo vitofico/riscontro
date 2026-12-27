@@ -93,3 +93,7 @@ On 24 December 2026 the collector accepted the following sections under existing
 | RaiNews | [Science and technology](https://www.rainews.it/rss/scienzaetecnologia) (14), [Environment](https://www.rainews.it/rss/ambiente) (19) |
 | elDiario.es | [Environment and biodiversity](https://www.eldiario.es/rss/ballenablanca/) (2), [Science](https://www.eldiario.es/rss/ciencia/) (12), [Technology](https://www.eldiario.es/rss/tecnologia/) (20), [Culture](https://www.eldiario.es/rss/cultura/) (28) |
 | Global Voices | [Environment](https://globalvoices.org/-/topics/environment/feed/) (5), [Technology](https://globalvoices.org/-/topics/technology/feed/) (6) |
+
+## Coverage review of 27 December 2026
+
+Eight RSS feeds from seven publishers add Mongabay (nature), Media INAF (astronomy), Ars Technica (technology), Eurostat releases and news (statistics), Altreconomia (economics), Facta (fact checks) and Al Jazeera (international reporting). All eight passed the local importer and contributed 142 items with public summaries in one probe. The number varies by refresh. The two Eurostat feeds are one institutional origin. Media INAF is marked primary. Each feed uses only its supplied summary, limited to 240 characters. ECB and Federal Reserve feeds also accept a summary when available. Publisher social posts remain discovery leads.

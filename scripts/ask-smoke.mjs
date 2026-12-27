@@ -243,6 +243,11 @@ try {
   assert.equal(bundle.claims[0].passages[0].source,"es6");
   assert.match(bundle.sections[0].claims[0].passages[0].text,/porcentaje/);
   assert.doesNotMatch(JSON.stringify(bundle),/Unsupported cost|Fabricated reference/);
+  assert.equal(bundle.claims[0].verification.status, "unknown");
+  assert.equal(bundle.claims[0].verification.level, undefined);
+  assert.ok(Date.parse(bundle.claims[0].verification.checked_at));
+  // Cross a UTC second boundary to catch rechecking on cache hits.
+  await new Promise(resolve => setTimeout(resolve, 1050));
   assert.deepEqual(await (await send(path,d,article,200)).json(),bundle);
   assert.equal(calls,3);
   console.log("Insufficient preview free, article + validated sections served from one cached call");

@@ -564,6 +564,7 @@ fn validate(
         }
         out.push(Claim {
             section: None,
+            verification: None,
             web_sources: vec![],
             passages: spans,
             kind,

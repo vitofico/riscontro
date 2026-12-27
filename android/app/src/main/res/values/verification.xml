@@ -1,0 +1,26 @@
+<resources>
+    <string name="verify_unknown">Not enough evidence</string>
+    <string name="verify_documented">Documented</string>
+    <string name="verify_conflict">Conflicting accounts</string>
+    <string name="verify_correction">Check the correction</string>
+    <string name="verify_one">Limited evidence</string>
+    <string name="verify_two">Direct evidence</string>
+    <string name="verify_three">Strong evidence</string>
+    <string name="verify_four">Very strong evidence</string>
+    <string name="verify_why">Automated assessment of evidence for the central claim. The level is not a probability.</string>
+    <string name="verify_missing">Too little supporting text to check the claim. Headlines alone are insufficient.</string>
+    <string name="verify_limits">The document establishes only this action, not its effects.</string>
+    <string name="verify_report">Report</string>
+    <string name="verify_witness">On site</string>
+    <string name="verify_records">Records examined</string>
+    <string name="verify_video">Verified video</string>
+    <string name="verify_imagery">Satellite imagery</string>
+    <string name="verify_opposed">Opposing account</string>
+    <string name="verify_document">Original document</string>
+    <string name="verify_detail">Still unclear</string>
+    <string name="verify_translated">Machine translation</string>
+    <string name="verify_why1">A report supports the claim. Direct evidence is missing.</string>
+    <string name="verify_why2">One direct method is reported. A second method is missing.</string>
+    <string name="verify_why3">Separate sources report at least two verification methods.</string>
+    <string name="verify_why4">An on-site account agrees with a separate check of records.</string>
+</resources>

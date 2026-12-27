@@ -1,0 +1,26 @@
+<resources>
+    <string name="verify_unknown">Non valutabile</string>
+    <string name="verify_documented">Documentato</string>
+    <string name="verify_conflict">Versioni in conflitto</string>
+    <string name="verify_correction">Rettifica da verificare</string>
+    <string name="verify_one">Riscontri limitati</string>
+    <string name="verify_two">Prova diretta</string>
+    <string name="verify_three">Riscontri solidi</string>
+    <string name="verify_four">Riscontri molto solidi</string>
+    <string name="verify_why">Valutazione automatica delle prove sul fatto centrale. Il livello non è una probabilità.</string>
+    <string name="verify_missing">Mancano passaggi sufficienti per verificare il fatto. I titoli da soli non bastano.</string>
+    <string name="verify_limits">Il documento attesta solo questo atto, non i suoi effetti.</string>
+    <string name="verify_report">Resoconto</string>
+    <string name="verify_witness">Sul posto</string>
+    <string name="verify_records">Documenti consultati</string>
+    <string name="verify_video">Video verificato</string>
+    <string name="verify_imagery">Immagini satellitari</string>
+    <string name="verify_opposed">Versione contraria</string>
+    <string name="verify_document">Atto originale</string>
+    <string name="verify_detail">Da chiarire</string>
+    <string name="verify_translated">Traduzione automatica</string>
+    <string name="verify_why1">Un resoconto sostiene il fatto. Non emerge una prova diretta.</string>
+    <string name="verify_why2">È indicata una prova diretta. Manca una seconda verifica con un metodo diverso.</string>
+    <string name="verify_why3">Fonti distinte indicano almeno due metodi di verifica.</string>
+    <string name="verify_why4">Un resoconto sul posto concorda con una verifica su registri o verbali.</string>
+</resources>

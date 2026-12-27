@@ -1,0 +1,26 @@
+<resources>
+    <string name="verify_unknown">Non évaluable</string>
+    <string name="verify_documented">Documenté</string>
+    <string name="verify_conflict">Versions contradictoires</string>
+    <string name="verify_correction">Rectification à vérifier</string>
+    <string name="verify_one">Éléments limités</string>
+    <string name="verify_two">Preuve directe</string>
+    <string name="verify_three">Éléments solides</string>
+    <string name="verify_four">Éléments très solides</string>
+    <string name="verify_why">Évaluation automatique des preuves du fait central. Le niveau ne mesure pas une probabilité.</string>
+    <string name="verify_missing">Pas assez de texte pour vérifier le fait. Les titres seuls ne suffisent pas.</string>
+    <string name="verify_limits">Le document atteste uniquement cet acte, pas ses effets.</string>
+    <string name="verify_report">Compte rendu</string>
+    <string name="verify_witness">Sur place</string>
+    <string name="verify_records">Documents consultés</string>
+    <string name="verify_video">Vidéo vérifiée</string>
+    <string name="verify_imagery">Images satellites</string>
+    <string name="verify_opposed">Version contraire</string>
+    <string name="verify_document">Acte original</string>
+    <string name="verify_detail">À préciser</string>
+    <string name="verify_translated">Traduction automatique</string>
+    <string name="verify_why1">Un récit étaye le fait, sans preuve directe.</string>
+    <string name="verify_why2">Une preuve directe est signalée. Il manque une seconde méthode.</string>
+    <string name="verify_why3">Des sources distinctes indiquent au moins deux méthodes de vérification.</string>
+    <string name="verify_why4">Un récit sur place concorde avec les registres consultés.</string>
+</resources>

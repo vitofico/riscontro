@@ -855,3 +855,29 @@ fn original_preview_replaces_metadata_without_translating_the_publisher() {
             .contains("private_preview")
     );
 }
+
+pub(crate) async fn proof_texts(
+    sources: &[&crate::types::Source],
+    lang: &str,
+) -> Vec<Option<String>> {
+    let entries = sources
+        .iter()
+        .filter(|s| supported(&s.lang) && s.lang != lang)
+        .map(|s| (s.lang.as_str(), lang, s.text.as_str()))
+        .collect();
+    let translations = if std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() == Ok("true") {
+        lookup(entries).await.unwrap_or_default()
+    } else {
+        Texts::new()
+    };
+    sources
+        .iter()
+        .map(|s| {
+            if s.lang == lang || s.lang == "und" {
+                Some(s.text.clone())
+            } else {
+                translations.get(&(s.lang.clone(), s.text.clone())).cloned()
+            }
+        })
+        .collect()
+}

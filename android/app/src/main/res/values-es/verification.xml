@@ -1,0 +1,26 @@
+<resources>
+    <string name="verify_unknown">Sin evaluar</string>
+    <string name="verify_documented">Documentado</string>
+    <string name="verify_conflict">Versiones en conflicto</string>
+    <string name="verify_correction">Corrección por revisar</string>
+    <string name="verify_one">Evidencia limitada</string>
+    <string name="verify_two">Prueba directa</string>
+    <string name="verify_three">Evidencia sólida</string>
+    <string name="verify_four">Evidencia muy sólida</string>
+    <string name="verify_why">Evaluación automática de las pruebas del hecho central. El nivel no es una probabilidad.</string>
+    <string name="verify_missing">Falta texto suficiente para verificar el hecho. Los titulares no bastan.</string>
+    <string name="verify_limits">El documento acredita solo el acto, no sus efectos.</string>
+    <string name="verify_report">Información</string>
+    <string name="verify_witness">Sobre el terreno</string>
+    <string name="verify_records">Documentos consultados</string>
+    <string name="verify_video">Vídeo verificado</string>
+    <string name="verify_imagery">Imágenes de satélite</string>
+    <string name="verify_opposed">Versión contraria</string>
+    <string name="verify_document">Documento original</string>
+    <string name="verify_detail">Por aclarar</string>
+    <string name="verify_translated">Traducción automática</string>
+    <string name="verify_why1">Hay un relato del hecho, sin pruebas directas.</string>
+    <string name="verify_why2">Se indica una prueba directa. Falta otro método de verificación.</string>
+    <string name="verify_why3">Fuentes distintas indican al menos dos métodos de verificación.</string>
+    <string name="verify_why4">Un testimonio sobre el terreno coincide con los registros consultados.</string>
+</resources>

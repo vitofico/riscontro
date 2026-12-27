@@ -54,7 +54,7 @@ pub(super) fn keywords(title: &str) -> Vec<String> {
 async fn get(url: Url) -> Option<Value> {
     serde_json::from_slice(&download(url).await?).ok()
 }
-async fn download(url: Url) -> Option<Vec<u8>> {
+pub(crate) async fn download(url: Url) -> Option<Vec<u8>> {
     let host = url.domain()?;
     let addresses: Vec<_> = tokio::net::lookup_host((host, 443))
         .await

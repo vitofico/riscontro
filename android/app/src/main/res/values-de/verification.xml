@@ -1,0 +1,26 @@
+<resources>
+    <string name="verify_unknown">Nicht bewertbar</string>
+    <string name="verify_documented">Dokumentiert</string>
+    <string name="verify_conflict">Widersprüchliche Berichte</string>
+    <string name="verify_correction">Korrektur prüfen</string>
+    <string name="verify_one">Begrenzte Belege</string>
+    <string name="verify_two">Direkter Beleg</string>
+    <string name="verify_three">Starke Belege</string>
+    <string name="verify_four">Sehr starke Belege</string>
+    <string name="verify_why">Automatische Bewertung der Belege für die Kernaussage. Die Stufe ist keine Wahrscheinlichkeit.</string>
+    <string name="verify_missing">Es fehlt Text zur Überprüfung. Schlagzeilen allein reichen nicht aus.</string>
+    <string name="verify_limits">Das Dokument belegt nur den Vorgang, nicht dessen Folgen.</string>
+    <string name="verify_report">Bericht</string>
+    <string name="verify_witness">Vor Ort</string>
+    <string name="verify_records">Geprüfte Unterlagen</string>
+    <string name="verify_video">Geprüftes Video</string>
+    <string name="verify_imagery">Satellitenbilder</string>
+    <string name="verify_opposed">Gegendarstellung</string>
+    <string name="verify_document">Originaldokument</string>
+    <string name="verify_detail">Noch offen</string>
+    <string name="verify_translated">Maschinelle Übersetzung</string>
+    <string name="verify_why1">Ein Bericht stützt die Aussage. Direkte Belege fehlen.</string>
+    <string name="verify_why2">Eine direkte Belegart ist genannt. Eine zweite Methode fehlt.</string>
+    <string name="verify_why3">Getrennte Quellen nennen mindestens zwei Prüfmethoden.</string>
+    <string name="verify_why4">Ein Vor-Ort-Bericht stimmt mit einer getrennten Prüfung der Unterlagen überein.</string>
+</resources>
