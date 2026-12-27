@@ -4,9 +4,17 @@ Il comando si trova sotto la notizia anche dopo aver aperto il confronto, le fon
 
 ## Leggere una notizia
 
-Premi **Approfondisci**. La lettura standard dura al massimo due minuti. In **Durata e fonti** puoi scegliere anche 30 secondi o cinque minuti e limitare gli articoli da usare. La durata è indicativa e il testo può essere più breve quando ci sono pochi dettagli. La scelta delle fonti vale per l’articolo. Le domande successive possono usare tutte le fonti idonee.
+Premi **Approfondisci**. La lettura standard dura al massimo due minuti. In **Formato e fonti** sul web o **Opzioni di lettura** su Android puoi scegliere anche 30 secondi o cinque minuti e limitare gli articoli da usare. La durata è indicativa e il testo può essere più breve quando ci sono pochi dettagli. La scelta delle fonti vale per l’articolo. Le domande successive possono usare tutte le fonti idonee.
 
 **Cerca sul web** parte attivo. Disattivalo prima di inviare la richiesta per restare sulle fonti della notizia e della sua cronologia. La ricerca usa parole chiave da un titolo pubblico e può consultare Google News, Wikipedia, GOV.UK ed Europe PMC. Le domande e le conversazioni restano fuori dai motori di ricerca. L’IA riceve la richiesta e il materiale disponibile.
+
+## Leggere mentre la ricerca continua
+
+Quando la ricerca gestita trova una prima lettura con citazioni da una sola fonte, puoi leggerla mentre Riscontro cerca altri riscontri. Se trova una versione con fonti più varie, premi **Leggi la versione con più fonti** per aprirla. Le due fasi contano come una sola richiesta IA.
+
+Per una ricerca più breve scegli **In breve** e attiva **Una sola ricerca**. L’opzione è disponibile con la ricerca web gestita e tutte le fonti selezionate. Riscontro rinuncia al secondo fornitore e potrebbe trovare meno riscontri.
+
+Sul web, apri gli strumenti dell’edizione e scegli **Prepara il primo approfondimento**. Controlla il titolo e premi il pulsante per preparare la lettura standard della notizia. La funzione è disponibile quando ci sono una notizia idonea e una richiesta nel budget automatico. Se riapri la stessa lettura con le stesse fonti e la stessa versione, il risultato già pronto non costa altre richieste.
 
 ## Verificare e proseguire
 

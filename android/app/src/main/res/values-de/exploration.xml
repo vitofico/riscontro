@@ -13,4 +13,7 @@
     <string name="deep_explain">Kannst du diese Passage näher erklären?</string>
     <string name="deep_noweb">Keine passenden Webtreffer. Nur vorhandene Berichte wurden verwendet.</string>
     <string name="deep_forgetstyle">Stil und Dauer zurücksetzen</string>
+    <string name="quick_reading">Eine Suche ohne zweiten Anbieter. Die Quellenlage kann begrenzt sein.</string>
+    <string name="reading_checking">Weitere Quellen werden geprüft…</string>
+    <string name="reading_update">Fassung mit mehr Quellen lesen</string>
 </resources>

@@ -13,4 +13,7 @@
     <string name="deep_explain">¿Puedes explicar mejor este pasaje?</string>
     <string name="deep_noweb">Sin resultados web utilizables. Solo se usaron las fuentes disponibles.</string>
     <string name="deep_forgetstyle">Restablecer estilo y duración</string>
+    <string name="quick_reading">Una búsqueda, sin segundo proveedor. La cobertura puede ser limitada.</string>
+    <string name="reading_checking">Buscando más fuentes…</string>
+    <string name="reading_update">Leer la versión con más fuentes</string>
 </resources>

@@ -623,6 +623,31 @@ async fn ask(
     Path(id): Path<String>,
     Json(input): Json<Question>,
 ) -> Result<Json<InferenceResponse>> {
+    reading(app, owner, id, input, Mode::Manual).await
+}
+
+async fn prepare_article(
+    State(app): State<App>,
+    Extension(Reader(owner)): Extension<Reader>,
+    Path(id): Path<String>,
+    Json(input): Json<Question>,
+) -> Result<Json<InferenceResponse>> {
+    if id.starts_with("research-")
+        || input.progress.is_some()
+        || !input.reading.standard_web_article()
+    {
+        return Err(Error("invalid"));
+    }
+    reading(app, owner, id, input, Mode::Prepare).await
+}
+
+async fn reading(
+    app: App,
+    owner: String,
+    id: String,
+    input: Question,
+    mode: Mode<'_>,
+) -> Result<Json<InferenceResponse>> {
     let req = input.selection;
     let question = normalized_question(&input.question)?;
     let identity = input.reading.identity(question)?;
@@ -651,6 +676,9 @@ async fn ask(
     };
     let event = selected.as_ref().unwrap_or(event);
     answers::preflight(event, &context)?;
+    if matches!(mode, Mode::Prepare) && !answers::can_use(event) {
+        return Err(Error("invalid_evidence"));
+    }
     if app.db.live
         && app.managed.is_some()
         && input.reading.web
@@ -660,14 +688,18 @@ async fn ask(
     {
         let key = answers::question_key("native-v2", &req.lang, &identity, &[])?;
         let result = app
-            .infer(&owner, event, &key, Mode::Manual, token.is_some(), async {
+            .infer(&owner, event, &key, mode, token.is_some(), async {
                 let mut claims = native::read(
                     &c.0,
                     token.unwrap_or_default(),
                     &req.lang,
                     &topic,
                     &input.reading,
-                    || input.progress.map(|id| native::Progress::start(&owner, id)),
+                    |claims| {
+                        input.progress.map(|id| {
+                            native::Progress::start(&owner, id, &req.lang, event, &related, claims)
+                        })
+                    },
                 )
                 .await?;
                 let links = claims
@@ -702,6 +734,9 @@ async fn ask(
             response.0.coverage = Some("limited");
         }
         return Ok(response);
+    }
+    if matches!(mode, Mode::Prepare) || input.reading.quick {
+        return Err(Error("invalid"));
     }
     // A research article already has its web results. A second search on the
     // first hit changes the subject and defeats an explicit source selection.
@@ -988,6 +1023,8 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/research", post(research::lookup))
         .route("/events/{id}/ask", post(ask))
         .route("/reading-progress/{id}", get(native::progress))
+        .route("/reading-preview/{id}", get(native::preview))
+        .route("/events/{id}/prepare-article", post(prepare_article))
         .route("/ask", post(survey::ask))
         .route("/edition", get(edition))
         .route("/leads", get(more_leads))

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Web and Android readers can start a cited single-source article while a second provider checks for more coverage, then choose when to open the broader version. Brief readings offer a one-search option. Web edition tools can prepare a standard reading using the automatic allowance.
+
 - Comparisons now open with a concise overview and group each outlet’s contributions under one heading. Tap a source row to check the original. Android keeps a single agreement citing the same reports as the overview in an expandable section.
 
 - Fixed duplicate-story ranking stalls, preserved briefing filters, and added keyboard navigation, clearer source references and guest import disclosures.

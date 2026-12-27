@@ -202,3 +202,32 @@ export function rememberChoice(key:string, topic:string, choice?:Choice) {
   if (choice) map.set(topic, [...recent, choice].slice(-5));
   try { localStorage.setItem(key, JSON.stringify([...map].slice(-64))); } catch { /* Storage unavailable */ }
 }
+
+export const speedCopy = {
+  it: { update: "Leggi la versione con più fonti", quick: "Una sola ricerca, senza secondo fornitore. Potrebbero mancare riscontri.", prepare: "Prepara il primo approfondimento", cost: "Lettura standard con ricerca web. Usa una richiesta del budget automatico." },
+  en: { update: "Read the version with more sources", quick: "One search, no second provider. Coverage may be limited.", prepare: "Prepare the top story", cost: "Standard reading with web search. Uses one request from the automatic allowance." },
+  es: { update: "Leer la versión con más fuentes", quick: "Una búsqueda, sin segundo proveedor. La cobertura puede ser limitada.", prepare: "Preparar la primera noticia", cost: "Lectura estándar con búsqueda web. Usa una solicitud del presupuesto automático." },
+  fr: { update: "Lire la version avec plus de sources", quick: "Une recherche sans second fournisseur. La couverture peut être limitée.", prepare: "Préparer le premier article", cost: "Lecture standard avec recherche web. Utilise une requête du budget automatique." },
+  de: { update: "Fassung mit mehr Quellen lesen", quick: "Eine Suche ohne zweiten Anbieter. Die Quellenlage kann begrenzt sein.", prepare: "Ersten Artikel vorbereiten", cost: "Standardartikel mit Websuche. Verbraucht eine Anfrage aus dem automatischen Budget." },
+};
+
+export type ReadingReply = Omit<ReadingTurn, "question"> & { version: number; budget: import("./data").Budget };
+type Preview = {retrying: boolean; article?: ReadingReply};
+
+// A progress response can race navigation or the final answer. Never put it in history.
+export async function pollPreview(api: import("./session").Requester, id: string, version: number,
+  current: () => boolean, show: (article?: ReadingReply) => void) {
+  while (current()) {
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    if (!current()) return;
+    try {
+      const result = await api<Preview>("reading-preview/" + id);
+      if (!current()) return;
+      if (result.retrying) {
+        const a = result.article;
+        show(a?.version === version && a.coverage === "single" && a.claims.length ? a : undefined);
+        return;
+      }
+    } catch { return; } // Progress is optional, including on older servers.
+  }
+}

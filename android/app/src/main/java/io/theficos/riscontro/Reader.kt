@@ -36,9 +36,19 @@ internal data class Screen(
     val retryEdits: List<Edit> = emptyList(),
     val progress: Int? = null,
     val archiveDeferred: Boolean = false,
+    val previewId: java.util.UUID? = null,
+    val preview: Answer? = null,
     val generating: Boolean = false
 ) {
     val busy get() = foreground || generating
+    val visibleAnswer get() = preview ?: answer
+
+    fun showPreview(id: java.util.UUID, draft: Answer): Screen =
+        if (previewId == id) copy(preview = draft) else this
+
+    fun finishReading(result: Answer): Screen = copy(answer = result, previewId = null,
+        preview = preview?.takeIf { result.coverage != "single" && result.article && result.claims.isNotEmpty() &&
+            it.id == result.id && it.version == result.version && it.language == result.language })
 }
 
 // A tap can arrive while a quiet profile sync holds the reader mutex.
@@ -285,7 +295,7 @@ internal class Reader(private val app: Application) {
             else if (data.session != null && data.followSystem == true && data.profile.language != defaultLanguage) {
                 hydrate()
                 persist(data.withSystemLanguage(defaultLanguage))
-                ui.update { it.copy(answer = null, across = null) }
+                ui.update { it.copy(answer = null, preview = null, previewId = null, across = null) }
                 synchronize()
             } else if (data.needsRefresh(now) || (data.session != null && data.editionLanguage != data.profile.language)) {
                 hydrate()
@@ -300,7 +310,7 @@ internal class Reader(private val app: Application) {
     fun useSystemLanguage() = action {
         if (data.session == null) return@action
         persist(data.withSystemLanguage(defaultLanguage))
-        ui.update { it.copy(answer = null, across = null) }
+        ui.update { it.copy(answer = null, preview = null, previewId = null, across = null) }
         synchronize()
     }
 
@@ -440,7 +450,7 @@ internal class Reader(private val app: Application) {
         }
         if (edition.events != data.edition?.events || edition.sources != data.edition?.sources ||
             data.editionLanguage != merged.language) {
-            ui.update { it.copy(answer = null, across = null) }
+            ui.update { it.copy(answer = null, preview = null, previewId = null, across = null) }
         }
         persist(data.copy(profile = merged, followSystem = system, edits = emptyList(), archived = data.archivedFor(edition, merged),
             edition = edition, editionLanguage = merged.language, editionTag = tag, lastRefresh = System.currentTimeMillis(),
@@ -461,7 +471,7 @@ internal class Reader(private val app: Application) {
         check(cleanup.edit().putBoolean("sources_pending", true).commit())
         val before = data
         val filtered = before.excluding(muted)
-        ui.update { it.copy(answer = null, across = null) }
+        ui.update { it.copy(answer = null, preview = null, previewId = null, across = null) }
         try {
             Api(session.origin, session).sources(muted)
             persist(filtered)
@@ -495,7 +505,24 @@ internal class Reader(private val app: Application) {
         persist(data.copy(readingChoices = data.readingChoices - story.readingTopic()))
     }
 
-    fun clearConversation() = ui.update { it.copy(answer = null) }
+    fun clearConversation() = ui.update { it.copy(answer = null, preview = null, previewId = null) }
+    fun openUpdate() = ui.update { if (it.previewId == null) it.copy(preview = null) else it }
+
+    private fun watchReading(api: Api, id: java.util.UUID, story: Story, language: String, question: String) = scope.launch {
+        while (isActive && ui.value.previewId == id) {
+            delay(1500)
+            if (ui.value.previewId != id) return@launch
+            val status = try { api.preview(id) } catch (_: IOException) { return@launch }
+                catch (_: IllegalArgumentException) { return@launch }
+            if (!status.retrying) continue
+            val first = status.article ?: return@launch
+            if (first.version != story.version || first.coverage != "single" || first.claims.isEmpty()) return@launch
+            val draft = Answer(story.id, story.version, language, question, first.claims,
+                background = first.background, article = true, coverage = first.coverage)
+            ui.update { it.showPreview(id, draft) }
+            return@launch
+        }
+    }
     fun clearAcross() = ui.update { it.copy(across = null) }
 
     fun ask(story: Story, question: String, token: String, article: ArticleRequest? = null, web: Boolean = false): Job {
@@ -517,16 +544,28 @@ internal class Reader(private val app: Application) {
                 val previous = ui.value.answer?.takeIf {
                     article == null && question != null && it.matches(story, language)
                 }?.turns().orEmpty().takeLast(9)
-                val result = Api(session.origin, session).generate(story, language, question, token,
-                    readingOptions(article, previous, web))
-                val events = edition.events.map {
-                    if (it.id == story.id && question == null) it.copy(claims = result.claims) else it
+                val api = Api(session.origin, session)
+                val id = if (edition.live && edition.managed && web && question != null &&
+                    article != null && article.sources == null && !article.quick) java.util.UUID.randomUUID() else null
+                val poll = id?.let {
+                    ui.update { state -> state.copy(previewId = it, preview = null) }
+                    watchReading(api, it, story, language, requireNotNull(question))
                 }
-                val next = data.withLocalEdition(edition.copy(budget = result.budget, events = events))
-                persist(if (!temporary && !result.insufficient && article != null && result.claims.isNotEmpty()) next.learnStyle(story, article) else next)
-                ui.update { if (question == null) it else it.copy(answer = Answer(story.id, story.version, language, question, result.claims, previous, result.background.takeIf { web && !(temporary && article != null && it.isEmpty()) },
-                    result.reading_fallback, result.source_reading, article = article != null,
-                    sections = result.sections, coverage = result.coverage, insufficient = result.insufficient)) }
+                try {
+                    val result = api.generate(story, language, question, token,
+                        readingOptions(article, previous, web), id)
+                    val events = edition.events.map {
+                        if (it.id == story.id && question == null) it.copy(claims = result.claims) else it
+                    }
+                    val next = data.withLocalEdition(edition.copy(budget = result.budget, events = events))
+                    persist(if (!temporary && !result.insufficient && article != null && result.claims.isNotEmpty()) next.learnStyle(story, article) else next)
+                    ui.update { if (question == null) it else it.finishReading(Answer(story.id, story.version, language, question, result.claims, previous, result.background.takeIf { web && !(temporary && article != null && it.isEmpty()) },
+                        result.reading_fallback, result.source_reading, article = article != null,
+                        sections = result.sections, coverage = result.coverage, insufficient = result.insufficient)) }
+                } finally {
+                    poll?.cancel()
+                    if (id != null) ui.update { if (it.previewId == id) it.copy(previewId = null, preview = null) else it }
+                }
             }
         }
     }

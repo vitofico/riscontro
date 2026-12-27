@@ -897,6 +897,35 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun previewStaysVisibleUntilTheReaderOpensTheBroaderVersion() {
+        val report = Source("r", "RaiNews", "it", "Il nuovo parco", "2026-12-24")
+        val story = Story("s", 1, report.title, report.date, "Natura", "IT", listOf(report))
+        val preview = Answer("s", 1, "it", "Approfondisci",
+            listOf(Claim("overview", "Prima lettura del parco", listOf("r"))),
+            article = true, coverage = "single")
+        val final = Answer("s", 1, "it", "Approfondisci",
+            listOf(Claim("overview", "Nuove fonti sul parco", listOf("r"))),
+            article = true, coverage = "limited")
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        var early by remember { mutableStateOf(true) }
+                        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
+                            Exploration(story, if (early) preview else final, mapOf("r" to report), true, false,
+                                "", {}, {}, preview = early, openUpdate = { early = false }) { _, _, _ -> error("Retry") }
+                        }
+                    }
+                }
+            }
+            awaitText("Prima lettura del parco")
+            awaitGone("Nuove fonti sul parco")
+            tap("Leggi la versione con più fonti")
+            awaitText("Nuove fonti sul parco")
+            awaitGone("Prima lettura del parco")
+        }
+    }
+
     @Test fun chooseArticleThenReadCitedTextAndReset() {
         val report = Source("r", "RaiNews", "it", "Il nuovo parco", "2026-12-24")
         val story = Story("s", 1, report.title, report.date, "Natura", "IT", listOf(report))

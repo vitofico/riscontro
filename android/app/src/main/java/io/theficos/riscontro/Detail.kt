@@ -89,7 +89,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     var suggested by remember { mutableStateOf<String?>(null) }
     var token by remember { mutableStateOf("") }
     val needsToken = edition.route != null && !edition.managed
-    val answers = screen.answer?.takeIf { !archived && it.matches(story, snapshot.editionLanguage) &&
+    val answers = screen.visibleAnswer?.takeIf { !archived && it.matches(story, snapshot.editionLanguage) &&
         snapshot.editionLanguage == profile.language }
     LaunchedEffect(story.id, story.version) {
         if (!profile.paused) reader.edit(Edit("read", story.id, cursor = story.cursor()))
@@ -203,6 +203,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 }
                 Exploration(story, answers, evidence, enabled, screen.busy, question, { question = it }, reader::clearConversation,
                     snapshot.learnedStyle(story), { reader.forgetStyle(story) },
+                    managed = edition.live && edition.managed, preview = answers != null && answers === screen.preview,
+                    openUpdate = if (screen.preview != null && screen.previewId == null) reader::openUpdate else null,
                     suggestion = suggested, consumed = { suggested = null }, canAsk = available, extras = extras) { text, article, web ->
                     reader.ask(story, text, token, article, web)
                     token = ""

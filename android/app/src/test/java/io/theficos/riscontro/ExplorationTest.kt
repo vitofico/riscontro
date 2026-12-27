@@ -5,6 +5,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ExplorationTest {
+    @Test fun previewIsTransientAndLatePollsCannotOverrideTheFinalAnswer() {
+        val id = java.util.UUID.randomUUID()
+        val draft = Answer("s", 1, "it", "Read", listOf(Claim("answer", "First", listOf("a"))),
+            article = true, coverage = "single")
+        val final = Answer("s", 1, "it", "Read", listOf(Claim("answer", "More", listOf("a","b"))),
+            article = true, coverage = "limited")
+        val waiting = Screen(previewId = id)
+        assertSame(waiting, waiting.showPreview(java.util.UUID.randomUUID(),draft))
+        val early = waiting.showPreview(id,draft)
+        assertNull(early.answer)
+        val ready = early.finishReading(final)
+        assertSame(draft, ready.visibleAnswer)
+        assertSame(final, ready.answer)
+        val opened = ready.copy(preview = null)
+        assertSame(final, opened.showPreview(id,draft).visibleAnswer)
+        assertNull(early.finishReading(draft).preview)
+        assertNull(waiting.finishReading(final).showPreview(id,draft).preview)
+    }
+
+    @Test fun quickIsOnlySentForUnrestrictedWebFlash() {
+        val flash = ArticleRequest("brief","flash",quick = true)
+        assertEquals(JsonPrimitive(true), readingOptions(flash,emptyList(),true)?.get("quick"))
+        assertNull(readingOptions(flash,emptyList(),false)?.get("quick"))
+        for (other in listOf(ArticleRequest("brief","flash", sources=listOf("a"), quick=true),
+            ArticleRequest("news","short",quick=true), ArticleRequest("brief","flash"))) {
+            assertNull(readingOptions(other,emptyList(),true)?.get("quick"))
+        }
+    }
+
     @Test fun onlyExplicitlyCheckedPublicResearchContinuesOnce() = kotlinx.coroutines.runBlocking {
         val lookup = StoryResearch()
         val source = Source("a", "One", "it", "Avviso", "2026-12-24")

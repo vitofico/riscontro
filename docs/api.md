@@ -21,7 +21,9 @@ The Rust types in [types.rs](../src/types.rs) mirror the [client types](../web/s
 | POST /events/{id}/syntheses | {lang, version, token?} | Claims and budget |
 | POST /prepare | {lang, token?, ids?, versions?} | Up to five unique event IDs. Optional versions maps each ID to the version shown in the preview. An oversized or duplicate selection returns 400. A missing or changed story returns 409. Both checks precede any debit. Omitting IDs selects up to three eligible events. |
 | POST /ask | {lang, question, ids?, token?} | Matching events, cited claims and budget |
-| POST /events/{id}/ask | {lang, version, token?, question, reading?} | Claims citing the selected event or its timeline, and budget |
+| POST /events/{id}/ask | {lang, version, token?, question, reading?, progress?} | Claims citing the selected event or its timeline, and budget |
+| GET /reading-preview/{id} | Progress UUID from the active article request | {retrying, article?} for the current reader |
+| POST /events/{id}/prepare-article | Same payload as a standard managed article, omit progress | Same article response, charged to the automatic allowance on a new attempt |
 | PUT /me/schedule | {lang, hour} | Managed preparation schedule, 0 to 23 UTC or null to disable |
 
 Editions include live, managed, route, schedule, social leads and defaultCountries. Original URLs are empty in demo mode. An empty answer means insufficient evidence. Questions are limited to 1000 characters.
@@ -126,3 +128,15 @@ to true disables the second managed provider. The setting participates in the
 reading identity. Omission preserves normal fallback. Each provider has at most
 30 seconds and together they have 45 seconds. Citation verification follows this
 window. A valid first response survives an unsuccessful fallback.
+
+For a managed brief, send `{"web":true,"quick":true,"article":{"style":"brief","depth":"flash"}}` in `reading`. This caps Luna at one web tool call and disables Haiku. It has a separate cache identity. Other depths, explicit source subsets and non-native routes reject this option before reservation. Omitting it preserves the normal search budget.
+
+### Progressive reading
+
+Generate a fresh UUID for each request and send it as the top-level `progress` field. While the POST is pending, the clients poll `/reading-preview/{id}` every 1.5 seconds. The older boolean endpoint `/reading-progress/{id}` remains available. A missing preview is normal. Continue waiting for the original POST and never resubmit on a polling failure.
+
+During a second provider attempt, `retrying` is true. If the first response passed the citation checks but had a single apparent origin, `article` can contain the checked reading with `coverage: "single"`. The server validates the story and timeline again before returning the preview. Keep its references together. Offer a more diverse final article as an explicit update. Only the final response belongs in conversation history or the reader cache. Ignore late replies after navigation, cancellation or completion.
+
+### Preparing a reading
+
+The web client offers the first eligible ranked story in edition tools. Preparation requires an explicit click, two reporting origins, a current edition story and a standard managed web reading with style `news`, depth `short` and no custom options. Use the same localized question label as for a manual reading. Both operations share the same per-reader cache key. Preparation consumes the automatic share of the daily budget and respects installation limits. A cache hit needs no new reservation. Preparation does not change scheduled comparisons.
