@@ -6,4 +6,11 @@
     <string name="incompatible_snapshot">Aggiorna l’app per leggere questa edizione salvata.</string>
     <string name="dismiss_story">Nascondi per ora</string>
     <string name="show_dismissed">Ripristina le notizie nascoste</string>
+    <string name="cancel_transfer">Annulla download</string>
+    <string name="only_corrections">Solo rettifiche</string>
+    <string name="download_stamp">Scaricata</string>
+    <string name="speech_init">Motore vocale non disponibile. Controlla le voci installate.</string>
+    <string name="short_retry">Usa passaggi più brevi da capo</string>
+    <string name="no_picker">Selettore file non disponibile. Leggi qui le notizie scelte.</string>
+    <string name="withheld_translation">Traduzione non convalidata. Viene mostrato il testo originale.</string>
 </resources>

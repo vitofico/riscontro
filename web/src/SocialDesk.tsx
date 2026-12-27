@@ -17,7 +17,8 @@ export function Signal({story,lang,detail=false}:{story:Story;lang:Language;deta
   </details> : badge;
 }
 
-export function SocialDesk({posts,events,choose,lang,explore,soften}:{
+export function SocialDesk({posts,events,choose,lang,explore,soften,more}:{
+  more?:()=>Promise<void>;
   soften?: boolean;
   explore: (post:Article)=>React.ReactNode;
   posts:Article[]; events:Story[]; choose:(id:string)=>void; lang:Language;
@@ -26,6 +27,8 @@ export function SocialDesk({posts,events,choose,lang,explore,soften}:{
   const labels = filterLabels[lang];
   const r = readerCopy(lang);
   const t = translate(lang);
+  const [loading,setLoading]=useState(false);
+  const [failed,setFailed]=useState(false);
   const [all, showAll] = useState(false);
   const display = new Intl.DisplayNames(lang, { type: "language" });
   const [filters, setFilters] = useState(defaultFilters);
@@ -70,7 +73,11 @@ export function SocialDesk({posts,events,choose,lang,explore,soften}:{
     </button>;
   }
   return <details className="social-desk">
-    <summary>{copy.leads} · {posts.length}</summary>
+    <summary>{copy.leads} · {posts.length}{more?"+":""}</summary>
+    {more&&<button disabled={loading} onClick={async()=>{
+      setLoading(true);
+      try{await more();setFailed(false)}catch{setFailed(true)}finally{setLoading(false)}
+    }}>{loading?t("loading"):failed?t("retry"):copy.leads+" +"}</button>}
     <small>{copy.notice}</small>
     <input type="search" aria-label={copy.search} placeholder={copy.search} value={filters.query}
       onChange={(e) => update({ query: e.target.value })}/>

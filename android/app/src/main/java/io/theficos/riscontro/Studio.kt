@@ -83,6 +83,7 @@ private fun EvidenceReport(
         Text("[" + number + "] " + source.outlet + " · " + label,
             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
         for (excerpt in passages) {
+            if (excerpt.translation_withheld) Text(tr(R.string.withheld_translation))
             val translation = excerpt.translation?.takeIf { it.isNotBlank() }
             Text("«" + (translation ?: excerpt.text) + "»", Modifier.padding(vertical = 6.dp),
                 style = MaterialTheme.typography.bodyLarge)

@@ -21,6 +21,8 @@ INSERT INTO attempts(reader,automatic,fingerprint,state,result) VALUES
 SQL
 sql drill <scripts/ledger-audit.sql | grep -Fx '3|1|0|1|1|0'
 sql drill <scripts/ledger-validate.sql
+sql drill <scripts/ledger-plan.sql
+sql drill <scripts/feed-health.sql
 docker exec "$db" pg_dump -U riscontro -Fc drill | docker exec -i "$db" pg_restore --exit-on-error -U riscontro -d restored
 export DATABASE_URL="$base/restored"
 "$app" migrate-check

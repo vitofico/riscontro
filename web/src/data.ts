@@ -23,7 +23,7 @@ export type FactCheck = {
 };
 export type Claim = {
   verification?: FactCheck;
-  passages?: { source: string; text: string; translation?: string }[];
+  passages?: { source: string; text: string; translation?: string; translation_withheld?:boolean }[];
   kind:
     | "agreement"
     | "emphasis"
@@ -109,6 +109,7 @@ export type Edition = {
   defaultCountries?: string[];
   schedule: { lang: Language; hour: number; active?: boolean } | null;
   social: Article[];
+  socialNext?:string|null;
   live: boolean;
   managed: boolean;
   events: Story[];

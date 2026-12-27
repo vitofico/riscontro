@@ -111,6 +111,18 @@ class ApiTest {
         assertEquals("\"new\"", tag)
     }
 
+    @Test fun streamedEditionHasMeasuredProgressAndSupportsCancellation() {
+        val percentages = mutableListOf<Int>()
+        val http = OkHttpClient.Builder().addInterceptor { it.request().response(edition) }.build()
+        Api(host, null, http, { percentages.add(it) }).edition("en", Snapshot())
+        assertEquals(100, percentages.last())
+        var cleared = false
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            Api(host, null, http, active = { if (it != null) it.cancel() else cleared = true }).edition("en", Snapshot())
+        }
+        assertTrue(cleared)
+    }
+
     @Test fun responseLimitsApplyBeforeDecodingAndPreserveCache() {
         val snapshot = Snapshot(edition = Edition(emptyList(), Budget(0, 9, 0)))
         val client = api { it.response("x".repeat(EDITION_BYTES.toInt() + 1)) }

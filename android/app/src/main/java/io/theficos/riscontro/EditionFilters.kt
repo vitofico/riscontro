@@ -41,8 +41,7 @@ internal data class Refinements(
     }
 }
 
-private val marketSectors = setOf("Stocks and bonds", "Companies", "Macroeconomics",
-    "Commodities", "Currencies and crypto", "Personal finance")
+private val marketSectors = setOf("Stocks and bonds", "Companies", "Macroeconomics", "Commodities", "Currencies and crypto", "Personal finance", "Fixed income", "Equities", "Digital assets", "Foreign exchange")
 
 internal fun topicLabels(stories: List<Story>) = buildMap {
     for (story in stories) {

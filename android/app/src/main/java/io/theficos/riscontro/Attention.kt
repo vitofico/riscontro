@@ -22,6 +22,9 @@ internal class Exposure {
     private val passed = linkedSetOf<String>()
     private val used = mutableSetOf<String>()
 
+    fun qualifies(id: String, pixels: Int, size: Int) =
+        size > 0 && pixels >= size * (if (id in visible) 0.60 else 0.65)
+
     fun observe(ids: Set<String>, now: Long, scrolling: Boolean) {
         for (id in visible.keys.toList()) {
             if (id in ids) continue

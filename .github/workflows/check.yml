@@ -18,6 +18,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
+      RISCONTRO_CI_REPORT: ${{ github.workspace }}/ci-results
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -28,7 +29,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - if: github.event_name != 'workflow_dispatch'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test Rust, web, feeds, database, reader and authentication
@@ -38,9 +40,19 @@ jobs:
         run: |
           ./node_modules/.bin/playwright install --with-deps webkit
           RISCONTRO_WEBKIT=1 node smoke-a11y.mjs
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: suite-results
+          path: ci-results/*.json
+          retention-days: 30
   preview-image:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -90,3 +102,9 @@ jobs:
           cache-to: type=gha,scope=riscontro-image,mode=max,ignore-error=true
       - run: bash .github/ci/image.sh "${{ steps.registry.outputs.image }}@${{ steps.package.outputs.digest }}" "$GITHUB_SHA"
       - run: echo "Published digest ${{ steps.package.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Record verified release dependencies
+        run: python3 .github/ci/manifest.py "${{ steps.registry.outputs.image }}@${{ steps.package.outputs.digest }}" "$GITHUB_SHA" > release.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-manifest
+          path: release.json

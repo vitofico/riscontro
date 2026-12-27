@@ -6,4 +6,11 @@
     <string name="incompatible_snapshot">App aktualisieren, um diese gespeicherte Ausgabe zu lesen.</string>
     <string name="dismiss_story">Vorerst ausblenden</string>
     <string name="show_dismissed">Ausgeblendete Meldungen anzeigen</string>
+    <string name="cancel_transfer">Download abbrechen</string>
+    <string name="only_corrections">Nur Korrekturen</string>
+    <string name="download_stamp">Heruntergeladen</string>
+    <string name="speech_init">Sprachausgabe konnte nicht starten. Installierte Stimmen prüfen.</string>
+    <string name="short_retry">Kürzere Abschnitte von Anfang an</string>
+    <string name="no_picker">Dateiauswahl nicht verfügbar. Ausgewählte Beiträge hier lesen.</string>
+    <string name="withheld_translation">Übersetzung konnte nicht geprüft werden. Der Originaltext wird angezeigt.</string>
 </resources>

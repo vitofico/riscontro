@@ -27,7 +27,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 }
 @Serializable data class ReadingItem(val id: String, val text: String, val headline: Boolean, val translated: Boolean)
 @Serializable data class StoryLink(val id: String, val kind: String, val reason: String)
-@Serializable data class EvidencePassage(val source: String, val text: String, val translation: String? = null)
+@Serializable data class EvidencePassage(val source: String, val text: String, val translation: String? = null, val translation_withheld: Boolean = false)
 @Serializable data class Claim(val kind: String, val text: String, val sources: List<String>,
     val passages: List<EvidencePassage> = emptyList(), val verification: FactCheck? = null)
 @Serializable data class FactCheck(val status: String, val fact: String, val level: Int? = null,
@@ -139,7 +139,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val quiet: QuietHours = QuietHours(), val editionTag: String? = null,
     val announced: Set<String> = emptySet(), val lastRefresh: Long = 0,
     val followSystem: Boolean? = null, val multipleFirst: Boolean = false,
-    val exportedVersions: Map<String, Int> = emptyMap()
+    val exportedVersions: Map<String, Int> = emptyMap(),
+    val lastDownload: Long = 0, val correctionsOnly: Boolean = false
 ) {
     init { require(session == null || pending == null) }
 
@@ -167,7 +168,9 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
             .take(100)
             .toList()
     }
-    fun updates() = edition?.events.orEmpty().filter { it.update(profile) }.map { it.id + ":" + it.readingVersion }.toSet()
+    fun updates() = edition?.events.orEmpty().filter { story ->
+        story.update(profile) && (!correctionsOnly || story.claims.any { it.kind == "correction" && it.sources.isNotEmpty() })
+    }.map { it.id + ":" + it.readingVersion }.toSet()
     fun edit(action: Edit): Snapshot {
         if (action.field == "pins") {
             val changes = (profile.pins + action.values).distinct().filter {

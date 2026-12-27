@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ListeningTest {
+    @Test fun shorterRetryRetainsWordsAndStory() {
+        val segment = Segment("en", "spring ".repeat(42).trim(), 3)
+        val short = listeningPassages(listOf(segment), 80)
+        assertTrue(short.all { it.story == 3 && it.text.length <= 80 })
+        assertEquals(segment.text, short.joinToString(" ") { it.text.trim() })
+    }
+
     @Test fun passagesStayWithinTheirStoryAndSpeedChangesEstimate() {
         val segments = listeningPassages(listOf(
             Segment("en", "One. Two! Three?", 1),

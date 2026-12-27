@@ -81,7 +81,14 @@ class MainActivity : ComponentActivity() {
                 ReaderTheme {
                     Surface(Modifier.fillMaxSize()) {
                         Column(Modifier.safeDrawingPadding().imePadding()) {
-                            if (screen.busy || !screen.ready) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            val percent = screen.progress
+                            if (percent != null && screen.foreground) {
+                                if (percent < 0) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                else LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+                                TextButton({ reader.stopDownload() }) {
+                                    Text(tr(R.string.cancel_transfer) + if (percent < 0) "" else " · $percent%")
+                                }
+                            } else if (screen.busy || !screen.ready) LinearProgressIndicator(Modifier.fillMaxWidth())
                             screen.problem?.let {
                                 Text(tr(it), Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
                                     color = MaterialTheme.colorScheme.error)
@@ -385,7 +392,10 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
         }) { Text(tr(R.string.channel_blocked)) }
         if (blocked && failed) Text(tr(R.string.settings_failed),
             Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
-        if (snapshot.notifications) QuietControls(reader, snapshot.quiet)
+        if (snapshot.notifications) {
+            SettingSwitch(tr(R.string.only_corrections), snapshot.correctionsOnly, !screen.busy, { reader.correctionsOnly(it) })
+            QuietControls(reader, snapshot.quiet)
+        }
     }
     if (snapshot.edition == null) {
         if (!screen.busy) Button({ reader.refresh() }, Modifier.padding(16.dp)) { Text(tr(R.string.retry_download)) }
@@ -438,7 +448,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                     if ((tab == Section.BRIEFING || tab == Section.WEEK) && current == null && !account && !leads)
                         key(tab) { Listen(stories, snapshot.editionLanguage, snapshot.edition.live) }
                     if (tab == Section.SAVED && stories.isNotEmpty())
-                        SavedExport(stories, snapshot, reader, screen.busy)
+                        SavedExport(stories, snapshot, reader, screen.busy) { trail = emptyList(); selected = it }
                     val sectionTitle = tr(tab.label)
                     EditionList(list, sectionTitle, screen.busy, reader::refresh) {
                         if (tab == Section.UPDATES && stories.isNotEmpty()) item {
@@ -494,7 +504,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                                 EditionFilters(base, stories.size, refinements, status = { expanded ->
                                     if (expanded || !snapshot.edition.live || screen.problem != null ||
                                         !snapshot.canReuseEdition(snapshot.profile, System.currentTimeMillis())) {
-                                        EditionStatus(snapshot.lastRefresh, snapshot.edition.live)
+                                        EditionStatus(snapshot.lastRefresh, snapshot.edition.live, snapshot.lastDownload)
                                     }
                                 }) {
                                     if (it.multiple != multipleOnly) selected = null

@@ -352,9 +352,56 @@ pub fn matched_concept(title: &str) -> Option<(&'static str, &'static str)> {
     ].into_iter().find(|(_,aliases)|aliases.split('|').any(|a|words.contains(&format!(" {a} "))))
 }
 
-fn dimensions(title: &str) -> [Vec<String>; 7] {
+// Keep the broad parent tag for older editions and narrower filters for
+// explicit instruments. Never infer secondary impact from another source.
+pub const SUBSECTORS: [Labels; 4] = [
+    [
+        "Reddito fisso",
+        "Renta fija",
+        "Fixed income",
+        "Obligations",
+        "Anleihen",
+    ],
+    ["Azioni", "Acciones", "Equities", "Actions", "Aktien"],
+    [
+        "Attività digitali",
+        "Activos digitales",
+        "Digital assets",
+        "Actifs numériques",
+        "Digitale Vermögenswerte",
+    ],
+    [
+        "Cambi",
+        "Divisas",
+        "Foreign exchange",
+        "Marché des changes",
+        "Devisen",
+    ],
+];
+
+pub fn subsectors(title: &str) -> Vec<Labels> {
+    let words: std::collections::BTreeSet<_> =
+        title.split(|c: char| !c.is_alphanumeric()).collect();
+    let mut result = vec![];
+    for (i, names) in [
+        "bond bonds obbligazioni btp bund bonos obligations anleihen treasuries gilt gilts",
+        "stocks shares azioni acciones aktien equities",
+        "bitcoin bitcoins ethereum criptovalute criptovaluta criptomonedas kryptowahrungen cryptocurrency cryptocurrencies crypto cripto stablecoin stablecoins",
+        "forex devisen divisas wechselkurs valute"
+    ].iter().enumerate(){
+        if names.split_whitespace().any(|name|words.contains(name)) || (i==3 && title.split_whitespace().any(|pair|pair.split_once('/').is_some_and(|(a,b)|{
+            let codes=["usd","eur","gbp","cad","jpy","chf","aud","nzd","cny"];
+            codes.contains(&a)&&codes.contains(&b)
+        }))){
+            result.push(SUBSECTORS[i]);
+        }
+    }
+    result
+}
+
+fn dimensions(title: &str) -> [Vec<String>; 9] {
     let title = normalized_title(title);
-    let mut keys: [Vec<String>; 7] = Default::default();
+    let mut keys: [Vec<String>; 9] = Default::default();
     let tokens: Vec<_> = title
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -399,6 +446,52 @@ fn dimensions(title: &str) -> [Vec<String>; 7] {
             && b.len() == 3
         {
             keys[6].push(pair.into())
+        }
+    }
+    if tokens.iter().any(|w| {
+        matches!(
+            *w,
+            "futures" | "future" | "delivery" | "consegna" | "entrega" | "livraison" | "lieferung"
+        )
+    }) {
+        let months = [
+            "january gennaio enero janvier januar",
+            "february febbraio febrero fevrier februar",
+            "march marzo mars marz",
+            "april aprile abril avril",
+            "may maggio mayo mai",
+            "june giugno junio juin juni",
+            "july luglio julio juillet juli",
+            "august agosto aout",
+            "september settembre septiembre septembre",
+            "october ottobre octubre octobre oktober",
+            "november novembre noviembre",
+            "december dicembre diciembre decembre dezember",
+        ];
+        for (i, m) in months.iter().enumerate() {
+            if m.split_whitespace().any(|w| tokens.contains(&w)) {
+                keys[7].push(i.to_string());
+            }
+        }
+        for word in &tokens {
+            if word.len() == 4
+                && word
+                    .parse::<u16>()
+                    .is_ok_and(|n| (2000..=2100).contains(&n))
+            {
+                keys[7].push((*word).into());
+            }
+        }
+    }
+    for units in [
+        "barrel barrels barile barili barril barriles baril bbl",
+        "ounce ounces oncia once onza unze",
+        "tonne tonnes tonnellata tonelada tonne",
+        "mwh",
+        "mmbtu",
+    ] {
+        if units.split_whitespace().any(|w| tokens.contains(&w)) {
+            keys[8].push(units.to_owned());
         }
     }
     keys
@@ -696,4 +789,25 @@ mod tests {
             assert_eq!(reading_guide(name, ""), None, "{name}");
         }
     }
+}
+
+#[test]
+fn secondary_assets_contracts_and_units() {
+    assert_eq!(
+        subsectors("bitcoin e usd/jpy in calo"),
+        vec![SUBSECTORS[2], SUBSECTORS[3]]
+    );
+    assert_eq!(
+        subsectors("btp bonds and shares"),
+        vec![SUBSECTORS[0], SUBSECTORS[1]]
+    );
+    assert!(!comparable(
+        "Brent futures March 2027",
+        "Brent futures April 2027"
+    ));
+    assert!(comparable(
+        "Brent futures March 2027",
+        "Brent futures marzo 2027"
+    ));
+    assert!(!comparable("Gold per ounce", "Gold per tonne"));
 }

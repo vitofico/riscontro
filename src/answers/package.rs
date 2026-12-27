@@ -654,6 +654,7 @@ mod tests {
                         s.title.clone()
                     },
                     translation: None,
+                    translation_withheld: false,
                 })
                 .collect(),
             ..Default::default()
@@ -681,6 +682,7 @@ mod tests {
                 source: "main".into(),
                 text: e.sources[0].title.clone(),
                 translation: None,
+                translation_withheld: false,
             }],
             ..Default::default()
         }];

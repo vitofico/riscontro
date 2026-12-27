@@ -1,3 +1,4 @@
+import { quoteContext } from "./quoteContext";
 import {Verification} from "./Verification";
 import { readingLabels } from "./readingLabels";
 import { PassageActions } from "./PassageActions";
@@ -459,9 +460,16 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
     const source = sources[index];
     const current = focus?.id === source.id;
     const relevant = current ? [focus.claim] : claims;
+    const withheld={
+      en:"Translation failed validation. Showing the original.",
+      es:"No se pudo validar la traducción. Se muestra el original.",
+      fr:"Traduction non validée. Affichage du texte original.",
+      it:"Traduzione non convalidata. Viene mostrato il testo originale.",
+      de:"Übersetzung konnte nicht geprüft werden. Der Originaltext wird angezeigt."
+    }[lang];
     const excerpts = new Map(relevant.filter(c => c.sources.includes(source.id)).flatMap(c => c.passages ?? [])
       .filter(p => p.source === source.id && p.text.trim())
-      .map(p => [p.text, p.translation?.trim()]));
+      .map(p => [p.text, {translated:p.translation?.trim(),rejected:p.translation_withheld,parts:quoteContext(source.text,p.text)}]));
     return <div key={source.id} tabIndex={-1} id={prefix+"context-"+source.id}>
       {current && <button className="prep return-reading" onClick={()=>{
         const anchor = document.getElementById(focus.anchor) ?? document.getElementById(prefix+"story-answer");
@@ -469,9 +477,11 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
         if (section) section.open = true;
         anchor?.focus();
       }}>← {translate(lang)("returnClaim")}</button>}
-      {[...excerpts].map(([text, translated]) => <figure key={text} className="cited-passage">
+      {[...excerpts].map(([text, {translated,rejected,parts}]) => <figure key={text} className="cited-passage">
         <figcaption>{labels.quote} · {source.outlet}{source.date && " · " + source.date}
+          {rejected && <strong> · {withheld}</strong>}
           {translated && " · " + readingCopy[lang].translatedItem}
+          {translated && source.lang!=="en" && lang!=="en" && " · "+source.lang.toUpperCase()+" → EN → "+lang.toUpperCase()}
         </figcaption>
         {translated ? <>
           <blockquote lang={lang} data-passage="cited">{translated}</blockquote>
@@ -480,9 +490,9 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
             <blockquote lang={source.lang} data-passage="original">{text}</blockquote>
           </details>
         </> : <blockquote lang={source.lang} data-passage="original">{text}</blockquote>}
-        {source.text && source.text!==text && source.text.includes(text) && source.text.indexOf(text)===source.text.lastIndexOf(text) &&
+        {parts &&
           <details><summary>{translate(lang)("original")}</summary><blockquote lang={source.lang}>
-            {source.text.slice(0,source.text.indexOf(text))}<mark>{text}</mark>{source.text.slice(source.text.indexOf(text)+text.length)}
+            {parts[0]}<mark>{parts[1]}</mark>{parts[2]}
           </blockquote></details>}
       </figure>)}
       <Evidence compact s={source} lang={lang} index={index} />
@@ -546,7 +556,9 @@ export function Ask({
   const ui=one[lang];
   const r = readerCopy(lang);
   const [draft, setDraft] = useState("");
-  function suggest(text: string) {
+  const [locator,locate]=useState<HTMLElement>();
+  function suggest(text: string,origin?:HTMLElement) {
+    locate(origin);
     setDraft((old) => old || question);
     edit(text);
     if(composer.current) composer.current.open=true;
@@ -665,7 +677,7 @@ export function Ask({
         const disclosure = drawer.current?.querySelector("details");
         if (disclosure) disclosure.open = false;
         onBudget(reply.budget);
-        if (!article) { setDraft(""); edit(""); }
+        if (!article) { setDraft(""); locate(undefined); edit(""); }
       } finally { wait(false); }
     });
   }
@@ -673,7 +685,7 @@ export function Ask({
     <button type="button" className="prep clear-conversation" disabled={busy} onClick={() => {
       if (!window.confirm(r("replaceThread"))) return;
       onClearAnswer?.();
-      store([]); showCitation(undefined); select(undefined); setDraft(""); edit("");
+      store([]); showCitation(undefined); select(undefined); setDraft(""); locate(undefined); edit("");
       if (!composer.current) document.getElementById("story-title")?.focus();
       if (composer.current) {
         composer.current.open=false;
@@ -814,6 +826,11 @@ export function Ask({
               {answer?copy.gaps:copy.impact}
             </button>
           </div>
+        {locator?.isConnected && <button className="passage-locator" type="button" onClick={()=>{
+          locator.tabIndex=-1;
+          locator.focus({preventScroll:true});
+          locator.scrollIntoView({block:"center"});
+        }}>← {t("original")}</button>}
         {draft && (
           <button
             className="prep"
@@ -821,6 +838,7 @@ export function Ask({
             disabled={busy}
             onClick={() => {
               edit(draft);
+              locate(undefined);
               setDraft("");
               input.current?.focus();
             }}

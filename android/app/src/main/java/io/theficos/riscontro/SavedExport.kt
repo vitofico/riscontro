@@ -63,10 +63,11 @@ internal fun exportMatches(stories: List<Story>, query: String): List<Story> {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reader, busy: Boolean) {
+internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reader, busy: Boolean, openStory: (String) -> Unit = {}) {
     val session = snapshot.session ?: return
     val language = LocalReaderResources.current.configuration.locales[0].language
-    var visible by remember(session) { mutableStateOf(false) }
+    var visible by remember(session) { mutableStateOf(reader.pendingExport.value?.session == session) }
+    var noPicker by remember(session) { mutableStateOf(false) }
     var stale by remember(session) { mutableStateOf(emptySet<String>()) }
     var pending by reader.pendingExport
     var status by remember(session) { mutableIntStateOf(0) }
@@ -93,7 +94,7 @@ internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reade
         .semantics { liveRegion = LiveRegionMode.Polite })
     if (!visible) return
     var query by remember { mutableStateOf("") }
-    var ids by remember { mutableStateOf(stories.map { it.id }.toSet()) }
+    var ids by remember(session) { mutableStateOf(pending?.takeIf { it.session == session }?.versions?.keys ?: stories.map { it.id }.toSet()) }
     val matches = remember(stories, query) { exportMatches(stories, query) }
     val selected = stories.filter { it.id in ids }
     val included = matches.count { it.id in ids }
@@ -120,6 +121,10 @@ internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reade
                     }) { Text(tr(R.string.export_fresh)) }
                     if (matches.isEmpty()) Text(tr(R.string.search_none))
                 }
+                if (noPicker) item { Text(tr(R.string.no_picker)) }
+                    if (noPicker) items(selected, key = { "fallback-" + it.id }) { story ->
+                        TextButton({ visible = false; openStory(story.id) }) { Text(story.title) }
+                    }
                 items(matches, key = { it.id }) { story ->
                     val checked = story.id in ids
                     Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox) {
@@ -150,6 +155,7 @@ internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reade
                         launcher.launch("riscontro.html")
                     } catch (_: android.content.ActivityNotFoundException) {
                         pending = null
+                        noPicker = true
                         status = R.string.export_failure
                     }
                 }, enabled = selected.isNotEmpty() && !busy && pending == null) { Text(tr(R.string.export_file)) }

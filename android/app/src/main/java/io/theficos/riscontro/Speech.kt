@@ -95,6 +95,7 @@ private class Speaker(
     private val found: (VoiceChoices) -> Unit,
     private val progress: (Int) -> Unit,
     private val missing: (Set<String>) -> Unit,
+    private val setupFailed: () -> Unit,
     private val complete: (Boolean) -> Unit
 ) {
     private val handler = Handler(Looper.getMainLooper())
@@ -149,7 +150,16 @@ private class Speaker(
                 complete(success)
             }
         }
-        val timeout = Runnable { finish(false) }
+        val requested = android.os.SystemClock.elapsedRealtime()
+        var initialized = 0L
+        var firstAudio = false
+        fun startupFailure() {
+            if (playback.accepts(run)) {
+                stop()
+                setupFailed()
+            }
+        }
+        val timeout = Runnable { if (initialized == 0L) startupFailure() else finish(false) }
         guarded {
             val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
@@ -175,9 +185,10 @@ private class Speaker(
                     if (!playback.accepts(run)) return@post
                     val tts = engine
                     if (status != TextToSpeech.SUCCESS || tts == null) {
-                        finish(false)
+                        startupFailure()
                         return@post
                     }
+                    initialized = android.os.SystemClock.elapsedRealtime()
                     guarded setup@{
                         tts.setAudioAttributes(attributes)
                         if (tts.setSpeechRate(rate) != TextToSpeech.SUCCESS)
@@ -212,7 +223,16 @@ private class Speaker(
                                 finish(false)
                         }
                         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(id: String?) = Unit
+                            override fun onStart(id: String?) {
+                                val began = android.os.SystemClock.elapsedRealtime()
+                                handler.post {
+                                    if (playback.accepts(run) && !firstAudio && id?.toIntOrNull() == current) {
+                                        firstAudio = true
+                                        android.util.Log.d("RiscontroSpeech", "setup_ms=" + (initialized - requested) +
+                                            " first_start_ms=" + (began - initialized))
+                                    }
+                                }
+                            }
                             override fun onDone(id: String?) {
                                 handler.post { if (id?.toIntOrNull() == current) guarded { next(current + 1) } }
                             }
@@ -227,9 +247,9 @@ private class Speaker(
     }
 }
 
-internal fun listeningPassages(segments: List<Segment>): List<Segment> = segments.flatMap { segment ->
+internal fun listeningPassages(segments: List<Segment>, limit: Int = 180): List<Segment> = segments.flatMap { segment ->
     segment.text.split(Regex("(?<=[.!?…])\\s+")).filter(String::isNotBlank).flatMap { sentence ->
-        spokenChunks(sentence, segment.language, 180).filter(String::isNotBlank).map { segment.copy(text = it) }
+        spokenChunks(sentence, segment.language, limit).filter(String::isNotBlank).map { segment.copy(text = it) }
     }
 }
 
@@ -261,20 +281,23 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
     var quiet by remember { mutableStateOf(false) }
     val labels = if (extended) mapOf("correction" to tr(R.string.correction),
         "disputed" to tr(R.string.disputed), "uncertain" to tr(R.string.uncertain)) else emptyMap()
-    val all = remember(stories, language, live, labels) {
-        listeningPassages(narration(stories, language, live, labels))
+    var shorter by remember(stories, language) { mutableStateOf(false) }
+    val all = remember(stories, language, live, labels, shorter) {
+        listeningPassages(narration(stories, language, live, labels), if (shorter) 80 else 180)
     }
     if (all.isEmpty()) return
     val segments = remember(all, single, language) { if (single) all.filter { it.language == language } else all }
     key(segments) {
         val groups = remember(segments) { segments.indices.groupBy { segments[it].story } }
         var playing by remember { mutableStateOf(false) }
+        var startup by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
         var index by remember { mutableIntStateOf(-1) }
         var missing by remember { mutableStateOf(emptySet<String>()) }
         var voices by remember { mutableStateOf<VoiceChoices>(emptyMap()) }
         var skipping by remember { mutableStateOf(false) }
-        val speaker = remember { Speaker({ voices = it }, { index = it }, { playing = false; missing = it }) { success ->
+        val speaker = remember { Speaker({ voices = it }, { index = it }, { playing = false; missing = it },
+            { playing = false; startup = true; failed = true }) { success ->
             playing = false
             failed = !success
             if (success) index = -1
@@ -285,7 +308,7 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
         if (queue && !playing) {
             LifecycleResumeEffect(Unit) {
                 voices = emptyMap()
-                val probe = Speaker({ voices = it }, {}, {}, {})
+                val probe = Speaker({ voices = it }, {}, {}, {}, {})
                 probe.inspect(context)
                 onPauseOrDispose { probe.stop() }
             }
@@ -294,6 +317,7 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
             speaker.stop()
             playing = false
             failed = false
+            startup = false
             missing = emptySet()
             index = -1
         }
@@ -357,7 +381,8 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
                 }
             }
             if (failed || missing.isNotEmpty()) {
-                Text(if (failed) tr(R.string.voice_failed) else tr(R.string.voice_missing, missing.joinToString()),
+                if (failed && !startup && !shorter) TextButton({ shorter = true }) { Text(tr(R.string.short_retry)) }
+                Text(if (startup) tr(R.string.speech_init) else if (failed) tr(R.string.voice_failed) else tr(R.string.voice_missing, missing.joinToString()),
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
                 if (missing.isNotEmpty()) {
                     val remaining = playbackQueue(segments, index, stopAfter).drop(index).distinctBy { it.story }

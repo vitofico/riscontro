@@ -6,4 +6,11 @@
     <string name="incompatible_snapshot">Update the app to read this saved edition.</string>
     <string name="dismiss_story">Hide for now</string>
     <string name="show_dismissed">Restore hidden stories</string>
+    <string name="cancel_transfer">Cancel download</string>
+    <string name="only_corrections">Corrections only</string>
+    <string name="download_stamp">Downloaded</string>
+    <string name="speech_init">Speech engine could not start. Check installed voices.</string>
+    <string name="short_retry">Use shorter passages from the beginning</string>
+    <string name="no_picker">File picker unavailable. Read the selected stories here.</string>
+    <string name="withheld_translation">Translation failed validation. Showing the original.</string>
 </resources>

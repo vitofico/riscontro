@@ -5,6 +5,10 @@ start=$SECONDS
 rustc -Vv
 cargo -V
 cc --version
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+  { rustc -Vv; cargo -V; cc --version; ld --version; } >>"$GITHUB_STEP_SUMMARY"
+fi
+if [[ -n ${RISCONTRO_CI_REPORT:-} ]]; then mkdir -p "$RISCONTRO_CI_REPORT"; fi
 export POSTGRES_PASSWORD
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 db=$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_USER=riscontro -e POSTGRES_PASSWORD \
@@ -25,12 +29,20 @@ web() {
   npm ci --prefix web --prefer-offline --no-audit
   npm test --prefix web
   npm run build --prefix web
+  python3 -c 'from pathlib import Path
+import gzip, json, os
+sizes = {p.name:len(gzip.compress(p.read_bytes(),mtime=0)) for p in Path("web/dist/assets").iterdir() if p.suffix in (".js",".css")}
+assert sizes
+print("Bundle gzip bytes",sizes)
+if os.getenv("RISCONTRO_CI_REPORT"):
+    (Path(os.environ["RISCONTRO_CI_REPORT"])/"bundles.json").write_text(json.dumps(sizes,sort_keys=True))'
 }
 
 rust() {
   cargo fmt --check
   cargo clippy --locked --all-targets -- -D warnings
   cargo test --locked
+  cargo test --locked -- --ignored --list | python3 -B .github/ci/inventory.py
   cargo build --locked
 }
 
@@ -41,6 +53,7 @@ rust_pid=$!
 python3 scripts/review-feeds.test.py
 python3 -B scripts/test_catalogue_review.py
 python3 -B scripts/test_compare_replays.py
+python3 -B scripts/sector_keys.py
 python3 -B scripts/test_publisher_report.py
 python3 -B translation/test_worker.py
 python3 -B scripts/catalogue_review.py | diff -u docs/feed-usage.csv -
@@ -139,6 +152,9 @@ for pid in "$live_pid" "$signin_pid" "$appearance_pid" "$catalogue_pid" "$oidc_p
   status=0
   wait "$pid" || status=$?
   echo "Suite $name exited $status"
+  if [[ -n ${RISCONTRO_CI_REPORT:-} ]]; then
+    printf '{"suite":"%s","status":%d}\n' "$name" "$status" >"$RISCONTRO_CI_REPORT/$name.json"
+  fi
   if (( status )); then result=1; fi
 done
 exit "$result"

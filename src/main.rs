@@ -200,6 +200,7 @@ struct EditionResponse {
     managed: bool,
     social: Vec<Value>,
     social_unavailable: bool,
+    social_next: Option<String>,
     schedule: Option<Value>,
 }
 
@@ -208,14 +209,17 @@ impl App {
         let (mut events, sources) = self.db.selected(owner, lang).await?;
         let (budget, social, usage, schedule) = tokio::join!(
             self.db.hydrate(owner, &mut events, lang),
-            tokio::time::timeout(Duration::from_secs(2), self.db.leads(sources.as_ref())),
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                self.db.leads(sources.as_ref(), None)
+            ),
             self.db.usage_stats(owner),
             self.db.scheduled(owner),
         );
         let social = social.ok().and_then(Result::ok);
         let budget = budget?;
         let unavailable = social.is_none();
-        let mut leads = social.unwrap_or_default();
+        let (mut leads, social_next) = social.unwrap_or_default();
         if self.db.live {
             tokio::join!(
                 translation::present(&mut events, lang),
@@ -236,6 +240,7 @@ impl App {
             managed: self.managed.is_some(),
             social_unavailable: unavailable,
             social: leads,
+            social_next,
             schedule: schedule?,
         })
     }
@@ -354,6 +359,34 @@ impl App {
             budget,
         }))
     }
+}
+
+#[derive(Deserialize)]
+struct Continuation {
+    lang: String,
+    after: String,
+}
+
+async fn more_leads(
+    State(app): State<App>,
+    Extension(Reader(owner)): Extension<Reader>,
+    Query(query): Query<Continuation>,
+) -> Result<Json<Value>> {
+    if !LANGUAGES.contains(&query.lang.as_str())
+        || query.after.is_empty()
+        || query.after.len() > 512
+    {
+        return Err(Error("invalid"));
+    }
+    let (mut events, sources) = app.db.selected(&owner, &query.lang).await?;
+    let (mut posts, next) = app.db.leads(sources.as_ref(), Some(&query.after)).await?;
+    tokio::join!(
+        translation::present(&mut events, &query.lang),
+        translation::present_leads(&mut posts, &query.lang)
+    );
+    translation::retain_readable(&mut events, &query.lang);
+    social::relate(&mut posts, &events);
+    Ok(Json(serde_json::json!({"social":posts,"socialNext":next})))
 }
 
 async fn edition(
@@ -934,6 +967,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/events/{id}/ask", post(ask))
         .route("/ask", post(survey::ask))
         .route("/edition", get(edition))
+        .route("/leads", get(more_leads))
         .route("/prepare", post(prepare))
         .route("/me/budget", put(budget))
         .route("/events/{id}/syntheses", post(synthesize))

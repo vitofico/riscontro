@@ -11,20 +11,38 @@ const labels = {
   de: ["Erklären", "Übersetzen", "Fragen", "Erkläre diese Stelle", "Übersetze diese Stelle ins Deutsche"],
 };
 
+const notes={
+  en:["Select text within one passage.","Draft preview","Omitted text","Return to passage"],
+  es:["Selecciona texto de un solo pasaje.","Vista previa","Texto omitido","Volver al pasaje"],
+  fr:["Sélectionnez un seul passage.","Aperçu","Texte omis","Retour au passage"],
+  it:["Seleziona un solo passaggio.","Anteprima","Testo omesso","Torna al passaggio"],
+  de:["Nur einen Abschnitt auswählen.","Vorschau","Ausgelassener Text","Zurück zum Abschnitt"]
+};
 type Passage = { node: HTMLElement; text: string; top: boolean };
 
-// Only accept a single marked text run. Never include a neighbouring private
-// report, citation label, form value or arbitrary selection from the document.
-function selectedPassage(article: HTMLElement): Passage | undefined {
-  const selection = document.getSelection();
-  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
-  const range = selection.getRangeAt(0);
-  const node = range.startContainer.parentElement;
-  if (range.startContainer !== range.endContainer || !node?.dataset.passage ||
-      !article.contains(node) || !node.getClientRects().length) return;
-  const text = selection.toString().trim();
-  if (!text) return;
-  return { node, text, top: range.getBoundingClientRect().bottom > window.innerHeight * .65 };
+function passage(node:Node){
+  const element=node instanceof Element?node:node.parentElement;
+  return element?.closest<HTMLElement>("[data-passage]");
+}
+function eligible(node:HTMLElement){
+  return !!node.dataset.passage && !!node.getClientRects().length &&
+    !node.querySelector("*:not(b,strong,em,i,mark)") &&
+    !node.querySelector("[hidden],[aria-hidden],[data-passage]");
+}
+
+function selectedPassage(article:HTMLElement):Passage|undefined{
+  const selection=document.getSelection();
+  if(!selection||selection.isCollapsed||selection.rangeCount!==1)return;
+  const range=selection.getRangeAt(0);
+  const node=passage(range.startContainer);
+  if(!node||!article.contains(node)||!eligible(node))return;
+  const text=selection.toString().trim();
+  if(!text)return;
+  const viewport=window.visualViewport;
+  const midpoint=(viewport?.offsetTop??0)+(viewport?.height??innerHeight)/2;
+  const top=range.getBoundingClientRect().bottom>midpoint;
+  if(node!==passage(range.endContainer)||!node.textContent?.includes(text))return {node,text:"",top};
+  return {node,text,top};
 }
 
 export function passageDraft(text: string, lang: Language, action: number) {
@@ -50,18 +68,57 @@ export function passageDraft(text: string, lang: Language, action: number) {
 
 export function PassageActions({lang, suggest}: {
   lang: Language;
-  suggest: (text: string) => void;
+  suggest: (text: string,node:HTMLElement) => void;
 }) {
+  const [preview,review]=useState<{draft:string;rest:string;action:number;passage:Passage}>();
+  const modal=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{if(preview)modal.current?.showModal()},[preview]);
+  function accept(p:Passage,text:string){
+    if(eligible(p.node)&&p.node.isConnected&&p.node.textContent?.includes(p.text)){
+      document.getSelection()?.removeAllRanges();
+      suggest(text,p.node);
+    }
+    setSelection(undefined);
+    review(undefined);
+  }
   const tools = useRef<HTMLDivElement>(null);
   const [selection, setSelection] = useState<Passage>();
   useEffect(() => {
     const bar = tools.current;
     const article = bar?.closest("article");
     if (!bar || !article) return;
+    const viewport=window.visualViewport;
     const update = () => {
+      if(viewport){
+        bar.style.setProperty("--visible-top",viewport.offsetTop+"px");
+        bar.style.setProperty("--visible-bottom",Math.max(0,innerHeight-viewport.height-viewport.offsetTop)+"px");
+        bar.style.setProperty("--visible-width",viewport.width+"px");
+        bar.style.setProperty("--visible-left",viewport.offsetLeft+"px");
+        bar.style.setProperty("--visible-height",viewport.height+"px");
+      }
       if (!bar.contains(document.activeElement)) setSelection(selectedPassage(article));
     }
     const key = (e: KeyboardEvent) => {
+      if(modal.current?.open)return;
+      if(e.altKey && e.key==="Enter" && bar.hidden && article.contains(document.activeElement)){
+        const node=passage(document.activeElement!);
+        if(node&&eligible(node)){
+          e.preventDefault();
+          const sentence=new Intl.Segmenter(lang,{granularity:"sentence"}).segment(node.textContent??"").containing(0);
+          if(!sentence)return;
+          setSelection({node,text:sentence.segment.trim(),top:node.getBoundingClientRect().bottom>innerHeight/2});
+          requestAnimationFrame(()=>bar.querySelector("button")?.focus());
+        }
+      }
+      if(e.altKey&&e.shiftKey&&["ArrowDown","ArrowUp"].includes(e.key)&&article.contains(document.activeElement)){
+        const nodes=[...article.querySelectorAll<HTMLElement>("[data-passage]")].filter(eligible);
+        if(!nodes.length)return;
+        e.preventDefault();
+        const at=nodes.indexOf(document.activeElement as HTMLElement);
+        const node=nodes[at<0?0:(at+(e.key==="ArrowUp"?-1:1)+nodes.length)%nodes.length];
+        node.tabIndex=-1;
+        node.focus();
+      }
       if (e.key === "Escape" && !bar.hidden) {
         document.getSelection()?.removeAllRanges();
         setSelection(undefined);
@@ -71,33 +128,42 @@ export function PassageActions({lang, suggest}: {
         bar.querySelector("button")?.focus();
       }
     }
+    update();
+    viewport?.addEventListener("resize",update);
+    viewport?.addEventListener("scroll",update);
     document.addEventListener("selectionchange", update);
     document.addEventListener("keydown", key);
     return () => {
+      viewport?.removeEventListener("resize",update);
+      viewport?.removeEventListener("scroll",update);
       document.removeEventListener("selectionchange", update);
       document.removeEventListener("keydown", key);
     };
-  }, []);
-  return <div ref={tools} className="passage-actions" hidden={!selection}
+  }, [lang]);
+  return <><div ref={tools} className="passage-actions" hidden={!selection}
     role="group" aria-label={translate(lang)("question")} aria-keyshortcuts="Alt+Enter"
     data-top={selection?.top}
     onMouseDown={e => e.preventDefault()}
     onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setSelection(undefined); }}>
-    {selection && labels[lang].slice(0,3).map((text, action) =>
+    {selection&&!selection.text&&<small role="status">{notes[lang][0]}</small>}
+    {selection?.text && labels[lang].slice(0,3).map((text, action) =>
       action === 1 && selection.node.dataset.passage !== "original" ? null :
       <button key={text} type="button" onClick={() => {
-        if (selection.node.dataset.passage && selection.node.isConnected && selection.node.getClientRects().length &&
-            selection.node.textContent?.includes(selection.text)) {
-          const draft=passageDraft(selection.text,lang,action);
-          if(!draft.includes("«"+selection.text+"»") &&
-              !window.confirm(labels[lang][action]+" · "+draft+"\n\n"+selection.text.slice(draft.slice(draft.indexOf("«")+1,-3).length))) return;
-          document.getSelection()?.removeAllRanges();
-          suggest(draft);
-        }
-        setSelection(undefined);
+        const draft=passageDraft(selection.text,lang,action);
+        if(!draft.includes("«"+selection.text+"»")){
+          const rest=selection.text.slice(draft.slice(draft.indexOf("«")+1,-3).length);
+          review({draft,rest,action,passage:selection});
+        }else accept(selection,draft);
       }}>{text}</button>)}
     <button type="button" aria-label={translate(lang)("close")} onClick={() => setSelection(undefined)}>
       <X size={17} />
     </button>
-  </div>;
+  </div>
+    {preview&&<dialog ref={modal} className="draft-preview" aria-label={notes[lang][1]} onCancel={()=>review(undefined)}>
+      <h3>{notes[lang][1]}</h3><blockquote>{preview.draft}</blockquote>
+      <h3>{notes[lang][2]}</h3><blockquote>{preview.rest}</blockquote>
+      <button onClick={()=>accept(preview.passage,preview.draft)}>{labels[lang][preview.action]}</button>
+      <button onClick={()=>{review(undefined);preview.passage.node.scrollIntoView({block:"center"})}}>{notes[lang][3]}</button>
+    </dialog>}
+  </>;
 }

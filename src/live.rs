@@ -915,7 +915,7 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
         health.push(serde_json::json!({
             "key":validators::key(&feed), "ids":ids, "success":success && !ids.is_empty(),
             "stats":{
-                "outlet":feed.outlet,"lang":feed.lang,"status":intake.status,
+                "outlet":feed.outlet,"lang":feed.lang,"country":feed.country,"status":intake.status,
                 "fingerprint":digest(serde_json::to_vec(&rows).expect("serializable news")),
                 "missingTitle":intake.missing_title,"invalidDestination":intake.invalid_destination,
                 "receivedBytes":intake.bytes,"nearLimit":intake.bytes>=2_000_000,
@@ -2059,6 +2059,8 @@ mod finance_intake {
                 let s = &e.sources[0];
                 if e.topic_key == "Markets" {
                     sectors.insert(e.tag_keys[1].clone());
+                } else {
+                    println!("UNCLASSIFIED\t{}\t{}\t{}", f.outlet, s.id, s.title);
                 }
                 println!(
                     "SAMPLE\t{}\t{}\t{}\t{}\t{}",

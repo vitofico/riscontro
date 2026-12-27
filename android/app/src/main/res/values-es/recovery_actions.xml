@@ -6,4 +6,11 @@
     <string name="incompatible_snapshot">Actualiza la aplicación para leer esta edición guardada.</string>
     <string name="dismiss_story">Ocultar por ahora</string>
     <string name="show_dismissed">Mostrar noticias ocultas</string>
+    <string name="cancel_transfer">Cancelar descarga</string>
+    <string name="only_corrections">Solo correcciones</string>
+    <string name="download_stamp">Descargada</string>
+    <string name="speech_init">El motor de voz no se inició. Comprueba las voces instaladas.</string>
+    <string name="short_retry">Usar pasajes más cortos desde el inicio</string>
+    <string name="no_picker">Selector de archivos no disponible. Lee aquí las noticias elegidas.</string>
+    <string name="withheld_translation">No se pudo validar la traducción. Se muestra el original.</string>
 </resources>

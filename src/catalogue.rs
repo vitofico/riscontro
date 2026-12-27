@@ -167,12 +167,21 @@ impl Database {
         Ok(self.selected(reader, lang).await?.0)
     }
 
-    pub async fn leads(&self, selection: Option<&Selection>) -> Result<Vec<Value>> {
-        let mut social = self.social().await?;
-        if let Some(s) = selection {
-            social.retain(|v| v["outlet"].as_str().is_some_and(|n| s.allows(n)));
-        }
-        Ok(social)
+    pub async fn leads(
+        &self,
+        selection: Option<&Selection>,
+        after: Option<&str>,
+    ) -> Result<(Vec<Value>, Option<String>)> {
+        let Some(s) = selection else {
+            return Ok(Default::default());
+        };
+        let allowed = s
+            .outlets
+            .iter()
+            .filter(|n| s.allows(n))
+            .cloned()
+            .collect::<Vec<_>>();
+        self.social(&allowed, after).await
     }
 
     pub async fn usage_stats(&self, reader: &str) -> Result<Value> {

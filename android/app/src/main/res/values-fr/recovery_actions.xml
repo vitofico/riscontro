@@ -6,4 +6,11 @@
     <string name="incompatible_snapshot">Mettez à jour l’application pour lire cette édition enregistrée.</string>
     <string name="dismiss_story">Masquer pour le moment</string>
     <string name="show_dismissed">Réafficher les articles masqués</string>
+    <string name="cancel_transfer">Annuler le téléchargement</string>
+    <string name="only_corrections">Rectifications uniquement</string>
+    <string name="download_stamp">Téléchargée</string>
+    <string name="speech_init">Échec du démarrage vocal. Vérifiez les voix installées.</string>
+    <string name="short_retry">Utiliser des passages plus courts depuis le début</string>
+    <string name="no_picker">Sélecteur indisponible. Lisez ici les articles choisis.</string>
+    <string name="withheld_translation">Traduction non validée. Affichage du texte original.</string>
 </resources>

@@ -130,6 +130,7 @@ impl Database {
             |_| "Cannot connect to PostgreSQL. Check DATABASE_URL and server availability",
         )?;
         let tx = db.transaction().await.map_err(migration_error)?;
+        let start = std::time::Instant::now();
         if apply {
             tx.batch_execute(
                 "SET LOCAL statement_timeout='90s'; SET LOCAL lock_timeout='8s';
@@ -138,6 +139,7 @@ impl Database {
             .await
             .map_err(migration_error)?;
         }
+        let acquired = std::time::Instant::now();
         let history: bool = tx
             .query_one("SELECT to_regclass('schema_migrations') IS NOT NULL", &[])
             .await
@@ -183,7 +185,16 @@ impl Database {
             }
             _ => return Err("Unsupported schema revision. Use the matching application version"),
         }
-        tx.commit().await.map_err(migration_error)
+        let result = tx.commit().await.map_err(migration_error);
+        if apply {
+            eprintln!(
+                "Schema lock_wait_ms={} migration_ms={} committed={}",
+                (acquired - start).as_millis(),
+                acquired.elapsed().as_millis(),
+                result.is_ok()
+            );
+        }
+        result
     }
     pub async fn load(&self, apply: bool) -> std::result::Result<(), &'static str> {
         self.migrate(apply).await?;
@@ -294,11 +305,15 @@ impl Database {
         println!("Feed refresh: {} items, {} events", fetched.len(), count);
         Ok(())
     }
-    pub async fn social(&self) -> Result<Vec<Value>> {
+    pub async fn social(
+        &self,
+        outlets: &[String],
+        after: Option<&str>,
+    ) -> Result<(Vec<Value>, Option<String>)> {
         if !self.live {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         }
-        Ok(self.connect().await?.query("SELECT data FROM articles WHERE data->>'social'='true' AND seen_at>now()-interval '1 hour' ORDER BY row_number() OVER (PARTITION BY data->>'outlet' ORDER BY data->>'published_at' DESC,id), data->>'published_at' DESC,id LIMIT 60",&[]).await?.into_iter().map(|r|r.get(0)).collect())
+        social_page(&self.connect().await?, outlets, after).await
     }
     pub async fn ready(&self) -> Result<bool> {
         let row = self
@@ -873,10 +888,51 @@ fn withdrawn_span_invalidates_cached_comparison() {
             source: "a".into(),
             text: "Original published quote".into(),
             translation: None,
+            translation_withheld: false,
         }],
         ..Default::default()
     }];
     assert!(citations_present(&e, &rows));
     e.sources[0].text.clear();
     assert!(!citations_present(&e, &rows));
+}
+
+async fn social_page(
+    db: &Client,
+    outlets: &[String],
+    after: Option<&str>,
+) -> Result<(Vec<Value>, Option<String>)> {
+    let rows=db.query("WITH pool AS (
+        SELECT id,data,row_number() OVER (PARTITION BY data->>'outlet' ORDER BY data->>'published_at' DESC,id) AS turn
+        FROM articles WHERE data->>'social'='true' AND seen_at>now()-interval '1 hour' AND data->>'outlet'=ANY($1)
+    ), ordered AS (
+        SELECT id,data,row_number() OVER (ORDER BY turn,data->>'published_at' DESC,id) AS pos FROM pool
+    ) SELECT id,data FROM ordered WHERE $2::text IS NULL OR pos>(SELECT pos FROM ordered WHERE id=$2)
+      ORDER BY pos LIMIT 61",&[&outlets,&after]).await?;
+    let next = (rows.len() > 60).then(|| rows[59].get(0));
+    Ok((
+        rows.into_iter().take(60).map(|row| row.get(1)).collect(),
+        next,
+    ))
+}
+
+#[tokio::test]
+#[ignore = "requires initialized disposable catalogue database"]
+async fn refresh_cache_lead_rounds() {
+    let db = cache_test_db().await;
+    db.batch_execute("BEGIN; CREATE TEMP TABLE articles (LIKE riscontro_live.articles INCLUDING ALL); INSERT INTO articles(id,data)
+        SELECT 'post-'||i,jsonb_build_object('id','post-'||i,'social',true,'outlet',CASE WHEN i<80 THEN 'desk-a' ELSE 'desk-b' END)
+        FROM generate_series(1,85)i").await.unwrap();
+    let outlets = ["desk-a".into(), "desk-b".into()];
+    let (a, cursor) = social_page(&db, &outlets, None).await.unwrap();
+    assert_eq!(a.len(), 60);
+    assert_ne!(a[0]["outlet"], a[1]["outlet"]);
+    let (b, last) = social_page(&db, &outlets, cursor.as_deref()).await.unwrap();
+    assert_eq!(b.len(), 25);
+    assert!(last.is_none() && b.iter().all(|v| !a.contains(v)));
+    assert_eq!(
+        social_page(&db, &outlets[1..], None).await.unwrap().0.len(),
+        6
+    );
+    db.batch_execute("ROLLBACK").await.unwrap();
 }

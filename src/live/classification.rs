@@ -406,10 +406,15 @@ pub fn reclassify(card: &mut Event, lang: &str) {
     // article with a price movement in an unrelated secondary headline.
     let mut sectors = Vec::new();
     for (s, title) in card.sources.iter().zip(&headlines) {
-        if let Some(sector) = crate::markets::classify(title, &s.url)
-            && !sectors.contains(&sector.labels())
-        {
-            sectors.push(sector.labels());
+        if let Some(sector) = crate::markets::classify(title, &s.url) {
+            if !sectors.contains(&sector.labels()) {
+                sectors.push(sector.labels());
+            }
+            for detail in crate::markets::subsectors(title) {
+                if !sectors.contains(&detail) {
+                    sectors.push(detail);
+                }
+            }
         }
     }
     if !sectors.is_empty() {

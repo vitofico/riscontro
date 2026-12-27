@@ -1160,7 +1160,14 @@ function App({ access }: { access: Access }) {
               />
             )}
             {live && !multiOnly && scope === "all" && country === "all" && !query &&
-              !!edition.social?.length && <SocialDesk soften={live && !!profile.soften} explore={discover} posts={edition.social} events={events} lang={lang} choose={choose}/>}
+              (!!edition.social?.length||!!edition.socialNext) && <SocialDesk more={!edition.socialNext?undefined:async()=>{
+                const result=await api<Pick<Edition,"social"|"socialNext">>("leads?lang="+lang+"&after="+encodeURIComponent(edition.socialNext!));
+                setEdition(old=>{
+                  if(!old||old.social!==edition.social)return old;
+                  const seen=new Set(old.social.map(p=>p.id));
+                  return {...old,socialNext:result.socialNext,social:[...old.social,...result.social.filter(p=>!seen.has(p.id))]};
+                });
+              }} soften={live && !!profile.soften} explore={discover} posts={edition.social} events={events} lang={lang} choose={choose}/>}
           </div>
         </>}
         {edition && !detail && scope === "following" && (

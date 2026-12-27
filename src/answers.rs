@@ -465,6 +465,7 @@ fn validate(
             if article || kind == "correction" || quote.contains(['“', '«', '"', '„']) {
                 spans.push(crate::types::CitedPassage {
                     translation: None,
+                    translation_withheld: false,
                     source: source.into(),
                     text: quote.into(),
                 });

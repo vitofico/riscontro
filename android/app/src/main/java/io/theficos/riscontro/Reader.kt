@@ -34,6 +34,7 @@ internal data class Screen(
     val snapshot: Snapshot = Snapshot(), val ready: Boolean = false, val foreground: Boolean = false,
     val problem: Int? = null, val across: Across? = null, val answer: Answer? = null,
     val retryEdits: List<Edit> = emptyList(),
+    val progress: Int? = null,
     val generating: Boolean = false
 ) {
     val busy get() = foreground || generating
@@ -305,6 +306,8 @@ internal class Reader(private val app: Application) {
         withContext(Dispatchers.Main) { done(written) }
     }
 
+    @Volatile private var download: okhttp3.Call? = null
+    fun stopDownload() { download?.cancel() }
     fun refresh() = action { synchronize() }
     fun edit(vararg edits: Edit) = action(foreground = edits.isEmpty() || edits.needsForeground()) {
         if (data.session == null) return@action
@@ -364,7 +367,12 @@ internal class Reader(private val app: Application) {
 
     private fun synchronize(editsOnly: Boolean = false) {
         val session = data.session ?: return
-        val api = Api(session.origin, session)
+        val api = Api(session.origin, session,
+            progress = { value -> ui.update { it.copy(progress = value) } },
+            active = { call ->
+                download = call
+                ui.update { it.copy(progress = if (call == null) null else -1) }
+            })
         val (merged, initial, conflicted, system) = api.syncProfile(data, defaultLanguage)
         if (editsOnly && !conflicted && initial == null && data.canReuseEdition(merged, System.currentTimeMillis())) {
             persist(data.copy(profile = merged, followSystem = system, edits = emptyList(), archived = data.archived.filter { it.saved(merged) }))
@@ -392,7 +400,8 @@ internal class Reader(private val app: Application) {
             ui.update { it.copy(answer = null, across = null) }
         }
         persist(data.copy(profile = merged, followSystem = system, edits = emptyList(), archived = data.archivedFor(edition, merged),
-            edition = edition, editionLanguage = merged.language, editionTag = tag, lastRefresh = System.currentTimeMillis()))
+            edition = edition, editionLanguage = merged.language, editionTag = tag, lastRefresh = System.currentTimeMillis(),
+            lastDownload = if (edition === data.edition) data.lastDownload else System.currentTimeMillis()))
         if (cleanup.getBoolean("sources_pending", false)) {
             check(cleanup.edit().remove("sources_pending").commit())
         }
@@ -476,6 +485,13 @@ internal class Reader(private val app: Application) {
                     result.reading_fallback, result.source_reading, article = article != null,
                     sections = result.sections, coverage = result.coverage, insufficient = result.insufficient)) }
             }
+        }
+    }
+
+    fun correctionsOnly(enabled: Boolean) = action {
+        if (data.session != null) {
+            persist(data.copy(correctionsOnly = enabled))
+            manager.cancel(1)
         }
     }
 

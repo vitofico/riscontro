@@ -45,7 +45,7 @@ export function hasCited(story: Story, kind: "correction" | "overview") {
 
 // Only expose finance desks inside Markets. Keep selections portable
 // between languages using the paired canonical and translated tags.
-const sectors = new Set(["Stocks and bonds", "Companies", "Macroeconomics", "Commodities", "Currencies and crypto", "Personal finance"]);
+const sectors = new Set(["Stocks and bonds", "Companies", "Macroeconomics", "Commodities", "Currencies and crypto", "Personal finance", "Fixed income", "Equities", "Digital assets", "Foreign exchange"]);
 export const isSector = (key: string) => sectors.has(key);
 
 export function topicLabels(stories: Story[]) {

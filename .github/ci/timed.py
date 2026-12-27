@@ -1,4 +1,6 @@
 """Bound smoke processes including their browser descendants."""
+import json
+from pathlib import Path
 import os
 import signal
 import subprocess
@@ -19,4 +21,9 @@ except subprocess.TimeoutExpired:
         proc.wait()
     sys.exit(124)
 finally:
-    print(sys.argv[2], "elapsed seconds", round(time.monotonic()-start, 2))
+    elapsed = round(time.monotonic()-start, 2)
+    print(sys.argv[2], "elapsed seconds", elapsed)
+    if os.getenv("RISCONTRO_CI_REPORT"):
+        name = Path(sys.argv[2]).stem
+        (Path(os.environ["RISCONTRO_CI_REPORT"]) / (name+".timing.json")).write_text(
+            json.dumps(dict(suite=name, elapsed=elapsed, exit_code=proc.returncode)))

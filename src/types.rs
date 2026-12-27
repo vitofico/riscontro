@@ -97,6 +97,8 @@ pub fn evidence_version(sources: &[Source]) -> i32 {
 pub struct CitedPassage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translation: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub translation_withheld: bool,
     pub source: String,
     pub text: String,
 }
