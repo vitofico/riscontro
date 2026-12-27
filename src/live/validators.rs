@@ -17,7 +17,7 @@ pub(super) fn key(feed: &Feed) -> String {
     // Change the revision on parser changes to force a fresh representation.
     digest(
         serde_json::to_vec(&(
-            "item-language-v1",
+            "source-credit-v2",
             if super::market_day(feed) {
                 "rss-market-day-v2"
             } else if feed.excerpt {
@@ -220,9 +220,9 @@ pub(super) async fn save(db: Option<&Client>, feed: &Feed, headers: &HeaderMap, 
         return;
     }
     let payload = Snapshot::new(feed, headers, rows)
-        .and_then(|entry| serde_json::to_value(entry).ok())
+        .and_then(|entry| serde_json::to_string(&entry).ok())
         .filter(|value| {
-            let fits = value.to_string().len() < 160 * 1024;
+            let fits = value.len() < 160 * 1024;
             if !fits {
                 eprintln!("RSS snapshot exceeds cache size limit for {}", feed.outlet);
             }
@@ -230,7 +230,7 @@ pub(super) async fn save(db: Option<&Client>, feed: &Feed, headers: &HeaderMap, 
         });
     let result = if let Some(value) = payload {
         db.execute(
-            "INSERT INTO rss_cache(feed_key,payload) VALUES ($1,$2)
+            "INSERT INTO rss_cache(feed_key,payload) VALUES ($1,$2::text::jsonb)
                     ON CONFLICT(feed_key) DO UPDATE SET fetched=now(),payload=excluded.payload",
             &[&key(feed), &value],
         )
@@ -358,6 +358,54 @@ mod tests {
         .unwrap();
         assert!(read(Some(&db), &feed).await.is_none());
         save(Some(&db), &feed, &headers, std::slice::from_ref(&source)).await;
+        let url = std::env::var("RISCONTRO_CATALOGUE_TEST_URL").unwrap();
+        let database = crate::store::Database::new(url, "test".into());
+        let writer = database.connect().await.unwrap();
+        let cleaner = database.connect().await.unwrap();
+        let schema = format!("race_{}", uuid::Uuid::new_v4().simple());
+        writer.batch_execute(&format!("CREATE SCHEMA {schema}; SET search_path TO {schema}; CREATE TABLE rss_cache (LIKE riscontro_live.rss_cache INCLUDING ALL);")).await.unwrap();
+        cleaner
+            .batch_execute(&format!("SET search_path TO {schema}; BEGIN"))
+            .await
+            .unwrap();
+        save(
+            Some(&writer),
+            &feed,
+            &headers,
+            std::slice::from_ref(&source),
+        )
+        .await;
+        writer
+            .batch_execute("UPDATE rss_cache SET fetched=now()-interval '25 hours'")
+            .await
+            .unwrap();
+        writer.batch_execute("BEGIN").await.unwrap();
+        save(
+            Some(&writer),
+            &feed,
+            &headers,
+            std::slice::from_ref(&source),
+        )
+        .await;
+        let release = async {
+            for _ in 0..100 {
+                if writer.query_one("SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND locktype='transactionid' AND transactionid=pg_current_xact_id()::text::xid)",&[]).await.unwrap().get::<_,bool>(0){
+                    writer.batch_execute("COMMIT").await.unwrap();
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            panic!("prune never waited on the replacement");
+        };
+        tokio::join!(prune(&cleaner, std::slice::from_ref(&feed)), release);
+        cleaner.batch_execute("COMMIT").await.unwrap();
+        assert!(read(Some(&cleaner), &feed).await.is_some());
+        writer
+            .batch_execute(&format!(
+                "DROP TABLE {schema}.rss_cache; DROP SCHEMA {schema}"
+            ))
+            .await
+            .unwrap();
         headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
         save(Some(&db), &feed, &headers, &[source]).await;
         assert!(read(Some(&db), &feed).await.is_none());
@@ -409,6 +457,7 @@ mod intake_tests {
         assert!(s.update_only);
         assert!(s.text.contains("local project"));
         assert!(!serde_json::to_string(s).unwrap().contains("BODY_SENTINEL"));
+        assert_eq!(s.origin_basis, "author");
         assert_eq!(s.joint_agencies, ["EFE", "Reuters"]);
         assert_eq!(s.origin, "unknown");
     }
@@ -430,7 +479,12 @@ mod intake_tests {
         assert!(restricted.text.is_empty() && restricted.byline.is_empty());
         assert_eq!(restricted.published_at, "2026-12-23T23:15:00Z");
         assert_eq!(restricted.updated_at, "2026-12-24T00:15:00Z");
+        assert_eq!(restricted.source_time, "2026-12-24T00:15:00+01:00");
         assert_eq!(restricted.format, "video");
+        assert_eq!(restricted.origin_basis, "publisher");
+        let mut renamed = feed.clone();
+        renamed.outlet = "ISTAT".into();
+        assert_eq!(parse(&renamed).publisher_id, restricted.publisher_id);
         feed.excerpt = true;
         let report = parse(&feed);
         assert_eq!(report.byline, "Example Writer");
@@ -508,4 +562,35 @@ fn relative_links_and_rejection_reasons() {
     assert_eq!((intake.missing_title, intake.invalid_destination), (1, 1));
     assert_eq!(rows[0].url, "https://news.example.org/A/B/news");
     assert_eq!(rows[0].byline, "Alpha, Bravo, Charlie …");
+}
+
+#[test]
+fn snapshot_storage_buffers() {
+    let mut snapshot = Snapshot {
+        channel: "bench".into(),
+        etag: Some("one".into()),
+        modified: None,
+        rows: vec![Source::default(); 25],
+    };
+    for row in &mut snapshot.rows {
+        row.title = "x".repeat(5700);
+    }
+    let old = serde_json::to_value(&snapshot).unwrap();
+    let buffer = serde_json::to_string(&snapshot).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&buffer).unwrap(),
+        old
+    );
+    assert!((140 * 1024..160 * 1024).contains(&buffer.len()));
+    let old_strings: usize = old["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["title"].as_str().unwrap().len())
+        .sum();
+    println!(
+        "{} bytes, previous intermediate title allocations alone {} bytes, direct path 0 intermediate titles",
+        buffer.len(),
+        old_strings
+    );
 }

@@ -138,6 +138,31 @@ mod tests {
     }
 
     #[test]
+    fn year_of_merges() {
+        let mut current = [story("seed", &["seed"], &[])];
+        let start = std::time::Instant::now();
+        for day in 1..=365 {
+            let id = day.to_string();
+            let previous = [current[0].clone(), story(&id, &[&id], &[])];
+            current = [story("seed", &["seed", &id], &[])];
+            retain_ids(&mut current, &previous);
+        }
+        let aliases = &current[0].aliases;
+        assert_eq!(aliases.len(), 365);
+        let build = start.elapsed();
+        let lookup = std::time::Instant::now();
+        for day in 1..=365 {
+            assert!(aliases.contains(&format!("live-{day}")));
+        }
+        println!(
+            "365 editions, {} aliases, build {:?}, lookup {:?}",
+            aliases.len(),
+            build,
+            lookup.elapsed()
+        );
+    }
+
+    #[test]
     fn merged_ids_and_inherited_aliases_survive_reordering_and_seed_expiry() {
         let mut previous = [
             story("a", &["a", "d"], &["old"]),

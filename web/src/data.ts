@@ -37,6 +37,10 @@ export type Claim = {
 };
 export type Article = {
   context_only?: boolean;
+  source_time?:string;
+  publisher_id?:string;
+  origin_basis?:"author"|"title"|"excerpt"|"publisher";
+  credit_kind?:"partner"|"adaptation";
   joint_agencies?: string[];
   update_only?: boolean;
   clipped_title?: boolean;

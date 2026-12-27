@@ -252,6 +252,8 @@ try {
   const saved = await request(a, profile, write);
   assert.ok(saved.revision > original.revision);
   assert.deepEqual(saved.profile, write.profile);
+  assert.deepEqual(await request(a, profile + "?since=" + saved.revision), {revision:saved.revision, unchanged:true});
+  assert.deepEqual(await request(a, profile + "?since=" + original.revision), saved);
   await request(
     tablet,
     profile,

@@ -1,6 +1,14 @@
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Source {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub publisher_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin_basis: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source_time: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub credit_kind: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub translations: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

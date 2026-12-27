@@ -111,8 +111,12 @@ export function importedProfile() {
     return null;
   }
 }
-export async function fetchProfile(api: Requester) {
-  const result = await api<Revision>("me/profile");
+export async function fetchProfile(api: Requester, known?: Revision):Promise<Revision> {
+  const result = await api<Revision & {unchanged?: boolean}>("me/profile" + (known ? "?since="+known.revision : ""));
+  if (result.unchanged) {
+    if (!known || known.revision !== result.revision) throw new Error("invalid");
+    return known;
+  }
   if (!Number.isSafeInteger(result.revision) || result.revision < 0)
     throw new Error("invalid");
   if (result.profile) {
@@ -270,7 +274,7 @@ export function useSync(
     const { api } = account;
     status(true);
     const task = (async () => {
-      if (refresh) accept(await fetchProfile(api));
+      if (refresh) accept(await fetchProfile(api,{revision:revision.current,profile:base.current}));
       let retries = 0;
       while (active.current && !same(base.current, current.current)) {
         const sent = current.current;
@@ -325,7 +329,13 @@ export function useSync(
     let timer:number;
     function schedule(){
       timer=window.setTimeout(async()=>{
-        if (!document.hidden) await flush(true);
+        if (!document.hidden && account) {
+          await sharePoll(account.id, () => revision.current, async () => {
+            if (!active.current || pending.current || document.hidden) return false;
+            await flush(true);
+            return retryCount.current===0;
+          });
+        }
         if (active.current) schedule();
       },60000*2**Math.min(4,retryCount.current));
     }
@@ -350,4 +360,25 @@ export function useSync(
     void flush();
   }
   return { acknowledged, conflict, resolve, failure, failed:!!failure, syncing, retry: () => void flush(true) };
+}
+
+// Store only the time and revision. A tab with an older revision must still
+// fetch its own authenticated copy. Focus and reconnect always bypass this.
+export async function sharePoll(id:string, revision:()=>number, poll:()=>Promise<boolean>){
+  const key="riscontro.poll.1."+id;
+  if (!navigator.locks) { await poll(); return; }
+  let started=false;
+  try {
+    await navigator.locks.request(key, async()=>{
+      started=true;
+      try {
+        const last=JSON.parse(localStorage.getItem(key) || "null");
+        const elapsed=Date.now()-last?.time;
+        if(last?.revision===revision() && elapsed>=0 && elapsed<55000) return;
+      } catch { /* Storage is optional. */ }
+      if(await poll()){
+        try { localStorage.setItem(key,JSON.stringify({time:Date.now(),revision:revision()})); } catch { /* private browsing */ }
+      }
+    });
+  } catch { if(!started) await poll(); }
 }

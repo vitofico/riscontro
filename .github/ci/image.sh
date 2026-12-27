@@ -4,20 +4,28 @@ image=$1
 revision=$2
 net=$(docker network create "riscontro-smoke-$$")
 app=
+probe_client=
+volume=
 db=
 cleanup() {
+  if [[ -n $probe_client ]]; then docker rm -f "$probe_client" >/dev/null; fi
   if [[ -n $app ]]; then docker rm -f "$app" >/dev/null; fi
   if [[ -n $db ]]; then docker rm -fv "$db" >/dev/null; fi
+  if [[ -n $volume ]]; then docker volume rm "$volume" >/dev/null; fi
   docker network rm "$net" >/dev/null
 }
 trap cleanup EXIT
 password=$(openssl rand -hex 24)
 owner=$(openssl rand -hex 24)
-db=$(docker run -d --network "$net" --network-alias db -e POSTGRES_USER=riscontro -e POSTGRES_PASSWORD="$password" postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325)
+volume=$(docker volume create)
+start_db() {
+db=$(docker run -d -v "$volume:/var/lib/postgresql/data" --network "$net" --network-alias db -e POSTGRES_USER=riscontro -e POSTGRES_PASSWORD="$password" postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325)
 for _ in {1..60}; do
   if docker exec "$db" pg_isready -h 127.0.0.1 -U riscontro >/dev/null; then break; fi
   sleep 1
 done
+}
+start_db
 start_app() {
 app=$(docker run -d --network "$net" --read-only -e OWNER_PASSWORD="$owner" -e BIND=127.0.0.1:3917 -e RISCONTRO_MODE=demo -e DATABASE_URL="postgres://riscontro:$password@db/riscontro" "$@" )
 }
@@ -51,7 +59,11 @@ if sys.argv[1]:
     assert get("/revision") == sys.argv[1]
     build=json.loads(get("/version"))
     assert build["revision"]==sys.argv[1] and len(build["catalogue_sha256"])==64
-assert "<title>Riscontro</title>" in get("/")
+import re
+page = get("/")
+assert "<title>Riscontro</title>" in page
+assets = re.findall(r'(?:src|href)="(/assets/[^"]+\.(?:js|css))"',page)
+assert assets and all(len(get(asset))>100 for asset in assets)
 body = json.dumps(dict(username="owner", password=os.environ["OWNER_PASSWORD"])).encode()
 with client.open(Request(origin + "/auth/login", data=body, headers={"Content-Type": "application/json", "Origin": origin}), timeout=10) as login:
     user = json.load(login)["user"]
@@ -64,23 +76,62 @@ then
   exit 1
 fi
 }
-start_app "$image"
-probe "$revision"
 
 # Only a temporary database is used. It must survive the explicit restart.
 sql() {
   docker exec -i "$db" psql -X -v ON_ERROR_STOP=1 -Atq -U riscontro -c 'SET search_path=riscontro_demo' -f -
 }
+if [[ $# -ge 3 ]]; then
+  [[ $3 =~ @sha256:[0-9a-f]{64}$ ]]
+  start_app --platform linux/amd64 "$3"
+  probe ""
+else
+  start_app "$image"
+  probe "$revision"
+fi
 sql <<'SQL'
 UPDATE accounts SET profile='{"saved":["rent-vote"]}' WHERE username='owner';
 INSERT INTO attempts(reader,automatic,fingerprint,state) SELECT reader,true,'1','failed' FROM accounts WHERE username='owner';
 SQL
+docker rm -f "$app" >/dev/null
+app=
+docker stop "$db" >/dev/null
+docker rm "$db" >/dev/null
+db=
+start_db
+start_app "$image"
+probe "$revision"
 docker restart "$db" >/dev/null
 for _ in {1..60}; do
   if docker exec "$db" pg_isready -h 127.0.0.1 -U riscontro >/dev/null; then break; fi
   sleep 1
 done
 probe "$revision"
+
+# Hold a real HTTP POST open until the server confirms body admission.
+probe_client=$(docker run -d --network "container:$app" --entrypoint python "$image" -uc '
+import socket, time
+s=socket.create_connection(("127.0.0.1",3917),timeout=15)
+s.sendall(b"POST /auth/login HTTP/1.1\r\nHost: 127.0.0.1:3917\r\nOrigin: http://127.0.0.1:3917\r\nContent-Type: application/json\r\nContent-Length: 2\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n")
+f=s.makefile("rb")
+assert b"100 Continue" in f.readline()
+while f.readline().strip(): pass
+print("admitted")
+time.sleep(3)
+s.sendall(b"{}")
+status=f.readline()
+print(status)
+assert status.split()[1] in (b"400",b"422")
+')
+for _ in {1..30}; do
+  if docker logs "$probe_client" | grep -q admitted; then break; fi
+  sleep .1
+done
+docker logs "$probe_client" | grep -q admitted
+docker stop -t 20 "$app" >/dev/null
+test "$(docker inspect -f '{{.State.ExitCode}}' "$app")" = 0
+docker logs "$probe_client"
+test "$(docker wait "$probe_client")" = 0
 
 if [[ $# -ge 3 ]]; then
   [[ $3 =~ @sha256:[0-9a-f]{64}$ ]]

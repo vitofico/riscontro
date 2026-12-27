@@ -154,3 +154,17 @@ it("identifies body matches, expansions and hidden material",()=>{
   expect(searchHit(story,"rent")?.synonym).toBe("rent");
   expect(searchHit({...story,sources:[{...report,local_only:true}]},"banco")).toBeUndefined();
 });
+
+it.runIf(import.meta.env.VITE_SEARCH_BENCH==="1")("times 5000 stories across typing prefixes",()=>{
+  const rows=Array.from({length:5000},(_,i)=>({...story,id:String(i),title:story.title+" "+i}));
+  const samples:number[]=[];
+  const keys="banco de españa";
+  for(let i=0;i<60;i++){
+    const q=keys.slice(0,1+i%keys.length);
+    const start=performance.now();
+    const results=search(rows,"all",q,empty,new Set());
+    samples.push(performance.now()-start);
+    expect(results).toHaveLength(find(q).length*5000);
+  }
+  console.info("5000 stories, filter p95 ms",samples.sort((a,b)=>a-b)[56]);
+},60000);

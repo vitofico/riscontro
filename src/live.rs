@@ -415,7 +415,54 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
         .or_else(|| agency(&title, &text))
         .or_else(|| agency(&byline, ""))
         .map_or_else(|| feed.outlet.clone(), str::to_owned);
+    let publisher_id = Url::parse(&url)
+        .ok()?
+        .host_str()?
+        .trim_start_matches("www.")
+        .to_owned();
+    let origin_basis = if wire.is_some() || agency(&byline, "").is_some() {
+        "author"
+    } else if agency(&title, "").is_some() {
+        "title"
+    } else if origin != feed.outlet {
+        "excerpt"
+    } else {
+        "publisher"
+    };
+    let credits = byline.to_lowercase();
+    let credit_kind = if [
+        "in partnership with",
+        "in collaborazione con",
+        "en colaboración con",
+        "en partenariat avec",
+        "in zusammenarbeit mit",
+        "joint investigation",
+    ]
+    .iter()
+    .any(|term| credits.contains(term))
+    {
+        "partner"
+    } else if wire.is_some()
+        && [
+            "additional reporting",
+            "adapted by",
+            "con aportaciones",
+            "adattamento",
+            "avec la rédaction",
+            "bearbeitet von",
+        ]
+        .iter()
+        .any(|term| credits.contains(term))
+    {
+        "adaptation"
+    } else {
+        ""
+    };
     Some(Source {
+        publisher_id,
+        origin_basis: origin_basis.into(),
+        source_time: String::new(),
+        credit_kind: credit_kind.into(),
         translations,
         joint_agencies,
         clipped_title,
@@ -470,6 +517,50 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
     })
 }
 
+// feed-rs normalizes dates to UTC. Preserve explicit offsets for display
+// only if both the entry position and parsed instant agree.
+fn source_times(bytes: &[u8]) -> Vec<Vec<DateTime<chrono::FixedOffset>>> {
+    use quick_xml::events::Event;
+    let mut xml = quick_xml::Reader::from_reader(bytes);
+    let mut dates = Vec::new();
+    let mut inside = false;
+    let mut current = Vec::new();
+    loop {
+        match xml.read_event() {
+            Ok(Event::Start(e)) if matches!(e.local_name().as_ref(), b"entry" | b"item") => {
+                if inside {
+                    return Vec::new();
+                }
+                inside = true;
+            }
+            Ok(Event::End(e)) if matches!(e.local_name().as_ref(), b"entry" | b"item") => {
+                dates.push(std::mem::take(&mut current));
+                inside = false;
+            }
+            Ok(Event::Start(e))
+                if inside
+                    && matches!(
+                        e.local_name().as_ref(),
+                        b"published" | b"pubDate" | b"updated" | b"date"
+                    ) =>
+            {
+                if let Ok(value) = xml.read_text(e.name())
+                    && value.len() < 80
+                    && let Ok(value) = std::str::from_utf8(value.as_ref())
+                    && let Ok(time) = DateTime::parse_from_rfc3339(value.trim())
+                        .or_else(|_| DateTime::parse_from_rfc2822(value.trim()))
+                {
+                    current.push(time);
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => return Vec::new(),
+            _ => {}
+        }
+    }
+    dates
+}
+
 fn parse_reports(
     feed: &Feed,
     bytes: &[u8],
@@ -491,7 +582,12 @@ fn parse_reports(
     intake.received = parsed.entries.len();
     let mut seen = HashSet::new();
     let mut rows = Vec::new();
-    for entry in parsed.entries {
+    let times = if market_day(feed) {
+        vec![]
+    } else {
+        source_times(bytes)
+    };
+    for (index, entry) in parsed.entries.into_iter().enumerate() {
         let Some(published) = entry.published.or(entry.updated) else {
             intake.rejected += 1;
             continue;
@@ -514,10 +610,17 @@ fn parse_reports(
             intake.rejected += 1;
             continue;
         }
-        let Some(row) = report(feed, entry) else {
+        let Some(mut row) = report(feed, entry) else {
             intake.rejected += 1;
             continue;
         };
+        if times.len() == intake.received
+            && let Some(local) = times
+                .get(index)
+                .and_then(|dates| dates.iter().find(|time| **time == published))
+        {
+            row.source_time = local.to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+        }
         if seen.insert(row.id.clone()) {
             rows.push(row);
         } else {

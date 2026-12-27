@@ -94,18 +94,26 @@ fn validate(value: &Value) -> Result<()> {
     Ok(())
 }
 
+#[derive(Deserialize)]
+pub(super) struct Since {
+    since: Option<i64>,
+}
 pub(super) async fn read(
+    axum::extract::Query(query): axum::extract::Query<Since>,
     State(a): State<Access>,
     Extension(user): Extension<User>,
 ) -> Result<Json<Value>> {
     let db = a.0.db.connect().await?;
     let row = db
         .query_opt(
-            "SELECT revision,profile FROM accounts WHERE reader=$1 AND NOT disabled",
-            &[&user.id],
+            "SELECT revision,CASE WHEN revision=$2 THEN NULL ELSE profile END FROM accounts WHERE reader=$1 AND NOT disabled",
+            &[&user.id,&query.since],
         )
         .await?
         .ok_or(Error("session"))?;
+    if query.since == Some(row.get::<_, i64>(0)) {
+        return Ok(Json(json!({"revision":query.since,"unchanged":true})));
+    }
     Ok(Json(
         json!({"revision":row.get::<_,i64>(0),"profile":row.get::<_,Option<Value>>(1)}),
     ))

@@ -115,6 +115,13 @@ export function Evidence({
       </div>
     );
   }
+  const credit={
+    en:["Author credit","Inferred from headline","Inferred from excerpt","Publisher by default","Joint investigation or partnership","Staff adaptation"],
+    it:["Firma","Dal titolo","Dall’estratto","Editore predefinito","Inchiesta congiunta o collaborazione","Adattamento della redazione"],
+    fr:["Signature","D’après le titre","D’après l’extrait","Éditeur par défaut","Enquête conjointe ou partenariat","Adaptation de la rédaction"],
+    es:["Firma","Según el titular","Según el extracto","Editor por defecto","Investigación conjunta o colaboración","Adaptación de la redacción"],
+    de:["Autorenangabe","Aus dem Titel","Aus dem Auszug","Standardmäßig Verlag","Gemeinsame Recherche oder Partnerschaft","Redaktionelle Bearbeitung"]
+  }[lang];
   const published = Date.parse(s.published_at ?? "");
   return (
     <section
@@ -148,6 +155,7 @@ export function Evidence({
               dateStyle: "medium",
               timeStyle: "long",
             })}
+            {s.source_time && <> · {s.outlet} <bdi>{s.source_time.replace("T"," ")}</bdi></>}
           </time>
         ) : (
           r("day") + " · " + date(s.date, lang)
@@ -157,6 +165,8 @@ export function Evidence({
         <small>
           {t(s.primary ? "institution" : "origin")} ·{" "}
           {s.joint_agencies?.join(" · ") || s.origin || t("unknownOrigin")}
+          {s.origin_basis && <> · {credit[{author:0,title:1,excerpt:2,publisher:3}[s.origin_basis]]}</>}
+          {s.credit_kind && <> · {credit[s.credit_kind==="partner"?4:5]}</>}
         </small>
       )}
       {s.updated_at &&
