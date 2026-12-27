@@ -48,3 +48,13 @@ test("resolve unambiguous aliases once, preferring current IDs",()=>{
   expect(filterLeads([base],[story,{...story,id:"other"}],defaultFilters)[0].links).toEqual([]);
   expect(filterLeads([base],[story,...events],defaultFilters)[0].links).toEqual([story,...events]);
 });
+
+test("time windows use exact instants, independently of story-only search and grouping",()=>{
+  const stories=[{...events[0],title:"Astronomy"}];
+  const now=Date.parse(base.published_at!)+86400000;
+  const filters={...defaultFilters,hours:"24",query:"astronomy",scope:"story"};
+  expect(filterLeads(posts,stories,filters,now)[0].hidden).toBe(1);
+  expect(filterLeads(posts,stories,filters,now+1)).toHaveLength(0);
+  const a={...base,related:["available"]};
+  expect(filterLeads([a,{...a,id:"other"}],stories,{...filters,group:"yes"},now)[0].others).toHaveLength(1);
+});

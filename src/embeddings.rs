@@ -82,9 +82,43 @@ pub async fn update(
         revisions.clear();
         eprintln!("Headline embeddings incomplete. Using lexical matching for this edition.");
     } else {
+        eprintln!(
+            "Vector refresh usable={} lexical_only={}",
+            staged.len(),
+            staged.is_empty()
+        );
         *vectors = staged;
         *revisions = next;
     }
+}
+
+// Count unique titles before sending any paid request. Bound both the
+// estimated token volume and the item count. An oversized title travels alone.
+fn batch_len(items: &[&Source]) -> usize {
+    let mut budget = 1024usize;
+    for (at, item) in items.iter().take(12).enumerate() {
+        let estimate = item.title.len().div_ceil(3);
+        if estimate > budget {
+            return at.max(1);
+        }
+        budget -= estimate;
+    }
+    items.len().min(12)
+}
+
+fn plan(items: &mut Vec<&Source>, limit: usize, round: usize) {
+    let mut counts = HashMap::new();
+    for s in items.iter() {
+        *counts.entry(&s.lang).or_insert(0usize) += 1;
+    }
+    // Less represented languages go first on the first pass. Move the
+    // starting title across rounds even if the previous first batch failed.
+    items.sort_by_key(|s| counts[&s.lang]);
+    if !items.is_empty() {
+        let offset = round % items.len();
+        items.rotate_left(offset);
+    }
+    items.truncate(limit);
 }
 
 async fn refresh(
@@ -145,6 +179,26 @@ async fn refresh(
         }
         ids.push(&s.id);
     }
+    let pending_ids: usize = by_key.values().map(Vec::len).sum();
+    let distinct = pending.len();
+    let (limit, round) = if db.is_some() {
+        static ROUND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let limit = env::var("SVINCOLO_EMBEDDINGS_MAX_TITLES")
+            .map(|v| v.parse::<usize>().unwrap_or(0))
+            .unwrap_or(usize::MAX);
+        (
+            limit,
+            ROUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        )
+    } else {
+        (usize::MAX, 0)
+    };
+    plan(&mut pending, limit, round);
+    eprintln!(
+        "Vector refresh distinct={distinct} duplicate_savings={} deferred={}",
+        pending_ids - distinct,
+        distinct - pending.len()
+    );
     if pending.is_empty() {
         return Ok(());
     }
@@ -155,7 +209,11 @@ async fn refresh(
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|_| ())?;
-    for batch in pending.chunks(12) {
+    let mut rest = pending.as_slice();
+    while !rest.is_empty() {
+        let (batch, tail) = rest.split_at(batch_len(rest));
+        rest = tail;
+        let started = std::time::Instant::now();
         let input: Vec<_> = batch.iter().map(|s| &s.title).collect();
         let mut response=client.post(endpoint.url.clone()).bearer_auth(&endpoint.token)
             .header("x-svincolo-no-retry","true")
@@ -172,6 +230,12 @@ async fn refresh(
             bytes.extend_from_slice(&chunk);
         }
         let embeddings = decode(&bytes, batch.len())?;
+        eprintln!(
+            "Vector request titles={} bytes={} elapsed_ms={}",
+            batch.len(),
+            bytes.len(),
+            started.elapsed().as_millis()
+        );
         if vectors
             .values()
             .next()
@@ -377,4 +441,30 @@ mod tests {
         assert_eq!(vectors["syndicated"], vectors[&sources[0].id]);
         task.abort();
     }
+}
+
+#[test]
+fn plans_bounded_batches_and_rotates_languages() {
+    let sources: Vec<_> = ["en", "en", "en", "fr"]
+        .into_iter()
+        .enumerate()
+        .map(|(id, lang)| Source {
+            id: id.to_string(),
+            lang: lang.into(),
+            title: "a".repeat(1550),
+            ..Default::default()
+        })
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    for round in 0..sources.len() {
+        let mut batch = sources.iter().collect();
+        plan(&mut batch, 2, round);
+        assert_eq!(batch.len(), 2);
+        if round == 0 {
+            assert_eq!(batch[0].lang, "fr");
+        }
+        assert_eq!(batch_len(&batch), 1);
+        seen.insert(&batch[0].id);
+    }
+    assert_eq!(seen.len(), 4);
 }

@@ -6,7 +6,7 @@ import type { Requester } from "./session";
 
 export type Preferences = Omit<
   Profile,
-  "signals" | "corrections" | "soften" | "exports"
+  "signals" | "corrections" | "soften" | "exports" | "savedDays"
 > & { language: Language };
 export type Revision = { revision: number; profile: Preferences | null };
 export type AccountSync = { api: Requester; id: string; initial: Revision };

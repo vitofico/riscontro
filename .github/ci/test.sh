@@ -8,7 +8,7 @@ cc --version
 export POSTGRES_PASSWORD
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 db=$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_USER=riscontro -e POSTGRES_PASSWORD \
-  -e TZ=Europe/Madrid --tmpfs /var/lib/postgresql/data postgres:17-alpine)
+  -e TZ=Europe/Madrid --tmpfs /var/lib/postgresql/data postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325)
 work=$(mktemp -d)
 cleanup(){
   trap - EXIT

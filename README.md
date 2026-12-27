@@ -151,3 +151,24 @@ effective country pins before starting the server. Codes are case insensitive.
 Coverage version 2 keeps the original byDate counter order. Read details using
 additionalFields. The largest-origin count counts a story once per known
 non-primary origin. Stories may contribute to several origins.
+
+### Local installation checks
+
+Run **bash scripts/installation.sh** with the same Compose environment as the
+live stack. It checks PostgreSQL, the age of the latest verified publication
+and application readiness. The app and database each keep three 10 MB log
+files. The public /version endpoint reports the compiled catalogue digest
+even when an operator supplies a separate feed list.
+
+Build the **server** Docker target to omit the translation packages on hosts
+without a local worker. The default **runtime** target supports both roles.
+Review weekly Docker dependency updates. For each PostgreSQL refresh resolve
+the manifest digest with **docker buildx imagetools inspect postgres:17-alpine**
+and update the matching references in compose.yaml and both CI shell scripts
+in the same review. Require the restore rehearsal and image smoke before merging.
+
+Use **SVINCOLO_EMBEDDINGS_MAX_TITLES** to cap the number of uncached distinct
+headlines sent per refresh. Zero or malformed values disable new requests.
+The default has no title quota. The 90 second deadline remains in effect.
+Deferred titles use lexical matching until a later refresh. Inspect vector
+refresh and cache logs for counts, rejected rows and elapsed request times.

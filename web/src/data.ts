@@ -42,6 +42,7 @@ export type Article = {
   clipped_title?: boolean;
   keywords?: string;
   related?: string[];
+  reasons?:Record<string,string[]>;
   id: string;
   outlet: string;
   url: string;

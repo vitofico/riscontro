@@ -1,10 +1,15 @@
+x-log: &bounded
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
 services:
   db:
+    logging: *bounded
     ports: !reset []
     environment:
       POSTGRES_PASSWORD: ${RISCONTRO_DB_PASSWORD:?Set a unique hexadecimal database password}
     restart: unless-stopped
   app:
+    logging: *bounded
     build: .
     ports: ["127.0.0.1:3917:3917"]
     environment:

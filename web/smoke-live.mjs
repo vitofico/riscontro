@@ -639,6 +639,19 @@ try {
     assert.ok(!html.includes("What happened?"));
     assert.ok(!html.includes("https://example.org/report"));
     assert.ok(!html.includes("Parlamento 2"));
+    const offline=await browser.newContext({viewport:{width:320,height:640},offline:true});
+    try{
+      const paper=await offline.newPage();
+      await paper.setContent(html);
+      const links=paper.locator('a[href^="#"]');
+      assert.ok(await links.count()>0);
+      assert.ok(await links.evaluateAll(nodes=>nodes.every(a=>document.getElementById(a.hash.slice(1)))));
+      await links.first().click();
+      assert.ok(await paper.locator(":target").count());
+      await paper.emulateMedia({media:"print"});
+      await paper.locator("h1").evaluate(h=>h.textContent="Donaudampfschifffahrt".repeat(40));
+      assert.ok(await paper.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }finally{await offline.close()}
     await download.delete();
     await bulk.last().click();
     assert.equal(await picker.locator(".choices input:checked").count(), 1);

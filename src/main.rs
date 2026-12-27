@@ -771,8 +771,22 @@ fn managed_token() -> std::result::Result<Option<Arc<String>>, &'static str> {
     Ok(Some(Arc::new(token.to_owned())))
 }
 
+fn build_info() -> serde_json::Value {
+    use sha2::{Digest, Sha256};
+    serde_json::json!({
+        "revision": option_env!("RISCONTRO_REVISION").unwrap_or("development"),
+        "catalogue_sha256": Sha256::digest(include_bytes!("../sources.json")).iter().map(|b| format!("{b:02x}")).collect::<String>(),
+        "schema": 1,
+        "package": env!("CARGO_PKG_VERSION")
+    })
+}
+
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    if env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", build_info());
+        return Ok(());
+    }
     if env::args().nth(1).as_deref() == Some("feed-review") {
         let path = env::args()
             .nth(2)
@@ -933,6 +947,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             "/revision",
             get(|| async { option_env!("RISCONTRO_REVISION").unwrap_or("development") }),
         )
+        .route("/version", get(|| async { axum::Json(build_info()) }))
         .route("/healthz", get(|| async { "ok" }))
         .route(
             "/readyz",

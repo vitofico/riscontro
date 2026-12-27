@@ -1269,11 +1269,12 @@ function App({ access }: { access: Access }) {
                     lang={lang}
                     live={live}
                     history={profile.exports}
+                    savedDays={profile.savedDays}
                     soften={live && !!profile.soften}
-                    onDownload={(downloaded) => {
+                    onDownload={(downloaded,options) => {
                       setProfile((p) => ({
                         ...p,
-                        exports: recordExport(p, downloaded, lang),
+                        exports: recordExport(p, downloaded, lang,options),
                       }));
                     }}
                   />
@@ -1447,7 +1448,9 @@ function App({ access }: { access: Access }) {
                           saved.includes(id),
                         ),
                       );
-                      setProfile({ ...profile, saved, exports });
+                      const savedDays=Object.fromEntries(Object.entries(profile.savedDays??{}).filter(([id])=>saved.includes(id)));
+                      if(saved.includes(story.id))savedDays[story.id]=calendarDay(Date.now());
+                      setProfile({ ...profile, saved, exports, savedDays });
                     }}
                   >
                     <Bookmark size={16} />

@@ -38,7 +38,12 @@ pub(super) async fn restore(
     current: &Revisions,
 ) -> Result<(), tokio_postgres::Error> {
     let mut missing = HashMap::<Key, Vec<&String>>::new();
-    let active: Vec<_> = current.values().map(|key| key.to_vec()).collect();
+    let active: Vec<_> = current
+        .values()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .map(|key| key.to_vec())
+        .collect();
     db.execute(
         "DELETE FROM headline_vectors WHERE NOT (revision=ANY($1::bytea[]))",
         &[&active],
@@ -51,6 +56,7 @@ pub(super) async fn restore(
     }
     let keys: Vec<_> = missing.keys().map(|key| key.to_vec()).collect();
     let mut dimensions = vectors.values().next().map(Vec::len);
+    let (mut length, mut norm, mut found) = (0, 0, 0);
     for chunk in keys.chunks(64) {
         for row in db
             .query(
@@ -62,7 +68,14 @@ pub(super) async fn restore(
             let Ok(key) = Key::try_from(row.get::<_, &[u8]>(0)) else {
                 continue;
             };
-            let Some(vector) = unpack(row.get(1)) else {
+            found += 1;
+            let bytes: &[u8] = row.get(1);
+            let Some(vector) = unpack(bytes) else {
+                if !(4..=16384).contains(&bytes.len()) || !bytes.len().is_multiple_of(4) {
+                    length += 1;
+                } else {
+                    norm += 1;
+                }
                 continue;
             };
             let Some(ids) = missing.get(&key) else {
@@ -80,6 +93,12 @@ pub(super) async fn restore(
             }
         }
     }
+    eprintln!(
+        "Vector cache keys={} hit={} absent={} rejected_length={length} rejected_norm={norm}",
+        keys.len(),
+        found - length - norm,
+        keys.len() - found
+    );
     Ok(())
 }
 
@@ -90,6 +109,9 @@ pub(super) async fn persist(
     let mut seen = HashSet::new();
     let mut keys = Vec::new();
     let mut values = Vec::new();
+    if let Some((_, v)) = rows.iter().find(|(_, v)| v.len() > 4096) {
+        eprintln!("Vector cache memory-only dimensions={} limit=4096", v.len());
+    }
     for (key, vector) in rows {
         if vector.len() <= 4096 && seen.insert(key) {
             keys.push(key.to_vec());
@@ -124,6 +146,10 @@ mod tests {
             .flat_map(|v| v.to_le_bytes())
             .collect::<Vec<_>>();
         assert_eq!(unpack(&bytes).unwrap(), input);
+        assert_eq!(
+            unpack(&[0x9a, 0x99, 0x19, 0x3f, 0xcd, 0xcc, 0x4c, 0x3f]).unwrap(),
+            input
+        );
         assert!(unpack(&bytes[..7]).is_none());
         assert!(unpack(&f32::NAN.to_le_bytes()).is_none());
         assert!(unpack(&0f32.to_le_bytes()).is_none());

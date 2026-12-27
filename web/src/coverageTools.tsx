@@ -67,7 +67,7 @@ export function WatchSettings({
     valid && !hidden
       ? events.filter((e) => matchWatches([candidate], e).length)
       : [];
-  function preview(stories: Story[]) {
+  function preview(stories: Story[],phrase:string) {
     return (
       <ul>
         {stories.map((s) => (
@@ -79,6 +79,7 @@ export function WatchSettings({
             >
               <PreviewTitle story={s} lang={lang} soften={soften} />
             </button>
+            <small>{[s.title,s.summary,...s.sources.filter(a=>!a.social).flatMap(a=>[a.title,a.text])].some(field=>(" "+words(field)+" ").includes(" "+words(phrase)+" "))?t("sources"):r("topics")}</small>
           </li>
         ))}
       </ul>
@@ -157,6 +158,7 @@ export function WatchSettings({
               <>
                 {" "}
                 {length}/64{" "}
+                {value.trim()&&<b> → {words(value)} </b>}
                 {length > 64 && " · " + (length - 64) + " " + r("excess")}{" "}
                 {duplicate
                   ? r("duplicate") + " · " + duplicate
@@ -173,7 +175,7 @@ export function WatchSettings({
                   active + " · " + (matches.get(active)?.length ?? 0) + " → "}
                 {r("matched")} · {examples.length}
               </small>
-              {preview(examples.slice(0, 3))}
+              {preview(examples.slice(0, 3),candidate)}
             </div>
           )}
           <small role="status">{notice}</small>
@@ -192,7 +194,7 @@ export function WatchSettings({
                     {hits.filter(unseen).length}{" "}
                     {last && " · " + date(last.date, lang)}
                   </summary>
-                  {preview(hits)}
+                  {preview(hits,phrase)}
                 </details>
                 <button
                   type="button"

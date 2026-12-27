@@ -13,7 +13,7 @@ cleanup() {
 trap cleanup EXIT
 password=$(openssl rand -hex 24)
 owner=$(openssl rand -hex 24)
-db=$(docker run -d --network "$net" --network-alias db -e POSTGRES_USER=riscontro -e POSTGRES_PASSWORD="$password" postgres:17-alpine)
+db=$(docker run -d --network "$net" --network-alias db -e POSTGRES_USER=riscontro -e POSTGRES_PASSWORD="$password" postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325)
 for _ in {1..60}; do
   if docker exec "$db" pg_isready -h 127.0.0.1 -U riscontro >/dev/null; then break; fi
   sleep 1
@@ -49,6 +49,8 @@ else:
 if sys.argv[1]:
     assert get("/revision.txt").strip() == sys.argv[1]
     assert get("/revision") == sys.argv[1]
+    build=json.loads(get("/version"))
+    assert build["revision"]==sys.argv[1] and len(build["catalogue_sha256"])==64
 assert "<title>Riscontro</title>" in get("/")
 body = json.dumps(dict(username="owner", password=os.environ["OWNER_PASSWORD"])).encode()
 with client.open(Request(origin + "/auth/login", data=body, headers={"Content-Type": "application/json", "Origin": origin}), timeout=10) as login:

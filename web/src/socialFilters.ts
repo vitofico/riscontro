@@ -7,6 +7,9 @@ export const defaultFilters = {
   language: "",
   related: "",
   order: "",
+  hours:"",
+  scope:"",
+  group:"",
 };
 
 function published(post: Article) {
@@ -18,6 +21,7 @@ export function filterLeads(
   posts: Article[],
   events: Story[],
   filters: typeof defaultFilters,
+  now=Date.now(),
 ) {
   const byId = new Map(events.map((story) => [story.id, story]));
   const aliases = new Map<string, Story | null>();
@@ -29,12 +33,18 @@ export function filterLeads(
   const results = posts.flatMap((post) => {
     if (filters.account && post.outlet !== filters.account) return [];
     if (filters.language && post.lang !== filters.language) return [];
-    const text = normalize(post.outlet + " " + post.title);
-    if (!terms.every((term) => text.includes(term))) return [];
+    if(filters.hours){
+      const age=now-Date.parse(post.published_at??"");
+      if(!Number.isFinite(age)||age<0||age>Number(filters.hours)*3600000)return [];
+    }
     const links = [...new Set((post.related ?? []).flatMap(id => byId.get(id) ?? aliases.get(id) ?? []))];
     if (filters.related === "linked" && !links.length) return [];
     if (filters.related === "unlinked" && links.length) return [];
-    return [{ post, links }];
+    const text=filters.scope==="story"?links.map(s=>s.title).join("\n"):post.outlet+" "+post.title;
+    const normalized=normalize(text);
+    if(!terms.every(term=>normalized.includes(term)))return [];
+    const hidden=new Set((post.related??[]).filter(id=>!byId.has(id)&&!aliases.get(id))).size;
+    return [{post,links,hidden,others:[] as Article[]}];
   });
   if (filters.order) {
     const direction = filters.order === "oldest" ? 1 : -1;
@@ -44,6 +54,17 @@ export function filterLeads(
       if (!Number.isFinite(first) || !Number.isFinite(second))
         return Number(Number.isFinite(second)) - Number(Number.isFinite(first));
       return direction * (first - second);
+    });
+  }
+  if(filters.group){
+    const first=new Map<string,typeof results[number]>();
+    return results.filter(row=>{
+      if(row.links.length!==1||row.hidden)return true;
+      const key=row.links[0].id;
+      const found=first.get(key);
+      if(!found){first.set(key,row);return true;}
+      found.others.push(row.post);
+      return false;
     });
   }
   return results;

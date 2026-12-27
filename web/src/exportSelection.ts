@@ -16,23 +16,41 @@ export function changeSelection(current: Set<string>, matches: Story[], include:
   return next;
 }
 
-export function needsExport(story: Story, history: Profile["exports"], lang: Language) {
+import type { ExportOptions } from "./offline";
+
+export function inSaveRange(story:Story, days:Profile["savedDays"], from:string, to:string){
+  return (!from&&!to)||storyIds(story).some(id=>{
+    const day=days?.[id];
+    return !!day&&(!from||day>=from)&&(!to||day<=to);
+  });
+}
+function contentKey(lang:Language, options:ExportOptions){
+  const flags=Number(!!options.current)+2*Number(!!options.noUrls)+4*Number(!!options.revisit)+8*Number(!!options.neutral);
+  return flags?lang+"-"+flags:lang;
+}
+
+export function needsExport(story: Story, history: Profile["exports"], lang: Language, options:ExportOptions={}) {
+  const key=contentKey(lang,options);
   return !storyIds(story).some(id => {
     const item = history?.[id];
-    return typeof item === "object" && item[lang] === story.version;
+    return typeof item === "object" && item[key] === story.version;
   });
 }
 
-export function recordExport(profile: Profile, downloaded: Story[], lang: Language) {
+export function recordExport(profile: Profile, downloaded: Story[], lang: Language, options:ExportOptions={}) {
   const saved = new Set(profile.saved);
   const versions = new Map(Object.entries(profile.exports ?? {}).filter(([id]) => saved.has(id)));
   for (const story of downloaded) {
-    for (const id of storyIds(story)) {
-      if (!saved.has(id)) continue;
-      const prior = versions.get(id);
+    const ids=storyIds(story).filter(id=>saved.has(id));
+    if(!ids.length)continue;
+    const merged:Partial<Record<string,number>>={};
+    for (const id of ids.reverse()) {
+      const prior=versions.get(id);
       versions.delete(id);
-      versions.set(id, { ...(typeof prior === "object" ? prior : {}), [lang]:story.version });
+      if(typeof prior==="object")Object.assign(merged,prior);
     }
+    merged[contentKey(lang,options)]=story.version;
+    versions.set(ids[ids.length-1],merged);
   }
   return Object.fromEntries([...versions].slice(-500));
 }

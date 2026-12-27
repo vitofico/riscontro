@@ -35,7 +35,8 @@ export type Correction = "wrongCountry" | "duplicate" | "fewerVideos";
 export type Profile = {
   rules?: Record<string, FollowRule>;
   soften?: boolean;
-  exports?: Record<string, number | Partial<Record<Language, number>>>;
+  savedDays?: Record<string,string>;
+  exports?: Record<string, number | Partial<Record<string, number>>>;
   corrections?: Record<string, Correction>;
   initialized?: boolean;
   saved: string[];
@@ -488,11 +489,14 @@ function localChoices(id?: string) {
         exports[key] = value;
       else if (value && typeof value === "object" && !Object.hasOwn(Object.prototype,key)) {
         const versions = Object.entries(value).filter(([lang,n]) =>
-          ["it","en","es","fr","de"].includes(lang) && typeof n === "number" && Number.isSafeInteger(n) && n >= 0);
+          /^(it|en|es|fr|de)(?:-[1-9]|-1[0-5])?$/.test(lang) && typeof n === "number" && Number.isSafeInteger(n) && n >= 0);
         if (versions.length) exports[key] = Object.fromEntries(versions);
       }
     }
-    return { soften: saved.soften === true, corrections, exports };
+    const savedDays=Object.fromEntries(Object.entries(saved.savedDays??{}).filter(([id,value])=>
+      !Object.hasOwn(Object.prototype,id)&&typeof value==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(value)
+    ).slice(-500)) as Record<string,string>;
+    return { soften: saved.soften === true, corrections, exports, savedDays };
   } catch {
     return {};
   }
@@ -547,6 +551,7 @@ export function useProfile(account?: AccountSync) {
             soften: profile.soften,
             corrections: profile.corrections,
             exports: profile.exports,
+            savedDays: profile.savedDays,
           }),
         );
         localStorage.setItem(

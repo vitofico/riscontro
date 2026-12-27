@@ -4,7 +4,7 @@ import { offlineEdition, downloadSaved, type ExportOptions } from "./offline";
 import { readerCopy } from "./readerCopy";
 import { translate } from "./i18n";
 import { sensitive, type Language, type Story } from "./data";
-import { changeSelection, currentReports, matchesExport, needsExport } from "./exportSelection";
+import { changeSelection, inSaveRange, currentReports, matchesExport, needsExport } from "./exportSelection";
 import "./exportSelection.css";
 
 const labels = {
@@ -21,6 +21,7 @@ export function ExportSaved({
   lang,
   live,
   history,
+  savedDays,
   soften,
   onDownload,
 }: {
@@ -30,7 +31,8 @@ export function ExportSaved({
   live: boolean;
   history?: import("./profile").Profile["exports"];
   soften: boolean;
-  onDownload: (downloaded: Story[]) => void;
+  savedDays?:import("./profile").Profile["savedDays"];
+  onDownload: (downloaded: Story[],options: ExportOptions) => void;
 }) {
   const r = readerCopy(lang),
     t = translate(lang);
@@ -69,11 +71,20 @@ export function ExportSaved({
     fr:["Annuler","Sélections masquées","Estimer la taille","Titre de l’édition","Un article par page","Langue"],
     de:["Rückgängig","Ausgeblendete Auswahl","Größe schätzen","Ausgabetitel","Ein Artikel pro Seite","Sprache"]
   }[lang];
+  const [from,setFrom]=useState("");
+  const [to,setTo]=useState("");
+  const [startDate,endDate,unknown]={
+    en:["Saved from","Saved through","Save date unknown"],
+    it:["Salvate dal","Salvate fino al","Data di salvataggio sconosciuta"],
+    es:["Guardadas desde","Guardadas hasta","Fecha de guardado desconocida"],
+    de:["Gespeichert ab","Gespeichert bis","Speicherdatum unbekannt"],
+    fr:["Enregistrés du","Enregistrés au","Date d’enregistrement inconnue"]
+  }[lang];
   const [query, search] = useState("");
   const [choose, placeholder, include, exclude, fresh, reports] = labels[lang];
   const selected = stories.filter(s => ids.has(s.id));
   const title = (s: Story) => soften && sensitive(s) ? t("clipWatch") : s.title;
-  const matches = stories.filter(s => (!language || s.sources.some(a=>!a.social&&a.lang===language)) && matchesExport(title(s), s, query));
+  const matches = stories.filter(s => inSaveRange(s,savedDays,from,to)&& (!language || s.sources.some(a=>!a.social&&a.lang===language)) && matchesExport(title(s), s, query));
   const matchedCount = matches.filter(s => ids.has(s.id)).length;
   function invalidate() {
     measureSize(undefined);
@@ -102,7 +113,7 @@ export function ExportSaved({
       setFailed(true);
       return;
     }
-    onDownload(selected);
+    onDownload(selected,options);
   }
   return (
     <div className="export-saved">
@@ -121,23 +132,26 @@ export function ExportSaved({
         <summary>{choose} · {selected.length}/{stories.length}</summary>
         <input type="search" aria-label={placeholder} placeholder={placeholder}
           value={query} onChange={e => search(e.target.value)} />
+        <label>{startDate}<input type="date" max={to} value={from} onChange={e=>setFrom(e.target.value)}/></label>
+        <label>{endDate}<input type="date" min={from} value={to} onChange={e=>setTo(e.target.value)}/></label>
+        {(from||to)&&<small>{unknown} · {stories.filter(s=>!inSaveRange(s,savedDays,"0001-01-01","")).length}</small>}
         <label>{extra[5]}<select value={language} onChange={e=>chooseLanguage(e.target.value)}>
           <option value="">—</option>
           {[...new Set(stories.flatMap(s=>s.sources.filter(a=>!a.social).map(a=>a.lang)))].sort().map(code=>
             <option key={code} value={code}>{code.toUpperCase()}</option>)}
         </select></label>
-        {(query.trim()||language) && <small role="status">
+        {(query.trim()||language||from||to) && <small role="status">
           {t("matchesCount")} · {matches.length} · {choose} · {matchedCount}/{selected.length} · {extra[1]} · {selected.length-matchedCount}
         </small>}
         <div className="bulk">
           <button disabled={!matches.length} onClick={() => select(changeSelection(ids, matches, true))}>{include}</button>
           <button disabled={!matches.length} onClick={() => select(changeSelection(ids, matches, false))}>{exclude}</button>
           {previous && <button onClick={()=>{setIds(previous);remember(undefined);invalidate()}}>{extra[0]}</button>}
-          {(query.trim()||language) && <button disabled={!matches.length}
+          {(query.trim()||language||from||to) && <button disabled={!matches.length}
             onClick={() => select(new Set(matches.map(s => s.id)))}>
             {r("onlyResults")}
           </button>}
-          <button onClick={() => select(new Set(stories.filter(s => needsExport(s, history, lang)).map(s => s.id)))}>{fresh}</button>
+          <button onClick={() => select(new Set(matches.filter(s => needsExport(s, history, lang,options)).map(s => s.id)))}>{fresh}</button>
         </div>
         <div className="choices">
           {!matches.length && <small>{t("emptyFeed")}</small>}

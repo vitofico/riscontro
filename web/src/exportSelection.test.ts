@@ -45,3 +45,15 @@ it("records downloads against saved aliases and preserves excluded versions", ()
   expect(needsExport(story,both,"it")).toBe(false);
   expect(needsExport(story,both,"es")).toBe(false);
 });
+
+import { inSaveRange } from "./exportSelection";
+it("retains a single history slot per merged story and distinguishes compact exports",()=>{
+  const profile={...empty,saved:["one","before"],exports:{one:{fr:2},before:{es:2}}};
+  const history=recordExport(profile,[story],"en",{current:true});
+  expect(Object.keys(history)).toEqual(["one"]);
+  expect(needsExport(story,history,"en",{current:true})).toBe(false);
+  expect(needsExport(story,history,"en")).toBe(true);
+  for(const lang of ["fr","es"] as const)expect(needsExport(story,history,lang)).toBe(false);
+  expect(inSaveRange(story,{before:"2026-03-20"},"2026-03-20","2026-03-20")).toBe(true);
+  expect(inSaveRange(story,undefined,"2026-01-01","")).toBe(false);
+});
