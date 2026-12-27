@@ -274,7 +274,7 @@ internal fun LocalComparison(sources: List<Source>) {
             items(reports, key = { it.id }) { source ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(listOf(source.outlet, source.origin).filter(String::isNotBlank).distinct().joinToString(" · "),
+                        Text(listOf(source.outlet, source.credit, if (source.update_only) tr(R.string.update_only) else "").filter(String::isNotBlank).distinct().joinToString(" · "),
                             color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         Text(passage(source.title, source.lang), Modifier.semantics { heading() },
                             style = MaterialTheme.typography.titleMedium)
@@ -301,7 +301,7 @@ internal fun passage(text: String, lang: String?): AnnotatedString =
 
 @Composable
 private fun SourceLabel(source: Source) {
-    Text(listOf(source.outlet, source.origin).filter(String::isNotBlank).distinct().joinToString(" · "),
+    Text(listOf(source.outlet, source.credit, if (source.update_only) tr(R.string.update_only) else "").filter(String::isNotBlank).distinct().joinToString(" · "),
         fontWeight = FontWeight.Bold)
     Text(tr(R.string.original_lang, source.lang.uppercase()) + (if (source.date.isBlank()) "" else " · " + displayDay(source.date)), style = MaterialTheme.typography.labelMedium)
     if (source.local_only) Text(tr(R.string.excluded_from_ai), style = MaterialTheme.typography.labelMedium)

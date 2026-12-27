@@ -187,6 +187,7 @@ internal fun ReaderSettings(
                                             R.string.ai_settings -> if (budget != null) {
                                                 Text(tr(R.string.ai_help))
                                                 edition?.usage?.let { Text(tr(R.string.cache_hits, it.cacheHits)) }
+                                                StorageEstimate(snapshot)
                                                 NumberSetting(R.string.limit, limit, 1000, !screen.busy) { limitDraft = it; saved = false }
                                                 NumberSetting(R.string.automatic, automatic, 100, !screen.busy) { autoDraft = it; saved = false }
                                                 SaveSettings(budgetDirty, !screen.busy && validSettingNumber(limit, 1000) &&
@@ -297,5 +298,23 @@ private fun SaveSettings(dirty: Boolean, valid: Boolean, discard: () -> Unit, sa
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(save, enabled = dirty && valid) { Text(tr(R.string.save)) }
         if (dirty) TextButton(discard) { Text(tr(R.string.discard)) }
+    }
+}
+
+@Composable
+private fun StorageEstimate(snapshot: Snapshot) {
+    var requested by remember { mutableStateOf(false) }
+    TextButton({ requested = !requested }, Modifier.expandedState(requested)) { Text(tr(R.string.storage_size)) }
+    if (requested) {
+        val sizes by produceState<List<Long>?>(null, snapshot) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { snapshot.retainedBytes() }
+        }
+        val context = androidx.compose.ui.platform.LocalContext.current
+        sizes?.let { values ->
+            val labels = listOf(R.string.size_current, R.string.size_archived, R.string.size_preferences)
+            values.forEachIndexed { index, count ->
+                Text(tr(labels[index]) + " ≈ " + android.text.format.Formatter.formatFileSize(context, count))
+            }
+        }
     }
 }

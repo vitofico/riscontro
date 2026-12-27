@@ -23,12 +23,12 @@ internal fun ObserveEdition(list: LazyListState, exposures: Exposure) {
             try {
                 snapshotFlow {
                     val layout = list.layoutInfo
-                    val visible = layout.visibleItemsInfo.mapNotNull { item ->
-                        val id = item.key as? String ?: return@mapNotNull null
+                    val visible = layout.visibleItemsInfo.mapNotNullTo(mutableSetOf()) { item ->
+                        val id = item.key as? String ?: return@mapNotNullTo null
                         val start = maxOf(item.offset, layout.viewportStartOffset)
                         val end = minOf(item.offset + item.size, layout.viewportEndOffset)
                         if (exposures.qualifies(id, end - start, item.size)) id else null
-                    }.toSet()
+                    }
                     visible to list.isScrollInProgress
                 }.collect { (ids, scrolling) ->
                     exposures.observe(ids, SystemClock.elapsedRealtime(), scrolling)

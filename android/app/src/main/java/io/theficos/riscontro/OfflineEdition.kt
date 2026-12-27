@@ -146,7 +146,8 @@ private class OfflineDocument(
         val title = if (s.local_only) t("online") else s.title.html()
         val sourceType = t(if (s.primary) "institution" else "origin")
         append("""<li id="$anchor" value="$n"><h4>[$n] ${s.outlet.html()} · <span lang="${s.lang.html()}">$title</span></h4>""")
-        append("<small>${date(s.date).html()} · $sourceType ${s.origin.html()} · ${s.id.html()} · ${t("storyVersion")} ${ref.parent.version}</small>")
+        if (s.update_only) append(t("updatedSource").html() + " · ")
+        append("<small>${date(s.date).html()} · $sourceType ${s.credit.html()} · ${s.id.html()} · ${t("storyVersion")} ${ref.parent.version}</small>")
         if (!s.local_only && s.text.isNotBlank()) {
             append("""<small>${t("excerpt")}</small><p lang="${s.lang.html()}">${s.text.html()}</p>""")
         } else if (!s.local_only) append("<small>${t("titleOnly")}</small>")

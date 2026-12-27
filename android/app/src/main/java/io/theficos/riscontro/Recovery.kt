@@ -84,3 +84,6 @@ internal fun receiptKey(session: String, updates: Set<String>): String {
     val input = (listOf(session) + updates.sorted()).joinToString("") { it.length.toString() + ":" + it }
     return java.security.MessageDigest.getInstance("SHA-256").digest(input.toByteArray()).joinToString("") { "%02x".format(it) }
 }
+
+internal fun android.app.NotificationManager.alreadyDelivered(id: Int, key: String) =
+    activeNotifications.any { it.id == id && it.notification.extras?.getString("receipt") == key }

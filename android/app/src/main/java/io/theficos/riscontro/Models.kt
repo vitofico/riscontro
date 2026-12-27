@@ -21,8 +21,10 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val url: String = "", val text: String = "", val origin: String = "", val primary: Boolean = false,
     val published_at: String = "", val updated_at: String = "", val format: String = "",
     val related: List<String> = emptyList(), val keywords: String = "",
-    val byline: String = "", val social: Boolean = false, val local_only: Boolean = false
+    val byline: String = "", val social: Boolean = false, val local_only: Boolean = false,
+    val joint_agencies: List<String> = emptyList(), val update_only: Boolean = false
 ) {
+    val credit get() = joint_agencies.joinToString(" · ").ifBlank { origin }
     val aiEligible get() = !local_only && !social && (title.isNotBlank() || text.isNotBlank())
 }
 @Serializable data class ReadingItem(val id: String, val text: String, val headline: Boolean, val translated: Boolean)

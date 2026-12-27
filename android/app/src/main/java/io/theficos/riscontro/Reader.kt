@@ -35,6 +35,7 @@ internal data class Screen(
     val problem: Int? = null, val across: Across? = null, val answer: Answer? = null,
     val retryEdits: List<Edit> = emptyList(),
     val progress: Int? = null,
+    val archiveDeferred: Boolean = false,
     val generating: Boolean = false
 ) {
     val busy get() = foreground || generating
@@ -84,7 +85,8 @@ internal class Reader(private val app: Application) {
                 clear()
                 return
             }
-            val restored = vault.read().withItalianCards()
+            val projection = if (cleanup.getBoolean("sources_pending", false)) null else vault.currentEdition()
+            val restored = (projection ?: vault.read()).withItalianCards()
             // A source update may have reached the server before our last
             // encrypted commit. Discard only the uncertain evidence on restart.
             val snapshot = if (cleanup.getBoolean("sources_pending", false)) {
@@ -101,7 +103,7 @@ internal class Reader(private val app: Application) {
                 (snapshot.session?.expires ?: Long.MAX_VALUE) <= now -> clear(R.string.expired)
                 snapshot.pending?.validAt(now) == false -> clear(R.string.login_expired)
                 else -> {
-                    ui.update { it.copy(snapshot = snapshot, ready = true, problem = null) }
+                    ui.update { it.copy(snapshot = snapshot, archiveDeferred = projection != null, ready = true, problem = null) }
                     if (snapshot.notifications && snapshot.session != null) scheduleDigest()
                     if (snapshot.edits.isNotEmpty() && snapshot.session != null) scheduleEdits(ExistingWorkPolicy.KEEP)
                 }
@@ -156,6 +158,7 @@ internal class Reader(private val app: Application) {
     }
 
     private fun persist(value: Snapshot) {
+        check(!ui.value.archiveDeferred)
         val old = data
         vault.write(value)
         ui.update { it.copy(snapshot = value) }
@@ -170,7 +173,17 @@ internal class Reader(private val app: Application) {
         }
     }
 
-    private suspend fun guarded(foreground: Boolean = true, block: () -> Unit): Boolean {
+    fun loadArchive() = action(foreground = false) {}
+
+    private fun hydrate() {
+        if (!ui.value.archiveDeferred) return
+        val full = vault.read().withItalianCards()
+        check(full.session == data.session)
+        val restored = full.edition?.let { full.copy(archived = full.archivedFor(it, full.profile)) } ?: full
+        ui.update { it.copy(snapshot = restored, archiveDeferred = false) }
+    }
+
+    private suspend fun guarded(foreground: Boolean = true, hydrateFirst: Boolean = true, block: () -> Unit): Boolean {
         ready.await()
         return lock.withLock {
             if (ui.value.locked) return@withLock false
@@ -184,6 +197,7 @@ internal class Reader(private val app: Application) {
             }
             if (foreground) ui.update { it.copy(foreground = true) }
             try {
+                if (hydrateFirst) hydrate()
                 block()
                 true
             } catch (e: CancellationException) {
@@ -264,14 +278,18 @@ internal class Reader(private val app: Application) {
         }
     }
     fun resume() = scope.launch {
-        guarded {
+        guarded(hydrateFirst = false) {
             val now = System.currentTimeMillis()
             if (data.pending?.validAt(now) == false) clear(R.string.login_expired)
             else if (data.session != null && data.followSystem == true && data.profile.language != defaultLanguage) {
+                hydrate()
                 persist(data.withSystemLanguage(defaultLanguage))
                 ui.update { it.copy(answer = null, across = null) }
                 synchronize()
-            } else if (data.needsRefresh(now) || (data.session != null && data.editionLanguage != data.profile.language)) synchronize()
+            } else if (data.needsRefresh(now) || (data.session != null && data.editionLanguage != data.profile.language)) {
+                hydrate()
+                synchronize()
+            }
         }
     }
     fun preferMultiple(enabled: Boolean) = action {
@@ -309,7 +327,31 @@ internal class Reader(private val app: Application) {
     @Volatile private var download: okhttp3.Call? = null
     fun stopDownload() { download?.cancel() }
     fun refresh() = action { synchronize() }
-    fun edit(vararg edits: Edit) = action(foreground = edits.isEmpty() || edits.needsForeground()) {
+    private val positions = mutableMapOf<Pair<String,String>,Edit>()
+    private val positionJobs = mutableMapOf<String,Job>()
+    fun edit(vararg edits: Edit): Job {
+        if (edits.isEmpty() || edits.needsForeground()) return saveChanges(*edits)
+        val session = data.session?.id ?: return Job().apply { complete() }
+        synchronized(positions) {
+            for (edit in edits) positions[session to edit.key] = edit
+            positionJobs[session]?.let { return it }
+            val job = scope.launch(start=CoroutineStart.LAZY) {
+                delay(120)
+                val batch = synchronized(positions) {
+                    val pending=positions.filterKeys { it.first == session }.values.toTypedArray()
+                    positions.keys.removeAll { it.first == session }
+                    positionJobs.remove(session)
+                    pending
+                }
+                if (batch.isNotEmpty()) saveChanges(*batch, expected=session).join()
+            }
+            positionJobs[session]=job
+            job.start()
+            return job
+        }
+    }
+    private fun saveChanges(vararg edits:Edit, expected:String?=null) = action(foreground = edits.isEmpty() || edits.needsForeground()) {
+        if (expected!=null && (expected!=data.session?.id || data.profile.paused)) return@action
         if (data.session == null) return@action
         val pending = ui.value.retryEdits + edits
         val next = pending.fold(data) { snapshot, edit -> snapshot.edit(edit) }
@@ -537,7 +579,7 @@ internal class Reader(private val app: Application) {
         val count = updates.size
         val key = receiptKey(data.session?.id ?: return false, updates)
         // The system can outlive our process between notify and the vault commit.
-        if (manager.activeNotifications.any { it.id == 1 && it.notification.extras?.getString("receipt") == key }) return true
+        if (manager.alreadyDelivered(1, key)) return true
         if (!manager.areNotificationsEnabled() ||
             (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
                 PackageManager.PERMISSION_GRANTED)) return false

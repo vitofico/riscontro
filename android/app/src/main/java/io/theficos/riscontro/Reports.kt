@@ -17,7 +17,7 @@ import java.time.ZoneId
 internal fun Source.reportDay(zone: ZoneId = ZoneId.systemDefault()): String =
     runCatching { Instant.parse(published_at).atZone(zone).toLocalDate().toString() }.getOrDefault(date)
 
-internal fun Source.reportTime(): Instant? =
+internal fun Source.reportTime(): Instant? = if (update_only) null else
     runCatching { Instant.parse(published_at) }.getOrNull()
         ?: runCatching { LocalDate.parse(date).atStartOfDay().toInstant(ZoneOffset.UTC) }.getOrNull()
 

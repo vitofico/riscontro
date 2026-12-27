@@ -18,6 +18,7 @@ private const val CHUNK_BYTES = 256 * 1024
 
 @Entity data class VaultRow(@PrimaryKey val slot: Int, val iv: ByteArray, val ciphertext: ByteArray)
 @Dao abstract class VaultDao {
+    @Query("SELECT iv FROM VaultRow WHERE slot=0") abstract fun revision(): ByteArray?
     @Query("SELECT * FROM VaultRow ORDER BY slot") abstract fun get(): List<VaultRow>
     @Insert(onConflict = OnConflictStrategy.REPLACE) abstract fun insert(row: VaultRow)
     @Query("DELETE FROM VaultRow") abstract fun clear()
@@ -51,14 +52,62 @@ internal class Vault(
         }.generateKey()
     }
 
+    // The complete transaction remains authoritative, including for older apps.
+    // Bind this discardable projection to that exact commit with authenticated data.
+    private val current = java.io.File(context.cacheDir, "$database.current")
+
+    fun currentEdition(): Snapshot? {
+        if (!current.isFile) return null
+        return try {
+            val revision = dao.revision() ?: return null
+            val existing = store.getKey(alias, null) as? SecretKey ?: return null
+            val bytes = current.readBytes()
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, existing, GCMParameterSpec(128, bytes, 0, 12))
+            cipher.updateAAD(revision)
+            json.decodeFromString<Snapshot>(cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString())
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun cacheCurrent(snapshot: Snapshot, revision: ByteArray) {
+        try {
+            if (snapshot.archived.isEmpty()) {
+                current.delete()
+                return
+            }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key())
+            cipher.updateAAD(revision)
+            val bytes = cipher.doFinal(json.encodeToString(snapshot.copy(archived = emptyList())).toByteArray())
+            current.outputStream().use {
+                it.write(cipher.iv)
+                it.write(bytes)
+            }
+        } catch (_: Exception) {
+            // Eviction, interruption or disk pressure simply falls back to Room.
+        }
+    }
+
     fun read(): Snapshot {
+        val started=System.nanoTime()
         val rows = dao.get()
+        val fetched=System.nanoTime()
         val row = rows.firstOrNull() ?: return Snapshot()
         // Never provision a replacement key while existing data is locked.
         val existing = store.getKey(alias, null) as? SecretKey ?: throw MissingDeviceKey()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, existing, GCMParameterSpec(128, row.iv))
-        return json.decodeFromString(cipher.doFinal(joinRows(rows)).decodeToString())
+        val raw=cipher.doFinal(joinRows(rows)).decodeToString()
+        val decoded=System.nanoTime()
+        val result=json.decodeFromString<Snapshot>(raw)
+        val tag="RiscontroPerf"
+        if (android.util.Log.isLoggable(tag, android.util.Log.DEBUG)) {
+            android.util.Log.d(tag, "database_us=" + (fetched-started)/1000 +
+                " decrypt_us=" + (decoded-fetched)/1000 + " decode_us=" + (System.nanoTime()-decoded)/1000)
+        }
+        return result
     }
 
     fun write(snapshot: Snapshot) {
@@ -67,13 +116,14 @@ internal class Vault(
         val bytes = cipher.doFinal(json.encodeToString(snapshot).toByteArray())
         try {
             dao.put(cipher.iv, bytes)
+            cacheCurrent(snapshot, cipher.iv)
         } catch (e: android.database.sqlite.SQLiteException) {
             throw UnsavedSnapshot(e)
         }
     }
 
     fun erase() {
-        check(attemptAll({ store.deleteEntry(alias) }, { dao.clear() }))
+        check(attemptAll({ store.deleteEntry(alias) }, { dao.clear() }, { current.delete() }))
     }
 }
 
@@ -91,3 +141,11 @@ internal fun joinRows(rows: List<VaultRow>): ByteArray {
     }
     return bytes
 }
+
+// A logical estimate before encryption and SQLite overhead. Process stories
+// one at a time to avoid constructing another full archive in memory.
+internal fun Snapshot.retainedBytes(): List<Long> = listOf(
+    edition?.events.orEmpty().sumOf { json.encodeToString(it).toByteArray().size.toLong() },
+    archived.sumOf { json.encodeToString(it).toByteArray().size.toLong() },
+    json.encodeToString(profile).toByteArray().size.toLong()
+)

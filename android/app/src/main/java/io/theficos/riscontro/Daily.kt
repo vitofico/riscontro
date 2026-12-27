@@ -8,12 +8,12 @@ import kotlin.math.ceil
 // Only timestamps on the event day count. A delayed translation cannot
 // make an old event new just because the user switched the lead language.
 internal fun Story.localDay(zone: ZoneId = ZoneId.systemDefault()): String =
-    sources.asSequence().filter { it.date == date && it.published_at.isNotBlank() }
+    sources.asSequence().filter { !it.update_only && it.date == date && it.published_at.isNotBlank() }
         .mapNotNull { runCatching { Instant.parse(it.published_at) }.getOrNull() }
         .maxOrNull()?.atZone(zone)?.toLocalDate()?.toString() ?: date
 
 internal fun Story.publicationMillis() =
-    sources.asSequence().filter { it.date == date && it.published_at.isNotBlank() }
+    sources.asSequence().filter { !it.update_only && it.date == date && it.published_at.isNotBlank() }
         .mapNotNull { runCatching { Instant.parse(it.published_at).toEpochMilli() }.getOrNull() }
         .maxOrNull() ?: runCatching {
             LocalDate.parse(date).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()

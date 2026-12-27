@@ -122,12 +122,12 @@ private class Speaker(
     }
 
     // Enumerate on demand without acquiring audio focus or submitting text.
-    fun inspect(context: Context) {
+    fun inspect(context: Context, packageName: String?) {
         stop()
         val run = playback.generation
         handler.postDelayed({ if (playback.accepts(run)) stop() }, 15_000)
         try {
-            engine = TextToSpeech(context.applicationContext) { status ->
+            engine = TextToSpeech(context.applicationContext, { status ->
                 handler.post {
                     if (!playback.accepts(run)) return@post
                     if (status == TextToSpeech.SUCCESS) {
@@ -135,13 +135,13 @@ private class Speaker(
                     }
                     stop()
                 }
-            }
+            }, packageName)
         } catch (_: RuntimeException) {
             stop()
         }
     }
 
-    fun play(context: Context, items: List<Segment>, start: Int, partial: Boolean, rate: Float, preferredVoices: Map<String, String>) {
+    fun play(context: Context, items: List<Segment>, start: Int, partial: Boolean, rate: Float, preferredVoices: Map<String, String>, packageName: String?) {
         stop()
         val run = playback.generation
         fun finish(success: Boolean) {
@@ -180,7 +180,7 @@ private class Speaker(
             ContextCompat.registerReceiver(context, receiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
                 ContextCompat.RECEIVER_NOT_EXPORTED)
             handler.postDelayed(timeout, 15_000)
-            engine = TextToSpeech(context.applicationContext) { status ->
+            engine = TextToSpeech(context.applicationContext, { status ->
                 handler.post {
                     if (!playback.accepts(run)) return@post
                     val tts = engine
@@ -242,7 +242,7 @@ private class Speaker(
                         next(start)
                     }
                 }
-            }
+            }, packageName)
         }
     }
 }
@@ -305,11 +305,12 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
         LifecycleResumeEffect(Unit) {
             onPauseOrDispose { speaker.stop(); playing = false }
         }
+        var enginePackage by remember { mutableStateOf<String?>(null) }
         if (queue && !playing) {
-            LifecycleResumeEffect(Unit) {
+            LifecycleResumeEffect(enginePackage) {
                 voices = emptyMap()
                 val probe = Speaker({ voices = it }, {}, {}, {}, {})
-                probe.inspect(context)
+                probe.inspect(context, enginePackage)
                 onPauseOrDispose { probe.stop() }
             }
         }
@@ -328,7 +329,7 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
             skipping = partial
             if (hold) return
             playing = true
-            speaker.play(context, playbackQueue(segments, index, stopAfter), index, partial, rate, preferred)
+            speaker.play(context, playbackQueue(segments, index, stopAfter), index, partial, rate, preferred, enginePackage)
         }
         fun step(position: Int) = play(position, skipping, hold = !playing && !failed && missing.isEmpty())
         val story = segments.getOrNull(index)?.story
@@ -406,6 +407,22 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
                 val queueList = rememberLazyListState()
                 LazyColumn(state = queueList) {
                     item {
+                        val engines = remember(context) {
+                            val pm = context.packageManager
+                            @Suppress("DEPRECATION")
+                            pm.queryIntentServices(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0)
+                                .associate { it.serviceInfo.packageName to it.loadLabel(pm).toString() }
+                        }
+                        if (engines.size > 1 && !playing) {
+                            Text(tr(R.string.speech_engine))
+                            engines.forEach { (name, label) ->
+                                FilterChip(enginePackage == name, {
+                                    enginePackage = name
+                                    preferred = emptyMap()
+                                    missing = emptySet()
+                                }, { Text(label) })
+                            }
+                        }
                         Text(tr(R.string.audio_local_only_voice) + " · ≈ $minutes min")
                         for (lang in segments.map { it.language }.distinct()) {
                             val group = voices[lang].orEmpty()

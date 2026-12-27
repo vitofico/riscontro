@@ -321,10 +321,8 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
             previousCoverage = coverage
         }
     }
-    if (tab == Section.TODAY && current == null && !account && !leads && !snapshot.profile.paused &&
-        !snapshot.profile.chronological && !screen.busy) {
-        ObserveEdition(list, exposures)
-    }
+    val tracking = exposures.takeIf { tab == Section.TODAY && current == null && !account && !leads &&
+        !snapshot.profile.paused && !snapshot.profile.chronological && !screen.busy }
     val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(NotificationManager::class.java) }
     var blocked by remember { mutableStateOf(false) }
@@ -340,7 +338,12 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
         checkDelivery()
         reader.notify(allowed)
     }
-    LaunchedEffect(current, selected) { if (current == null) selected = null }
+    LaunchedEffect(tab, account, selected, screen.archiveDeferred) {
+        if (screen.archiveDeferred && (tab == Section.SAVED || account || selected != null)) reader.loadArchive()
+    }
+    LaunchedEffect(current, selected, screen.archiveDeferred) {
+        if (current == null && !screen.archiveDeferred) selected = null
+    }
     BackHandler(account || selected != null || interruptedTab >= 0) {
         when {
             account -> account = false
@@ -450,7 +453,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                     if (tab == Section.SAVED && stories.isNotEmpty())
                         SavedExport(stories, snapshot, reader, screen.busy) { trail = emptyList(); selected = it }
                     val sectionTitle = tr(tab.label)
-                    EditionList(list, sectionTitle, screen.busy, reader::refresh) {
+                    EditionList(list, sectionTitle, screen.busy, reader::refresh, tracking) {
                         if (tab == Section.UPDATES && stories.isNotEmpty()) item {
                             val time = stories.sumOf { it.cardSeconds() }
                             Text(tr(R.string.read_estimate, (time + 59) / 60), Modifier.padding(16.dp))

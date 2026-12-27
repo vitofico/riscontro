@@ -1,0 +1,8 @@
+<resources>
+    <string name="storage_size">Stima memoria locale</string>
+    <string name="size_current">Edizione</string>
+    <string name="size_archived">Notizie archiviate</string>
+    <string name="size_preferences">Preferenze</string>
+    <string name="speech_engine">Motore vocale</string>
+    <string name="update_only">Data di aggiornamento</string>
+</resources>

@@ -26,9 +26,11 @@ internal class Exposure {
         size > 0 && pixels >= size * (if (id in visible) 0.60 else 0.65)
 
     fun observe(ids: Set<String>, now: Long, scrolling: Boolean) {
-        for (id in visible.keys.toList()) {
+        val iterator = visible.entries.iterator()
+        while (iterator.hasNext()) {
+            val (id,start) = iterator.next()
             if (id in ids) continue
-            val start = visible.remove(id) ?: continue
+            iterator.remove()
             if (scrolling && now - start >= 2500 && id !in used) passed.add(id)
         }
         for (id in ids) {

@@ -35,6 +35,9 @@ class RecoveryTest {
         val state = json.decodeFromString(Snapshot.serializer(), old)
         assertTrue(state.exportedVersions.isEmpty())
         assertTrue("new:2" in state.currentReceipts())
+        assertEquals(setOf("new:2"), deliveredIds(state.currentReceipts(), setOf("new:2")) {
+            error("Alias migration posted a duplicate alert")
+        })
         assertFalse("new:2" in state.copy(announced=setOf("old:1")).currentReceipts())
         val edition = state.edition!!
         val split = edition.copy(events=edition.events + edition.events.first().copy(id="another"))

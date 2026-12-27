@@ -1,0 +1,8 @@
+<resources>
+    <string name="storage_size">Estimer le stockage local</string>
+    <string name="size_current">Édition</string>
+    <string name="size_archived">Articles archivés</string>
+    <string name="size_preferences">Préférences</string>
+    <string name="speech_engine">Moteur vocal</string>
+    <string name="update_only">Date de mise à jour</string>
+</resources>

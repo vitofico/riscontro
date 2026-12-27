@@ -7,6 +7,7 @@ private val editionLabels = mapOf(
     "sources" to listOf("Fonti", "Sources", "Fuentes", "Sources", "Quellen"),
     "compare" to listOf("Confronto", "Comparison", "Comparación", "Comparaison", "Vergleich"),
     "institution" to listOf("Fonte istituzionale", "Institutional source", "Fuente institucional", "Source institutionnelle", "Institutionelle Quelle"),
+    "updatedSource" to listOf("Data di aggiornamento", "Update date", "Fecha de actualización", "Date de mise à jour", "Aktualisierungsdatum"),
     "origin" to listOf("Origine", "Origin", "Origen", "Origine", "Herkunft"),
     "storyVersion" to listOf("Versione", "Version", "Versión", "Version", "Version"),
     "titleOnly" to listOf("Solo titolo", "Headline only", "Solo titular", "Titre seul", "Nur Schlagzeile"),

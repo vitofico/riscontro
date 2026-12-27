@@ -1,0 +1,8 @@
+<resources>
+    <string name="storage_size">Lokalen Speicher schätzen</string>
+    <string name="size_current">Ausgabe</string>
+    <string name="size_archived">Archivierte Berichte</string>
+    <string name="size_preferences">Einstellungen</string>
+    <string name="speech_engine">Sprachsynthese</string>
+    <string name="update_only">Aktualisierungsdatum</string>
+</resources>
