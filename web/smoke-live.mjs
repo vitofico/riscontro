@@ -653,10 +653,17 @@ try {
     await page.locator("dialog .primary").click();
     await page.locator("dialog").waitFor({ state: "hidden" });
     assert.deepEqual(edition.schedule, { lang, hour: 7 });
-    await page.evaluate(() => {
+    // Inject the second bookmark before the new reader mounts. Writing while
+    // the previous page is active races its pending profile persistence.
+    await page.evaluate(() => sessionStorage.setItem("fixture:add-bookmark", "2"));
+    await page.addInitScript(() => {
+      if (window !== window.top) return;
+      const id = sessionStorage.getItem("fixture:add-bookmark");
+      if (!id) return;
+      sessionStorage.removeItem("fixture:add-bookmark");
       const key = "riscontro.profile.1";
       const profile = JSON.parse(localStorage.getItem(key));
-      profile.saved.push("2");
+      if (!profile.saved.includes(id)) profile.saved.push(id);
       localStorage.setItem(key, JSON.stringify(profile));
     });
     await page.reload();
