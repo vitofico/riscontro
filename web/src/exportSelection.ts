@@ -60,3 +60,19 @@ export function currentReports(stories: Story[]) {
     story.sources.filter(s => !s.social).map(s => s.id)
   )).size;
 }
+
+export function selectionChanges(selected:Story[],history:Profile["exports"],lang:Language,options:ExportOptions){
+  const key=contentKey(lang,options);
+  const old=new Map<string,number>();
+  for(const [id,versions] of Object.entries(history??{})){
+    if(typeof versions==="object"&&versions[key]!=null)old.set(id,versions[key]);
+  }
+  const added:string[]=[],revised:string[]=[];
+  for(const story of selected){
+    const ids=storyIds(story).filter(id=>old.has(id));
+    if(!ids.length)added.push(story.id);
+    else if(!ids.some(id=>old.get(id)===story.version))revised.push(story.id);
+    ids.forEach(id=>old.delete(id));
+  }
+  return {added,revised,removed:[...old.keys()]};
+}

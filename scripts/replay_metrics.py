@@ -48,7 +48,11 @@ def audit(replay, prior=None):
         judged=kept.intersection(labels)
         return dict(connected=len(degree),edges=len(kept),labelled=len(judged),
                     precision=sum(labels[k] for k in judged)/len(judged) if judged else None)
-    return dict(cards=len(cards), eligible=sum(titles.values()), cold_titles=len(titles),
+    decisions=Counter(l["diversity"] for l in replay.get("labels",[]) if "diversity" in l)
+    short=[l for l in replay.get("labels",[]) if l.get("common_terms",6)<6 and l["expected"] in ("translation","same-origin")]
+    return dict(diversity=decisions,short_duplicate_pairs=len(short),
+                short_false_diversity=sum(l["diversity"]=="distinct" for l in short) if short else None,
+                cards=len(cards), eligible=sum(titles.values()), cold_titles=len(titles),
                 exact_savings=sum(titles.values())-len(titles), whitespace_savings=len(titles)-len(normalized),
                 isolated_by_cap=sum(c["id"] in dropped and not c["timeline"] for c in cards),
                 greedy=choose(False),coverage_first=choose(True),geography=dict(geo),

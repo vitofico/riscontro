@@ -65,6 +65,8 @@ pub async fn ask(
 
 #[derive(Serialize, PartialEq)]
 struct Passage<'a> {
+    #[serde(skip)]
+    encyclopedia: bool,
     context_only: bool,
     #[serde(skip)]
     event: &'a str,
@@ -107,7 +109,12 @@ impl<'a> Passage<'a> {
             text = "";
         }
         Self {
+            encyclopedia: s.reference_kind == "encyclopedia" || s.outlet == "Wikipedia",
             context_only: s.context_only
+                || matches!(
+                    s.reference_kind.as_str(),
+                    "encyclopedia" | "literature" | "government" | "same_pause" | "earlier_step"
+                )
                 || matches!(s.outlet.as_str(), "Wikipedia" | "Europe PMC" | "GOV.UK"),
             event: &event.id,
             id: &s.id,

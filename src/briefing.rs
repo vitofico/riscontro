@@ -181,7 +181,7 @@ impl Database {
             .await?
             .query_opt(
                 "SELECT jsonb_build_object('pins',profile->'pins','initialized',profile->'initialized',
-                   'following',profile->'following','watch',profile->'watch',
+                   'following',profile->'following','watch',profile->'watch','watchRules',profile->'watchRules',
                    'rules',profile->'rules','read',profile->'read')
                  FROM accounts WHERE reader=$1 AND NOT disabled",
                 &[&reader],

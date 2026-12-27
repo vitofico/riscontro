@@ -299,6 +299,7 @@ fn market_day(feed: &Feed) -> bool {
 }
 
 fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
+    let title_fingerprint = digest(&e.title.as_ref()?.content);
     let language = e
         .language
         .as_deref()
@@ -460,6 +461,10 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
     };
     Some(Source {
         publisher_id,
+        title_fingerprint,
+        change_window: vec![],
+        reference_kind: String::new(),
+        lookup_terms: Vec::new(),
         origin_basis: origin_basis.into(),
         source_time: String::new(),
         credit_kind: credit_kind.into(),

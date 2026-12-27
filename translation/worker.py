@@ -93,18 +93,28 @@ def engine(pair):
 
 
 def faithful(source, target):
+    if re.search(r"\bhousing bill\b",source,re.I) and re.search(r"\b(fatturato|conto|fattura)\b",target,re.I):
+        return False
+    if re.search(r"\bbus routes\b",source,re.I) and re.search(r"\bautobus\b",target,re.I) and not re.search(r"\b(linee|percorsi|tratte|rutas|trayectos|lignes|itinéraires)\b",target,re.I):
+        return False
     # Reject uncertain pivots before their errors propagate to the next leg.
     names = re.findall(r"\b(?:[A-Z]{3,}|[A-Z][a-z]+[A-Z]\w+)\b", source)
     if any(name not in target.split() and not re.search(r"\b" + name + r"\b", target) for name in names):
         return False
     markers = (
         "not never denied rejected nicht nie abgelehnt non mai negato respinto no nunca nego rechazado pas jamais refuse",
-        "could would proposed proposes proposal conditional potrebbe sarebbe propone proposto proposta podria propone propuesto propuesta vorgeschlagen pourrait serait propose",
+        "could would conditional potrebbe sarebbe podria potrebbe pourrait serait",
+        "proposed proposes proposal propone proposto proposta propone propuesto propuesta vorgeschlagen propose proposition",
+        "likely probable wahrscheinlich probabile probabilmente probablemente probablement",
+        "confirmed confermato confermata confirmado confirmada confirme confirmee bestatigt",
     )
     def flags(text):
         words = set(re.findall(r"\w+", "".join(c for c in unicodedata.normalize("NFD", text.lower())
                                                 if not unicodedata.combining(c))))
-        return [bool(words.intersection(group.split())) for group in markers]
+        modal=bool(re.search(r"\b(?:may|might|könnte|würde)\b",text))
+        result=[bool(words.intersection(group.split())) for group in markers]
+        result[1]=result[1] or modal
+        return result
     return flags(source) == flags(target) and re.findall(r"\d+", source) == re.findall(r"\d+", target)
 
 
@@ -186,22 +196,26 @@ class Handler(BaseHTTPRequestHandler):
             if time.monotonic() - LAST_CLEAR > 86400:
                 CACHE.clear()
                 LAST_CLEAR = time.monotonic()
-            if task not in PENDING and any(key not in CACHE for key in task):
+            poll=self.headers.get("X-Cache-Only")=="1"
+            if not poll and task not in PENDING and any(key not in CACHE for key in task):
                 try:
                     QUEUE.put_nowait((time.monotonic(), task))
                     PENDING.add(task)
                 except Full:
                     pass
-        deadline = time.monotonic() + 1.5
+        deadline = time.monotonic() + (.45 if poll else 1.5)
         while time.monotonic() < deadline:
             with LOCK:
-                if task not in PENDING:
+                if (all(key in CACHE for key in task) if poll else task not in PENDING):
                     break
             time.sleep(.05)
         with LOCK:
+            pending=task in PENDING
             body = json.dumps([CACHE.get(key) for key in task], ensure_ascii=False).encode()
         self.send_response(200)
         self.send_header("X-Model-Bundle", BUNDLE)
+        if pending:
+            self.send_header("X-Pending","1")
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()

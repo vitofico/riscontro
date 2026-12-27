@@ -45,7 +45,7 @@ fn orientation(claims: &[Statement], passages: &[Passage<'_>], lang: &str) -> Op
     let source = passages.iter().find(|p| {
         p.context_only
             && (p.event == "web-background" || p.event.starts_with("research-"))
-            && p.outlet == "Wikipedia"
+            && p.encyclopedia
             && p.id.starts_with("web-")
             && p.language == lang
     })?;

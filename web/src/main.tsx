@@ -1,3 +1,4 @@
+import {coveredBy} from "./profile";
 import {elapsedUpdates} from "./data";
 import { diagnostics, suggestions, searchHit } from "./query";
 import { ReadingBar } from "./ReadingBar";
@@ -297,7 +298,7 @@ function App({ access }: { access: Access }) {
     }
   }, [minutes]);
   const mode =
-    profile.paused && (windowMode === "blind" || windowMode === "catchUp")
+    profile.paused && (windowMode==="changes"||windowMode === "blind" || windowMode === "catchUp")
       ? "today"
       : windowMode;
   // Apply the active filters before selecting the time-limited briefing.
@@ -1428,7 +1429,7 @@ function App({ access }: { access: Access }) {
             )}
             {story && !subduedPreview && (
               <article ref={pane} aria-labelledby="story-title">
-                {detail && <ReadingBar key={story.id} label={t("back")} position={position} total={order.length}
+                {detail && <ReadingBar lang={lang} key={story.id} label={t("back")} position={position} total={order.length}
                   back={() => {
                     const depth = history.state?.listDepth;
                     if (depth && returnAnchor.current) history.go(-depth);
@@ -1908,6 +1909,7 @@ function App({ access }: { access: Access }) {
                                   <span lang={live ? e.sources[0]?.lang : lang}>
                                     {e.title}
                                   </span>
+                                  {coveredBy(profile,story)===e.id&&<small>{{en:"Reading this update covered the earlier story",it:"Questa lettura copre la notizia precedente",es:"Esta lectura cubre la noticia anterior",fr:"Cette lecture couvre le sujet précédent",de:"Diese Meldung deckt den früheren Bericht ab"}[lang]}</small>}
                                   <Evolution story={e} lang={lang} />
                                 </strong>
                               </button>

@@ -57,3 +57,9 @@ it("retains a single history slot per merged story and distinguishes compact exp
   expect(inSaveRange(story,{before:"2026-03-20"},"2026-03-20","2026-03-20")).toBe(true);
   expect(inSaveRange(story,undefined,"2026-01-01","")).toBe(false);
 });
+
+import {selectionChanges} from "./exportSelection";
+it("reconciles export aliases and language before describing selection changes",()=>{
+  expect(selectionChanges([story,{...story,id:"new",aliases:[]}],{before:{en:1},gone:{en:2},foreign:{es:2}},"en",{}))
+    .toEqual({added:["new"],revised:["one"],removed:["gone"]});
+});

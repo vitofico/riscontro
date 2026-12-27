@@ -25,6 +25,9 @@ pub(crate) fn searchable(s: &Source) -> bool {
 
 #[test]
 fn distinctive_search_terms() {
+    assert!(
+        keywords("Breaking News Live Updates flood in Tewkesbury").contains(&"tewkesbury".into())
+    );
     assert_eq!(
         keywords("Decision of European Central Bank"),
         ["european", "central", "bank"]
@@ -74,7 +77,22 @@ pub(super) fn keywords(title: &str) -> Vec<String> {
             " con per una dal del della delle degli alla sulle come che nel sono oggi dopo nuova nuovo dei tra gli sul dalla più the new from says for with and after why how can could does would over this that las los del por para que una con les des sur dans pour une est aux der den das die und mit von für ".split_whitespace().any(|s|s==lower) { continue }
         let proper =
             w.starts_with(char::is_uppercase) && (i > 0 || w.chars().all(char::is_uppercase));
-        ranked.push((!proper, i, lower));
+        let desk = matches!(
+            lower.as_str(),
+            "news"
+                | "latest"
+                | "breaking"
+                | "live"
+                | "updates"
+                | "update"
+                | "report"
+                | "ultime"
+                | "noticias"
+                | "diretta"
+                | "actualites"
+                | "nachrichten"
+        );
+        ranked.push(((desk, !proper), i, lower));
     }
     ranked.sort();
     let mut out = Vec::new();
@@ -265,6 +283,13 @@ impl Provider<'_> {
             outlet: outlet.into(),
             origin: outlet.into(),
             context_only: true,
+            reference_kind: match self {
+                Self::Wiki(_) => "encyclopedia",
+                Self::Science => "literature",
+                Self::Government => "government",
+            }
+            .into(),
+            lookup_terms: words.to_vec(),
             primary: matches!(self, Self::Government),
             date: date.into(),
             ..Default::default()
@@ -365,7 +390,9 @@ fn relevance(seeds: &[Headline], report: &Source) -> Option<usize> {
     // A reference page is often titled with just the subject's name. Require
     // that whole subject AND two other clues in the same seed headline;
     // a namesake or an incidental mention in the extract is not enough.
-    if report.outlet == "Wikipedia" && report.id.starts_with("web-") {
+    if (report.reference_kind == "encyclopedia" || report.outlet == "Wikipedia")
+        && report.id.starts_with("web-")
+    {
         let first = live::normalized_title(report.text.split('.').next().unwrap_or(""));
         if [
             "former president",
@@ -797,7 +824,7 @@ async fn fetch_external(event: &Event, source: &Source, key: String) -> Vec<Sour
             .unwrap_or_default()
     };
     let (native, alternate) = expansion::queries(source, &words, &english);
-    let (a, b, c, news, additional, earlier, primary) = tokio::join!(
+    let (a, b, c, news, additional, mut earlier, primary) = tokio::join!(
         reference::search(source),
         history::government(source, &english),
         Provider::Science.lookup(&english),
@@ -806,6 +833,18 @@ async fn fetch_external(event: &Event, source: &Source, key: String) -> Vec<Sour
         history::search(source),
         space::search(source)
     );
+    for report in &mut earlier {
+        if report.reference_kind.is_empty() && report.context_only {
+            report.reference_kind = if history::same_pause(source, report) {
+                "same_pause"
+            } else if history::earlier_step(source, report) {
+                "earlier_step"
+            } else {
+                continue;
+            }
+            .into();
+        }
+    }
     // Only cache an empty response when a news integration actually replied.
     let replied = news.is_some() || additional.is_some();
     eprintln!(

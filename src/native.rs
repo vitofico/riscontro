@@ -25,6 +25,7 @@ pub fn topic(event: &Event) -> Option<Value> {
     candidates.sort_by_key(|s| {
         (
             std::cmp::Reverse(s.updated_at.as_str().max(&s.published_at)),
+            event.country.is_empty() || s.country_hint != event.country,
             &s.id,
         )
     });
@@ -172,35 +173,36 @@ pub(crate) fn plural(claims: &[Claim]) -> bool {
     let Some(lead) = claims.first() else {
         return false;
     };
-    let sources = &lead.web_sources;
-    let titles: Vec<_> = sources
-        .iter()
-        .map(|s| {
-            s.title
-                .split(|c: char| !c.is_alphanumeric())
-                .filter(|w| !w.is_empty())
-                .map(str::to_lowercase)
-                .collect::<std::collections::HashSet<_>>()
-        })
-        .collect();
-    let concepts: Vec<_> = sources
-        .iter()
-        .map(|s| crate::live::terms(&s.title))
-        .collect();
-    sources.iter().enumerate().any(|(i, a)| {
-        sources[..i].iter().enumerate().any(|(j, b)| {
-            if a.outlet == b.outlet || a.origin == b.origin {
-                return false;
-            }
-            if concepts[i].len() >= 4 && concepts[i] == concepts[j] {
-                return false;
-            }
-            let (left, right) = (&titles[i], &titles[j]);
-            // Catch copied headlines with minor branding or punctuation changes.
-            let shared = left.intersection(right).count();
-            left != right && (shared < 6 || shared * 5 < left.len().max(right.len()) * 4)
-        })
+    lead.web_sources.iter().enumerate().any(|(i, a)| {
+        lead.web_sources[..i]
+            .iter()
+            .any(|b| diversity(a, b).0 == "distinct")
     })
+}
+
+pub(crate) fn diversity(a: &Source, b: &Source) -> (&'static str, usize) {
+    let words = |s: &Source| {
+        s.title
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect::<std::collections::HashSet<_>>()
+    };
+    let (left, right) = (words(a), words(b));
+    let shared = left.intersection(&right).count();
+    let concepts = crate::live::terms(&a.title);
+    let reason = if a.outlet == b.outlet {
+        "publisher"
+    } else if a.origin == b.origin {
+        "wire"
+    } else if left == right || (shared >= 6 && shared * 5 >= left.len().max(right.len()) * 4) {
+        "title"
+    } else if concepts.len() >= 4 && concepts == crate::live::terms(&b.title) {
+        "concepts"
+    } else {
+        "distinct"
+    };
+    (reason, shared)
 }
 
 fn origin(domain: &str, title: &str) -> String {
@@ -582,6 +584,27 @@ mod tests {
         assert_eq!(result[1]["headline"], "Local desk story");
         event.sources.reverse();
         assert_eq!(topic(&event).unwrap(), result);
+    }
+    #[test]
+    fn local_desk_wins_equal_revision() {
+        let mut event = Event {
+            country: "ES".into(),
+            ..Default::default()
+        };
+        for (id, hint) in [("a", ""), ("z", "ES")] {
+            event.sources.push(Source {
+                id: id.into(),
+                lang: "es".into(),
+                country_hint: hint.into(),
+                title: format!("Incident at station {id}"),
+                origin: id.into(),
+                ..Default::default()
+            });
+        }
+        assert_eq!(
+            topic(&event).unwrap()[0]["headline"],
+            "Incident at station z"
+        );
     }
     #[test]
     fn minority_seed_supplies_an_incident_anchor() {

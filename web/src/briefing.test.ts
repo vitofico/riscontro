@@ -260,3 +260,14 @@ it("keeps a short story even when the first five exceed the budget", () => {
   }));
   expect(timedBriefing([...long, lead], empty, 5).stories).toEqual([lead]);
 });
+
+import {coveredBy} from "./profile";
+it("identifies the newer read story and selects only substantial revisions",()=>{
+  const a=fixture("first","ES"),b=fixture("second","ES");
+  a.timeline=[b.id];
+  const p={...empty,read:{second:{date:"2026-03-20",at:123,version:1,ids:[]}}};
+  expect(coveredBy(p,a)).toBe("second");
+  expect(selectWindow([a,b],p,"changes",Date.UTC(2026,6))).toEqual([]);
+  expect(selectWindow([{...b,version:2}],p,"changes",Date.UTC(2026,6))).toHaveLength(1);
+  expect(selectWindow([{...b,version:2,read_version:1}],p,"changes",Date.UTC(2026,6))).toEqual([]);
+});

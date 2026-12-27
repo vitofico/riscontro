@@ -62,15 +62,15 @@ export function FrontPage({
       </div>
       <div className="front-controls">
         <div role="group" aria-label={t("briefing")}>
-          {(["today", "catchUp", "week", "blind"] as const).map((w) => (
+          {(["today", "catchUp", "week", "blind","changes"] as const).map((w) => (
             <button
               key={w}
               data-window={w}
               aria-pressed={mode === w}
-              disabled={paused && (w === "blind" || w === "catchUp")}
+              disabled={paused && (w==="changes"||w === "blind" || w === "catchUp")}
               onClick={() => setMode(w)}
             >
-              {t(w)}
+              {w==="changes"?{en:"Revised",it:"Revisioni",es:"Revisadas",fr:"Révisions",de:"Geändert"}[lang]:t(w)}
             </button>
           ))}
         </div>
@@ -86,7 +86,7 @@ export function FrontPage({
           ))}
         </div>
       </div>
-      <p>{t(note[mode])}</p>
+      <p>{mode==="changes"?{en:"Stories with new evidence since you read them.",es:"Noticias con información nueva desde tu lectura.",it:"Notizie con nuove informazioni dalla tua lettura.",fr:"Articles enrichis depuis votre lecture.",de:"Berichte mit neuen Informationen seit dem Lesen."}[lang]:t(note[mode])}</p>
       {paused && <small>{editionCopy(lang)("paused")}</small>}
       {total > minutes * 60 && (
         <p role="status">

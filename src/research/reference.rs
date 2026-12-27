@@ -172,7 +172,9 @@ pub(super) async fn exact(lang: &str, title: &str) -> Option<Source> {
         .split(|c: char| !c.is_alphabetic())
         .find(|t| !t.is_empty())?
         .to_lowercase();
-    Provider::Wiki(lang).result(row, &[first])
+    let mut result = Provider::Wiki(lang).result(row, &[first])?;
+    result.lookup_terms = vec![title.to_owned()];
+    Some(result)
 }
 
 fn phrase(seed: &Source) -> Option<String> {

@@ -607,7 +607,11 @@ try {
     assert.equal(await page.locator(".actions [aria-pressed=true]").count(), 2);
     await collection("saved");
     const picker = page.locator(".export-picker");
-    await picker.locator("summary").click();
+    await picker.locator(":scope > summary").click();
+    const manifest=picker.locator('a[download$="-changes.json"]');
+    const changes=JSON.parse(decodeURIComponent((await manifest.getAttribute("href")).split(",")[1]));
+    assert.equal(changes.added.length,2);
+    assert.deepEqual(changes.removed,[]);
     const searchSaved = picker.locator("input[type=search]");
     const choices = picker.locator(".choices input");
     const bulk = picker.locator(".bulk button");

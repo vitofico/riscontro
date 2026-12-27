@@ -134,8 +134,9 @@ pub(super) fn run(build: impl FnOnce() -> Vec<Event>, labels: Vec<Label>) -> Val
         *confusion
             .entry(format!("{expected} / {actual}"))
             .or_insert(0usize) += 1;
+        let (diversity, shared) = crate::native::diversity(x, y);
         scored
-            .push(json!({"left":a,"right":b,"expected":expected,"actual":actual,"stages":states}));
+            .push(json!({"diversity":diversity,"common_terms":shared,"left":a,"right":b,"expected":expected,"actual":actual,"stages":states}));
     }
     json!({"edges":edges,"model":std::env::var("RISCONTRO_REPLAY_MODEL").unwrap_or_else(|_|"unspecified".into()),"cards":cards,"counters":counters,"samples":samples,"labels":scored,"confusion":confusion})
 }

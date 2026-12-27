@@ -9,6 +9,7 @@ fn supported(
     output: &str,
 ) -> bool {
     let report = Passage {
+        encyclopedia: false,
         context_only: false,
         event: "event",
         id: "a",

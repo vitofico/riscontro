@@ -256,24 +256,59 @@ async fn checked_lookup(
         .timeout(Duration::from_secs(3))
         .build()
         .ok()?;
-    let mut res = client
-        .post("http://127.0.0.1:53941/")
-        .json(&entries)
-        .send()
-        .await
-        .ok()?
-        .error_for_status()
-        .ok()?;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = res.chunk().await.ok()? {
-        if bytes.len() + chunk.len() > 6_000_000 {
+    async fn request(
+        client: &reqwest::Client,
+        entries: &[(&str, &str, &str)],
+        poll: bool,
+    ) -> Option<(Vec<Option<String>>, bool)> {
+        let mut res = client
+            .post("http://127.0.0.1:53941/")
+            .header("X-Cache-Only", if poll { "1" } else { "0" })
+            .json(entries)
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        let pending = res.headers().get("X-Pending").is_some_and(|h| h == "1");
+        let mut bytes = Vec::new();
+        while let Some(chunk) = res.chunk().await.ok()? {
+            if bytes.len() + chunk.len() > 6_000_000 {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let results: Vec<Option<String>> = serde_json::from_slice(&bytes).ok()?;
+        if results.len() != entries.len() {
             return None;
         }
-        bytes.extend_from_slice(&chunk);
+
+        Some((results, pending))
     }
-    let results: Vec<Option<String>> = serde_json::from_slice(&bytes).ok()?;
-    if results.len() != entries.len() {
-        return None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let (mut results, pending) =
+        tokio::time::timeout_at(deadline, request(&client, &entries, false))
+            .await
+            .ok()??;
+    // The worker continues translating after returning a partial response.
+    // Retry only missing positions. Cache-only reads cannot enqueue duplicates.
+    if pending {
+        let missing: Vec<_> = results
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| row.is_none().then_some(i))
+            .collect();
+        for indices in missing.chunks(32).take(2) {
+            let rows: Vec<_> = indices.iter().map(|&i| entries[i]).collect();
+            let Ok(Some((partial, _))) =
+                tokio::time::timeout_at(deadline, request(&client, &rows, true)).await
+            else {
+                break;
+            };
+            for (&index, value) in indices.iter().zip(partial) {
+                results[index] = value
+            }
+        }
     }
     Some(
         entries

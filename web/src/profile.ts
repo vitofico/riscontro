@@ -135,9 +135,11 @@ export function updated(profile: Profile, story: Story, now = Date.now()) {
     return false;
   if (last) return last.version !== (story.read_version ?? story.version);
   if (story.claims.some(c=>c.kind==="correction" && c.sources.length)) return follows(profile, story, now);
-  return (
-    follows(profile, story, now) &&
-    !threadIds(story).some((id) => {
+  return follows(profile,story,now)&&!coveredBy(profile,story);
+}
+export function coveredBy(profile:Profile,story:Story){
+  if(lastRead(profile,story)||story.claims.some(c=>c.kind==="correction"&&c.sources.length))return;
+  return threadIds(story).find((id) => {
       const cursor = profile.read[id];
       if (!cursor) return false;
       return (
@@ -147,8 +149,7 @@ export function updated(profile: Profile, story: Story, now = Date.now()) {
             (link) => link.id === id && link.kind === "follow-up",
           ))
       );
-    })
-  );
+    });
 }
 const day = 86400000;
 function weight(signal: Signal | undefined, now: number) {

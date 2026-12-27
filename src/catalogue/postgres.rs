@@ -206,6 +206,39 @@ async fn collection(db: &Database, reader: &str, other: &str) {
         .unwrap();
     let titles:Vec<String>=tx.query_one("SELECT array_agg(title ORDER BY replaced_at) FROM headline_history WHERE article_id='original'",&[]).await.unwrap().get(0);
     assert_eq!(titles, ["One", "Two"]);
+    a.title_fingerprint = "same".into();
+    save_articles(&tx, std::slice::from_mut(&mut a))
+        .await
+        .unwrap();
+    a.title = "Three!".into();
+    save_articles(&tx, std::slice::from_mut(&mut a))
+        .await
+        .unwrap();
+    assert_eq!(
+        tx.query_one(
+            "SELECT count(*) FROM headline_history WHERE article_id='original'",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, i64>(0),
+        2
+    );
+    a.title = "Four".into();
+    a.title_fingerprint = "edited".into();
+    save_articles(&tx, std::slice::from_mut(&mut a))
+        .await
+        .unwrap();
+    assert_eq!(
+        tx.query_one(
+            "SELECT jsonb_array_length(data->'change_window') FROM articles WHERE id='original'",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, i32>(0),
+        2
+    );
     tx.execute(
         "INSERT INTO headline_history(article_id,title,replaced_at)
         SELECT 'original','version '||i,now()-i*interval '1 minute' FROM generate_series(1,100)i",

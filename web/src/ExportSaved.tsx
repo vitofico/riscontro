@@ -4,7 +4,7 @@ import { offlineEdition, downloadSaved, type ExportOptions } from "./offline";
 import { readerCopy } from "./readerCopy";
 import { translate } from "./i18n";
 import { sensitive, type Language, type Story } from "./data";
-import { changeSelection, inSaveRange, currentReports, matchesExport, needsExport } from "./exportSelection";
+import { selectionChanges,changeSelection, inSaveRange, currentReports, matchesExport, needsExport } from "./exportSelection";
 import "./exportSelection.css";
 
 const labels = {
@@ -83,6 +83,7 @@ export function ExportSaved({
   const [query, search] = useState("");
   const [choose, placeholder, include, exclude, fresh, reports] = labels[lang];
   const selected = stories.filter(s => ids.has(s.id));
+  const delta=selectionChanges(selected,history,lang,options);
   const title = (s: Story) => soften && sensitive(s) ? t("clipWatch") : s.title;
   const matches = stories.filter(s => inSaveRange(s,savedDays,from,to)&& (!language || s.sources.some(a=>!a.social&&a.lang===language)) && matchesExport(title(s), s, query));
   const matchedCount = matches.filter(s => ids.has(s.id)).length;
@@ -151,6 +152,14 @@ export function ExportSaved({
             onClick={() => select(new Set(matches.map(s => s.id)))}>
             {r("onlyResults")}
           </button>}
+          <details>
+            <summary>{{en:"Changes since previous downloads",it:"Modifiche dai download precedenti",es:"Cambios desde descargas anteriores",fr:"Modifications depuis les téléchargements précédents",de:"Änderungen seit früheren Downloads"}[lang]} · +{delta.added.length} Δ{delta.revised.length} −{delta.removed.length}</summary>
+            <a download={"riscontro-"+lang+"-changes.json"} href={"data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify({language:lang,options,...delta},null,2))}>JSON ↓</a>
+            <ul>{[...delta.added,...delta.revised,...delta.removed].map(id=>{
+              const item=stories.find(s=>s.id===id);
+              return <li key={id}>{delta.added.includes(id)?"+":delta.revised.includes(id)?"Δ":"−"} {item?title(item):id}</li>;
+            })}</ul>
+          </details>
           <button onClick={() => select(new Set(matches.filter(s => needsExport(s, history, lang,options)).map(s => s.id)))}>{fresh}</button>
         </div>
         <div className="choices">

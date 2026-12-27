@@ -38,6 +38,9 @@ export type Claim = {
 export type Article = {
   context_only?: boolean;
   source_time?:string;
+  change_window?:string[];
+  reference_kind?:string;
+  lookup_terms?:string[];
   publisher_id?:string;
   origin_basis?:"author"|"title"|"excerpt"|"publisher";
   credit_kind?:"partner"|"adaptation";

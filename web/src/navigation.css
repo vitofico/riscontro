@@ -143,3 +143,7 @@
 :is(#reading,#story-title,#collection-title,#evidence,#story-question,[id^="claim-ref-"]) {
   scroll-margin-block-start: min(6rem, 22vh);
 }
+
+.reading-ruler{position:fixed;inset:40vh 0 auto;height:1.55em;background:color-mix(in srgb,var(--green) 12%,transparent);border-bottom:2px solid var(--green);pointer-events:none;z-index:4}
+.reading-bar:has(.reading-ruler){transform:none!important}
+.reading-bar [aria-pressed]{min-height:44px;min-width:44px;justify-content:center}

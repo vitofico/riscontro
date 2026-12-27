@@ -77,7 +77,8 @@ it("masks sensitive story previews even inside collapsed controls and warns befo
       <ExportSaved {...props} stories={events} live onDownload={() => {}} />
     </>);
     expect(html).not.toContain(title);
-    expect(html.split(translate(lang)("clipWatch"))).toHaveLength(4);
+    // The change manifest must mask its copy of the title too.
+    expect(html.split(translate(lang)("clipWatch"))).toHaveLength(5);
     expect(html).toContain(readerCopy(lang)("fullExport"));
     const plain = renderToStaticMarkup(<SocialDesk {...props} soften={false}
       posts={posts} explore={() => null} />);

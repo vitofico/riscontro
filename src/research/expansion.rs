@@ -223,11 +223,16 @@ pub(super) fn background(event: &Event, report: &Source) -> Option<u8> {
     if report.social || report.local_only() {
         return None;
     }
-    if report.context_only && report.primary && report.outlet == "GOV.UK" && !report.text.is_empty()
+    if report.context_only
+        && report.primary
+        && (report.reference_kind == "government" || report.outlet == "GOV.UK")
+        && !report.text.is_empty()
     {
         return history::same_release(seed, report).then_some(STATEMENT);
     }
-    if report.context_only && report.outlet == "Wikipedia" {
+    if report.context_only
+        && (report.reference_kind == "encyclopedia" || report.outlet == "Wikipedia")
+    {
         return reference::matches(seed, report).then_some(REFERENCE);
     }
     if report.outlet == "NASA" && report.primary {

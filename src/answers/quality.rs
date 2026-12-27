@@ -253,7 +253,7 @@ pub(super) fn enough(items: &[Passage<'_>], current: &str) -> bool {
         let detail = Detail::from(p);
         if reference(p) {
             if detail.substantial() {
-                let subject = (p.outlet == "Wikipedia").then(|| coverage_terms(p.title));
+                let subject = p.encyclopedia.then(|| coverage_terms(p.title));
                 context.push((
                     coverage_terms(&format!("{} {}", p.title, p.text)),
                     subject,

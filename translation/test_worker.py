@@ -14,6 +14,20 @@ class WorkerTest(unittest.TestCase):
         self.assertFalse(worker.faithful("OpenData approved", "OpenDoor ha approvato"))
         self.assertFalse(worker.faithful("10.2", "102"))
 
+    def test_preserve_legislation_and_route_units(self):
+        self.assertFalse(worker.faithful("Housing bill wins 23 votes", "Fatturato vince 23 voti"))
+        self.assertFalse(worker.faithful("4 bus routes", "4 autobus"))
+        self.assertTrue(worker.faithful("4 bus routes","4 linee di autobus"))
+
+    def test_bilingual_hedging(self):
+        for source,target in [("Parliament may vote","Il parlamento potrebbe votare"),
+                              ("Approval likely","Approvazione probabile"),
+                              ("Vote confirmed","Voto confermato")]:
+            self.assertTrue(worker.faithful(source,target))
+            self.assertFalse(worker.faithful(source,"Il parlamento vota"))
+        self.assertFalse(worker.faithful("Approval likely","Approvazione confermata"))
+        self.assertTrue(worker.faithful("Vote in May","Voto a maggio"))
+
     @patch("worker.engine")
     def test_restore_length_bucket_order(self, engine):
         processor, translator = unittest.mock.Mock(), unittest.mock.Mock()

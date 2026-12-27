@@ -169,10 +169,17 @@ pub(crate) async fn save_articles(
                 (SELECT max(h.replaced_at)+interval '1 microsecond' FROM headline_history h WHERE h.article_id=a.id))
             FROM articles a JOIN batch b USING(id)
             WHERE b.data->>'title' <> a.data->>'title'
+            AND (a.data->>'title_fingerprint' IS NULL OR a.data->>'title_fingerprint' IS DISTINCT FROM b.data->>'title_fingerprint')
          )
          INSERT INTO articles AS a(id,data,first_seen,changed_at)
          SELECT id,data,now(),now() FROM batch
-         ON CONFLICT(id) DO UPDATE SET data=excluded.data,seen_at=now(),
+         ON CONFLICT(id) DO UPDATE SET data=excluded.data || CASE
+            WHEN a.data->>'title' IS DISTINCT FROM excluded.data->>'title'
+              AND a.data->>'title_fingerprint' IS NOT NULL AND excluded.data->>'title_fingerprint' IS NOT NULL
+              AND a.data->>'title_fingerprint' <> excluded.data->>'title_fingerprint'
+            THEN jsonb_build_object('change_window',jsonb_build_array(a.seen_at,now()))
+            WHEN a.data ? 'change_window' THEN jsonb_build_object('change_window',a.data->'change_window')
+            ELSE '{}'::jsonb END,seen_at=now(),
             first_seen=COALESCE(a.first_seen,now()),
             changed_at=CASE WHEN (a.data->>'title',a.data->>'text') IS DISTINCT FROM
                                (excluded.data->>'title',excluded.data->>'text')

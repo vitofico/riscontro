@@ -86,6 +86,12 @@ export function Evidence({
   const r = readerCopy(lang),
     blocks = paragraphs(s.text);
   const passage = !s.social && !s.local_only ? "original" : undefined;
+  const lookup=<>
+    {s.change_window?.length===2&&<small>{{en:"Headline change observed between checks",it:"Titolo cambiato tra i controlli",es:"Cambio de titular entre consultas",fr:"Titre modifié entre les relevés",de:"Titeländerung zwischen Prüfungen"}[lang]} · {s.change_window.map(value=>new Date(value).toLocaleString(lang)).join(" – ")}</small>}
+    {!!s.lookup_terms?.length&&<small>⌕ {s.lookup_terms.join(" · ")}</small>}
+    {s.reference_kind==="same_pause"&&<small>{{en:"Same ceasefire",it:"Stessa tregua",es:"Misma tregua",de:"Gleiche Waffenruhe",fr:"Même trêve"}[lang]}</small>}
+    {s.reference_kind==="earlier_step"&&<small>{{en:"Earlier stage of the same event",it:"Fase precedente dello stesso evento",es:"Etapa anterior del mismo suceso",fr:"Étape antérieure du même événement",de:"Frühere Phase desselben Ereignisses"}[lang]}</small>}
+  </>;
   if (compact) {
     const time = reportTime(s);
     const credit = [
@@ -98,7 +104,8 @@ export function Evidence({
       <div className="compact-report">
         <small className="report-credit"><b className="report-number">{index + 1}</b> {credit}</small>
         <strong data-passage={passage} lang={s.lang}>{s.title}</strong>
-        {s.byline && <small>{s.byline}</small>}
+        {lookup}
+      {s.byline && <small>{s.byline}</small>}
         {url ? (
           <a className="outbound" href={url} target="_blank" rel="noopener noreferrer" onClick={onVisit}>
             {new URL(url).hostname} ↗<span className="visually-hidden"> {s.title} · {t("newWindow")}</span>
@@ -175,6 +182,7 @@ export function Evidence({
             {t("updatedSource")} · {new Date(s.updated_at).toLocaleString(lang)}
           </small>
         )}
+      {lookup}
       {s.byline && <small>{s.byline}</small>}
       {s.local_only && <small>{reportCopy(lang)("excluded")}</small>}
       {!s.social && (
