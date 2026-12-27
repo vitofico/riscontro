@@ -125,7 +125,7 @@ try {
     };
     const writes = [];
     let pendingReply;
-    let unverified = false;
+    let unverified = false, longArticle = false;
     await page.route("**/auth/session", (route) =>
       route.fulfill({
         json: {
@@ -199,6 +199,11 @@ try {
           reply.reading_fallback = true;
           if (route.request().url().includes("research-test")) delete reply.background;
         } else reply.claims[0].sources.push("web-1");
+      }
+      if (longArticle && body?.reading?.article) {
+        reply.claims = Array.from({length:15}, (_,i)=>({
+          kind:"answer", text:"Paragrafo " + i + ". " + "Un resoconto della votazione in aula. ".repeat(6), sources:["ref1"]
+        }));
       }
       await route.fulfill({
         json: path === "budget" ? budget : path === "ask" ? reply : edition,
@@ -604,8 +609,10 @@ try {
     const update=page.locator(".ask [role=status] button.prep").first();
     await update.waitFor();
     assert.ok(await early.isVisible());
+    assert.equal(await page.locator("#story-answer").getAttribute("data-latest"),"false");
     await update.click();
     await early.waitFor({state:"detached"});
+    assert.equal(await page.locator("#story-answer").getAttribute("data-latest"),"true");
     await page.locator("#story-answer:focus").waitFor();
     assert.equal(await page.locator("#story-answer").getAttribute("data-article"), "true");
     assert.doesNotMatch(await page.locator("#story-answer").innerText(), /\d/);
@@ -771,7 +778,8 @@ try {
     await page.locator(".thread-links button").first().click();
     assert.match(page.url(), /story=0/);
     await collection("updates");
-    assert.equal(await page.locator(".card").count(), 0);
+    // Tapping through the timeline is not reading either development.
+    await page.locator(".card[data-story='1']").waitFor();
     await fits();
     await collection("following");
     await page.locator(".watch-settings input").fill("Politica");
@@ -849,7 +857,7 @@ try {
     await page.locator("#evidence").waitFor();
     assert.equal(await page.locator(".selected-claim, .citation-return").count(), 0);
     await page.goBack();
-    // Reading consumes the cursor. Keep the original result order until Back.
+    // Quick navigation preserves Unread. Only finishing a story consumes the cursor.
     await page.reload();
     await refineToggle.click();
     await page.locator(".edition-filters [aria-pressed]").first().click();
@@ -866,7 +874,16 @@ try {
     assert.equal(new URL(page.url()).searchParams.get("story"),unread[1]);
     await page.locator(".back").click();
     await page.waitForURL(u => !u.searchParams.has("story"));
-    assert.equal(await page.locator(".card").count(), unread.length - 3);
+    assert.equal(await page.locator(".card").count(), unread.length);
+    await page.bringToFront();
+    await page.locator(".card[data-story='6']").click();
+    await page.locator("article .dek").scrollIntoViewIfNeeded();
+    const savedProgress = key => JSON.parse(localStorage.getItem("riscontro.profile.1"))?.[key]?.["6"];
+    await page.waitForFunction(savedProgress,"positions",{timeout:8000});
+    await page.waitForFunction(savedProgress,"read",{timeout:10000});
+    await page.locator(".back").click();
+    await page.waitForURL(u => !u.searchParams.has("story"));
+    assert.equal(await page.locator(".card").count(), unread.length - 1);
     await page.locator(".card").first().click();
     await refineToggle.click();
     await page.locator(".apply-filters").click();
@@ -1026,6 +1043,36 @@ try {
     assert.deepEqual((await quickRequest).postDataJSON().reading,{web:true,quick:true,article:{style:"brief",depth:"flash"}});
     await page.locator("#story-answer").waitFor();
     await page.locator(".back").click();
+    // A real revision offers linked evidence before the unchanged, opt-in reading.
+    const beforeUpdate = writes.filter(w=>w.path==="ask").length;
+    edition.events = [{...events[6],version:2,sources:[...events[6].sources,events[1].sources[0]]}];
+    await page.reload();
+    await page.locator(".card").first().click();
+    await page.locator(".return-news button").waitFor();
+    assert.match(await page.locator(".return-news").innerText(),/Il Quotidiano/);
+    await fits();
+    await page.locator(".return-news button").press("Enter");
+    await page.locator("#evidence").waitFor();
+    assert.equal(writes.filter(w=>w.path==="ask").length,beforeUpdate);
+    await page.locator(".back").click();
+    if (width === 390) {
+      longArticle = true;
+      await page.locator(".card").first().click();
+      await page.locator(".read-article").click();
+      const anchor = page.locator("#answer-ref-text-9");
+      await anchor.waitFor();
+      await anchor.evaluate(node=>node.scrollIntoView({block:"start"}));
+      await page.waitForFunction(()=>JSON.parse(localStorage.getItem("riscontro.profile.1"))
+        ?.positions?.["6"]?.paragraph>3,undefined,{timeout:8500});
+      const checkpoint=await page.evaluate(savedProgress,"positions");
+      assert.equal((await page.evaluate(savedProgress,"read")).version,1);
+      await page.locator(".back").click();
+      await page.locator(".card").first().click();
+      await page.locator("#answer-ref-text-"+checkpoint.paragraph+":focus").waitFor();
+      assert.equal(writes.filter(w=>w.path==="ask").length,beforeUpdate+1);
+      await page.locator(".back").click();
+      longArticle = false;
+    }
     // Large editions keep the full query scope, even when only a batch is mounted.
     edition.events = Array.from({length: 95}, (_, i) => ({
       ...events[2], id: "batch" + i, title: "Batch edition " + i,

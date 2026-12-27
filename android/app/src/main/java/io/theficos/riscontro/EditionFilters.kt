@@ -52,11 +52,11 @@ internal fun topicLabels(stories: List<Story>) = buildMap {
     }
 }
 
-internal fun refineEdition(base: List<Story>, profile: Profile, filters: Refinements): List<Story> {
+internal fun refineEdition(base: List<Story>, profile: Profile, filters: Refinements, unfinished: (Story) -> Boolean = { false }): List<Story> {
     if (filters.count == 0) return base
     val matches = base.filter { story ->
         (!filters.multiple || story.originCount >= 2) &&
-            (!filters.unread || story.lastCursor(profile)?.version != story.readingVersion) &&
+            (!filters.unread || story.lastCursor(profile)?.version != story.readingVersion || unfinished(story)) &&
             (!filters.saved || story.saved(profile)) &&
             (!filters.followed || story.threadFollowed(profile)) &&
             (filters.topic.isEmpty() || story.readingTopic() == filters.topic ||
@@ -185,7 +185,7 @@ internal fun StoryDateline(story: Story) {
 }
 
 @Composable
-internal fun CardStatus(story: Story, profile: Profile) {
+internal fun CardStatus(story: Story, profile: Profile, unfinished: Boolean = false) {
     val read = story.lastCursor(profile)
     val minutes = remember(story) { (story.cardSeconds() + 59) / 60 }
     val signal = remember(story) { story.signal() }
@@ -197,7 +197,7 @@ internal fun CardStatus(story: Story, profile: Profile) {
     val status = listOfNotNull(
         if (story.saved(profile)) tr(R.string.refine_saved) else null,
         if (story.threadFollowed(profile)) tr(R.string.refine_followed) else null,
-        if (read == null) null else tr(if (read.version == story.readingVersion) R.string.refine_read else R.string.refine_updated)
+        if (unfinished) tr(R.string.resume_story) else if (read == null) null else tr(if (read.version == story.readingVersion) R.string.refine_read else R.string.refine_updated)
     )
     Text(buildAnnotatedString {
         story.sources.firstOrNull()?.outlet?.takeIf(String::isNotBlank)?.let {

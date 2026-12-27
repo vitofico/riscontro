@@ -1,0 +1,6 @@
+<resources>
+    <string name="resume_story">Weiterlesen</string>
+    <string name="read_history">Leseverlauf</string>
+    <string name="read_since">Seit Ihrer letzten Lektüre</string>
+    <string name="new_reports">Neue Berichte</string>
+</resources>

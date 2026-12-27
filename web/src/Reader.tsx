@@ -834,7 +834,7 @@ export function Ask({
       </div>}
       {answer && (
         <>
-          <h3 ref={answerHeading} className="submitted-question" data-article={generated} tabIndex={-1} id={prefix + "story-answer"}>
+          <h3 ref={answerHeading} className="submitted-question" data-article={generated} data-latest={!early && selected === answers.length - 1} tabIndex={-1} id={prefix + "story-answer"}>
             {insufficient ? labels[coverage ?? "limited"] : generated ? [ui.articleTitle, coverage && (coverage==="single" || coverage==="limited" || !answer.claims[0]?.verification) && labels[coverage]].filter(Boolean).join(" · ") :
               answer.reading_fallback || digest ? copy.sourceReading : answers.length===1 ? answer.question : t("answer")+" · "+(selected+1)+"/"+answers.length}
           </h3>

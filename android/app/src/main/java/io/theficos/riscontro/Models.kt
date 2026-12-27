@@ -140,6 +140,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val session: Session? = null, val pending: Pending? = null,
     val edition: Edition? = null, val editionLanguage: String = "",
     val profile: Profile = Profile(), val edits: List<Edit> = emptyList(),
+    val checkpoints: Map<String, Checkpoint> = emptyMap(),
     val readingChoices: Map<String, List<String>> = emptyMap(),
     val interest: Map<String, Interest> = emptyMap(), val notifications: Boolean = false,
     val archived: List<Story> = emptyList(),
@@ -195,6 +196,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
         val reset = action.field == "following" && action.enabled &&
             edits.any { it.key == action.key && it.field == "following" && (!it.enabled || it.resetRule) }
         return copy(
+            checkpoints = if (action.field == "read") checkpoints - action.key else checkpoints,
             edits = retained + action.copy(resetRule = reset),
             followSystem = if (action.field == "language") false else followSystem,
             profile = action.applyTo(profile)

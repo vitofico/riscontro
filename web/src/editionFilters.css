@@ -54,3 +54,21 @@
   row-gap: 8px;
   margin-block-end: 6px;
 }
+
+.reader-list .card[data-finished="true"]:not(:hover):not([aria-current="true"]) strong {
+  color:var(--fade);
+  font-weight:500;
+}
+.return-news {
+  margin: 1rem 0;
+  padding: .8rem 1rem;
+  background: var(--mint);
+  border-inline-start: 3px solid var(--green);
+  overflow-wrap: anywhere;
+}
+.return-news[data-correction="true"] { border-color:var(--danger); }
+.return-news h3 { margin:0 0 .4rem; flex-wrap:wrap; font: 700 .88rem/1.4 "DM Sans Variable",sans-serif; color:var(--green); }
+.return-news button { display:block; min-height:44px; padding:.4rem 0; text-align:start; }
+.return-news button span { display:block; font: 550 1.15rem/1.25 var(--serif); }
+.return-news button:hover span { text-decoration:underline; }
+.return-news time { font-weight:500; }

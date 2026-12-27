@@ -24,6 +24,7 @@ internal class Answer(val id: String, val version: Int, val language: String, va
     val previous: List<Turn> = emptyList(), val background: List<Source>? = null, val fallback: Boolean = false,
     val reading: List<ReadingItem> = emptyList(), val article: Boolean = false,
     val sections: List<ReadingSection> = emptyList(), val coverage: String = "", val insufficient: Boolean = false) {
+    val readingId = java.util.UUID.randomUUID().toString()
     fun turns() = previous + Turn(question, claims, background, fallback, reading, article, sections, coverage, insufficient)
     fun matches(story: Story, currentLanguage: String) =
         id == story.id && version == story.version && language == currentLanguage
@@ -377,6 +378,12 @@ internal class Reader(private val app: Application) {
         enqueueSync()
         scheduleEdits()
     }
+    fun saveCheckpoint(session: String, story: Story, point: Checkpoint) = action(foreground = false) {
+        if (data.session?.id != session) return@action
+        val updated = data.checkpoint(story, point)
+        if (updated !== data) persist(updated)
+    }
+
     fun skipped(session: String?, ids: Set<String>) = action(foreground = false) {
         if (session == null || data.session?.id != session) return@action
         val learned = data.learnFromSkips(ids, System.currentTimeMillis())

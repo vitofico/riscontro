@@ -96,6 +96,14 @@ The browser stores public interface files for reconnecting. Opening a story with
 - **Briefing** lets you choose between installed local voices for each language in the transcript. Select a passage to start there, or use the arrows to move one passage at a time. Estimated time remaining updates at passage boundaries. Voice choices last until you leave the briefing.
 - **Bluesky leads** can be filtered by account, feed language and links to available stories. Sort by date or reset to the original order. Feed language can differ from the language of an individual post.
 
+## Picking up a story
+
+Opening a story for a quick look leaves it unread. After a few seconds of active reading, **Continue reading** appears in the feed and the story enters your history. Reaching the end of the visible text after enough reading time marks that version read. Finishing the short preview counts as catching up on the story. You can still start a longer reading and find it in **Unread** if you leave midway.
+
+When a story changes, **Since you last read** links to newly available reporting or a sourced correction. A new report may repeat facts you know. The full **Approfondisci** reading, its citations and follow-up questions work as before. Progress never starts a generation.
+
+Finished versions sync for signed-in accounts. Unfinished positions stay on the device. A generated article can resume while the same answer is still in memory. If it has expired, open the story from the beginning and choose whether to request a fresh reading. See the [reading plan](docs/automatic-reading.md).
+
 ## Reading preferences
 
 Open **Settings** to search for reading, privacy, source and budget controls. Reading choices take effect immediately. Review and save your budget and schedule together. On Android, a new reader follows the system language until a language is selected.

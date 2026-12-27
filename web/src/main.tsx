@@ -1,3 +1,5 @@
+import { unfinished, useProgress } from "./progress";
+import { ReturnNews } from "./ReturnNews";
 import {coveredBy} from "./profile";
 import {elapsedUpdates} from "./data";
 import { diagnostics, suggestions, searchHit } from "./query";
@@ -169,6 +171,7 @@ function App({ access }: { access: Access }) {
     setProfile,
     patch,
     forget,
+    progress,
     open,
     engage,
     original,
@@ -178,6 +181,7 @@ function App({ access }: { access: Access }) {
     patch({
       ...next,
       rules: next.rules,
+      positions: !Object.keys(next.read).length && Object.keys(profile.read).length ? {} : profile.positions,
       signals:
         !Object.keys(next.read).length && Object.keys(profile.read).length
           ? {}
@@ -433,10 +437,6 @@ function App({ access }: { access: Access }) {
     });
   }
   const earlier = detail ? previous : story && lastRead(profile, story);
-  const newer =
-    earlier &&
-    story &&
-    story.sources.filter((s) => !earlier.ids.includes(s.id));
   const modelSources = (e: Story) =>
     e.sources.filter((s) => !s.social && !s.local_only);
   const localOnly = story && !modelSources(story).length;
@@ -516,6 +516,17 @@ function App({ access }: { access: Access }) {
   const position = story ? order.indexOf(story.id) : -1;
   useImpressions(daily ? feed : cards, pass, daily && !detail ? "front" : "list");
   useReading(detail && !missing && !profile.paused ? story : undefined, engage);
+  const remembered = useRef(new WeakMap<ReadingTurn,number>());
+  useProgress(detail && !missing && !profile.paused ? story : undefined,
+    !!(busy || panel || settings || manage || citation || tab!=="compare" || moreStory), (item,pos)=>{
+      const turns = conversations.get(JSON.stringify([item.id,item.version]));
+      const turn = turns?.at(-1);
+      if (pos?.article && turn) remembered.current.set(turn,pos.at);
+      // When a cached article expires, let the free preview count again.
+      // A reader must never need another generation to finish a story.
+      if (!pos && turn?.article && unfinished(profile,item)?.article && !document.getElementById("story-answer")) return;
+      progress(item,pos);
+    });
   function allowed() {
     if (needsToken && !token) {
       promptCredential(true);
@@ -535,10 +546,20 @@ function App({ access }: { access: Access }) {
     cite("");
     markCopied("");
   }
-  function focusArticle() {
+  function focusArticle(item?:Story) {
     requestAnimationFrame(() => {
       const heading = document.getElementById("story-title");
       if (!heading) return;
+      const pos = item && unfinished(profile,item);
+      const turn = item && conversations.get(JSON.stringify([item.id,item.version]))?.at(-1);
+      if (pos?.article && turn && remembered.current.get(turn)===pos.at) {
+        const node = pane.current?.querySelectorAll<HTMLElement>('p[id^="answer-ref-text-"]')[pos.paragraph];
+        if (node) {
+          node.focus({preventScroll:true});
+          node.scrollIntoView({block:"center"});
+          return;
+        }
+      }
       heading.focus({ preventScroll: true });
       pane.current?.scrollIntoView({ block: "start" });
       if (heading.getBoundingClientRect().top >= window.innerHeight)
@@ -692,7 +713,7 @@ function App({ access }: { access: Access }) {
       else rerank();
       setEdition(result);
       const linked = linkedStory(result.events,linkId());
-      if (linked && lastRead(profile, linked)?.version !== (linked.read_version ?? linked.version)) {
+      if (linked) {
         setPrevious(lastRead(profile, linked));
         open(linked);
       }
@@ -751,7 +772,7 @@ function App({ access }: { access: Access }) {
     cite("");
     if (!busy) setError(undefined);
     setPrepared(undefined);
-    focusArticle();
+    focusArticle(item);
   }
   async function saveSources(muted: string[]) {
     setPrior(new Map());
@@ -1397,6 +1418,7 @@ function App({ access }: { access: Access }) {
                       className="card"
                       id={"card-" + index}
                       data-story={e.id}
+                      data-finished={!unfinished(profile,e) && lastRead(profile,e)?.version === (e.read_version ?? e.version)}
                       aria-labelledby={"card-title-" + index}
                       aria-describedby={"card-info-" + index + " card-meta-" + index}
                       aria-current={e.id === story?.id}
@@ -1545,6 +1567,8 @@ function App({ access }: { access: Access }) {
                     {preview(summary || extract || "")}
                   </p>
                 )}
+                {detail && !profile.paused && earlier && earlier.version !== (story.read_version ?? story.version) &&
+                  <ReturnNews story={story} earlier={earlier} lang={lang} jump={jump}/>}
                 {!live && <Artwork id={story.id} />}
                 <div className="actions">
                   <button
@@ -1716,21 +1740,6 @@ function App({ access }: { access: Access }) {
                       lang={lang}
                     />
                   )}
-                  {earlier && earlier.version !== (story.read_version ?? story.version) && (
-                    <button
-                      className="notice"
-                      onClick={() => {
-                        if (newer?.length) jump(newer[0].id);
-                        else setTab("history");
-                      }}
-                    >
-                      {t("since")} ·{" "}
-                      {newer?.length
-                        ? t("newSource") + " " + newer.length
-                        : t("changed")}
-                    </button>
-                  )}
-
                   <div className="tabs" onKeyDown={moveFocus} role="group" aria-label={t("readerView")}>
                     {Object.entries(tabs).filter(([id]) =>
                       (id !== "compare" || !singleReport) &&
