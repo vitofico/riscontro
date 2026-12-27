@@ -376,7 +376,7 @@ mod tests {
                 outlet: "EL PAÍS".into(),
                 ..story()
             })
-            .is_none()
+            .is_some()
         );
     }
 

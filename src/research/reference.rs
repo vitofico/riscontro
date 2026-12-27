@@ -206,7 +206,6 @@ pub(super) async fn search(seed: &Source) -> Option<Source> {
     if seed.social
         || seed.context_only
         || seed.local_only()
-        || seed.original_only()
         || !seed.private_preview.is_empty()
         || !crate::LANGUAGES.contains(&seed.lang.as_str())
     {
@@ -344,7 +343,7 @@ mod tests {
                 ..seed("New solar energy project")
             },
             Source {
-                outlet: "El Mundo".into(),
+                local_only: true,
                 ..seed("New solar energy project")
             },
         ] {

@@ -10,7 +10,6 @@ pub fn order_sources(sources: &mut [Source], lang: &str) {
         let rank = |s: &Source| {
             (
                 s.lang != lang,
-                s.lang != lang && s.original_only(),
                 s.format == "video" || s.url.contains("/video/"),
                 s.primary,
             )

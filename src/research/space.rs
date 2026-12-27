@@ -295,7 +295,6 @@ fn select(source: &Source, bytes: &[u8]) -> Vec<Source> {
 
 pub(super) async fn search(source: &Source) -> Vec<Source> {
     if source.local_only()
-        || source.original_only()
         || !source.private_preview.is_empty()
         || !crate::LANGUAGES.contains(&source.lang.as_str())
         || story(source).is_none()

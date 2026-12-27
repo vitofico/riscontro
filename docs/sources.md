@@ -9,7 +9,7 @@ The original endpoints were tested on 22 December 2026 for personal, non-commerc
 - Headline, publication date, outlet and destination only for [RaiNews](https://www.rainews.it/rss), [DIRE](https://www.dire.it/category/politica/feed/), [Eunews](https://www.eunews.it/feed/), [elDiario.es](https://www.eldiario.es/rss/), [La Marea](https://www.lamarea.com/feed/) and [Common Dreams](https://www.commondreams.org/feeds/feed.rss). The presence of an outlet in the reader is not an endorsement.
 - Automatic web research can check the [NASA station blog feed](https://www.nasa.gov/blogs/spacestation/feed/) for specific station operations. It checks the incident and date, uses only feed material and never follows article links. A longer excerpt is limited to half the feed body and 960 characters. Two updates can document different phases of the same operation. Both are primary material from a single origin.
 - For [Global Voices](https://globalvoices.org/) and [Pressenza](https://www.pressenza.com/about-us/), summaries and excerpts from permitted in-feed content are stripped of markup. Story previews stay at 240 characters. When a longer body is present, the evidence can include up to 960 characters, capped at half of the longer body for this extension. The personal-feed rules below are unchanged. Global Voices identifies [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) as its default licence and Pressenza describes Creative Commons licensing for its own work. The original source link provides context, credits and exceptions. No pictures or full articles are retained.
-- [Bluesky public author feed](https://docs.bsky.app/docs/api/app-bsky-feed-get-author-feed) covers twelve editorial, scientific and institutional accounts in the bundled catalogue. Match both the handle and pinned DID. Exclude replies, reposts and labelled posts. Keep at most five previews per account. Search runs locally on these previews. Related story links use shared headline terms in the visible edition and indicate candidate matches only. These leads stay outside article matching and corroboration. A failed social endpoint must never block the newspaper edition.
+- [Bluesky public author feed](https://docs.bsky.app/docs/api/app-bsky-feed-get-author-feed) covers twenty editorial, scientific and institutional accounts in the bundled catalogue. Match both the handle and pinned DID. Exclude replies, reposts and labelled posts. Keep at most five previews per account. Search runs locally on these previews. Related story links use shared headline terms in the visible edition and indicate candidate matches only. These leads stay outside article matching and corroboration. A failed social endpoint must never block the newspaper edition. The Italian edition shows Italian posts and locally translated previews, keeping the original post link. The server samples up to 60 posts in rounds across accounts.
 
 ## Coverage additions reviewed on 24 December 2026
 
@@ -26,9 +26,9 @@ The collector accepted recent same-host articles from all seven endpoints below.
 
 Keep attribution, original links and applicable licence notices with shared material. Adding a regional desk or a translated edition of an existing publication expands discovery without increasing its independent origin count. The German Global Voices endpoint had no recent entries and was omitted.
 
-## Personal newspaper feeds
+## Newspaper feeds
 
-For a private, noncommercial reader, set `RISCONTRO_PERSONAL_NEWSPAPERS=true` to collect the [26 newspaper feeds](../src/newspapers.json) in addition to the public catalogue. This option defaults to off and cannot be used with public signup. Restrict access to the intended reader, including through any identity provider. Review current publisher terms before enabling. Some links lead to subscriber articles. The collector reads RSS metadata only and never requests the article.
+The [catalogue](../sources.json) includes the following newspapers. Check publisher terms for your intended use. The collector reads feed metadata only. Some links lead to subscriber articles.
 
 | Edition | Newspaper sources |
 | --- | --- |
@@ -38,9 +38,9 @@ For a private, noncommercial reader, set `RISCONTRO_PERSONAL_NEWSPAPERS=true` to
 | French | [Le Monde](https://www.lemonde.fr/le-monde-et-vous/article/2025/07/14/les-flux-rss-du-monde-fr_5498778_3237.html) |
 | German | [Der Spiegel](https://gruppe.spiegel.de/syndication/haeufige-fragen), [Die Welt](https://www.welt.de/services/rss/), [Süddeutsche Zeitung](https://www.sueddeutsche.de/service/updates-mit-rss-uebersicht-aller-rss-feeds-fuer-sz-de-sz-magazin-und-jetzt-de-1.393950), [Der Standard](https://about.derstandard.at/services/rss-feeds/), [taz](https://blogs.taz.de/rss_feed/) |
 
-The private reader shows up to 240 characters of the publisher's RSS description or Atom summary with the original wording in Sources. The local worker can translate eligible previews into the reading language. These previews are stored with their articles. They never use the full-content field or a linked page. A missing or repeated description leaves the existing headline and related coverage intact. Only the bundled private newspaper list enables this behavior.
+The summary flag enables up to 240 characters of RSS description or Atom summary, excluding full-content fields. Headlines and excerpts use the same translation, matching, research, export and inference rules as other public articles.
 
-The reader preserves publisher links, uses available agency credits, excludes these headlines and previews from external model requests and embeddings, and removes their text from HTML exports. Previews appear only in the reader presentation and do not influence matching or evidence versions. Read the original in Sources. The Italian and Spanish newspapers in this list stay in their original language, including during local matching. See the [EL PAÍS usage notice](https://elpais.com/info/aviso-legal/). Comparison cards can still show original headlines together. Automatic AI preparation requires two eligible reporting origins after exclusions.
+Legacy entries matching the reviewed outlet, language and article domain lose their old private preview before reuse. A fresh feed poll supplies public metadata. Unrelated local-only records stay protected.
 
 ## Operational limits
 

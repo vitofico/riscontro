@@ -8,21 +8,6 @@ use std::{collections::BTreeSet, io::Read, sync::OnceLock};
 mod polls;
 pub(crate) use polls::{recent_articles, record_polls, save_articles};
 
-const NEWSPAPERS: &str = include_str!("newspapers.json");
-
-pub(crate) fn personal_outlet(name: &str) -> bool {
-    static PAPERS: OnceLock<BTreeSet<String>> = OnceLock::new();
-    PAPERS
-        .get_or_init(|| {
-            serde_json::from_str::<Vec<Value>>(NEWSPAPERS)
-                .expect("built-in newspaper list")
-                .iter()
-                .filter_map(|row| row["outlet"].as_str().map(str::to_owned))
-                .collect()
-        })
-        .contains(name)
-}
-
 static CONFIG: OnceLock<Result<Value>> = OnceLock::new();
 
 pub fn feeds() -> Result<Value> {
@@ -37,8 +22,7 @@ pub fn feeds() -> Result<Value> {
                     return Err(Error("feeds"));
                 }
             }
-            let personal = std::env::var("RISCONTRO_PERSONAL_NEWSPAPERS").as_deref() == Ok("true");
-            catalogue(&bytes, personal)
+            combined(&bytes)
         })
         .as_ref()
         .cloned()
@@ -46,24 +30,14 @@ pub fn feeds() -> Result<Value> {
 }
 
 pub(crate) fn combined(bytes: &[u8]) -> Result<Value> {
-    catalogue(bytes, false)
-}
-
-fn catalogue(bytes: &[u8], personal: bool) -> Result<Value> {
     let mut list: Vec<Value> =
         serde_json::from_str(include_str!("../sources.json")).map_err(|_| Error("feeds"))?;
-    for (bytes, private) in [
-        (if personal { NEWSPAPERS.as_bytes() } else { &[] }, true),
-        (bytes, false),
-    ] {
-        if bytes.is_empty() {
-            continue;
-        }
+    if !bytes.is_empty() {
         let extra: Vec<Value> = serde_json::from_slice(bytes).map_err(|_| Error("feeds"))?;
         if extra.len() > 32 {
             return Err(Error("feeds"));
         }
-        for mut entry in extra {
+        for entry in extra {
             let item = entry.as_object().ok_or(Error("feeds"))?;
             let name = entry["outlet"].as_str().ok_or(Error("feeds"))?;
             let url = reqwest::Url::parse(entry["url"].as_str().ok_or(Error("feeds"))?)
@@ -95,11 +69,6 @@ fn catalogue(bytes: &[u8], personal: bool) -> Result<Value> {
                 || list.iter().any(|s| s["url"] == entry["url"])
             {
                 return Err(Error("feeds"));
-            }
-            // Only the bundled private catalogue can request RSS descriptions.
-            // Neither operator entries nor an identical outlet name opt in.
-            if private {
-                entry["private_preview"] = json!(true);
             }
             list.push(entry);
         }
@@ -257,42 +226,48 @@ pub async fn update(
 mod tests {
     use super::*;
     #[test]
-    fn newspaper_previews_are_private_and_opt_in() {
-        let normal = combined(&[]).unwrap();
-        let personal = catalogue(&[], true).unwrap();
-        let outlets = |v: &Value| {
-            v.as_array()
-                .unwrap()
-                .iter()
-                .filter(|r| personal_outlet(r["outlet"].as_str().unwrap()))
-                .count()
-        };
-        assert_eq!(outlets(&normal), 0);
-        let papers: Vec<Value> = serde_json::from_str(NEWSPAPERS).unwrap();
-        assert_eq!(outlets(&personal), papers.len());
-        assert_eq!(
-            personal
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|row| row["private_preview"] == true)
-                .count(),
-            papers.len()
-        );
+    fn all_newspapers_are_standard_sources() {
+        let feeds = combined(&[]).unwrap();
+        let list = feeds.as_array().unwrap();
+        let mut urls = BTreeSet::new();
         assert!(
-            !normal
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|row| row["private_preview"] == true)
+            list.iter()
+                .all(|row| urls.insert(row["url"].as_str().unwrap()))
         );
+        for (name, count) in [
+            ("Le Monde", 5),
+            ("taz", 1),
+            ("Der Spiegel", 3),
+            ("The Indian Express", 1),
+            ("Der Standard", 1),
+            ("Die Welt", 2),
+            ("The Straits Times", 1),
+            ("Il Fatto Quotidiano", 3),
+            ("Open", 1),
+            ("EL PAÍS", 3),
+            ("El Mundo", 3),
+            ("Süddeutsche Zeitung", 2),
+        ] {
+            let papers: Vec<_> = list.iter().filter(|r| r["outlet"] == name).collect();
+            assert_eq!(papers.len(), count, "{name}");
+            for row in papers {
+                let source = crate::types::Source {
+                    id: "test-source".into(),
+                    outlet: name.into(),
+                    lang: row["lang"].as_str().unwrap().into(),
+                    title: "A public news headline".into(),
+                    ..Default::default()
+                };
+                assert!(crate::research::searchable(&source));
+                let event = Event {
+                    sources: vec![source],
+                    ..Default::default()
+                };
+                assert!(crate::native::topic(&event).is_some());
+                assert!(crate::answers::preflight(&event, &[]).is_ok());
+            }
+        }
         assert!(combined(br#"[{"outlet":"Test","lang":"en","url":"https://news.example.org/feed","private_preview":true}]"#).is_err());
-        assert!(
-            papers
-                .iter()
-                .all(|paper| paper.get("excerpt").is_none() && paper.get("social").is_none())
-        );
-        assert!(catalogue(NEWSPAPERS.as_bytes(), true).is_err());
     }
     #[test]
     fn operator_additions_are_public_headline_feeds() {

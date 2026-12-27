@@ -244,6 +244,7 @@ impl Database {
         let sources: Vec<Source> = rows
             .into_iter()
             .filter_map(|row| serde_json::from_value(row).ok())
+            .map(crate::live::upgrade_article)
             .collect();
         if total != sources.len() {
             eprintln!(
@@ -290,7 +291,7 @@ impl Database {
         if !self.live {
             return Ok(Vec::new());
         }
-        Ok(self.connect().await?.query("SELECT data FROM articles WHERE data->>'social'='true' AND seen_at>now()-interval '1 hour' ORDER BY data->>'published_at' DESC,id LIMIT 60",&[]).await?.into_iter().map(|r|r.get(0)).collect())
+        Ok(self.connect().await?.query("SELECT data FROM articles WHERE data->>'social'='true' AND seen_at>now()-interval '1 hour' ORDER BY row_number() OVER (PARTITION BY data->>'outlet' ORDER BY data->>'published_at' DESC,id), data->>'published_at' DESC,id LIMIT 60",&[]).await?.into_iter().map(|r|r.get(0)).collect())
     }
     pub async fn ready(&self) -> Result<bool> {
         let row = self

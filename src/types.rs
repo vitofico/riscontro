@@ -55,17 +55,9 @@ pub struct Evidence<'a> {
 }
 
 impl Source {
-    pub(crate) fn original_only(&self) -> bool {
-        matches!(
-            self.outlet.as_str(),
-            "EL PAÍS" | "Il Fatto Quotidiano" | "El Mundo" | "Open"
-        )
-    }
-
-    /// Personal RSS headlines can be matched and translated on this host,
-    /// but must never be sent to a configured inference service.
+    // Honor explicit restrictions on legacy data, never infer them from outlet names.
     pub(crate) fn local_only(&self) -> bool {
-        self.local_only || crate::catalogue::personal_outlet(&self.outlet)
+        self.local_only
     }
 
     pub fn evidence(&self) -> Evidence<'_> {

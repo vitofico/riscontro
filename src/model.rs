@@ -414,7 +414,7 @@ mod tests {
     #[tokio::test]
     async fn prepared_claims_with_personal_reports_are_never_dispatched() {
         let mut event = sample();
-        event.sources[0].outlet = "Le Monde".into();
+        event.sources[0].local_only = true;
         assert_eq!(
             compare(
                 &event,

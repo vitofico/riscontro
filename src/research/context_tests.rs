@@ -165,11 +165,8 @@ fn later_context_beats_repeated_headlines_without_changing_manual_search() {
     assert_eq!(manual.len(), 6);
     assert_eq!(manual[5].outlet, "Outlet 5");
     let hits = news(xml.as_bytes(), "it", &words, Some("2026-12-25")).unwrap();
-    assert!(
-        !hits
-            .iter()
-            .any(|r| matches!(r.outlet.as_str(), "Open" | "Archive"))
-    );
+    assert!(hits.iter().any(|r| r.outlet == "Open"));
+    assert!(!hits.iter().any(|r| r.outlet == "Archive"));
     let wiki = Source {
         text: "Attore e stuntman nei western italiani.".into(),
         ..Default::default()
@@ -178,8 +175,8 @@ fn later_context_beats_repeated_headlines_without_changing_manual_search() {
     assert_eq!(selected.len(), 6);
     assert!(!selected.iter().any(|r| r.outlet == "Rumours"));
     assert_eq!(selected[0].outlet, "Outlet 0");
-    assert_eq!(selected[1].outlet, "Cinema");
-    assert!(selected[1].url.ends_with("/a8"));
+    assert_eq!(selected[1].outlet, "Open");
+    assert!(selected[1].url.ends_with("/a7"));
 }
 
 fn fixture(outlet: &str, title: &str, date: &str) -> Source {
@@ -212,15 +209,6 @@ fn public_topics_expand_and_user_terms_remain_literal() {
         expansion::queries(&source, &keywords(&source.title), &[]).1,
         ["santiago", "earthquake"]
     );
-    for name in [
-        "Le Monde.fr",
-        "THE STRAITS TIMES",
-        "el pais",
-        "Open.online",
-        "SPIEGEL.de",
-    ] {
-        assert!(expansion::restricted_outlet(name), "{name}");
-    }
 }
 
 #[test]

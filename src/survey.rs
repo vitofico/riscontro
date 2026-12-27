@@ -496,7 +496,7 @@ mod tests {
     #[test]
     fn personal_evidence_is_excluded_before_ranking() {
         let mut local = story("local", "elephants", "IT");
-        local.sources[0].outlet = "Le Monde".into();
+        local.sources[0].local_only = true;
         assert!(
             retrieve(vec![local.clone()], "elephants", None)
                 .unwrap()
