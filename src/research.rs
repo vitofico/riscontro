@@ -390,9 +390,7 @@ fn relevance(seeds: &[Headline], report: &Source) -> Option<usize> {
     // A reference page is often titled with just the subject's name. Require
     // that whole subject AND two other clues in the same seed headline;
     // a namesake or an incidental mention in the extract is not enough.
-    if (report.reference_kind == "encyclopedia" || report.outlet == "Wikipedia")
-        && report.id.starts_with("web-")
-    {
+    if report.evidence_role() == "encyclopedia" && report.id.starts_with("web-") {
         let first = live::normalized_title(report.text.split('.').next().unwrap_or(""));
         if [
             "former president",
@@ -660,7 +658,7 @@ fn distinct(event: &Event, candidates: Vec<Source>) -> Vec<Source> {
                 || ids.contains(&r.id)
                 || urls.contains(&r.url)
                 || titles.contains(&terms)
-                || (outlets.contains(&outlet) && !(r.primary && r.outlet == "NASA"))
+                || (outlets.contains(&outlet) && !(r.primary && r.evidence_role() == "station"))
             {
                 continue;
             }
@@ -700,9 +698,16 @@ fn distinct(event: &Event, candidates: Vec<Source>) -> Vec<Source> {
 }
 
 pub async fn search(event: &Event, edition: &[Event]) -> Vec<Source> {
+    checked_search(event, edition).await.unwrap_or_default()
+}
+async fn checked_search(event: &Event, edition: &[Event]) -> Option<Vec<Source>> {
     let seeds = headlines_for_matching(event);
     let mut reports = public_matches(event, edition, &seeds);
-    let mut extra = external(event).await;
+    let result = external(event).await;
+    if reports.is_empty() && result.is_none() {
+        return None;
+    }
+    let mut extra = result.unwrap_or_default();
     // Institutional results already match the original or locally
     // translated headline. For research events, require original terms too.
     extra.retain(|report| {
@@ -712,7 +717,7 @@ pub async fn search(event: &Event, edition: &[Event]) -> Vec<Source> {
         !require_match || expansion::related(event, &seeds, report)
     });
     reports.extend(extra);
-    distinct(event, reports)
+    Some(distinct(event, reports))
 }
 
 async fn related_public(event: &Event, events: &[Event], seeds: &[Headline]) -> Vec<Source> {
@@ -723,14 +728,14 @@ async fn related_public(event: &Event, events: &[Event], seeds: &[Headline]) -> 
             sources: candidates.clone(),
             ..Default::default()
         };
-        let mut results = external(&public).await;
+        let mut results = external(&public).await.unwrap_or_default();
         results.retain(|report| expansion::related(event, seeds, report));
         candidates.extend(distinct(&public, results));
     }
     distinct(event, candidates)
 }
 
-type SharedLookup = tokio::sync::OnceCell<Vec<Source>>;
+type SharedLookup = tokio::sync::OnceCell<Option<Vec<Source>>>;
 type Flights = std::collections::HashMap<String, std::sync::Weak<SharedLookup>>;
 fn flight(key: &str) -> std::sync::Arc<SharedLookup> {
     static REQUESTS: std::sync::LazyLock<Mutex<Flights>> =
@@ -773,7 +778,7 @@ async fn simultaneous_public_lookups_share_only_the_same_revision() {
     let load = || async {
         calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         tokio::task::yield_now().await;
-        vec![]
+        Some(vec![])
     };
     tokio::join!(first.get_or_init(load), second.get_or_init(load));
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -785,9 +790,9 @@ async fn simultaneous_public_lookups_share_only_the_same_revision() {
     assert!(cache_lifetime(true) < cache_lifetime(false));
 }
 
-async fn external(event: &Event) -> Vec<Source> {
+async fn external(event: &Event) -> Option<Vec<Source>> {
     let Some(source) = eligible(event) else {
-        return vec![];
+        return Some(vec![]);
     };
     let key = external_key(event, source);
     let shared = flight(&key);
@@ -796,21 +801,21 @@ async fn external(event: &Event) -> Vec<Source> {
         .await
         .clone()
 }
-async fn fetch_external(event: &Event, source: &Source, key: String) -> Vec<Source> {
+async fn fetch_external(event: &Event, source: &Source, key: String) -> Option<Vec<Source>> {
     if let Some((_, _, results)) = CACHE
         .lock()
         .unwrap()
         .iter()
         .find(|(k, at, rows)| k == &key && at.elapsed() < cache_lifetime(rows.is_empty()))
     {
-        return results.clone();
+        return Some(results.clone());
     }
     let Ok(_permit) = LIMIT.try_acquire() else {
-        return vec![];
+        return None;
     };
     let words = keywords(&source.title);
     if words.len() < 2 {
-        return vec![];
+        return Some(vec![]);
     }
     let pivot = crate::translation::HeadlineCache::default()
         .update(std::slice::from_ref(source))
@@ -885,7 +890,7 @@ async fn fetch_external(event: &Event, source: &Source, key: String) -> Vec<Sour
         found.len()
     );
     if found.is_empty() && !replied {
-        return found;
+        return None;
     }
     let mut cache = CACHE.lock().unwrap();
     cache.retain(|(k, t, rows)| k != &key && t.elapsed() < cache_lifetime(rows.is_empty()));
@@ -893,7 +898,7 @@ async fn fetch_external(event: &Event, source: &Source, key: String) -> Vec<Sour
         cache.remove(0);
     }
     cache.push((key, Instant::now(), found.clone()));
-    found
+    Some(found)
 }
 
 #[cfg(test)]
@@ -1152,7 +1157,9 @@ pub(super) async fn lookup(
             return Ok(axum::Json(None));
         };
         if eligible(event).is_some() {
-            search(event, &events).await
+            checked_search(event, &events)
+                .await
+                .ok_or(Error("unavailable"))?
         } else {
             // A restricted title may only participate in local matching.
             let mut seeds = headlines_for_matching(event);

@@ -91,7 +91,7 @@ impl<'a> Catalog<'a> {
             // The search date scopes retrieval. Exposing it as a fact let
             // the writer date an undated event from an outlet timestamp.
             if !passages.is_empty() {
-                input.push(json!({"event":r.event,"background":r.background,"context_only":p.context_only,"outlet":p.outlet,
+                input.push(json!({"event":r.event,"background":r.background,"role":p.role,"context_only":p.context_only,"outlet":p.outlet,
                     "primary":p.primary,"language":p.language,"origin":p.origin,"truncated":p.truncated,"passages":passages}));
             }
         }
@@ -103,15 +103,15 @@ impl<'a> Catalog<'a> {
     fn background_guide(&self) -> Vec<Value> {
         self.reports
             .iter()
-            .filter(|r| r["context_only"] == true || (r["primary"] == true && r["outlet"]=="NASA"))
+            .filter(|r| r["context_only"] == true || (r["primary"] == true && r["role"]=="station"))
             .filter_map(|r| {
                 let passages = r["passages"].as_array()?;
                 let headline =
                     passages.iter().find(|p| p["kind"] == "headline")?["text"].as_str()?;
                 let ids: Vec<_> = passages.iter().map(|p| &p["id"]).collect();
-                let questions=match r["outlet"].as_str(){
-                    Some("NASA")=>vec!["What was the outcome? What had to work, what failed and how did the crew respond? Which obstacle or operational limit explains the next step? Distinguish planned tasks from completed ones. Do not infer the cause of a failure."],
-                    Some("Wikipedia")=>vec!["What does the name in the headline refer to? For a follow-up, explain the original event, place, venue, date and consequences in one early paragraph, using only documented details. Otherwise explain the mechanism, prior work or earlier situation. This is background only. Never infer identity, knowledge, intent or liability from a shared name."],
+                let questions=match r["role"].as_str(){
+                    Some("station")=>vec!["What was the outcome? What had to work, what failed and how did the crew respond? Which obstacle or operational limit explains the next step? Distinguish planned tasks from completed ones. Do not infer the cause of a failure."],
+                    Some("encyclopedia")=>vec!["What does the name in the headline refer to? For a follow-up, explain the original event, place, venue, date and consequences in one early paragraph, using only documented details. Otherwise explain the mechanism, prior work or earlier situation. This is background only. Never infer identity, knowledge, intent or liability from a shared name."],
                     _=>crate::research::reading_questions(headline)
                 };
                 Some(json!({"check": questions, "passages":ids}))

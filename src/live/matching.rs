@@ -51,7 +51,7 @@ const INSTITUTIONS: &[&str] = &[
     "camera",
     "cabinet",
 ];
-const PEOPLE: &[&str] = &[
+pub(super) const PEOPLE: &[&str] = &[
     "sanchez",
     "meloni",
     "feijoo",
@@ -403,6 +403,7 @@ fn conflicting_details(a: &Terms, b: &Terms) -> bool {
         }
     }
     distinct_values(a, b, "sanctions:")
+        || distinct_values(a, b, "chancellor:")
         || distinct_values(a, b, "movement:")
         || conflicting_rate(a, b)
         || crossed_units(a, b)

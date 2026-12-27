@@ -10,6 +10,13 @@ fn years(text: &str) -> BTreeSet<u16> {
         .collect()
 }
 
+fn incident_dates(text: &str) -> BTreeSet<chrono::NaiveDate> {
+    text.split(|c: char| !c.is_ascii_digit() && c != '-')
+        .filter(|s| s.len() == 10)
+        .filter_map(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
+        .collect()
+}
+
 fn identifiers(text: &str) -> BTreeSet<String> {
     text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
         .filter(|s| {
@@ -39,7 +46,13 @@ pub fn relate(posts: &mut [Value], events: &[Event]) {
             for k in &keys {
                 index.entry(k.clone()).or_default().push(titles.len());
             }
-            titles.push((&e.id, keys, years(title), identifiers(title)));
+            titles.push((
+                &e.id,
+                keys,
+                years(title),
+                identifiers(title),
+                incident_dates(title),
+            ));
         }
     }
     for p in posts {
@@ -49,6 +62,7 @@ pub fn relate(posts: &mut [Value], events: &[Event]) {
         let keys = lead_terms(text);
         let codes = identifiers(text);
         let dates = years(text);
+        let explicit = incident_dates(text);
         let retrospective = crate::live::retrospective(text);
         let mut hits = HashMap::<usize, usize>::new();
         for key in &keys {
@@ -64,7 +78,13 @@ pub fn relate(posts: &mut [Value], events: &[Event]) {
         let mut scores: Vec<_> = hits
             .into_iter()
             .filter_map(|(i, n)| {
-                let (id, ref terms, ref incident, ref ids) = titles[i];
+                let (id, ref terms, ref incident, ref ids, ref days) = titles[i];
+                if !explicit.is_empty()
+                    && ((!days.is_empty() && explicit.is_disjoint(days))
+                        || (retrospective && days.is_empty()))
+                {
+                    return None;
+                }
                 if !codes.is_empty() && !ids.is_empty() && codes.is_disjoint(ids) {
                     return None;
                 }
@@ -146,4 +166,16 @@ fn mission_codes_keep_similar_launches_separate() {
             .unwrap()
             .contains(&json!("ax4"))
     );
+}
+
+#[test]
+fn same_year_anniversaries_need_the_right_day() {
+    let events = ["2025-03-01", "2025-05-01"].map(|day| Event {
+        id: day.into(),
+        title: format!("Madrid central station strike {day}"),
+        ..Default::default()
+    });
+    let mut posts = [json!({"title":"Anniversary of Madrid central station strike 2025-03-01"})];
+    relate(&mut posts, &events);
+    assert_eq!(posts[0]["related"], json!(["2025-03-01"]));
 }

@@ -111,14 +111,20 @@ async fn source_isolation() {
 
 async fn collection(db: &Database, reader: &str, other: &str) {
     let mut client = db.connect().await.unwrap();
-    let poll = json!({"key":"test","ids":["a"],"success":true,"stats":{"outlet":"DIRE","status":"ok","receivedBytes":1234}});
+    let poll = json!({"key":"test","ids":["a"],"success":true,"stats":{"outlet":"DIRE","status":"ok","receivedBytes":1234,"fingerprint":"abc"}});
     record_polls(&client, std::slice::from_ref(&poll))
         .await
         .unwrap();
     let stats = db.usage_stats(other).await.unwrap();
     let mut unchanged = poll.clone();
     unchanged["stats"]["status"] = json!("unchanged");
-    record_polls(&client, &[unchanged]).await.unwrap();
+    unchanged["stats"]["receivedBytes"] = json!(0);
+    unchanged["stats"]["cache"] = json!("hit");
+    for _ in 0..2 {
+        record_polls(&client, std::slice::from_ref(&unchanged))
+            .await
+            .unwrap();
+    }
     assert_eq!(db.usage_stats(other).await.unwrap(), stats);
     assert_eq!(
         client
@@ -144,6 +150,24 @@ async fn collection(db: &Database, reader: &str, other: &str) {
             .get::<_, String>(0),
         "1234"
     );
+    let values: serde_json::Value = client
+        .query_one("SELECT stats FROM feed_status WHERE feed_key='test'", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(values["bodyBytesTotal"], 1234);
+    assert_eq!(values["avoidedEstimateTotal"], 2468);
+    assert_eq!(values["unchangedTotal"], 2);
+    let mut repeated = poll.clone();
+    repeated["stats"]["cache"] = json!("hit");
+    record_polls(&client, &[repeated]).await.unwrap();
+    let values: serde_json::Value = client
+        .query_one("SELECT stats FROM feed_status WHERE feed_key='test'", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(values["conditionalTotal"], 3);
+    assert_eq!(values["redundantTotal"], 1);
     let gone =
         json!({"key":"test","ids":[],"success":false,"stats":{"outlet":"DIRE","status":"gone"}});
     for expected in [false, true] {

@@ -22,6 +22,9 @@ pub(crate) async fn record_polls(
         INSERT INTO feed_status AS f (feed_key, stats, ids, last_success, snapshot_at)
         SELECT key, stats || jsonb_build_object(
             'day',day,'daily',jsonb_build_object(day,totals),
+            'bodyBytesTotal',coalesce((stats->>'receivedBytes')::bigint,0),
+            'avoidedEstimateTotal',0,'unchangedTotal',0,'redundantTotal',0,
+            'conditionalTotal',coalesce((stats->>'cache'='hit')::int,0),
             'lastPollOk',CASE WHEN success OR stats->>'status' IN ('empty','stale') THEN now() END,
             'outage',CASE WHEN NOT success THEN now() END,
             'lastPayload', CASE WHEN stats->>'status'='ok' THEN stats->'receivedBytes' END), ids, CASE WHEN success THEN now() END, CASE WHEN success THEN now() END FROM daily
@@ -43,6 +46,15 @@ pub(crate) async fn record_polls(
                      'polls',1+coalesce((f.stats->'daily'->(excluded.stats->>'day')->>'polls')::int,0),
                      'usable',(excluded.last_success IS NOT NULL)::int+coalesce((f.stats->'daily'->(excluded.stats->>'day')->>'usable')::int,0),
                      'accepted',coalesce((excluded.stats->>'accepted')::int,0)+coalesce((f.stats->'daily'->(excluded.stats->>'day')->>'accepted')::int,0))),
+                'bodyBytesTotal',coalesce((f.stats->>'bodyBytesTotal')::bigint,0)+(excluded.stats->>'bodyBytesTotal')::bigint,
+                'avoidedEstimateTotal',coalesce((f.stats->>'avoidedEstimateTotal')::bigint,0)+
+                   CASE WHEN excluded.stats->>'status'='unchanged' THEN coalesce((f.stats->>'lastPayload')::bigint,0) ELSE 0 END,
+                'unchangedTotal',coalesce((f.stats->>'unchangedTotal')::bigint,0)+
+                   CASE WHEN excluded.stats->>'status'='unchanged' THEN 1 ELSE 0 END,
+                'conditionalTotal',coalesce((f.stats->>'conditionalTotal')::bigint,0)+(excluded.stats->>'conditionalTotal')::bigint,
+                'redundantTotal',coalesce((f.stats->>'redundantTotal')::bigint,0)+
+                   CASE WHEN excluded.stats->>'cache'='hit' AND excluded.stats->>'status'='ok'
+                        AND excluded.stats->>'fingerprint'=f.stats->>'fingerprint' THEN 1 ELSE 0 END,
                 'retirementReview',excluded.stats->>'status'='gone' AND f.stats->>'status'='gone',
                 'lastPayload',CASE WHEN excluded.stats->>'status'='ok' THEN excluded.stats->'receivedBytes' ELSE f.stats->'lastPayload' END,
                 'estimatedSaved',CASE WHEN excluded.stats->>'status'='unchanged' THEN f.stats->'lastPayload' END,

@@ -179,6 +179,17 @@ pub(crate) fn normalize(s: &str) -> String {
 }
 
 pub fn reclassify(card: &mut Event, lang: &str) {
+    let series = card
+        .sources
+        .iter()
+        .filter(|s| s.primary && s.outlet.eq_ignore_ascii_case("istat"))
+        .filter_map(|s| crate::markets::series(&s.title))
+        .collect::<std::collections::BTreeSet<_>>();
+    card.series_id = if series.len() == 1 {
+        series.first().unwrap().to_string()
+    } else {
+        String::new()
+    };
     let mut tokens = std::collections::BTreeSet::new();
     let mut headlines = Vec::new();
     for s in &card.sources {

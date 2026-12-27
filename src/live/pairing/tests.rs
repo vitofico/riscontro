@@ -714,6 +714,13 @@ fn english_pivot_requires_original_evidence_and_preserves_wire_credit() {
         .edition("it");
     assert_eq!(view.len(), 1);
     assert_eq!(view[0].sources[0].title, pair[1].title);
+    assert_eq!(view[0].reporting_origins(), 1);
+    assert!(
+        view[0]
+            .sources
+            .iter()
+            .any(|s| s.origin_basis == "translated-copy")
+    );
     let mut original = first.clone();
     original.published_at = "2026-03-01T23:30:00Z".into();
     let mut wire = row("b", &first.title, "en", 2);

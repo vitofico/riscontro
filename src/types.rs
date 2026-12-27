@@ -25,6 +25,8 @@ pub struct Source {
     pub update_only: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clipped_title: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editorial_end: Option<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub context_only: bool,
     #[serde(default)]
@@ -138,6 +140,8 @@ pub struct Claim {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Event {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub series_id: String,
     // Presentation only. Original evidence and revision identifiers stay intact.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub display_lang: String,
@@ -239,6 +243,22 @@ impl Event {
     }
     pub fn comparable(&self) -> bool {
         self.reporting_origins() >= 2
+    }
+}
+
+impl Source {
+    /// Legacy snapshots predate explicit provider roles.
+    pub(crate) fn evidence_role(&self) -> &str {
+        if !self.reference_kind.is_empty() {
+            return &self.reference_kind;
+        }
+        match self.outlet.as_str() {
+            "Wikipedia" => "encyclopedia",
+            "Europe PMC" => "literature",
+            "GOV.UK" => "government",
+            "NASA" if self.primary && self.origin == "NASA" => "station",
+            _ => "",
+        }
     }
 }
 

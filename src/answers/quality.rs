@@ -275,7 +275,7 @@ pub(super) fn enough(items: &[Passage<'_>], current: &str) -> bool {
             // The station feed is already matched to a specific incident by
             // research::space across languages, including translated titles.
             let station =
-                b.event != current && b.primary && b.outlet == "NASA" && b.origin == "NASA";
+                b.event != current && b.primary && b.role == "station" && b.origin == "NASA";
             let statistic = b.event != current
                 && b.primary
                 && b.outlet == "Istat"

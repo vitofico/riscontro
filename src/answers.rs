@@ -67,6 +67,8 @@ pub async fn ask(
 struct Passage<'a> {
     #[serde(skip)]
     encyclopedia: bool,
+    #[serde(skip)]
+    role: &'a str,
     context_only: bool,
     #[serde(skip)]
     event: &'a str,
@@ -90,7 +92,10 @@ impl<'a> Passage<'a> {
     fn new(event: &'a Event, s: &'a Source) -> Self {
         // A clipped number at the character limit must never appear as an
         // independently quotable fact. Only expose complete leading sentences.
-        let mut text = s.text.trim();
+        let mut text = s
+            .editorial_end
+            .map_or(s.text.as_str(), |end| s.text.get(..end).unwrap_or_default())
+            .trim();
         let truncated = text.chars().nth(1200).is_some();
         if truncated {
             let end = text
@@ -109,13 +114,13 @@ impl<'a> Passage<'a> {
             text = "";
         }
         Self {
-            encyclopedia: s.reference_kind == "encyclopedia" || s.outlet == "Wikipedia",
+            role: s.evidence_role(),
+            encyclopedia: s.evidence_role() == "encyclopedia",
             context_only: s.context_only
                 || matches!(
-                    s.reference_kind.as_str(),
+                    s.evidence_role(),
                     "encyclopedia" | "literature" | "government" | "same_pause" | "earlier_step"
-                )
-                || matches!(s.outlet.as_str(), "Wikipedia" | "Europe PMC" | "GOV.UK"),
+                ),
             event: &event.id,
             id: &s.id,
             outlet: &s.outlet,
@@ -479,8 +484,10 @@ fn validate(
             }
             events.insert(report.event);
             direct |= !report.context_only;
+            if !report.context_only {
+                stated_approval.extend(approval(quote));
+            }
             correction |= !report.context_only && explicit_correction(quote);
-            stated_approval.extend(approval(quote));
             let origin = report.origin.trim().to_lowercase();
             let numbers_in_quote = numbers(quote, report.language);
             if crate::markets::guidance(quote) || crate::markets::guidance(report.title) {
@@ -539,7 +546,7 @@ fn validate(
             numbers(text, lang)
         };
         if sources.is_empty()
-            || (!direct && approval(text).is_some())
+            || (!direct && (approval(text).is_some() || guards::present_action(text)))
             || (kind == "correction" && !correction)
             || approval(text)
                 .is_some_and(|p| stated_approval.contains(&!p) && !stated_approval.contains(&p))

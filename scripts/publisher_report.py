@@ -35,7 +35,13 @@ def weekly(rows, start):
         unique = sum(len(by_url[url]) == 1 for url in channels[endpoint])
         lost = sorted(topic for topic, feeds in coverage.items() if feeds == {endpoint})
         weekdays = [start + timedelta(days=i) for i in range(7)]
+        daily = sorted((d, v) for (e,d),v in summaries.items() if e == endpoint)
+        missing = [d for (previous,baseline),(d,v) in zip(daily,daily[1:])
+                   if sum(v.values()) >= 3 and v["empty"] * 2 > sum(v.values())
+                   and baseline["present"] * 2 >= sum(baseline.values())]
         return dict(endpoint=endpoint, unique=unique, articles=len(channels[endpoint]),
+                    summaryDrop=missing,
+                    retainedTopicFraction=(len(coverage)-len(lost))/len(coverage),
                     lostTopics=lost, quietWeekdays=[str(d) for d in weekdays
                     if d.weekday() < 5 and str(d) not in sessions[endpoint]],
                     sampledAccess={s:n for (e,s),n in access.items() if e == endpoint},

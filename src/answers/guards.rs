@@ -316,3 +316,37 @@ fn keep_introduced_speech_attributed() {
     assert!(!anchored(statement, "We should resign."));
     assert!(anchored(statement, statement));
 }
+
+/// Reference material may describe procedures, but it cannot document a fresh vote.
+pub(super) fn present_action(text: &str) -> bool {
+    let lower = text.to_lowercase().replace(['’', '\''], " ");
+    let words: Vec<_> = lower.split(|c: char| !c.is_alphabetic()).collect();
+    words.iter().any(|w| {
+        matches!(
+            *w,
+            "today" | "oggi" | "hoy" | "heute" | "hui" | "tonight" | "stamattina"
+        )
+    }) && words.iter().any(|w| {
+        matches!(
+            *w,
+            "vote"
+                | "voted"
+                | "voting"
+                | "votes"
+                | "voto"
+                | "votazione"
+                | "votato"
+                | "votó"
+                | "votación"
+                | "voté"
+                | "scrutin"
+                | "abstimmung"
+                | "abgestimmt"
+                | "issued"
+                | "emanato"
+                | "emitió"
+                | "erlassen"
+                | "publié"
+        )
+    })
+}

@@ -100,18 +100,58 @@ fn payload(luna: bool, lang: &str, topic: &Value, reading: &Reading) -> Value {
     }
 }
 
+type ActiveKey = (String, uuid::Uuid);
+static ACTIVE: std::sync::Mutex<std::collections::BTreeMap<ActiveKey, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+pub(crate) struct Progress(ActiveKey);
+impl Progress {
+    pub(crate) fn start(owner: &str, id: uuid::Uuid) -> Self {
+        let key = (owner.into(), id);
+        *ACTIVE.lock().unwrap().entry(key.clone()).or_default() += 1;
+        Self(key)
+    }
+}
+impl Drop for Progress {
+    fn drop(&mut self) {
+        let mut active = ACTIVE.lock().unwrap();
+        if let Some(count) = active.get_mut(&self.0) {
+            *count -= 1;
+            if *count == 0 {
+                active.remove(&self.0);
+            }
+        }
+    }
+}
+pub(crate) async fn progress(
+    axum::Extension(crate::Reader(owner)): axum::Extension<crate::Reader>,
+    axum::extract::Path(id): axum::extract::Path<uuid::Uuid>,
+) -> axum::Json<bool> {
+    axum::Json(ACTIVE.lock().unwrap().contains_key(&(owner, id)))
+}
+#[test]
+fn fallback_status_ends_with_the_request() {
+    let id = uuid::Uuid::new_v4();
+    let status = Progress::start("one", id);
+    assert!(!ACTIVE.lock().unwrap().contains_key(&("two".into(), id)));
+    assert!(ACTIVE.lock().unwrap().contains_key(&("one".into(), id)));
+    drop(status);
+    assert!(!ACTIVE.lock().unwrap().contains_key(&("one".into(), id)));
+}
+
 pub async fn read(
     base: &str,
     token: &str,
     lang: &str,
     topic: &Value,
     reading: &Reading,
+    progress: impl Fn() -> Option<Progress>,
 ) -> Result<Vec<Claim>, String> {
     // Keep an otherwise sound first reading until a better cited one is available.
     // Never splice the second model's links into the first model's claims.
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(45);
     let mut first = None;
     for luna in [true, false] {
+        let _fallback = if luna { None } else { progress() };
         let path = if luna {
             "responses"
         } else {
@@ -782,7 +822,7 @@ mod tests {
                 }),
             );
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let rows = read(&base, "fixture", "it", &json!([]), &reading)
+        let rows = read(&base, "fixture", "it", &json!([]), &reading, || None)
             .await
             .unwrap();
         assert!(rows.len() >= 2);

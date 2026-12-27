@@ -468,3 +468,37 @@ fn plans_bounded_batches_and_rotates_languages() {
     }
     assert_eq!(seen.len(), 4);
 }
+
+#[test]
+fn offline_batch_costs() {
+    let Some(path) = std::env::var_os("RISCONTRO_VECTOR_SAMPLE") else {
+        return;
+    };
+    let raw = std::fs::read(path).unwrap();
+    let rows: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let rows = rows["data"].as_array().unwrap();
+    let vectors = decode(&raw, rows.len()).expect("Invalid saved batch");
+    for n in [1, 2, 4, 8, 12] {
+        if n > rows.len() {
+            continue;
+        }
+        let prefix: Vec<_> = rows
+            .iter()
+            .filter(|v| v["index"].as_u64().unwrap() < n as u64)
+            .collect();
+        let body = serde_json::to_vec(&serde_json::json!({"data":prefix})).unwrap();
+        let mut samples = [0u128; 40];
+        for duration in &mut samples {
+            let start = std::time::Instant::now();
+            let parsed = decode(&body, n).unwrap();
+            *duration = start.elapsed().as_micros();
+            assert_eq!(parsed, &vectors[..n]);
+        }
+        samples.sort_unstable();
+        println!(
+            "batch={n} p95_decode_us={} rows_per_second={}",
+            samples[37],
+            n as u128 * 1_000_000 / samples[37].max(1)
+        );
+    }
+}

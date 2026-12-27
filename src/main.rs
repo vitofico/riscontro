@@ -93,6 +93,8 @@ struct Synthesis {
 }
 #[derive(Deserialize)]
 struct Question {
+    #[serde(default)]
+    progress: Option<uuid::Uuid>,
     #[serde(flatten)]
     selection: Synthesis,
     question: String,
@@ -665,6 +667,7 @@ async fn ask(
                     &req.lang,
                     &topic,
                     &input.reading,
+                    || input.progress.map(|id| native::Progress::start(&owner, id)),
                 )
                 .await?;
                 let links = claims
@@ -984,6 +987,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/me/schedule", put(schedule))
         .route("/research", post(research::lookup))
         .route("/events/{id}/ask", post(ask))
+        .route("/reading-progress/{id}", get(native::progress))
         .route("/ask", post(survey::ask))
         .route("/edition", get(edition))
         .route("/leads", get(more_leads))

@@ -548,7 +548,17 @@ pub fn compatible_subject(seed: &str, candidate: &str) -> bool {
         tokens.windows(2).find_map(|pair| {
             let day = pair[0].parse::<u8>().ok()?;
             let month = MONTHS.iter().position(|m| *m == pair[1])?;
-            (1..=31).contains(&day).then_some((day, month))
+            if !(1..=31).contains(&day) {
+                return None;
+            }
+            // Weekly reporting period only, never relabel a trade timestamp.
+            let nyse = tokens.contains(&"nyse") && tokens.contains(&"2026");
+            let friday = if nyse && matches!((day, month), (2, 3) | (18, 5) | (2, 6) | (24, 11)) {
+                day + 1
+            } else {
+                day
+            };
+            Some((friday, month))
         })
     }
     if let Some(a) = week_end(seed)
@@ -603,6 +613,32 @@ const MONTHS: [&str; 12] = [
 // Italian statistical releases often use the formal series name, while
 // newspapers use a shorthand. Require an explicit institution, series and
 // reporting period before matching without ordinary headline overlap.
+pub fn series(title: &str) -> Option<&'static str> {
+    let t = normalized_title(title);
+    let series = [
+        ("istat-consumer-prices", "prezzi al consumo"),
+        ("istat-non-eu-trade", "commercio estero extra ue"),
+        ("istat-house-prices", "prezzi delle abitazioni"),
+        ("istat-producer-prices", "prezzi alla produzione"),
+        ("istat-industrial-production", "produzione industriale"),
+    ];
+    let mut matched = series.iter().filter(|(_, p)| t.contains(p));
+    let name = matched.next()?.0;
+    matched.next().is_none().then_some(name)
+}
+#[test]
+fn separate_monthly_series() {
+    assert_eq!(
+        series("Prezzi al consumo agosto"),
+        series("Prezzi al consumo settembre")
+    );
+    assert_ne!(
+        series("Prezzi al consumo agosto"),
+        series("Prezzi alla produzione agosto")
+    );
+    assert!(series("Prezzi al consumo e prezzi alla produzione").is_none());
+}
+
 pub fn same_statistic(headline: &str, release: &str) -> bool {
     fn words(s: &str) -> Vec<String> {
         normalized_title(s)
@@ -749,6 +785,25 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn shortened_trading_weeks_need_an_explicit_exchange_and_year() {
+        assert!(compatible_subject(
+            "NYSE settimana al 2 aprile 2026",
+            "NYSE settimana al 3 aprile 2026"
+        ));
+        assert!(!compatible_subject(
+            "NYSE settimana al 2 aprile 2026",
+            "NYSE settimana al 10 aprile 2026"
+        ));
+        assert!(!compatible_subject(
+            "NYSE settimana al 2 aprile 2025",
+            "NYSE settimana al 3 aprile 2025"
+        ));
+        assert!(!compatible_subject(
+            "Mutui settimana al 2 aprile 2026",
+            "Mutui settimana al 3 aprile 2026"
+        ));
+    }
     #[test]
     fn explicit_market_dimensions_must_agree() {
         for (a, b) in [

@@ -126,20 +126,30 @@ fn canonical_article(href: &str, host: &str) -> Option<String> {
 
 // Publishers often prefix wire credits with punctuation, e.g. "(EFE)".
 pub(crate) fn agency(title: &str, text: &str) -> Option<&'static str> {
-    let lower = format!("{title} {text}").to_lowercase();
+    agency_credits(&format!("{title} {text}"))
+        .into_iter()
+        .next()
+}
+
+fn agency_credits(text: &str) -> Vec<&'static str> {
+    let lower = text.to_lowercase();
     let words = lower
         .split(|c: char| !c.is_alphabetic())
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>();
+    let mut credits = Vec::new();
     if words.windows(2).any(|p| p == ["europa", "press"]) {
-        return Some("Europa Press");
+        credits.push("Europa Press");
     }
     if words.windows(2).any(|p| p == ["associated", "press"]) {
-        return Some("Associated Press");
+        credits.push("Associated Press");
     }
-    ["Reuters", "AFP", "EFE", "ANSA", "dpa", "Adnkronos"]
-        .into_iter()
-        .find(|name| words.contains(&name.to_lowercase().as_str()))
+    credits.extend(
+        ["Reuters", "AFP", "EFE", "ANSA", "dpa", "Adnkronos"]
+            .into_iter()
+            .filter(|name| words.contains(&name.to_lowercase().as_str())),
+    );
+    credits
 }
 
 #[derive(Default)]
@@ -151,6 +161,7 @@ struct Intake {
     bytes: usize,
     phase: &'static str,
     cache: &'static str,
+    cache_write: &'static str,
     rejected: usize,
     duplicate: usize,
     expired: usize,
@@ -398,8 +409,7 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
     let agencies = e
         .authors
         .iter()
-        .flat_map(|author| author.name.split(['/', ',', ';', '&', '+']))
-        .filter_map(|name| agency(name, ""))
+        .flat_map(|author| agency_credits(&author.name))
         .collect::<BTreeSet<_>>();
     let joint_agencies = if agencies.len() > 1 {
         agencies.iter().map(|name| name.to_string()).collect()
@@ -471,6 +481,7 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
         translations,
         joint_agencies,
         clipped_title,
+        editorial_end: None,
         update_only: e.published.is_none(),
         context_only: false,
         country_hint: if feed.outlet == "elDiario.es"
@@ -641,6 +652,7 @@ fn parse_reports(
     }
     intake.overflow = rows.len().saturating_sub(28);
     rows.truncate(28);
+    mark_repeated_endings(&mut rows);
     Some(rows)
 }
 
@@ -906,7 +918,7 @@ async fn poll(
         rows
     } else {
         let rows = parse_reports(feed, &bytes, intake, Some(today))?;
-        validators::save(db, feed, r.headers(), &rows).await;
+        intake.cache_write = validators::save(db, feed, r.headers(), &rows).await;
         rows
     };
     intake.status = "ok";
@@ -1027,7 +1039,7 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
                 "fingerprint":digest(serde_json::to_vec(&rows).expect("serializable news")),
                 "missingTitle":intake.missing_title,"invalidDestination":intake.invalid_destination,
                 "receivedBytes":intake.bytes,"nearLimit":intake.bytes>=2_000_000,
-                "phase":intake.phase,"cache":intake.cache,
+                "phase":intake.phase,"cache":intake.cache,"cacheWrite":intake.cache_write,
                 "received":intake.received,"accepted":accepted,"today":current,
                 "expired":intake.expired,"duplicate":intake.duplicate,"rejected":intake.rejected,
                 "capped":intake.overflow>0,"overflow":intake.overflow,"oldest":oldest,
@@ -1424,11 +1436,69 @@ fn cluster(sources: &[Source], vectors: &Vectors, previous: &[Event]) -> Catalog
     DayCache::default().build(sources, vectors, previous)
 }
 
+// Only complete days in documented tenures. Never guess a successor or
+// resolve an ambiguous handover day. See docs/dated-matching.md.
+fn dated_terms(s: &Source) -> Terms {
+    let mut keys = pairing::headline(&s.title);
+    let title = s.title.to_lowercase();
+    if let Some(person) = if title.contains("jeremy hunt") {
+        Some("hunt")
+    } else if title.contains("kwasi kwarteng") {
+        Some("kwarteng")
+    } else {
+        None
+    } {
+        keys.insert(format!("chancellor:{person}"));
+    } else if (title.contains("chancellor of the exchequer") || title.contains("uk chancellor"))
+        && !retrospective(&title)
+        && !["former", "previous", "next", "incoming", "ex-", "outgoing"]
+            .iter()
+            .any(|w| title.contains(w))
+        && let Ok(day) = chrono::NaiveDate::parse_from_str(&s.date, "%Y-%m-%d")
+    {
+        for (start, end, name) in [
+            ("2022-09-06", "2022-10-14", "kwarteng"),
+            ("2022-10-14", "2024-07-05", "hunt"),
+        ] {
+            if day > start.parse().unwrap() && day < end.parse().unwrap() {
+                keys.insert(format!("chancellor:{name}"));
+            }
+        }
+    }
+    keys
+}
+#[test]
+fn transition_does_not_transfer_an_office_alias() {
+    let keys = |date: &str| {
+        dated_terms(&Source {
+            title: "UK Chancellor proposes tax reform".into(),
+            date: date.into(),
+            ..Default::default()
+        })
+    };
+    assert!(keys("2022-10-13").contains("chancellor:kwarteng"));
+    assert!(keys("2022-10-15").contains("chancellor:hunt"));
+    assert!(matching::conflict(&keys("2022-10-13"), &keys("2022-10-15")));
+    assert!(
+        !keys("2022-10-14")
+            .iter()
+            .any(|k| k.starts_with("chancellor:"))
+    );
+}
+
 fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
     let mut groups: Vec<(Vec<Terms>, Vec<Source>)> = vec![];
     let mut index = Index::default();
-    for s in articles {
-        let tokens = pairing::headline(&s.title);
+    let prepared: Vec<_> = articles.into_iter().map(|s| (s, dated_terms(s))).collect();
+    let common_people: Vec<_> = matching::PEOPLE
+        .iter()
+        .copied()
+        .filter(|name| {
+            prepared.iter().filter(|(_, t)| t.contains(*name)).count()
+                >= 8.max(prepared.len().div_ceil(10))
+        })
+        .collect();
+    for (s, tokens) in prepared {
         let target = index
             .candidates(&tokens, 2)
             .into_iter()
@@ -1464,7 +1534,16 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
                         similarity(vectors, &s.id, &item.id),
                         matching::Mode::Cluster,
                     )?;
-                    least = least.min(score);
+                    let frequent = common_people
+                        .iter()
+                        .any(|name| tokens.contains(*name) && other.contains(*name));
+                    if frequent
+                        && tokens != *other
+                        && !tokens.intersection(other).any(|k| matching::specific(k))
+                    {
+                        return None;
+                    }
+                    least = least.min(score.saturating_sub(if frequent { 10 } else { 0 }));
                 }
                 #[cfg(test)]
                 replay::record("cluster", group, std::slice::from_ref(s), "outranked");
@@ -1489,6 +1568,55 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
         .collect()
 }
 
+// Exact long pivot matches inside a confirmed event are a reason to
+// withhold independent credit. Never assign a wire solely from a translation.
+fn discount_translated_copies(group: &mut [Source], pivot: &Pivot) {
+    if group.len() < 2 || pivot.is_empty() {
+        return;
+    }
+    let mut titles = std::collections::BTreeMap::<String, Vec<usize>>::new();
+    for (i, s) in group.iter().enumerate() {
+        if s.primary || s.social || s.clipped_title || s.local_only() {
+            continue;
+        }
+        let text = if s.lang == "en" {
+            &s.title
+        } else if let Some(t) = pivot.get(&s.id) {
+            t
+        } else {
+            continue;
+        };
+        let key = text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        if key.split_whitespace().count() >= 7 {
+            titles.entry(key).or_default().push(i);
+        }
+    }
+    for ids in titles.values() {
+        if ids.iter().all(|i| group[*i].lang == group[ids[0]].lang) {
+            continue;
+        }
+        let keep = ids.iter().copied().min_by_key(|i| {
+            let row = &group[*i];
+            (
+                row.origin.is_empty() || row.origin == "unknown",
+                row.origin == row.outlet,
+                &row.id,
+            )
+        });
+        for i in ids {
+            let row = &mut group[*i];
+            if Some(*i) != keep && row.origin == row.outlet {
+                row.origin = "unknown".into();
+                row.origin_basis = "translated-copy".into();
+            }
+        }
+    }
+}
+
 fn connect(
     groups: impl Iterator<Item = (Terms, Vec<Source>)>,
     vectors: &Vectors,
@@ -1497,7 +1625,8 @@ fn connect(
 ) -> Catalogue {
     let mut cards = Vec::<Event>::new();
     let mut known = Vec::new();
-    for (tokens, group) in pairing::translations(groups, vectors, pivot) {
+    for (tokens, mut group) in pairing::translations(groups, vectors, pivot) {
+        discount_translated_copies(&mut group, pivot);
         let id = format!("live-{}", group[0].id);
         let version = crate::types::evidence_version(&group);
         known.push(tokens);
@@ -1554,6 +1683,62 @@ impl Catalogue {
             ))
         });
         cards
+    }
+}
+
+// Limit this to the bounded edition slice of one publisher. Keep the original
+// excerpt for inspection. Repeated tails are excluded only from generated prose.
+fn mark_repeated_endings(rows: &mut [Source]) {
+    let mut endings = std::collections::HashMap::<String, Vec<usize>>::new();
+    for (i, s) in rows.iter().enumerate() {
+        let text = s.text.trim_end();
+        let body = text.trim_end_matches(['.', '!', '?']);
+        let Some(at) = [". ", "! ", "? "]
+            .iter()
+            .filter_map(|sep| body.rfind(sep))
+            .max()
+        else {
+            continue;
+        };
+        let tail = text[at + 2..].trim();
+        if tail.split_whitespace().count() >= 8 {
+            endings.entry(tail.to_string()).or_default().push(i);
+        }
+    }
+    for (tail, indices) in endings {
+        if indices.len() < 3 {
+            continue;
+        }
+        let titles: Vec<_> = indices.iter().map(|&i| terms(&rows[i].title)).collect();
+        if !titles.iter().enumerate().any(|(i, a)| {
+            !a.is_empty()
+                && titles[..i]
+                    .iter()
+                    .any(|b| !b.is_empty() && a.is_disjoint(b))
+        }) {
+            continue;
+        }
+        for i in indices {
+            rows[i].editorial_end = Some(rows[i].text.trim_end().len() - tail.len());
+        }
+    }
+}
+
+#[test]
+fn recurring_footer_is_visible_but_does_not_count_as_evidence() {
+    let tail = "Independent reporting is made possible by the generosity of our valued community.";
+    let mut rows = ["Coastal floods", "Markets rise", "Parliament votes"].map(|title| Source {
+        title: title.into(),
+        text: format!("Short report. {tail}"),
+        ..Default::default()
+    });
+    mark_repeated_endings(&mut rows);
+    for row in rows {
+        assert!(row.text.ends_with(tail));
+        assert_eq!(
+            row.text[..row.editorial_end.unwrap()].trim(),
+            "Short report."
+        );
     }
 }
 
@@ -1900,6 +2085,10 @@ mod tests {
             Some("Associated Press")
         );
         assert_eq!(agency("Referendum", "Preferences"), None);
+        assert_eq!(
+            agency_credits("Associated Press and Reuters with AFP"),
+            ["Associated Press", "Reuters", "AFP"]
+        );
     }
 
     #[test]

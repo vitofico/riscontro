@@ -118,7 +118,7 @@ fn roles(s: &str) -> TitleTerms {
 }
 
 pub(super) fn matches(seed: &Source, reference: &Source) -> bool {
-    if reference.outlet != "Wikipedia"
+    if reference.evidence_role() != "encyclopedia"
         || reference.social
         || reference.local_only()
         || !reference.id.starts_with("web-")
@@ -283,6 +283,12 @@ mod tests {
             "She served as an official of the United Nations. ",
         );
         assert!(matches(&news, &diplomat));
+        let renamed = Source {
+            reference_kind: "encyclopedia".into(),
+            outlet: "New name".into(),
+            ..diplomat.clone()
+        };
+        assert!(matches(&news, &renamed));
         assert!(!matches(
             &news,
             &wiki(

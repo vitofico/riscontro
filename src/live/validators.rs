@@ -17,7 +17,7 @@ pub(super) fn key(feed: &Feed) -> String {
     // Change the revision on parser changes to force a fresh representation.
     digest(
         serde_json::to_vec(&(
-            "source-credit-v3",
+            "source-credit-v4",
             if super::market_day(feed) {
                 "rss-market-day-v2"
             } else if feed.excerpt {
@@ -180,6 +180,22 @@ pub(super) async fn prune(db: &Client, feeds: &[Feed]) {
 pub(super) async fn read(db: Option<&Client>, feed: &Feed) -> Option<Snapshot> {
     lookup(db, feed, &mut "").await
 }
+fn expiry_advance(channel: &str) -> i32 {
+    i32::from_str_radix(&channel[..4], 16).unwrap_or_default() % 3600
+}
+
+#[test]
+fn same_age_feeds_expire_in_different_minutes() {
+    let feeds: Vec<Feed> = serde_json::from_str(include_str!("../../sources.json")).unwrap();
+    let minutes: std::collections::BTreeSet<_> = feeds
+        .iter()
+        .filter(|f| !f.social)
+        .map(|feed| expiry_advance(&key(feed)) / 60)
+        .collect();
+    assert!(minutes.len() > 20);
+    assert!(minutes.iter().all(|minute| (0..60).contains(minute)));
+}
+
 pub(super) async fn lookup(
     db: Option<&Client>,
     feed: &Feed,
@@ -193,7 +209,7 @@ pub(super) async fn lookup(
     *status = "unavailable";
     let channel = key(feed);
     // Stable per-feed early expiry spreads reloads without extending retention.
-    let advance = i32::from_str_radix(&channel[..4], 16).unwrap_or_default() % 3600;
+    let advance = expiry_advance(&channel);
     let row = db
         .query_opt(
             "SELECT payload FROM rss_cache WHERE feed_key=$1 AND fetched>now()-interval '24 hours'+make_interval(secs=>$2::int)",
@@ -212,17 +228,24 @@ pub(super) async fn lookup(
     Some(snapshot)
 }
 
-pub(super) async fn save(db: Option<&Client>, feed: &Feed, headers: &HeaderMap, rows: &[Source]) {
+pub(super) async fn save(
+    db: Option<&Client>,
+    feed: &Feed,
+    headers: &HeaderMap,
+    rows: &[Source],
+) -> &'static str {
     let Some(db) = db else {
-        return;
+        return "disabled";
     };
     if feed.social {
-        return;
+        return "disabled";
     }
+    let mut status = "no-validator";
     let payload = Snapshot::new(feed, headers, rows)
         .and_then(|entry| serde_json::to_string(&entry).ok())
         .filter(|value| {
             let fits = value.len() < 160 * 1024;
+            status = if fits { "stored" } else { "oversize" };
             if !fits {
                 eprintln!("RSS snapshot exceeds cache size limit for {}", feed.outlet);
             }
@@ -241,7 +264,9 @@ pub(super) async fn save(db: Option<&Client>, feed: &Feed, headers: &HeaderMap, 
     };
     if result.is_err() {
         eprintln!("Unable to update RSS validators");
+        return "unavailable";
     }
+    status
 }
 
 #[cfg(test)]
@@ -326,7 +351,21 @@ mod tests {
             HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT"),
         );
         save(Some(&db), &feed, &headers, std::slice::from_ref(&source)).await;
-        let snapshot = read(Some(&db), &feed).await.unwrap();
+        let mut status = "";
+        db.execute(
+            "UPDATE rss_cache SET payload='{}'::jsonb WHERE feed_key=$1",
+            &[&key(&feed)],
+        )
+        .await
+        .unwrap();
+        assert!(lookup(Some(&db), &feed, &mut status).await.is_none());
+        assert_eq!(status, "incompatible");
+        assert_eq!(
+            save(Some(&db), &feed, &headers, std::slice::from_ref(&source)).await,
+            "stored"
+        );
+        let snapshot = lookup(Some(&db), &feed, &mut status).await.unwrap();
+        assert_eq!(status, "hit");
         let req = snapshot
             .conditional(reqwest::Client::new().get(&feed.url))
             .build()
@@ -406,6 +445,16 @@ mod tests {
             ))
             .await
             .unwrap();
+        assert!(lookup(Some(&writer), &feed, &mut status).await.is_none());
+        assert_eq!(status, "unavailable");
+        let mut oversized = source.clone();
+        oversized.text = "x".repeat(165000);
+        assert_eq!(
+            save(Some(&db), &feed, &headers, &[oversized]).await,
+            "oversize"
+        );
+        assert!(lookup(Some(&db), &feed, &mut status).await.is_none());
+        assert_eq!(status, "miss");
         headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
         save(Some(&db), &feed, &headers, &[source]).await;
         assert!(read(Some(&db), &feed).await.is_none());

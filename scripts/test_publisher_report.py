@@ -22,6 +22,16 @@ class Review(unittest.TestCase):
         self.assertEqual(len(top["quietWeekdays"]),4)
         self.assertEqual(top["summaries"][str(day)]["empty"],1)
 
+    def test_summary_loss(self):
+        day = date(2026, 12, 21)
+        rows = [dict(day=str(day.replace(day=d)), outlet="News", canonical=f"{d}/{i}", endpoint="a",
+                     topic="energy", language="en", hasSummary=d==21 or i==0)
+                for i in range(5) for d in (21,22)]
+        rows.append(dict(rows[0], endpoint="b", canonical="other",topic="water"))
+        report = weekly(rows,day)["channels"][0]
+        self.assertEqual(report["summaryDrop"], ["2026-12-22"])
+        self.assertEqual(report["retainedTopicFraction"],0.5)
+
     def test_review(self):
         before = [dict(endpoint=e, publisher="desk",owner="old") for e in "abc"]
         diff = changes(before,[dict(before[0],owner="new"),before[1],dict(before[2],endpoint="d")])

@@ -10,6 +10,7 @@ fn supported(
 ) -> bool {
     let report = Passage {
         encyclopedia: false,
+        role: "",
         context_only: false,
         event: "event",
         id: "a",
@@ -440,4 +441,56 @@ fn quantity_roles_survive_claim_validation() {
         "es",
         "en"
     ));
+}
+
+#[test]
+fn procedural_context_cannot_document_a_new_vote() {
+    let passage = Passage {
+        encyclopedia: false,
+        role: "government",
+        context_only: true,
+        event: "event",
+        id: "a",
+        outlet: "Government",
+        origin: "Government",
+        primary: true,
+        language: "en",
+        date: "",
+        title: "",
+        text: "The assembly votes on legislation.".into(),
+        truncated: false,
+    };
+    for text in [
+        "The assembly voted today.",
+        "Oggi si è votato.",
+        "Hoy se votó.",
+        "Le vote a eu lieu aujourd’hui.",
+        "Heute wurde abgestimmt.",
+    ] {
+        let answer = json!({"claims":[{"kind":"emphasis","text":text,"evidence":[{"source":"a","quote":"The assembly votes on legislation."}]}]});
+        assert!(
+            parse(
+                &answer.to_string(),
+                std::slice::from_ref(&passage),
+                false,
+                "en",
+                &HashMap::from([("a", "a")])
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn projected_earnings_must_keep_forecast_status() {
+    let quote = "The company expects quarterly earnings of 420 million dollars.";
+    assert!(!supported(
+        quote,
+        quote,
+        "The company earned 420 million dollars.",
+        "emphasis",
+        "en",
+        "en"
+    ));
+    assert!(supported(quote, quote, quote, "emphasis", "en", "en"));
 }

@@ -226,6 +226,7 @@ fn statement(path: &str, data: &Value, source: &Source) -> Option<Source> {
         return None;
     }
     let mut report = Source {
+        reference_kind: "government".into(),
         outlet: "GOV.UK".into(),
         origin: "GOV.UK".into(),
         lang: "en".into(),
