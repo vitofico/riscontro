@@ -9,7 +9,7 @@ import { EditionFilters, CardStatus } from "./EditionFilters";
 import { editionCopy } from "./editionCopy";
 import { initialRefinements, refineEdition, refinementCount, topicLabels } from "./editionFilter";
 import { SocialDesk, Signal } from "./SocialDesk";
-import {styleKey, type ReadingTurn} from "./reading";
+import {styleKey, readingCopy, durations, speedCopy, type ReadingReply, type ReadingTurn} from "./reading";
 import { Newspapers } from "./Newspapers";
 import { Settings, languages } from "./Settings";
 import { settingsText } from "./settingsCopy";
@@ -794,6 +794,28 @@ function App({ access }: { access: Access }) {
       setBusy(false);
     }
   }
+  const candidate = live && edition?.managed && edition.route && budget &&
+    budget.spent < budget.limit && budget.prepared < Math.floor(budget.limit * budget.automatic / 100)
+    ? preparationList.find(e => !conversations.has(JSON.stringify([e.id,e.version])) &&
+      !(profile.soften && sensitive(e)) &&
+      modelSources(e).some(s=>!s.context_only && !s.clipped_title && s.title.trim().split(/\s+/).length>=3)) : undefined;
+  function prepareArticle(event: Story) {
+    run(async () => {
+      const question = [readingCopy[lang].explore,durations.short].join(" · ");
+      const result = await api<ReadingReply>("events/"+encodeURIComponent(event.id)+"/prepare-article", {
+        lang, version:event.version, question, reading:{web:true,article:{style:"news",depth:"short"}},
+      });
+      setEdition(old=>old && {...old,skipped:[],budget:result.budget});
+      if (!result.claims.length || result.version!==event.version) {
+        setPrepared(readingCopy[lang].unverified);
+        return;
+      }
+      const key = JSON.stringify([event.id,event.version]);
+      conversations.set(key,[{article:true,question,claims:result.claims,background:result.background,coverage:result.coverage}]);
+      if (conversations.size>5) conversations.delete(conversations.keys().next().value!);
+      setPrepared(profile.soften && sensitive(event) ? t("clipWatch") : event.title);
+    });
+  }
   function prepare() {
     if (!allowed()) return;
     run(async () => {
@@ -921,6 +943,13 @@ function App({ access }: { access: Access }) {
           </select></label>}
         <small id="prep-guidance">{t("prepNote")}</small>
       </details>
+      {candidate && <details className="prepare-reading">
+        <summary>{speedCopy[lang].prepare}</summary>
+        <p>{candidate.title}</p>
+        <small>{speedCopy[lang].cost}</small>
+        <button type="button" className="prep" disabled={busy}
+          onClick={()=>prepareArticle(candidate)}>{speedCopy[lang].prepare}</button>
+      </details>}
     </div>
   );
   const discover = (post: import("./data").Article) =>
@@ -1690,7 +1719,7 @@ function App({ access }: { access: Access }) {
                 <Discovery
                   key={JSON.stringify([story.id, story.version, sessionKey])}
                   api={api} lang={lang} t={t} token={needsToken ? token : ""}
-                  available={!!edition.route} exhausted={live && !!budget && budget.spent>=budget.limit}
+                  managed={live && edition.managed} available={!!edition.route} exhausted={live && !!budget && budget.spent>=budget.limit}
                   allowed={allowed} busy={busy} run={run}
                   onBudget={budget => setEdition(old => old && { ...old, budget })}
                   fallback={live ? story.id : undefined} privateOnly={!!localOnly}

@@ -89,7 +89,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     var suggested by remember { mutableStateOf<String?>(null) }
     var token by remember { mutableStateOf("") }
     val needsToken = edition.route != null && !edition.managed
-    val answers = screen.answer?.takeIf { !archived && it.matches(story, snapshot.editionLanguage) &&
+    val answers = screen.visibleAnswer?.takeIf { !archived && it.matches(story, snapshot.editionLanguage) &&
         snapshot.editionLanguage == profile.language }
     val previous = remember(story.id, story.version, profile.paused) { story.lastCursor(profile) }
     val resume = remember { snapshot.unfinished(story)?.takeIf { it.article == answers?.readingId } }
@@ -215,6 +215,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 }
                 Exploration(story, answers, evidence, enabled, screen.busy, question, { question = it }, reader::clearConversation,
                     snapshot.learnedStyle(story), { reader.forgetStyle(story) },
+                    managed = edition.live && edition.managed, preview = answers != null && answers === screen.preview,
+                    openUpdate = if (screen.preview != null && screen.previewId == null) reader::openUpdate else null,
                     suggestion = suggested, consumed = { suggested = null }, canAsk = available, extras = extras, readingArea = area) { text, article, web ->
                     reader.ask(story, text, token, article, web)
                     token = ""

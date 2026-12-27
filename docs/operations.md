@@ -103,6 +103,8 @@ node web/smoke-shell.mjs
 node web/smoke-live.mjs
 ```
 
+With an empty disposable PostgreSQL database, set `RISCONTRO_READING_TEST_URL` and run `cargo test --locked native::flow_test -- --ignored`. This creates a fresh live schema with synthetic stories, uses only loopback model fixtures, and checks preview isolation, changes to publisher preferences, the automatic cap and final cache reuse.
+
 The ledger test removes its own temporary readers. The live browser test uses simulated feeds and model responses. For a real router with a simulated upstream, run python3 scripts/check_router.py with SVINCOLO_BIN pointing to a Svincolo executable. This uses ephemeral local ports and a temporary caller key. The ignored live_probe test contacts public feeds.
 
 For account checks, build web/dist and the debug server first. Set DATABASE_URL to a **separate disposable database**. The scripts create accounts, change login policies and link a simulated issuer. Use a fresh database for each run. CI additionally seeds a previous owner budget before startup.
@@ -131,6 +133,8 @@ Only public headlines and permitted excerpts are translated. Non-English pairs g
 ### Native web readings
 
 Managed live web articles use Svincolo routes `gpt-6-luna` (Responses) and `claude-haiku-5-5` (Messages). Allow both routes. Each attempt has a 30 second deadline, up to three searches and 5,000 output tokens. One reader reservation covers both attempts. Provider charges can apply to both. Authentication and configuration failures stop immediately. Personal credentials, explicit source selections, comparisons, offline readings and follow-up questions retain their configured route. Native citations establish provenance at paragraph level. They do not prove entailment or independent corroboration.
+
+Progress is held in the serving process only until the second attempt ends. In a multi-replica deployment a poll may reach another process and miss the preview. The final POST works independently. Deploy the server before enabling the new client options. Quick flash readings allow one Luna web tool call and no Haiku attempt. Standard preparation can use both providers and is initiated by the reader.
 
 When Luna returns valid citations from only one apparent origin, the same fallback budget also permits one Haiku attempt. Keep the whole Luna article unless the replacement passes the citation and diversity checks. If only one origin remains, show single-source coverage. The check groups subdomains by registrable domain, uses detectable wire attribution and compares normalized titles for likely republications. It cannot identify every syndicated story or infer independent verification from publisher counts. Use the ignored replay_plural_topics test with RISCONTRO_NATIVE_REPLAY pointing to JSONL pairs with case, model and reply fields for public topics with broad coverage.
 

@@ -183,7 +183,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                 val originals = if (extras != null) story?.sources.orEmpty() else emptyList()
                 if (state.requested) state.result?.let { story ->
                     key(story.id, story.version) {
-                        val answer = screen.answer?.takeIf { !story.insufficient && it.matches(story, language) }
+                        val answer = screen.visibleAnswer?.takeIf { !story.insufficient && it.matches(story, language) }
                         if (answer == null) {
                             coverageLabel(story.coverage)?.let { Text(tr(it), style = MaterialTheme.typography.labelLarge) }
                             if (story.insufficient) Text(tr(R.string.read_free), style = MaterialTheme.typography.bodyMedium)
@@ -217,6 +217,8 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                             Exploration(story, answer,
                                 story.sources.associateBy { it.id }, canAsk && !screen.busy && (edition.managed || token.isNotBlank()),
                                 screen.busy, draft, { draft = it }, reader::clearConversation,
+                                managed = edition.live && edition.managed, preview = answer != null && answer === screen.preview,
+                                openUpdate = if (screen.preview != null && screen.previewId == null) reader::openUpdate else null,
                                 extras = extras, originals = originals, canAsk = canAsk) { text, article, web ->
                                 reader.ask(story, text, token, article, web)
                                 token = ""

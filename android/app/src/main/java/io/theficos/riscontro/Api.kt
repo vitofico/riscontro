@@ -208,7 +208,11 @@ internal class Api(
         return decodeResearch(send("/api/v1/research", payload.toString()).first)
     }
 
-    fun generate(story: Story, language: String, question: String?, token: String, reading: JsonObject? = null): Synthesis {
+    fun preview(id: java.util.UUID): ReadingProgress =
+        json.decodeFromString(send("/api/v1/reading-preview/$id").first)
+
+    fun generate(story: Story, language: String, question: String?, token: String, reading: JsonObject? = null,
+        progressId: java.util.UUID? = null): Synthesis {
         require(Regex("[a-zA-Z0-9_-]+").matches(story.id))
         require(language in languages)
         require(question == null || validQuestion(question))
@@ -218,6 +222,7 @@ internal class Api(
             put("lang", language)
             if (question != null) put("question", question)
             if (reading != null) put("reading", reading)
+            if (progressId != null) put("progress", progressId.toString())
             if (token.isNotBlank()) put("token", token)
         }
         return json.decodeFromString(send("/api/v1/events/${story.id}/$action", payload.toString(), inference = true).first)

@@ -153,7 +153,19 @@ try {
         return route.fulfill({json:{...events[0],id:"research-test",sources,
           source_reading:[{id:"ref1",text:"A public excerpt",headline:false,translated:true}]}});
       }
+      if (route.request().url().includes("/reading-preview/")) {
+        assert.equal(path, writes.filter(w=>w.path==="ask").at(-1).body.progress);
+        return route.fulfill({json:{retrying:true,article:{version:1,coverage:"single",
+          claims:[{kind:"answer", text:"Prima lettura", sources:["web-1"]}],
+          background:[{...events[0].sources[0],id:"web-1"}],budget}}});
+      }
       if (body) writes.push({ path, body });
+      if (path === "prepare-article") {
+        assert.deepEqual(body.reading,{web:true,article:{style:"news",depth:"short"}});
+        assert.equal(body.version,1);
+        return route.fulfill({json:{version:1,budget:{...budget,prepared:1,spent:1},
+          claims:[{kind:"answer", text:"Articolo preparato", sources:["ready1"]}]}});
+      }
       if (path === "ask" && pendingReply) await pendingReply;
       if (path === "schedule") edition.schedule = body;
       if (path === "sources") {
@@ -585,7 +597,22 @@ try {
     assert.ok(await page.locator(".read-article").isDisabled());
     for (const box of await articleSources.locator("input").all()) await box.check();
     await page.locator(".explore .studio-row button").last().click();
+    let finishSearch;
+    pendingReply = new Promise(done=>{finishSearch=done;});
     await page.locator(".read-article").press("Enter");
+    const early = page.locator(".studio").getByText("Prima lettura",{exact:false}).first();
+    await early.waitFor();
+    assert.equal(await page.locator(".ask-question").count(),0);
+    await fits();
+    finishSearch();
+    pendingReply = undefined;
+    const update=page.locator(".ask [role=status] button.prep").first();
+    await update.waitFor();
+    assert.ok(await early.isVisible());
+    assert.equal(await page.locator("#story-answer").getAttribute("data-latest"),"false");
+    await update.click();
+    await early.waitFor({state:"detached"});
+    assert.equal(await page.locator("#story-answer").getAttribute("data-latest"),"true");
     await page.locator("#story-answer:focus").waitFor();
     assert.equal(await page.locator("#story-answer").getAttribute("data-article"), "true");
     assert.doesNotMatch(await page.locator("#story-answer").innerText(), /\d/);
@@ -988,6 +1015,33 @@ try {
     assert.equal(await page.locator("article .sources-drawer").count(),1);
     assert.equal(await page.locator("article .ask-question").count(),1);
     await fits();
+    await page.locator(".back").click();
+    // A prepared article is available immediately, with no second generation.
+    edition.events=[{...events[2],id:"ready",date:day(0),sources:["Uno","Due"].map((origin,i)=>({
+      ...events[2].sources[0],id:"ready"+i,outlet:origin,origin,title:"Testo sulla casa "+i,
+    }))}];
+    await page.reload();
+    await more.click();
+    await page.locator(".prepare-reading summary").click();
+    await fits();
+    const prepButton=page.locator(".prep-tools details button.prep");
+    await prepButton.click();
+    await prepButton.waitFor({state:"detached"});
+    await more.click();
+    const countAsks=writes.filter(w=>w.path==="ask").length;
+    await page.locator(".card").first().click();
+    await page.locator(".studio").getByText("Articolo preparato",{exact:false}).first().waitFor();
+    assert.equal(writes.filter(w=>w.path==="ask").length,countAsks);
+    await page.locator(".back").click();
+    await page.reload();
+    await page.locator(".card").first().click();
+    await page.locator(".explore > summary").click();
+    await page.locator(".explore .studio-row button").first().click();
+    await page.locator(".explore > label input").first().check();
+    const quickRequest=page.waitForRequest(req=>req.url().endsWith("/ask"));
+    await page.locator(".read-article").click();
+    assert.deepEqual((await quickRequest).postDataJSON().reading,{web:true,quick:true,article:{style:"brief",depth:"flash"}});
+    await page.locator("#story-answer").waitFor();
     await page.locator(".back").click();
     // A real revision offers linked evidence before the unchanged, opt-in reading.
     const beforeUpdate = writes.filter(w=>w.path==="ask").length;

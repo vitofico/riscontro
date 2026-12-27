@@ -5,7 +5,7 @@ import { PassageActions } from "./PassageActions";
 import {one} from "./oneCopy";
 import {Studio} from "./Studio";
 import {studio} from "./studioCopy";
-import { learnedChoice, rememberChoice, readingCopy, durations, historyFor, type ReadingTurn } from "./reading";
+import { pollPreview, speedCopy, learnedChoice, rememberChoice, readingCopy, durations, historyFor, type ReadingTurn } from "./reading";
 import { reportCopy } from "./reportCopy";
 import { reportTime } from "./ReportList";
 import { readerCopy } from "./readerCopy";
@@ -539,6 +539,7 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
 
 type AskProps = References & {
   exhausted?: boolean;
+  managed?: boolean;
   children?: React.ReactNode;
   preview?: React.ReactNode;
   openSources?: boolean;
@@ -556,7 +557,7 @@ type AskProps = References & {
   learnKey?: string;
 };
 export function Ask({
-  exhausted, children, preview, openSources, api,
+  exhausted, managed, children, preview, openSources, api,
   event,
   lang,
   token,
@@ -602,6 +603,8 @@ export function Ask({
   }
   const topic = event.topic_key || event.topic;
   const [learned, setLearned] = useState(() => learnKey ? learnedChoice(learnKey,topic) : undefined);
+  const [early, setEarly] = useState<ReadingTurn>();
+  const [quick, setQuick] = useState(false);
   const [singleProvider, setSingleProvider] = useState(false);
   const [webChoice, setWeb] = useState<boolean>();
   // A reply may finish after the reader has left and returned to this story.
@@ -623,7 +626,7 @@ export function Ask({
   const [toolSlot, setToolSlot] = useState<HTMLDivElement | null>(null);
   const [turn, select] = useState<number>();
   const selected = turn ?? Math.max(0, answers.length - 1);
-  const answer = answers[selected];
+  const answer = early ?? answers[selected];
   // A frame can run before React commits the response. Focus only after
   // this answer mounts, and respect readers who moved to another control.
   const pendingFocus = useRef<Element | null | undefined>(undefined);
@@ -663,6 +666,11 @@ export function Ask({
       row?.focus();
     });
   }
+  function closeSources() {
+    showCitation(undefined);
+    const disclosure = drawer.current?.querySelector("details");
+    if (disclosure) disclosure.open = false;
+  }
   const passage = answer?.claims.at(-1)?.text;
   const size = [...question.trim()].length;
   function submit(article: boolean) {
@@ -673,18 +681,20 @@ export function Ask({
     const focus = document.activeElement;
     wait(true);
     setRetrying(false);
-    const id=article&&web&&!skipped.length&&!singleProvider?globalThis.crypto?.randomUUID?.():undefined;
+    const fast = article && web && managed && !found && !skipped.length && depth==="flash" && quick;
+    const id=article && web && managed && !skipped.length && !singleProvider && !fast
+      ? globalThis.crypto?.randomUUID?.() : undefined;
     progress.current=id;
-    async function check(){
-      if(!id||progress.current!==id)return;
-      try{
-        const second=await api<boolean>("reading-progress/"+id);
-        if(progress.current!==id)return;
-        if(second===true)setRetrying(true);
-        else window.setTimeout(check,2500);
-      }catch{ /* status is optional */ }
-    }
-    if(id)window.setTimeout(check,2500);
+    let shown = false;
+    if (id) void pollPreview(api,id,event.version,()=>progress.current===id, reply=>{
+      setRetrying(true);
+      if (reply) {
+        shown = true;
+        closeSources();
+        pendingFocus.current = focus;
+        setEarly({question:prompt, article:true, claims:reply.claims, background:reply.background, coverage:"single"});
+      }
+    });
     run(async () => {
       try {
         const reply = await api<Omit<ReadingTurn, "question"> & { budget: Budget }>(
@@ -693,7 +703,8 @@ export function Ask({
             lang, version: event.version, token: token || undefined, question: prompt,progress:id,
             reading: article || previous.length || web ? {
               ...(web && {web:true}),
-              ...(web && article && !found && !skipped.length && singleProvider && {single_provider:true}),
+              ...(fast && {quick:true}),
+              ...(!fast && web && article && !found && !skipped.length && singleProvider && {single_provider:true}),
               ...(article ? {article:{style,depth,...(skipped.length>0 && {sources:eligible.map(s=>s.id)})}} : {history:historyFor(previous)}),
             } : undefined,
           },
@@ -702,19 +713,24 @@ export function Ask({
           rememberChoice(learnKey,topic,{style,depth});
           setLearned(learnedChoice(learnKey,topic));
         }
-        pendingFocus.current = focus;
+        if (!shown || reply.coverage==="single") {
+          setEarly(undefined);
+          pendingFocus.current = focus;
+          closeSources();
+        }
         store([...previous, {
           article, claims: reply.claims, reading_fallback: reply.reading_fallback, question: prompt,
           insufficient: reply.insufficient, coverage: reply.coverage, sections: reply.sections,
           source_reading: reply.source_reading,
           background: web && !(article && found && !reply.background?.length) ? reply.background ?? [] : undefined,
         }]);
-        showCitation(undefined);
         select(undefined);
-        const disclosure = drawer.current?.querySelector("details");
-        if (disclosure) disclosure.open = false;
         onBudget(reply.budget);
         if (!article) { setDraft(""); locate(undefined); edit(""); }
+      } catch (error) {
+        setEarly(undefined);
+        showCitation(undefined);
+        throw error;
       } finally { progress.current=undefined;wait(false); }
     });
   }
@@ -746,7 +762,7 @@ export function Ask({
   const included = new Set([...event.sources, ...(answer?.background ?? [])].map(s => s.id));
   return (
     <div className={answer ? "ask" : "ask start-reading"}>
-      {conversations && canAsk && !busy &&
+      {!early && conversations && canAsk && !busy &&
         <PassageActions key={selected} lang={lang} suggest={suggest}/>}
       {found && !answer && <small>{ui.found} · {event.sources.length}</small>}
       {!answer && (digest || preview)}
@@ -766,7 +782,11 @@ export function Ask({
         <details className="explore">
           <summary>{ui.options}</summary>
           <small>{ui.why}</small>
-          {web && !found && !skipped.length && <label>
+          {web && managed && !found && !skipped.length && depth==="flash" && <label>
+            <input type="checkbox" checked={quick} disabled={busy} onChange={e=>setQuick(e.target.checked)}/>
+            {speedCopy[lang].quick}
+          </label>}
+          {web && !found && !skipped.length && !(managed && depth==="flash" && quick) && <label>
             <input type="checkbox" checked={singleProvider} disabled={busy}
               onChange={e=>setSingleProvider(e.target.checked)}/>
             {{it:"Ricerca gestita senza secondo fornitore",en:"Use only the first provider for managed search",
@@ -805,9 +825,16 @@ export function Ask({
         de:"Nur Überschriften verfügbar. Für einen belegten Artikel fehlt eine zitierfähige Passage."
       }[lang]}</small>}
       {waiting && <div role="status" className="studio-info"><progress/>{retrying?{en:"Checking a second provider…",fr:"Consultation d’un second fournisseur…",es:"Consultando un segundo proveedor…",it:"Consulto un secondo fornitore…",de:"Zweiter Anbieter wird abgefragt…"}[lang]:l.loading}</div>}
+      {early && !waiting && <div role="status">
+        <button className="prep" type="button" onClick={()=>{
+          pendingFocus.current=document.activeElement;
+          closeSources();
+          setEarly(undefined);
+        }}>{speedCopy[lang].update}</button>
+      </div>}
       {answer && (
         <>
-          <h3 ref={answerHeading} className="submitted-question" data-article={generated} data-latest={selected === answers.length - 1} tabIndex={-1} id={prefix + "story-answer"}>
+          <h3 ref={answerHeading} className="submitted-question" data-article={generated} data-latest={!early && selected === answers.length - 1} tabIndex={-1} id={prefix + "story-answer"}>
             {insufficient ? labels[coverage ?? "limited"] : generated ? [ui.articleTitle, coverage && (coverage==="single" || coverage==="limited" || !answer.claims[0]?.verification) && labels[coverage]].filter(Boolean).join(" · ") :
               answer.reading_fallback || digest ? copy.sourceReading : answers.length===1 ? answer.question : t("answer")+" · "+(selected+1)+"/"+answers.length}
           </h3>
@@ -831,9 +858,9 @@ export function Ask({
           {insufficient && reset}
           {!insufficient && !generated && !answer.reading_fallback && !digest && <small>{r("answer")}</small>}
           {answer.claims.length ? (
-            <Studio version={event.version} key={selected+"-"+answers.length+"-"+answer.question} claims={answer.claims}
+            <Studio version={event.version} key={early?"preview":selected+"-"+answers.length+"-"+answer.question} claims={answer.claims}
               sources={allSources} lang={lang} busy={busy} toolSlot={toolSlot}
-              explain={!canAsk ? undefined : text=>suggest(copy.explain+" «"+text+"»")}>
+              explain={early || !canAsk ? undefined : text=>suggest(copy.explain+" «"+text+"»")}>
               {(shown,actions)=><>
                 <Claims actions={actions} lang={lang} t={t} group="answer-ref" prefix={prefix}
                   claims={shown} sources={allSources} jump={showReport}/>
@@ -853,8 +880,8 @@ export function Ask({
           )}
         </>
       )}
-      {answer && !canAsk && !insufficient && <><small>{t("exhausted")}</small>{reset}</>}
-      {canAsk && <details className="ask-question" ref={composer}>
+      {!early && answer && !canAsk && !insufficient && <><small>{t("exhausted")}</small>{reset}</>}
+      {!early && canAsk && <details className="ask-question" ref={composer}>
         <summary>{ui.ask}</summary>
         {found && !answer && consent}
         {answer && <>

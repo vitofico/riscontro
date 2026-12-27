@@ -13,4 +13,7 @@
     <string name="deep_explain">Can you explain this passage in more detail?</string>
     <string name="deep_noweb">No usable web results. Only existing reports were used.</string>
     <string name="deep_forgetstyle">Reset style and length</string>
+    <string name="quick_reading">One search, no second provider. Coverage may be limited.</string>
+    <string name="reading_checking">Checking additional sources…</string>
+    <string name="reading_update">Read the version with more sources</string>
 </resources>

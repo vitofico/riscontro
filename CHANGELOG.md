@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Web and Android readers can start a cited single-source article while a second provider checks for more coverage, then choose when to open the broader version. Brief readings offer a one-search option. Web edition tools can prepare a standard reading using the automatic allowance.
 - Web and Android now keep quick previews unread, show unfinished readings in history, and link to fresh reports or corrections when you revisit a story. Approfondisci keeps the same article generation and citations.
 
 - Comparisons now open with a concise overview and group each outlet’s contributions under one heading. Tap a source row to check the original. Android keeps a single agreement citing the same reports as the overview in an expandable section.

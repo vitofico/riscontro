@@ -64,6 +64,8 @@ pub(crate) struct Reading {
     pub web: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub single_provider: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quick: bool,
     article: Option<Article>,
     history: Vec<Turn>,
 }
@@ -71,6 +73,21 @@ pub(crate) struct Reading {
 impl Reading {
     pub(crate) fn is_article(&self) -> bool {
         self.article.is_some()
+    }
+
+    pub(crate) fn standard_web_article(&self) -> bool {
+        self.web
+            && !self.single_provider
+            && !self.quick
+            && matches!(
+                &self.article,
+                Some(Article {
+                    style: Style::News,
+                    depth: Depth::Short,
+                    sources: None,
+                    angle: None,
+                })
+            )
     }
 
     pub(crate) fn selection(
@@ -111,7 +128,17 @@ impl Reading {
         }
     }
     pub fn identity(&self, question: &str) -> crate::Result<String> {
-        if (self.single_provider && (!self.web || !self.is_article()))
+        if (self.quick
+            && (!self.web
+                || !matches!(
+                    &self.article,
+                    Some(Article {
+                        depth: Depth::Flash,
+                        sources: None,
+                        ..
+                    })
+                )))
+            || (self.single_provider && (!self.web || !self.is_article()))
             || self.history.len() > 3
             || (self.article.is_some() && !self.history.is_empty())
             || self.history.iter().any(|t| {
