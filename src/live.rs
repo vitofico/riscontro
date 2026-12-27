@@ -1506,7 +1506,11 @@ fn transition_does_not_transfer_an_office_alias() {
 fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
     let mut groups: Vec<(Vec<Terms>, Vec<Source>)> = vec![];
     let mut index = Index::default();
-    let prepared: Vec<_> = articles.into_iter().map(|s| (s, dated_terms(s))).collect();
+    let mut prepared: Vec<_> = articles.into_iter().map(|s| (s, dated_terms(s))).collect();
+    // Form named incident groups before a vague report can attach to one
+    // newsroom and prevent the other reports passing the all-member check.
+    let named_incident = |terms: &Terms| terms.iter().any(|t| t.starts_with("incident:"));
+    prepared.sort_by_key(|(_, terms)| !named_incident(terms));
     let common_people: Vec<_> = matching::PEOPLE
         .iter()
         .copied()
@@ -1516,6 +1520,7 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
         })
         .collect();
     for (s, tokens) in prepared {
+        let named = named_incident(&tokens);
         let target = index
             .candidates(&tokens, 2)
             .into_iter()
@@ -1526,7 +1531,7 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
                 if s.clipped_title
                     || group[0].clipped_title
                     || group[0].date != s.date
-                    || group.len() >= 8
+                    || group.len() >= 16
                 {
                     return None;
                 }
@@ -1534,6 +1539,20 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
                 // two incompatible locations or institutions.
                 let mut least = usize::MAX;
                 for (other, item) in headlines.iter().zip(group) {
+                    // Only let a large group grow on an exact incident match
+                    // against every member, never on a vector or shared toll.
+                    if named
+                        && other
+                            .intersection(&tokens)
+                            .any(|t| t.starts_with("incident:"))
+                        && !matching::conflict(other, &tokens)
+                    {
+                        least = least.min(190);
+                        continue;
+                    }
+                    if group.len() >= 8 {
+                        return None;
+                    }
                     // Same newsroom may publish one headline under several
                     // slugs. Keep each URL but do not inflate coverage.
                     if item.outlet == s.outlet
