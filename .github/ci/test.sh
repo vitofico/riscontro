@@ -76,6 +76,7 @@ echo "PostgreSQL ready after $((SECONDS-start))s"
 seed=$SECONDS
 docker exec -i "$db" psql -v ON_ERROR_STOP=1 -U riscontro <<'SQL'
 CREATE DATABASE cataloguedb;
+CREATE DATABASE readingdb;
 CREATE DATABASE authdb;
 CREATE DATABASE oidcdb;
 CREATE DATABASE askdb;
@@ -131,6 +132,7 @@ catalogue() {
   export RISCONTRO_CATALOGUE_TEST_URL="$base/cataloguedb"
   cargo test --locked source_isolation -- --ignored
   cargo test --locked refresh_cache -- --ignored
+  RISCONTRO_READING_TEST_URL="$base/readingdb" cargo test --locked progressive_reading_and_preparation -- --ignored
 }
 
 # Keep the real browser checks behind the web build. Each identity suite
