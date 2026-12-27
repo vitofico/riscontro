@@ -26,6 +26,7 @@ rust &
 rust_pid=$!
 python3 scripts/review-feeds.test.py
 python3 -B scripts/test_catalogue_review.py
+python3 -B scripts/test_compare_replays.py
 python3 -B translation/test_worker.py
 python3 -B scripts/catalogue_review.py | diff -u docs/feed-usage.csv -
 
@@ -78,6 +79,7 @@ node web/smoke-live.mjs & live_pid=$!
 node web/smoke-auth.mjs & signin_pid=$!
 node web/smoke-appearance.mjs & appearance_pid=$!
 wait "$rust_pid"
+bash .github/ci/restore.sh "$db" "$base"
 catalogue & catalogue_pid=$!
 export RISCONTRO_TEST_PASSWORD
 RISCONTRO_TEST_PASSWORD=$(openssl rand -hex 32)

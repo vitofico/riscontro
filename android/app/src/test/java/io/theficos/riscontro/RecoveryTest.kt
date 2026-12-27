@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecoveryTest {
+    @Test fun distinguishStorageFromIncompatibleData() {
+        assertEquals(R.string.storage_unavailable, unlockProblem(java.io.IOException()))
+        assertEquals(R.string.incompatible_snapshot, unlockProblem(kotlinx.serialization.SerializationException("invalid")))
+    }
+
+    @Test fun aRestartReconstructsTheSameNotificationReceipt() {
+        val previous = receiptKey("one", setOf("a:1","b:1"))
+        assertEquals(previous, receiptKey("one", setOf("b:1","a:1")))
+        assertNotEquals(previous, receiptKey("two", setOf("a:1","b:1")))
+        assertNotEquals(previous, receiptKey("one", setOf("a:1","b:2")))
+    }
+
     @Test fun oldOfflineSnapshotAndRenamedStoryStayReadable() {
         val old = """{"edition":{"events":[{"id":"new","aliases":["old"],"version":2,
           "title":"Headline","date":"2026-03-01","topic":"Local","country":"IT","sources":[]}],

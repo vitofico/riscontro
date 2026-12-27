@@ -16,7 +16,8 @@ pub(crate) use reading::Reading;
 mod quantities;
 pub(crate) use quantities::numbers;
 mod guards;
-use guards::{anchored, approval, consensus, explicit_correction};
+pub(crate) use guards::anchored;
+use guards::{approval, consensus, explicit_correction};
 
 type Connection<'a> = (&'a str, &'a str, &'a str);
 const INVALID: &str = "invalid_response";
@@ -450,7 +451,9 @@ fn validate(
         let mut witnesses: HashMap<String, crate::types::Reporting> = HashMap::new();
         let mut events = HashSet::new();
         let mut correction = false;
+        let mut effects = crate::types::Reporting::default();
         let mut direct = false;
+        let mut forecasts = HashSet::new();
         let mut stated_approval = HashSet::new();
         for reference in evidence {
             let source = *aliases.get(reference.source.as_str()).ok_or(INVALID)?;
@@ -472,6 +475,9 @@ fn validate(
             stated_approval.extend(approval(quote));
             let origin = report.origin.trim().to_lowercase();
             let numbers_in_quote = numbers(quote, report.language);
+            if crate::markets::guidance(quote) || crate::markets::guidance(report.title) {
+                forecasts.extend(numbers_in_quote.iter().cloned());
+            }
             let mut original_numbers = HashSet::new();
             let mut found = false;
             for passage in [report.title, &report.text] {
@@ -498,6 +504,9 @@ fn validate(
                 && origin != "unknown"
             {
                 if corroborate {
+                    if guards::effects(quote) {
+                        effects.add(report.outlet, &origin);
+                    }
                     for quantity in &local {
                         witnesses
                             .entry(quantity.clone())
@@ -526,7 +535,9 @@ fn validate(
             || (kind == "correction" && !correction)
             || approval(text)
                 .is_some_and(|p| stated_approval.contains(&!p) && !stated_approval.contains(&p))
+            || (corroborate && guards::effects(text) && effects.count() < 2)
             || ((minimum == 2 || corroborate) && (origins.count() < 2 || events.len() != 1))
+            || (!quantities.is_disjoint(&forecasts) && !crate::markets::guidance(text))
             || !quantities.is_subset(&supported)
             || (corroborate
                 && quantities

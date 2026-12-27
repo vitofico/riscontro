@@ -116,3 +116,32 @@ Your device learns from stories you open, time spent reading and cards you scrol
 [Operations and development](docs/operations.md) · [API](docs/api.md) · [Source policy](docs/sources.md) · [Product direction](docs/product.md) · [Architecture proposal](docs/architecture.md)
 
 Read [Contributing](CONTRIBUTING.md) and the [CLA](CLA.md) before submitting a patch. Report vulnerabilities [privately](SECURITY.md). See [NOTICE](NOTICE) for third-party credits.
+
+### Ledger maintenance
+
+Use psql with ON_ERROR_STOP and set search_path to riscontro_live or riscontro_demo.
+Run scripts/ledger-audit.sql first. Pending rows older than an hour need operator
+review against job completion logs. Age alone cannot establish abandonment.
+Preserve debits, including failed attempts. After resolving inconsistent rows
+and taking a backup, run scripts/ledger-validate.sql as schema owner and repeat
+the audit to confirm validation and counts. CI rehearses concurrent migrations,
+validation and a dump and restore against a disposable database.
+
+### Comparing headline routes
+
+Use the offline replay command in src/live/replay.rs twice with the same
+source snapshot and labels. Change the vector file and output path for the
+candidate. Run python3 scripts/compare_replays.py baseline.json candidate.json.
+A positive delta means more mistakes. Keep both inputs private. The report
+prints aggregate counts and rejects mismatched label sets. Check actual
+source and vector revisions separately before adopting a route.
+
+### Checking image compatibility
+
+On a host supporting the published amd64 image, run
+bash .github/ci/image.sh IMAGE REVISION PREVIOUS_IMAGE_AT_DIGEST.
+The optional third argument must include the digest of the last verified
+release. This creates a disposable demo database, checks packaged revisions,
+restarts PostgreSQL, runs the previous release against the resulting schema
+and verifies the saved reference and debit count. It never uses DATABASE_URL
+from the host.

@@ -174,6 +174,12 @@ async fn collection(db: &Database, reader: &str, other: &str) {
         .get::<_, String>(0),
         "One"
     );
+    a.title = "Three".into();
+    save_articles(&tx, std::slice::from_mut(&mut a))
+        .await
+        .unwrap();
+    let titles:Vec<String>=tx.query_one("SELECT array_agg(title ORDER BY replaced_at) FROM headline_history WHERE article_id='original'",&[]).await.unwrap().get(0);
+    assert_eq!(titles, ["One", "Two"]);
     tx.execute("INSERT INTO articles(id,data) SELECT 'bulk-'||n,jsonb_build_object('id','bulk-'||n,'date',$1::text,'social',false,'outlet','bulk','lang','es') FROM generate_series(1,1820) n",&[&a.date]).await.unwrap();
     tx.execute("INSERT INTO articles(id,data) VALUES ('old','{\"id\":\"old\",\"date\":\"2000-01-01\",\"social\":false}')",&[]).await.unwrap();
     let recent = recent_articles(&tx).await.unwrap();

@@ -121,6 +121,7 @@ impl Selection {
                 let mut evidence = event.sources.clone();
                 evidence.sort_by(|a, b| a.id.cmp(&b.id));
                 event.version = crate::types::evidence_version(&evidence);
+                event.read_version = None;
             }
             true
         });

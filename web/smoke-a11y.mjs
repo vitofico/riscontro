@@ -1,5 +1,5 @@
 // Keyboard, recovery and consent checks on synthetic reports and credentials.
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
 
@@ -9,7 +9,7 @@ const server = await preview({
 });
 let browser;
 try {
-  browser = await chromium.launch({
+  browser = process.env.RISCONTRO_WEBKIT === '1' ? await webkit.launch() : await chromium.launch({
     channel: process.env.CHROME_CHANNEL || "chrome",
   });
   for (const [width, lang, notice] of [
@@ -138,17 +138,19 @@ try {
     await q("[name=password]").fill("fixture only here");
     await q(".signin .primary").click();
     await q(".card").first().waitFor();
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(process.env.RISCONTRO_WEBKIT && process.platform==="darwin" ? "Alt+Tab" : "Tab");
     await focused(".skip-reader");
     await page.keyboard.press("Enter");
     await focused("#collection-title");
-    await q(".account-open").click();
+    await q(".account-open").press("Enter");
     const sheet = q(".account-sheet");
     await sheet.locator("summary").last().click();
     assert.ok((await sheet.innerText()).includes(notice));
     await page.keyboard.press("Escape");
+    await focused(".account-open");
     assert.deepEqual(snapshot.profile.watch ?? [], []);
     await q(".account-open").click();
+    await focused(".account-sheet h2");
     const importControl = sheet.locator("details").last().locator("button");
     if (!(await importControl.isVisible()))
       await sheet.locator("summary").last().click();

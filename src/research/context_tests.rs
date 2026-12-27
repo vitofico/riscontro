@@ -27,6 +27,10 @@ fn extracts_keep_attributed_context_without_unfinished_claims() {
     let other = provider.result(&row, &words).unwrap();
     assert_ne!(other.id, result.id);
     assert!(relevance(&seeds, &other).is_none());
+    row["extract"] = json!(
+        "Riccardo Pizzuti, ex ministro italiano, ha recitato con Bud Spencer e Terence Hill."
+    );
+    assert!(relevance(&seeds, &provider.result(&row, &words).unwrap()).is_none());
     row["pageprops"] = json!({"disambiguation":""});
     assert!(provider.result(&row, &words).is_none());
     row["pageprops"] = json!({});

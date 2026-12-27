@@ -2,4 +2,8 @@
     <string name="retry_preferences">Réessayer l’enregistrement</string>
     <string name="export_locale_changed">Langue modifiée. Vérifiez l’édition et choisissez à nouveau le fichier.</string>
     <string name="export_selection_changed">Des articles ont changé ou ont été supprimés. Vérifiez la sélection.</string>
+    <string name="storage_unavailable">Libérez de l’espace et réessayez.</string>
+    <string name="incompatible_snapshot">Mettez à jour l’application pour lire cette édition enregistrée.</string>
+    <string name="dismiss_story">Masquer pour le moment</string>
+    <string name="show_dismissed">Réafficher les articles masqués</string>
 </resources>

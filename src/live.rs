@@ -1333,6 +1333,12 @@ fn connect(
         });
     }
     retain_ids(&mut cards, previous);
+    let prior: std::collections::HashMap<_, _> = previous.iter().map(|e| (&e.id, e)).collect();
+    for card in &mut cards {
+        card.read_version = prior
+            .get(&card.id)
+            .and_then(|old| crate::types::reading_revision(old, card));
+    }
     threads::connect(&mut cards, &known, vectors);
     Catalogue { cards }
 }
@@ -1997,4 +2003,23 @@ mod finance_intake {
         )
         .unwrap();
     }
+}
+
+pub(crate) fn retrospective(title: &str) -> bool {
+    let s = normalized_title(title);
+    [
+        "anniversary",
+        "years ago",
+        "on this day",
+        "anniversario",
+        "anni fa",
+        "aniversario",
+        "hace anos",
+        "anniversaire",
+        "il y a dix ans",
+        "jahrestag",
+        "jahre zuvor",
+    ]
+    .iter()
+    .any(|w| s.contains(w))
 }

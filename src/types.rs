@@ -149,6 +149,8 @@ pub struct Event {
     pub classification_basis: String,
     pub id: String,
     pub version: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_version: Option<i32>,
     pub date: String,
     pub country: String, // ES IT EU WORLD
     pub topic: String,   // localized
@@ -258,4 +260,62 @@ mod tests {
         event.sources.last_mut().unwrap().outlet = " NEWSROOM ".into();
         assert!(!event.comparable());
     }
+}
+
+// Keep the full evidence digest for citations and cache keys. Only the read
+// cursor may survive typography-only edits, never a changed question or number.
+pub fn reading_revision(old: &Event, new: &Event) -> Option<i32> {
+    if old.version == new.version {
+        return old.read_version;
+    }
+    if old.sources.len() != new.sources.len() {
+        return None;
+    }
+    fn clean(s: &str) -> String {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace(['“', '”'], "\"")
+            .replace('’', "'")
+            .trim_end_matches('.')
+            .to_string()
+    }
+    let mut previous: Vec<_> = old.sources.iter().collect();
+    previous.sort_by_key(|s| &s.id);
+    let mut current: Vec<_> = new.sources.iter().collect();
+    current.sort_by_key(|s| &s.id);
+    for (a, b) in previous.into_iter().zip(current) {
+        if clean(&a.title) != clean(&b.title) || clean(&a.text) != clean(&b.text) {
+            return None;
+        }
+        let mut x = a.evidence();
+        x.title = &b.title;
+        x.text = &b.text;
+        if serde_json::to_value(x).ok() != serde_json::to_value(b.evidence()).ok() {
+            return None;
+        }
+    }
+    Some(old.read_version.unwrap_or(old.version))
+}
+
+#[test]
+fn punctuation_preserves_read_without_reusing_evidence() {
+    let old = Event {
+        version: 7,
+        sources: vec![Source {
+            title: "Price 10.5".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut new = old.clone();
+    new.version = 8;
+    new.sources[0].title.push('.');
+    assert_eq!(reading_revision(&old, &new), Some(7));
+    assert_ne!(
+        evidence_version(&old.sources),
+        evidence_version(&new.sources)
+    );
+    new.sources[0].title = "Price 105".into();
+    assert_eq!(reading_revision(&old, &new), None);
 }

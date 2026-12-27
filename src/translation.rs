@@ -230,7 +230,12 @@ async fn lookup(entries: BTreeSet<(&str, &str, &str)>) -> Option<Texts> {
 }
 
 fn usable(original: &str, output: &str) -> bool {
-    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
+    let digits = |s: &str| {
+        s.split(|c: char| !c.is_ascii_digit())
+            .filter(|w| !w.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
     !output.trim().is_empty()
         && output.len() <= original.len() * 5 + 60
         && !output.chars().any(char::is_control)
@@ -844,6 +849,8 @@ mod tests {
         assert_eq!(events[1].summary, "Details");
         assert!(!usable("10 votes", "100 Stimmen"));
         assert!(usable("10 votes", "10 Stimmen"));
+        assert!(!usable("10.5 votes", "1.05 Stimmen"));
+        assert!(usable("10.5 votes", "10,5 Stimmen"));
     }
 }
 

@@ -43,10 +43,12 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val confidence: String = "", val genre: String = "", val links: List<StoryLink> = emptyList(),
     val tag_keys: List<String> = emptyList(), val display_lang: String? = null, val summary_kind: String = "",
     val source_reading: List<ReadingItem> = emptyList(), val insufficient: Boolean = false, val coverage: String = "",
+    val read_version: Int? = null,
     @kotlinx.serialization.Transient val researchChecked: Boolean = false
 ) {
     // Keep this conservative count aligned with web/src/data.ts. Multiple
     // outlets syndicating a wire report are still a single reporting origin.
+    val readingVersion get() = read_version ?: version
     val originCount: Int by lazy { countOrigins(sources) }
     val aiOriginCount: Int by lazy { countOrigins(sources.filter { it.aiEligible }) }
     val hasAiSource get() = sources.any { it.aiEligible }
@@ -88,14 +90,14 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
         }
     fun update(profile: Profile): Boolean {
         val last = lastCursor(profile)
-        if (last?.version == version || !followed(profile, prior = last)) return false
+        if (last?.version == readingVersion || !followed(profile, prior = last)) return false
         if (last != null || claims.any { it.kind == "correction" && it.sources.isNotEmpty() }) return true
         return thread.none { key ->
             val cursor = profile.read[key] ?: return@none false
             cursor.date > localDay() || (cursor.date == localDay() && links.any { it.id == key && it.kind == "follow-up" })
         }
     }
-    fun cursor() = Cursor(System.currentTimeMillis(), version, localDay(), sources.take(32).map { it.id })
+    fun cursor() = Cursor(System.currentTimeMillis(), readingVersion, localDay(), sources.take(32).map { it.id })
 }
 @Serializable data class Budget(val spent: Int, val limit: Int, val automatic: Int)
 @Serializable data class Selection(val outlets: List<String>, val muted: List<String>)
@@ -165,7 +167,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
             .take(100)
             .toList()
     }
-    fun updates() = edition?.events.orEmpty().filter { it.update(profile) }.map { it.id + ":" + it.version }.toSet()
+    fun updates() = edition?.events.orEmpty().filter { it.update(profile) }.map { it.id + ":" + it.readingVersion }.toSet()
     fun edit(action: Edit): Snapshot {
         if (action.field == "pins") {
             val changes = (profile.pins + action.values).distinct().filter {

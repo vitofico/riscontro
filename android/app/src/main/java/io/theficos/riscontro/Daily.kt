@@ -52,7 +52,7 @@ internal fun Snapshot.digest(
         if (since == null && edition?.live == true && story.localDay() != today) return@filter false
         val read = story.lastCursor(profile)
         when {
-            read != null -> read.version != story.version
+            read != null -> read.version != story.readingVersion
             since == null -> true
             else -> story.localDay() in since.toString()..today || edition?.live != true && story.date >= since.toString()
         }

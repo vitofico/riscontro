@@ -173,7 +173,14 @@ impl Database {
             0 => {
                 return Err("Database upgrade required. Run riscontro migrate with a schema owner");
             }
-            1 => (),
+            1 => {
+                let matches:bool=tx.query_one("SELECT migration='publication-scheduler-and-ledger' AND oldest_compatible=1 FROM schema_migrations WHERE revision=1",&[]).await.map_err(migration_error)?.get(0);
+                if !matches {
+                    return Err(
+                        "Schema migration 1 identity mismatch. Check the database schema and restore matching migration history before retrying",
+                    );
+                }
+            }
             _ => return Err("Unsupported schema revision. Use the matching application version"),
         }
         tx.commit().await.map_err(migration_error)
@@ -624,6 +631,14 @@ fn citations_present(event: &Event, claims: &[Claim]) -> bool {
         && claims.iter().all(|claim| {
             !claim.text.trim().is_empty()
                 && !claim.sources.is_empty()
+                && claim.passages.iter().all(|p| {
+                    claim.sources.contains(&p.source)
+                        && event.sources.iter().any(|s| {
+                            s.id == p.source
+                                && (crate::answers::anchored(&s.title, &p.text)
+                                    || crate::answers::anchored(&s.text, &p.text))
+                        })
+                })
                 && claim
                     .sources
                     .iter()
@@ -839,4 +854,29 @@ mod tests {
             .await
             .unwrap();
     }
+}
+
+#[test]
+fn withdrawn_span_invalidates_cached_comparison() {
+    let mut e = Event {
+        sources: vec![Source {
+            id: "a".into(),
+            text: "Original published quote".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let rows = [Claim {
+        text: "Reading".into(),
+        sources: vec!["a".into()],
+        passages: vec![crate::types::CitedPassage {
+            source: "a".into(),
+            text: "Original published quote".into(),
+            translation: None,
+        }],
+        ..Default::default()
+    }];
+    assert!(citations_present(&e, &rows));
+    e.sources[0].text.clear();
+    assert!(!citations_present(&e, &rows));
 }

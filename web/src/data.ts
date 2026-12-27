@@ -66,6 +66,7 @@ export type Story = ReadingDetails & {
   summary_kind?: string;
   id: string;
   version: number;
+  read_version?: number;
   date: string;
   country: "IT" | "ES" | "EU" | "WORLD";
   topic: string;

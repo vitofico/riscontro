@@ -640,7 +640,7 @@ function App({ access }: { access: Access }) {
       else rerank();
       setEdition(result);
       const linked = linkedStory(result.events,linkId());
-      if (linked && lastRead(profile, linked)?.version !== linked.version) {
+      if (linked && lastRead(profile, linked)?.version !== (linked.read_version ?? linked.version)) {
         setPrevious(lastRead(profile, linked));
         open(linked);
       }
@@ -919,8 +919,8 @@ function App({ access }: { access: Access }) {
             {settingsNotice}
           </p>
         )}
-        {sync.conflict && <WatchConflict key={JSON.stringify(sync.conflict.choices)}
-          choices={sync.conflict.choices} lang={lang} disabled={sync.syncing} resolve={sync.resolve}/>}
+        {sync.conflict && <WatchConflict key={JSON.stringify([sync.conflict.choices,sync.conflict.dates])}
+          dates={sync.conflict.dates} choices={sync.conflict.choices} lang={lang} disabled={sync.syncing} resolve={sync.resolve}/>}
         {sync.failed && !sync.conflict && (
           <div className="sync-warning" role="alert">
             {sync.failure==="size" ? ({
@@ -1582,7 +1582,7 @@ function App({ access }: { access: Access }) {
                       lang={lang}
                     />
                   )}
-                  {earlier && earlier.version !== story.version && (
+                  {earlier && earlier.version !== (story.read_version ?? story.version) && (
                     <button
                       className="notice"
                       onClick={() => {

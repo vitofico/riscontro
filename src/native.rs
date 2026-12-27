@@ -128,9 +128,16 @@ pub(crate) fn plural(claims: &[Claim]) -> bool {
                 .collect::<std::collections::HashSet<_>>()
         })
         .collect();
+    let concepts: Vec<_> = sources
+        .iter()
+        .map(|s| crate::live::terms(&s.title))
+        .collect();
     sources.iter().enumerate().any(|(i, a)| {
         sources[..i].iter().enumerate().any(|(j, b)| {
             if a.outlet == b.outlet || a.origin == b.origin {
+                return false;
+            }
+            if concepts[i].len() >= 4 && concepts[i] == concepts[j] {
                 return false;
             }
             let (left, right) = (&titles[i], &titles[j]);
@@ -517,6 +524,10 @@ mod tests {
         assert!(!pair(
             ("one.it", "La nuova legge arriva oggi alla camera"),
             ("two.it", "La nuova legge arriva oggi alla Camera - Roma")
+        ));
+        assert!(!pair(
+            ("one.it", "Senato approva bilancio Roma"),
+            ("two.es", "Senado aprueba presupuesto Roma")
         ));
         assert!(pair(
             ("istat.it", "Prezzi al consumo"),

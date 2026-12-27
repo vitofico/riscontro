@@ -138,11 +138,18 @@ export function watchChoices(before: Preferences, mine: Preferences, remote: Pre
   return watched(edits(before.watch, mine.watch, remote.watch), 2 * watchLimit);
 }
 
+export function expiryChoices(before:Preferences,mine:Preferences,remote:Preferences){
+  return edits(before.following,mine.following,remote.following).flatMap(id=>{
+    const base=before.rules?.[id]?.until??"", local=mine.rules?.[id]?.until??"", server=remote.rules?.[id]?.until??"";
+    return local!==server && local!==base && server!==base ? [{id, local, server}] : [];
+  });
+}
 export function merge(
   before: Preferences,
   mine: Preferences,
   remote: Preferences,
   selected?: string[],
+  dates:Record<string,string>={},
 ) {
   // Leave local edits pending and surface the existing sync failure state
   // when combining concurrent additions exceeds the server limit.
@@ -170,7 +177,7 @@ export function merge(
     merged[id] = {
       confirm:
         local?.confirm !== base?.confirm ? local?.confirm : server?.confirm,
-      until: local?.until !== base?.until ? local?.until : server?.until,
+      until: Object.hasOwn(dates,id) ? dates[id] : local?.until !== base?.until ? local?.until : server?.until,
     };
   }
   const rules = followRules(following, merged);
@@ -219,7 +226,7 @@ export function useSync(
   lang: Language,
   apply: (p: Preferences) => void,
 ) {
-  const [conflict, setConflict] = useState<{next: Revision; choices: string[]}>();
+  const [conflict, setConflict] = useState<{next: Revision; choices: string[]; dates:ReturnType<typeof expiryChoices>}>();
   const [failure, fail] = useState<"conflict" | "size" | "network">();
   const active = useRef(true);
   const retryCount = useRef(0);
@@ -237,18 +244,19 @@ export function useSync(
     current.current = pref;
     if (account && !same(base.current, pref)) void flush();
   }, [key]);
-  function accept(next: Revision, selected?:string[]) {
+  function accept(next: Revision, selected?:string[], datesPicked?:Record<string,string>) {
     if (!active.current) return;
     const remote = next.profile ?? preferences(null, lang);
     const choices = watchChoices(base.current, current.current, remote);
-    if (!selected && choices.length > watchLimit) {
-      setConflict({next, choices});
+    const dates=expiryChoices(base.current,current.current,remote);
+    if (!selected && (dates.length || choices.length > watchLimit)) {
+      setConflict({next, choices,dates});
       throw new Error("watch_limit");
     }
     setConflict(undefined);
     const combined = same(base.current, current.current)
       ? remote
-      : merge(base.current, current.current, remote, selected);
+      : merge(base.current, current.current, remote, selected, datesPicked);
     base.current = remote;
     revision.current = next.revision;
     if (!same(current.current, combined)) {
@@ -329,14 +337,16 @@ export function useSync(
       window.clearTimeout(timer);
     };
   }, []);
-  function resolve(selected: string[]) {
+  function resolve(selected: string[], picked:Record<string,string>) {
     if (!conflict || pending.current || selected.length > watchLimit) return;
     const choices = watchChoices(base.current, current.current, conflict.next.profile ?? preferences(null,lang));
-    if (!same(choices, conflict.choices)) {
+    const dates=expiryChoices(base.current,current.current,conflict.next.profile??preferences(null,lang));
+    if (!same(dates,conflict.dates) || !same(choices, conflict.choices)) {
       void flush(true);
       return;
     }
-    accept(conflict.next, selected);
+    if(dates.some(({id,local,server})=>![local,server].includes(picked[id]))) return;
+    accept(conflict.next, selected,picked);
     void flush();
   }
   return { acknowledged, conflict, resolve, failure, failed:!!failure, syncing, retry: () => void flush(true) };

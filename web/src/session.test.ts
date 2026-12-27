@@ -8,6 +8,7 @@ import {
 } from "./session";
 import {
   bounded,
+  expiryChoices,
   guestKey,
   importedProfile,
   merge,
@@ -178,4 +179,13 @@ it("fails visibly on excessive explicit data and bounds tied multilingual cursor
   const first=pack();records.reverse();
   expect(pack()).toEqual(first);
   expect(new TextEncoder().encode(JSON.stringify(first)).length).toBeLessThanOrEqual(94*1024);
+});
+
+it("offers both changed follow expiries, including removal",()=>{
+  const base=preferences({...empty,following:["news"],rules:{news:{until:"2027-01-03"}}},"en");
+  const mine={...base,rules:{news:{until:"2027-01-09"}}},server={...base,rules:{}};
+  expect(expiryChoices(base,mine,server)).toEqual([{id:"news",local:"2027-01-09",server:""}]);
+  expect(expiryChoices(base,base,server)).toEqual([]);
+  expect(merge(base,mine,server,[],{news:""}).rules).toBeUndefined();
+  expect(merge(base,mine,server,[],{news:"2027-01-09"}).rules).toEqual(mine.rules);
 });

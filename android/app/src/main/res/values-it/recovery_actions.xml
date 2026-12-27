@@ -2,4 +2,8 @@
     <string name="retry_preferences">Riprova a salvare</string>
     <string name="export_locale_changed">Lingua cambiata. Controlla la rassegna e scegli di nuovo il file.</string>
     <string name="export_selection_changed">Alcune notizie salvate sono cambiate o sono state rimosse. Controlla la selezione.</string>
+    <string name="storage_unavailable">Libera spazio sul dispositivo e riprova.</string>
+    <string name="incompatible_snapshot">Aggiorna l’app per leggere questa edizione salvata.</string>
+    <string name="dismiss_story">Nascondi per ora</string>
+    <string name="show_dismissed">Ripristina le notizie nascoste</string>
 </resources>

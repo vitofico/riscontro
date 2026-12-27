@@ -51,7 +51,8 @@ internal fun MutableStateFlow<Screen>.startGeneration(start: () -> Job): Job {
 
 internal fun Array<out Edit>.needsForeground() = any { it.field != "read" }
 
-internal val Screen.locked get() = problem == R.string.unlock_failed || problem == R.string.vault_key_missing
+internal val Screen.locked get() = problem == R.string.unlock_failed || problem == R.string.vault_key_missing ||
+    problem == R.string.incompatible_snapshot || problem == R.string.storage_unavailable
 
 internal class Reader(private val app: Application) {
     // Owned by the application reader so an activity recreation cannot
@@ -106,8 +107,7 @@ internal class Reader(private val app: Application) {
             }
         } catch (e: Exception) {
             if (!ui.value.ready || data.session == null) {
-                val reason = if (e is MissingDeviceKey || e is android.security.keystore.KeyPermanentlyInvalidatedException)
-                    R.string.vault_key_missing else R.string.unlock_failed
+                val reason = unlockProblem(e)
                 ui.update { it.copy(ready = true, problem = reason) }
             }
         }
@@ -164,7 +164,7 @@ internal class Reader(private val app: Application) {
             if (updates.isEmpty()) manager.cancel(1)
             else if (updates.size < old.updates().size && old.announced.containsAll(updates) &&
                 manager.activeNotifications.any { it.id == 1 }) {
-                postDigest(updates.size, silent = true)
+                postDigest(updates, silent = true)
             }
         }
     }
@@ -306,7 +306,7 @@ internal class Reader(private val app: Application) {
     }
 
     fun refresh() = action { synchronize() }
-    fun edit(vararg edits: Edit) = action(foreground = edits.needsForeground()) {
+    fun edit(vararg edits: Edit) = action(foreground = edits.isEmpty() || edits.needsForeground()) {
         if (data.session == null) return@action
         val pending = ui.value.retryEdits + edits
         val next = pending.fold(data) { snapshot, edit -> snapshot.edit(edit) }
@@ -517,7 +517,11 @@ internal class Reader(private val app: Application) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun postDigest(count: Int, silent: Boolean): Boolean {
+    private fun postDigest(updates: Set<String>, silent: Boolean): Boolean {
+        val count = updates.size
+        val key = receiptKey(data.session?.id ?: return false, updates)
+        // The system can outlive our process between notify and the vault commit.
+        if (manager.activeNotifications.any { it.id == 1 && it.notification.extras?.getString("receipt") == key }) return true
         if (!manager.areNotificationsEnabled() ||
             (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
                 PackageManager.PERMISSION_GRANTED)) return false
@@ -529,6 +533,7 @@ internal class Reader(private val app: Application) {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         manager.notify(1, Notification.Builder(app, "news").setSmallIcon(R.drawable.news)
             .setContentTitle(local.getString(R.string.app_name)).setContentText(local.getString(R.string.pending_count, count))
+            .addExtras(android.os.Bundle().apply { putString("receipt", key) })
             .setNumber(count).setOnlyAlertOnce(silent)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build())
         return true
@@ -541,7 +546,7 @@ internal class Reader(private val app: Application) {
         // A refresh may have crossed the start of quiet hours.
         if (data.quiet.contains(java.time.LocalTime.now().hour)) return@guarded
         val updates = data.updates()
-        val announced = deliveredIds(data.currentReceipts(), updates) { postDigest(updates.size, silent = false) }
+        val announced = deliveredIds(data.currentReceipts(), updates) { postDigest(updates, silent = false) }
         if (updates.isEmpty()) manager.cancel(1)
         if (data.announced != announced) persist(data.copy(announced = announced))
     }

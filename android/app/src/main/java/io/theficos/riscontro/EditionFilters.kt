@@ -57,7 +57,7 @@ internal fun refineEdition(base: List<Story>, profile: Profile, filters: Refinem
     if (filters.count == 0) return base
     val matches = base.filter { story ->
         (!filters.multiple || story.originCount >= 2) &&
-            (!filters.unread || story.lastCursor(profile)?.version != story.version) &&
+            (!filters.unread || story.lastCursor(profile)?.version != story.readingVersion) &&
             (!filters.saved || story.saved(profile)) &&
             (!filters.followed || story.threadFollowed(profile)) &&
             (filters.topic.isEmpty() || story.readingTopic() == filters.topic ||
@@ -194,7 +194,7 @@ internal fun CardStatus(story: Story, profile: Profile) {
     val status = listOfNotNull(
         if (story.saved(profile)) tr(R.string.refine_saved) else null,
         if (story.threadFollowed(profile)) tr(R.string.refine_followed) else null,
-        if (read == null) null else tr(if (read.version == story.version) R.string.refine_read else R.string.refine_updated)
+        if (read == null) null else tr(if (read.version == story.readingVersion) R.string.refine_read else R.string.refine_updated)
     )
     Text(buildAnnotatedString {
         story.sources.firstOrNull()?.outlet?.takeIf(String::isNotBlank)?.let {

@@ -7,6 +7,13 @@ import worker
 
 
 class WorkerTest(unittest.TestCase):
+    def test_pivot_names_numbers_and_mood(self):
+        self.assertTrue(worker.faithful("OpenData non approva", "OpenData did not approve"))
+        self.assertFalse(worker.faithful("OpenData did not approve", "OpenData ha approvato"))
+        self.assertFalse(worker.faithful("OpenData could approve", "OpenData ha approvato"))
+        self.assertFalse(worker.faithful("OpenData approved", "OpenDoor ha approvato"))
+        self.assertFalse(worker.faithful("10.2", "102"))
+
     def test_incomplete_update_leaves_active_bundle(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

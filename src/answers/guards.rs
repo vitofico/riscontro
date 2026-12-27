@@ -35,7 +35,7 @@ fn clipped(left: &str, right: &str) -> bool {
             && right[b.len_utf8()..].starts_with(char::is_alphabetic)
 }
 
-pub(super) fn anchored(passage: &str, quote: &str) -> bool {
+pub(crate) fn anchored(passage: &str, quote: &str) -> bool {
     let passage: String = passage.nfc().collect();
     let quote: String = quote.nfc().collect();
     // A repeated fragment cannot identify its speaker or subject.
@@ -253,4 +253,32 @@ fn require_unambiguous_context() {
     assert!(!explicit_correction("The mayor demanded a correction."));
     assert!(!explicit_correction("The editor called for a retraction."));
     assert!(explicit_correction("Correction: the result was amended."));
+}
+
+pub(super) fn effects(text: &str) -> bool {
+    let normalized = crate::live::normalized_title(text);
+    normalized.split(|c: char| !c.is_alphabetic()).any(|w| {
+        matches!(
+            w,
+            "impact"
+                | "effects"
+                | "consequences"
+                | "consequence"
+                | "impacto"
+                | "efectos"
+                | "consecuencias"
+                | "impatto"
+                | "effetti"
+                | "conseguenze"
+                | "effets"
+                | "auswirkungen"
+                | "folgen"
+        )
+    })
+}
+#[test]
+fn agreement_on_dates_cannot_support_effects() {
+    assert!(effects("All reports agree on the effects of the vote"));
+    assert!(!effects("The vote is on Thursday"));
+    assert!(effects("Le conseguenze del voto"));
 }

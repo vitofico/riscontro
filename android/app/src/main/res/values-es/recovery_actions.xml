@@ -2,4 +2,8 @@
     <string name="retry_preferences">Reintentar guardar cambios</string>
     <string name="export_locale_changed">Cambió el idioma. Revisa la edición y elige de nuevo el archivo.</string>
     <string name="export_selection_changed">Algunas noticias guardadas cambiaron o se eliminaron. Revisa la selección.</string>
+    <string name="storage_unavailable">Libera espacio y vuelve a intentarlo.</string>
+    <string name="incompatible_snapshot">Actualiza la aplicación para leer esta edición guardada.</string>
+    <string name="dismiss_story">Ocultar por ahora</string>
+    <string name="show_dismissed">Mostrar noticias ocultas</string>
 </resources>

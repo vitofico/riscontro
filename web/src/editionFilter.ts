@@ -77,7 +77,7 @@ export function refineEdition(base: Story[], profile: Profile, f: Refinements) {
   const matches = base.filter(story => {
     const read = f.updated || f.unread ? lastRead(profile, story) : undefined;
     if (f.updated && !read) return false;
-    if (read?.version === story.version) return false;
+    if (read?.version === (story.read_version ?? story.version)) return false;
     return (!f.short || estimatedSeconds(story) <= 60) &&
     (!f.corrections || hasCited(story, "correction")) &&
     (!f.saved || bookmarked(profile, story)) &&

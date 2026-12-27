@@ -413,8 +413,9 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
             Section.TODAY -> snapshot.todayStories(now)
         }
     }
-    val stories = remember(base, tab, snapshot.profile, refinements) {
-        if (tab == Section.TODAY) refineEdition(base, snapshot.profile, refinements) else base
+    var dismissed by remember(revisions) { mutableStateOf(emptySet<String>()) }
+    val stories = remember(base, tab, snapshot.profile, refinements, dismissed) {
+        if (tab == Section.TODAY) refineEdition(base, snapshot.profile, refinements).filterNot { it.id in dismissed } else base
     }
     // Reading can remove a story from Unread or Updates. Keep the current
     // order while in the article, but skip items removed by a source change.
@@ -489,6 +490,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                         }
                         if (tab == Section.TODAY) item {
                             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp)) {
+                                if (dismissed.isNotEmpty()) TextButton({ dismissed = emptySet() }) { Text(tr(R.string.show_dismissed)) }
                                 EditionFilters(base, stories.size, refinements, status = { expanded ->
                                     if (expanded || !snapshot.edition.live || screen.problem != null ||
                                         !snapshot.canReuseEdition(snapshot.profile, System.currentTimeMillis())) {
@@ -543,6 +545,10 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                                     })
                                 StoryExtract(story, display, if (lead) 4 else if (compact) 2 else 3)
                                 CardStatus(story, snapshot.profile)
+                                if (tab == Section.TODAY && !compact) TextButton({
+                                    exposures.reset()
+                                    dismissed = dismissed + story.id
+                                }) { Text(tr(R.string.dismiss_story)) }
                             }
                             HorizontalDivider(Modifier.padding(horizontal = 20.dp),
                                 thickness = if (lead) 2.dp else 1.dp,

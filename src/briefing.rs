@@ -74,7 +74,8 @@ fn prioritize(events: &mut [Event], profile: &Value, defaults: &[String]) {
                     })
             })
         } else {
-            direct["version"].as_i64() != Some(i64::from(event.version))
+            direct["version"].as_i64()
+                != Some(i64::from(event.read_version.unwrap_or(event.version)))
         };
         if !unseen {
             return (false, false, false);

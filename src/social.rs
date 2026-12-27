@@ -3,6 +3,13 @@ use crate::{live::terms, types::Event};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 
+fn years(text: &str) -> BTreeSet<u16> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter_map(|s| s.parse::<u16>().ok())
+        .filter(|n| (1900..=2100).contains(n))
+        .collect()
+}
+
 pub fn relate(posts: &mut [Value], events: &[Event]) {
     if posts.is_empty() {
         return;
@@ -17,7 +24,7 @@ pub fn relate(posts: &mut [Value], events: &[Event]) {
             for k in &keys {
                 index.entry(k.clone()).or_default().push(titles.len());
             }
-            titles.push((&e.id, keys.len()));
+            titles.push((&e.id, keys.len(), years(title)));
         }
     }
     for p in posts {
@@ -25,6 +32,8 @@ pub fn relate(posts: &mut [Value], events: &[Event]) {
             continue;
         };
         let keys = terms(text);
+        let dates = years(text);
+        let retrospective = crate::live::retrospective(text);
         let mut hits = HashMap::<usize, usize>::new();
         for key in &keys {
             if key.chars().all(char::is_numeric) {
@@ -39,7 +48,10 @@ pub fn relate(posts: &mut [Value], events: &[Event]) {
         let mut scores: Vec<_> = hits
             .into_iter()
             .filter_map(|(i, n)| {
-                let (id, size) = titles[i];
+                let (id, size, ref incident) = titles[i];
+                if (!dates.is_empty() || retrospective) && dates.is_disjoint(incident) {
+                    return None;
+                }
                 let score = 200 * n / (keys.len() + size);
                 (n >= 3 && score >= 35).then_some((score, n, id))
             })
@@ -72,8 +84,10 @@ fn matching_is_conservative_and_deduplicates_visible_stories() {
     let mut posts = [
         json!({"title":"Solar eclipse visible across Spain today"}),
         json!({"title":"Spain 2026 eclipse"}),
+        json!({"title":"Anniversary of 1999 solar eclipse visible across Spain"}),
     ];
     relate(&mut posts, &[event]);
     assert_eq!(posts[0]["related"], json!(["a"]));
     assert_eq!(posts[1]["related"], json!([]));
+    assert_eq!(posts[2]["related"], json!([]));
 }

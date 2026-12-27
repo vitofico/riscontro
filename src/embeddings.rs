@@ -67,12 +67,23 @@ pub async fn update(
         cache::clear(db).await;
         return;
     };
-    let work = refresh(sources, vectors, &mut revisions, &endpoint, Some(db));
+    if endpoint.revision.trim().is_empty() {
+        static WARN: std::sync::Once = std::sync::Once::new();
+        WARN.call_once(||eprintln!("Set SVINCOLO_EMBEDDINGS_REVISION and change it when retargeting the embedding route to invalidate cached vectors."));
+    }
+    let mut staged = vectors.clone();
+    let mut next = revisions.clone();
+    let work = refresh(sources, &mut staged, &mut next, &endpoint, Some(db));
     if !matches!(
         tokio::time::timeout(Duration::from_secs(90), work).await,
         Ok(Ok(()))
     ) {
-        eprintln!("Headline embeddings incomplete. Using lexical matching for missing vectors.");
+        vectors.clear();
+        revisions.clear();
+        eprintln!("Headline embeddings incomplete. Using lexical matching for this edition.");
+    } else {
+        *vectors = staged;
+        *revisions = next;
     }
 }
 

@@ -33,6 +33,11 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test Rust, web, feeds, database, reader and authentication
         run: bash .github/ci/test.sh
+      - name: Keyboard recovery in WebKit
+        working-directory: web
+        run: |
+          ./node_modules/.bin/playwright install --with-deps webkit
+          RISCONTRO_WEBKIT=1 node smoke-a11y.mjs
   preview-image:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
@@ -47,8 +52,12 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: .
+          build-args: RISCONTRO_REVISION=${{ github.sha }}
           push: false
+          load: true
+          tags: riscontro:preview
           cache-from: type=gha,scope=riscontro-image
+      - run: bash .github/ci/image.sh riscontro:preview "$GITHUB_SHA"
   image:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -73,9 +82,11 @@ jobs:
         id: package
         with:
           context: .
+          build-args: RISCONTRO_REVISION=${{ github.sha }}
           push: true
           tags: ${{ steps.registry.outputs.image }}:${{ github.sha }}
           labels: org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=riscontro-image
           cache-to: type=gha,scope=riscontro-image,mode=max,ignore-error=true
+      - run: bash .github/ci/image.sh "${{ steps.registry.outputs.image }}@${{ steps.package.outputs.digest }}" "$GITHUB_SHA"
       - run: echo "Published digest ${{ steps.package.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"

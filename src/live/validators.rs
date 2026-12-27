@@ -302,10 +302,23 @@ mod tests {
             .unwrap();
         assert_eq!(req.headers()[IF_NONE_MATCH], headers[ETAG]);
         assert_eq!(req.headers()[IF_MODIFIED_SINCE], headers[LAST_MODIFIED]);
-        assert_eq!(
-            snapshot.revalidated(&headers).unwrap().rows[0].id,
-            source.id
+        let fetched = || db.query_one("SELECT fetched::text FROM rss_cache", &[]);
+        let before: String = fetched().await.unwrap().get(0);
+        headers.insert(
+            LAST_MODIFIED,
+            HeaderValue::from_static("Thu, 22 Oct 2015 07:28:00 GMT"),
         );
+        let rows = snapshot
+            .revalidated(&headers)
+            .unwrap()
+            .reuse(Some(&db), &feed, &headers)
+            .await;
+        assert_eq!(rows[0].id, source.id);
+        assert_eq!(
+            read(Some(&db), &feed).await.unwrap().modified.unwrap(),
+            headers[LAST_MODIFIED].to_str().unwrap()
+        );
+        assert_eq!(before, fetched().await.unwrap().get::<_, String>(0));
         db.execute(
             "UPDATE rss_cache SET fetched=now()-interval '25 hours'",
             &[],

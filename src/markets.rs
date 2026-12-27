@@ -66,13 +66,13 @@ impl Sector {
     fn questions(self) -> &'static str {
         match self {
             Self::Securities => {
-                "Which index, bond or stock moved, on which exchange and over which trading session? Distinguish an intraday quote from a close, prices from yields and an index from its constituents."
+                "Which index, bond or stock moved, on which exchange and over which trading session? For daily changes name the previous close when given. Match maturity, venue and comparison baseline. Distinguish an intraday quote from a close, prices from yields and an index from its constituents."
             }
             Self::Companies => {
-                "Which reporting period, revenue, profit or earnings per share mattered? Separate results from analyst expectations and guidance. For deals or listings distinguish proposals, terms, approvals and completion."
+                "Which reporting period, revenue, profit or earnings per share mattered? Keep nominal and inflation-adjusted values separate. Separate results from analyst expectations and guidance. For deals or listings distinguish proposals, terms, approvals and completion."
             }
             Self::Macro => {
-                "Who issued the release or took the decision? Compare the relevant prior reading or policy setting. Distinguish monthly from annual, headline from core, provisional from revised data and rate changes from levels."
+                "Who issued the release or took the decision? Compare the relevant prior reading or policy setting. Flag a changed index base year before comparing levels. Preserve seasonal adjustment and geographic scope. Distinguish monthly from annual, headline from core, provisional from revised data and rate changes from levels."
             }
             Self::Commodities => {
                 "Which benchmark, unit, market and contract month? Separate spot and futures prices. Explain the documented supply, inventories or demand behind the change."
@@ -81,7 +81,7 @@ impl Sector {
                 "Which asset or currency pair and quote direction? Identify the comparison period and distinguish an observed move from a forecast. Treat crypto trading as distinct from exchange opening hours."
             }
             Self::Household => {
-                "Which jurisdiction, affected households, qualifying conditions, thresholds, fees and effective dates? Distinguish proposals from enacted rules. Do not infer individual eligibility."
+                "Which jurisdiction, affected households, qualifying conditions, thresholds, fees and effective dates? Distinguish proposals from enacted rules. State missing payment assumptions including term, principal and interest rate. Do not infer individual eligibility."
             }
         }
     }
@@ -352,7 +352,95 @@ pub fn matched_concept(title: &str) -> Option<(&'static str, &'static str)> {
     ].into_iter().find(|(_,aliases)|aliases.split('|').any(|a|words.contains(&format!(" {a} "))))
 }
 
+fn dimensions(title: &str) -> [Vec<String>; 7] {
+    let title = normalized_title(title);
+    let mut keys: [Vec<String>; 7] = Default::default();
+    let tokens: Vec<_> = title
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let words = format!(" {} ", tokens.join(" "));
+    for (i,groups) in [
+        &["flash|preliminary|provvisori|provvisorio|preliminar|preliminaire|vorlaufig", "final|finale|definitivo|definitivi|endgultig"][..],
+        &["unadjusted|non destagionalizzati|not seasonally adjusted|sin ajuste estacional|unbereinigt","seasonally adjusted|destagionalizzati|saisonbereinigt|desestacionalizado"],
+        &["eu|ue|european union|unione europea|union europea", "euro area|eurozone|eurozona|zona euro|zone euro|euroraum|area euro"],
+        &["nyse","nasdaq","lse","xetra","euronext","tsx","bme","asx"],
+        &["nominal|nominali|nominale|current prices|prezzi correnti", "real terms|inflation adjusted|constant prices|prezzi costanti|termini reali"]
+    ].iter().enumerate(){
+        for group in *groups {
+            if group.split('|').any(|alias|words.contains(&format!(" {alias} "))) {
+                keys[i].push(group.to_string());
+                if i==1 && group.starts_with("unadjusted"){break}
+            }
+        }
+    }
+    for pair in tokens.windows(2) {
+        if matches!(
+            pair[1],
+            "year" | "years" | "yr" | "anni" | "anos" | "ans" | "jahre"
+        ) {
+            let n = match pair[0] {
+                "two" | "due" | "dos" | "deux" | "zwei" => "2",
+                "ten" | "dieci" | "diez" | "dix" | "zehn" => "10",
+                n => n,
+            };
+            if n.parse::<u8>().is_ok() {
+                keys[5].push(n.to_string())
+            }
+        }
+    }
+    for pair in title
+        .replace(" /", "/")
+        .replace("/ ", "/")
+        .split(|c: char| !c.is_ascii_alphabetic() && c != '/')
+    {
+        if let Some((a, b)) = pair.split_once('/')
+            && a.len() == 3
+            && b.len() == 3
+        {
+            keys[6].push(pair.into())
+        }
+    }
+    keys
+}
+pub fn comparable(a: &str, b: &str) -> bool {
+    dimensions(a)
+        .iter()
+        .zip(dimensions(b))
+        .all(|(a, b)| a.is_empty() || b.is_empty() || *a == b)
+}
+
+pub fn guidance(s: &str) -> bool {
+    let words = format!(
+        " {} ",
+        normalized_title(s).replace(|c: char| !c.is_alphanumeric(), " ")
+    );
+    [
+        "guidance",
+        "projected",
+        "forecast",
+        "forecasts",
+        "expects",
+        "expected",
+        "prevede",
+        "attesi",
+        "previsti",
+        "previsioni",
+        "preve",
+        "previstos",
+        "prevoit",
+        "attendus",
+        "prognose",
+        "erwartet",
+    ]
+    .iter()
+    .any(|w| words.contains(&format!(" {w} ")))
+}
+
 pub fn compatible_subject(seed: &str, candidate: &str) -> bool {
+    if !comparable(seed, candidate) {
+        return false;
+    }
     // A weekly series can be republished days later. The article date
     // alone does not distinguish two different observation weeks.
     fn week_end(title: &str) -> Option<(u8, usize)> {
@@ -429,6 +517,9 @@ pub fn same_statistic(headline: &str, release: &str) -> bool {
             .filter(|w| !w.is_empty())
             .map(str::to_string)
             .collect()
+    }
+    if !comparable(headline, release) {
+        return false;
     }
     let a = words(headline);
     let b = words(release);
@@ -563,6 +654,28 @@ mod tests {
             "Istat inflazione novembre 2025",
             "Prezzi al consumo – Novembre 2026"
         ));
+    }
+
+    #[test]
+    fn explicit_market_dimensions_must_agree() {
+        for (a, b) in [
+            ("US two-year yield", "US 10 year yield"),
+            ("NYSE:ABC", "Nasdaq:ABC"),
+            ("EUR/USD", "USD/EUR"),
+            ("flash CPI", "final CPI"),
+            ("seasonally adjusted", "not seasonally adjusted"),
+            ("Euro area GDP", "EU GDP"),
+            ("nominal sales", "inflation-adjusted sales"),
+        ] {
+            assert!(!compatible_subject(a, b), "{a} {b}");
+        }
+        assert!(comparable("two year yield", "2-year yield"));
+        assert!(!same_statistic(
+            "Istat inflazione finale ottobre",
+            "Prezzi al consumo provvisori ottobre"
+        ));
+        assert!(guidance("Company forecasts earnings of 7"));
+        assert!(!guidance("Company reported earnings of 7"));
     }
 
     #[test]

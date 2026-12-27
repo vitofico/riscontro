@@ -131,7 +131,7 @@ export function updated(profile: Profile, story: Story, now = Date.now()) {
     )
   )
     return false;
-  if (last) return last.version !== story.version;
+  if (last) return last.version !== (story.read_version ?? story.version);
   if (story.claims.some(c=>c.kind==="correction" && c.sources.length)) return follows(profile, story, now);
   return (
     follows(profile, story, now) &&
@@ -214,7 +214,7 @@ export function record(profile: Profile, event: Story, now = Date.now()) {
     ...profile.read,
     [event.id]: {
       at: now,
-      version: event.version,
+      version: (event.read_version ?? event.version),
       date: storyDay(event),
       ids: event.sources.map((s) => s.id),
     },

@@ -9,6 +9,7 @@ from threading import Thread, Lock
 from urllib.request import urlopen
 from zipfile import ZipFile
 import json
+import re
 import os
 import shutil
 import sys
@@ -86,13 +87,31 @@ def engine(pair):
     return processor, translator
 
 
+def faithful(source, target):
+    # Reject uncertain pivots before their errors propagate to the next leg.
+    names = re.findall(r"\b(?:[A-Z]{3,}|[A-Z][a-z]+[A-Z]\w+)\b", source)
+    if any(name not in target.split() and not re.search(r"\b" + name + r"\b", target) for name in names):
+        return False
+    markers = (
+        "not never denied rejected nicht nie abgelehnt non mai negato respinto no nunca nego rechazado pas jamais refuse",
+        "could would proposed proposes proposal conditional potrebbe sarebbe propone proposto proposta podria propone propuesto propuesta vorgeschlagen pourrait serait propose",
+    )
+    def flags(text):
+        import unicodedata
+        words = set(re.findall(r"\w+", "".join(c for c in unicodedata.normalize("NFD", text.lower())
+                                                if not unicodedata.combining(c))))
+        return [bool(words.intersection(group.split())) for group in markers]
+    return flags(source) == flags(target) and re.findall(r"\d+", source) == re.findall(r"\d+", target)
+
+
 def translate(pair, texts):
     processor, translator = engine(pair)
     tokens = [processor.encode(text, out_type=str) for text in texts]
     predictions = translator.translate_batch(tokens, beam_size=1, max_batch_size=16,
                                              max_decoding_length=200, repetition_penalty=1.1)
-    return [processor.decode(pred.hypotheses[0]).replace("▁", " ").strip()
+    decoded = [processor.decode(pred.hypotheses[0]).replace("▁", " ").strip()
             if len(pred.hypotheses[0]) < 200 else "" for pred in predictions]
+    return [value if faithful(text, value) else "" for text, value in zip(texts, decoded, strict=True)]
 
 
 def work():

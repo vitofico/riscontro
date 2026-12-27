@@ -7,6 +7,7 @@ FROM deps AS backend
 COPY src src
 COPY fixtures fixtures
 COPY sources.json .
+ARG RISCONTRO_REVISION=development
 RUN touch src/main.rs && cargo build --locked --release && strip target/release/riscontro
 
 # Web assets are platform independent. Run esbuild on the builder CPU.
@@ -15,7 +16,8 @@ WORKDIR /app
 COPY web/package*.json ./
 RUN npm ci
 COPY web/ .
-RUN npm run build
+ARG RISCONTRO_REVISION=development
+RUN npm run build && echo "$RISCONTRO_REVISION" >dist/revision.txt
 
 # The optional translation sidecar uses this same verified image. Models
 # are installed by the sidecar only, never redistributed in the image.

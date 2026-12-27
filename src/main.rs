@@ -920,6 +920,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .routes(api)
         .fallback_service(ServeDir::new("web/dist"))
         .layer(axum::middleware::from_fn(access::security_headers))
+        .route(
+            "/revision",
+            get(|| async { option_env!("RISCONTRO_REVISION").unwrap_or("development") }),
+        )
         .route("/healthz", get(|| async { "ok" }))
         .route(
             "/readyz",

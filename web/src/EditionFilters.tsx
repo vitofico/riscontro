@@ -109,7 +109,7 @@ export function CardStatus({ lang, story, profile }: {
   const flags = [
     bookmarked(profile, story) && t("saved"),
     followsThread(profile, story) && t("followed"),
-    read && t(read.version === story.version ? "read" : "updated"),
+    read && t(read.version === (story.read_version ?? story.version) ? "read" : "updated"),
   ].filter(Boolean);
 
   return flags.length ? <span className="card-status">{flags.join(" · ")}</span> : null;

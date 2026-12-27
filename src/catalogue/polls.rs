@@ -118,10 +118,12 @@ pub(crate) async fn save_articles(
         "WITH batch AS MATERIALIZED (
             SELECT DISTINCT ON (s->>'id') s->>'id' AS id, s AS data
             FROM jsonb_array_elements($1::jsonb) AS s
-            ORDER BY s->>'id', s->>'published_at' DESC
+            ORDER BY s->>'id', s->>'published_at' DESC NULLS LAST, s DESC
          ), history AS (
-            INSERT INTO headline_history(article_id,title)
-            SELECT a.id, a.data->>'title' FROM articles a JOIN batch b USING(id)
+            INSERT INTO headline_history(article_id,title,replaced_at)
+            SELECT a.id, a.data->>'title', greatest(clock_timestamp(),
+                (SELECT max(h.replaced_at)+interval '1 microsecond' FROM headline_history h WHERE h.article_id=a.id))
+            FROM articles a JOIN batch b USING(id)
             WHERE b.data->>'title' <> a.data->>'title'
          )
          INSERT INTO articles AS a(id,data,first_seen,changed_at)

@@ -36,7 +36,7 @@ export function selectWindow(
       const cursor = lastRead(profile, s);
       return (
         published(s) <= now &&
-        (cursor ? cursor.version !== s.version : storyDay(s) >= lower)
+        (cursor ? cursor.version !== (s.read_version ?? s.version) : storyDay(s) >= lower)
       );
     });
   }

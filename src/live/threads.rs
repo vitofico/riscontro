@@ -236,10 +236,17 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
             });
             let id = cards[j].id.clone();
             cards[i].timeline.push(id.clone());
+            let historical =
+                super::retrospective(&cards[i].title) || super::retrospective(&cards[j].title);
             cards[i].links.push(Link {
                 id,
                 reason: reason.into(),
-                kind: kind(&terms[i], &terms[j], reason, order).into(),
+                kind: if historical {
+                    "related"
+                } else {
+                    kind(&terms[i], &terms[j], reason, order)
+                }
+                .into(),
             });
         }
     }
