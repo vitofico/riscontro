@@ -3,7 +3,7 @@
 use super::*;
 use chrono::NaiveDate;
 
-fn topic(title: &str) -> TitleTerms {
+pub(super) fn topic(title: &str) -> TitleTerms {
     let mut keys = coverage_terms(title);
     if keys.contains("kiev") {
         keys.insert("ukraine".into());

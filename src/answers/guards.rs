@@ -396,14 +396,29 @@ pub(super) fn retains_opponent(quote: &str, claim: &str) -> bool {
             )
         })
     };
-    if !mentions(intro) {
+    let attribution = if mentions(intro) {
+        intro
+    } else if quote.contains(['“', '«', '"', '„'])
+        && mentions(quote)
+        && quote.split(['“', '«', '"', '„']).skip(1).any(|s| {
+            mentions(s)
+                && s.split_whitespace().any(|word| {
+                    matches!(
+                        word.trim_end_matches([',', ':']),
+                        "said" | "stated" | "disse" | "dijo" | "sagte" | "déclaré"
+                    )
+                })
+        })
+    {
+        quote
+    } else {
         return true;
-    }
+    };
     if !mentions(claim) {
         return false;
     }
     // Keep an explicitly named critic, including when a minister quotes them indirectly.
-    let mut words = intro.split_whitespace();
+    let mut words = attribution.split_whitespace();
     while let Some(w) = words.next() {
         if mentions(w)
             && let Some(name) = words.next()

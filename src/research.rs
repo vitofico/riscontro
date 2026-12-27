@@ -901,13 +901,14 @@ async fn fetch_external(event: &Event, source: &Source, key: String) -> Option<V
         space::search(source)
     );
     for report in &mut earlier {
-        let seed = coverage_terms(&source.title);
-        let shared = coverage_terms(&report.title);
+        let seed = history::topic(&source.title);
+        let shared = history::topic(&report.title);
         let mut common: Vec<_> = seed
             .intersection(&shared)
             .filter(|w| w.len() >= 4)
             .cloned()
             .collect();
+        common.sort();
         common.sort_by_key(|s| std::cmp::Reverse(s.len()));
         if common.len() >= 2 {
             report.lookup_terms = common.into_iter().take(4).collect();

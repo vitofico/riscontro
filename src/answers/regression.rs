@@ -636,6 +636,19 @@ fn dated_order_not_generic_guidance() {
 }
 #[test]
 fn indirect_named_critic_and_figure_order() {
+    let nested = "The minister said: “Opponent Lopez said: «The plan was flawed.»”";
+    assert!(!guards::retains_opponent(
+        nested,
+        "The minister criticized the plan."
+    ));
+    assert!(!guards::retains_opponent(
+        nested,
+        "Opponent Cruz criticized the plan."
+    ));
+    assert!(guards::retains_opponent(
+        nested,
+        "Opponent Lopez criticized the plan."
+    ));
     let quote = "The minister quoted opponent Lopez who said the plan was flawed.";
     for (claim, yes) in [
         ("Opponent Lopez criticized the plan.", true),

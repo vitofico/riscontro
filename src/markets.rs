@@ -591,11 +591,9 @@ pub fn compatible_subject(seed: &str, candidate: &str) -> bool {
                     | (Some(2028), 13, 3)
                     | (Some(2029), 29, 2)
             );
-            let friday = if tokens.contains(&"nyse") && closed {
-                day + 1
-            } else {
-                day
-            };
+            let reviewed = tokens.contains(&"nyse")
+                || (tokens.contains(&"nasdaq") && matches!(year, Some(2026 | 2027)));
+            let friday = if reviewed && closed { day + 1 } else { day };
             Some((friday, month, year))
         })
     }
@@ -827,6 +825,18 @@ mod tests {
 
     #[test]
     fn shortened_trading_weeks_need_an_explicit_exchange_and_year() {
+        assert!(compatible_subject(
+            "Nasdaq settimana al 2 luglio 2026",
+            "Nasdaq settimana al 3 luglio 2026"
+        ));
+        assert!(!compatible_subject(
+            "Nasdaq settimana al 26 novembre 2026",
+            "Nasdaq settimana al 27 novembre 2026"
+        ));
+        assert!(!compatible_subject(
+            "Nasdaq settimana al 13 aprile 2028",
+            "Nasdaq settimana al 14 aprile 2028"
+        ));
         assert!(compatible_subject(
             "NYSE settimana al 2 aprile 2026",
             "NYSE settimana al 3 aprile 2026"
