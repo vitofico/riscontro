@@ -133,3 +133,17 @@ Only public headlines and permitted excerpts are translated. Non-English pairs g
 Managed live web articles use Svincolo routes `gpt-6-luna` (Responses) and `claude-haiku-5-5` (Messages). Allow both routes. Each attempt has a 30 second deadline, up to three searches and 5,000 output tokens. One reader reservation covers both attempts. Provider charges can apply to both. Authentication and configuration failures stop immediately. Personal credentials, explicit source selections, comparisons, offline readings and follow-up questions retain their configured route. Native citations establish provenance at paragraph level. They do not prove entailment or independent corroboration.
 
 When Luna returns valid citations from only one apparent origin, the same fallback budget also permits one Haiku attempt. Keep the whole Luna article unless the replacement passes the citation and diversity checks. If only one origin remains, show single-source coverage. The check groups subdomains by registrable domain, uses detectable wire attribution and compares normalized titles for likely republications. It cannot identify every syndicated story or infer independent verification from publisher counts. Use the ignored replay_plural_topics test with RISCONTRO_NATIVE_REPLAY pointing to JSONL pairs with case, model and reply fields for public topics with broad coverage.
+
+## Weekly recovery rehearsal
+
+The restore workflow builds a clean image on Sundays at 04:23 UTC. It seeds a disposable demo database, streams a custom-format dump into a second empty database and starts the server against the restored copy. The drill verifies a login, the saved edition item, a ledger row, concurrent reads and recovery after restarting PostgreSQL. It has no production credentials. Continue to rehearse the encrypted backup procedure separately.
+
+Run locally with RESTORE_DRILL=1 SMALL_HOST=1 bash .github/ci/image.sh IMAGE REVISION, substituting your local tag and revision. The application container has a 256 MiB limit with no extra swap allowance. PostgreSQL runs separately. The smoke probe shares the application budget. On Colima the highest observed peak for the native candidate was about 65 MiB across 64 authenticated demo reads at concurrency eight. This is a demo profile only. Live refresh and translation require separate measurement.
+
+## Comparing successful browser checks
+
+Download each suite-results artifact into its own folder and run python3 .github/ci/trends.py run-1 run-2 run-3. Missing or failed suite results exclude the entire folder. A suite needs three observations. Two or more runs at or above ten seconds count as recurring, while one counts as isolated. Only compare matching runner classes.
+
+## Interrupted requests
+
+Run scripts/ledger-audit.sql with psql in the intended edition schema. If all earlier workers are confirmed stopped, set the session variable riscontro.workers_stopped_at to the UTC instant before replacement workers started. The read-only audit counts unresolved attempts before that boundary as abandoned. Without a confirmed cutoff it leaves them pending. Age alone never changes classification. Reconcile total debits against pending, abandoned, completed and failed. The over-hour column includes all unresolved attempts and overlaps those counts. The audit never refunds or retries a dispatch.

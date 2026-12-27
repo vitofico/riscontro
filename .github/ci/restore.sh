@@ -19,14 +19,14 @@ INSERT INTO accounts(reader,display_name,profile) VALUES ('drill','Drill','{"sav
 INSERT INTO attempts(reader,automatic,fingerprint,state,result) VALUES
  ('drill',true,'1','pending',NULL),('drill',false,'2','done','[]'),('drill',false,'3','failed',NULL);
 SQL
-sql drill <scripts/ledger-audit.sql | grep -Fx '3|1|0|1|1|0'
+sql drill <scripts/ledger-audit.sql | grep -Fx '3|1|0|0|1|1|0'
 sql drill <scripts/ledger-validate.sql
 sql drill <scripts/ledger-plan.sql
 sql drill <scripts/feed-health.sql
 docker exec "$db" pg_dump -U riscontro -Fc drill | docker exec -i "$db" pg_restore --exit-on-error -U riscontro -d restored
 export DATABASE_URL="$base/restored"
 "$app" migrate-check
-sql restored <scripts/ledger-audit.sql | grep -Fx '3|1|0|1|1|0'
+sql restored <scripts/ledger-audit.sql | grep -Fx '3|1|0|0|1|1|0'
 test "$(sql restored <<<"SELECT convalidated FROM pg_constraint WHERE conname='attempt_result_state'")" = t
 test "$(sql restored <<<"SELECT profile->'saved'->>0 FROM accounts")" = rent-vote
 sql restored <<<"UPDATE schema_migrations SET migration='unexpected' WHERE revision=1"

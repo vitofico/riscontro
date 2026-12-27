@@ -186,8 +186,7 @@ export function Listen({
           return;
         }
         if (passage + 1 < item.chunks.length) {
-          const chunk=item.chunks[passage];
-          if(item.text.includes(chunk+"\n")){
+          if(item.paragraphEnds.has(passage)){
             timer.current=window.setTimeout(()=>{if(id===generation.current)play(position,passage+1)},350);
           }else play(position, passage + 1);
         }
@@ -226,7 +225,7 @@ export function Listen({
       <button
         disabled={!items.length}
         onClick={() => {
-          if (!current) play(0);
+          if (!current && items.length) play(0,resume(items[0]));
           else if (paused) play(index, part);
           else {
             cancel();
@@ -419,6 +418,9 @@ export function Listen({
                   <span className="visually-hidden" lang={item.titleLang}> · {item.title}</span>
                 </button>
                 {resume(item)>0&&<button type="button" onClick={()=>play(i,resume(item))}>{r("restart")} · {r("passageLabel")} {resume(item)+1}</button>}
+                {item.chapters.map(({label,at})=><button type="button" className="prep" key={at} onClick={()=>play(i,at)}>
+                  {at+1} · {label}
+                </button>)}
                 <small>{hint}</small>
                 {item.chunks.map((chunk, j) => (
                   <button type="button" className="voice-passage" key={j}

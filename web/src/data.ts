@@ -69,6 +69,7 @@ export type Article = {
 };
 export type ReadingItem = { id: string; text: string; headline: boolean; translated: boolean };
 export type Story = ReadingDetails & {
+  series_id?:string;
   source_reading?: ReadingItem[];
   display_lang?: string;
   summary_kind?: string;

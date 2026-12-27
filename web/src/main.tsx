@@ -254,6 +254,27 @@ function App({ access }: { access: Access }) {
   const [copySequence, countCopies] = useState(0);
   const [settingsNotice, showSettingsNotice] = useState<string>();
   const [announcement, announce] = useState("");
+  useEffect(()=>{
+    // Only move keyboard focus when its current action becomes disabled.
+    let last:HTMLButtonElement|undefined;
+    function remember(event:FocusEvent){
+      last=event.target instanceof HTMLButtonElement?event.target:undefined;
+    }
+    const observer=new MutationObserver(records=>{
+      const button=last;
+      if(!button?.isConnected||!button.disabled||!records.some(r=>r.target===button))return;
+      last=undefined;
+      if(document.activeElement!==button && document.activeElement!==document.body)return;
+      const group=button.closest('[role="group"],.actions,.bulk,.passage-controls')??button.parentElement;
+      const buttons=[...(group?.querySelectorAll<HTMLButtonElement>("button")??[])];
+      const i=buttons.indexOf(button);
+      if(i<0)return;
+      [...buttons.slice(i+1),...buttons.slice(0,i).reverse()].find(b=>!b.disabled&&b.getClientRects().length)?.focus();
+    });
+    observer.observe(document.body,{attributes:true,attributeFilter:["disabled"],subtree:true});
+    document.addEventListener("focusin",remember);
+    return ()=>{observer.disconnect();document.removeEventListener("focusin",remember)};
+  },[]);
 
   const [anchor, setAnchor] = useState("");
   const [needsCredential, promptCredential] = useState(false);
@@ -1859,6 +1880,11 @@ function App({ access }: { access: Access }) {
                         title={story.title}
                       />
                     )}
+                    {tab==="history"&&story.series_id&&<details>
+                      <summary>{{it:"Stessa serie statistica",es:"Misma serie estadística",fr:"Même série statistique",en:"Same statistical series",de:"Gleiche statistische Reihe"}[lang]}</summary>
+                      {events.filter(s=>s.id!==story.id&&s.series_id===story.series_id).sort((a,b)=>published(b)-published(a)).map(e=>
+                        <button className="event" key={e.id} onClick={()=>choose(e.id)}>{date(storyDay(e),lang)} · {e.title}</button>)}
+                    </details>}
                     {tab==="history" && thread.length<story.timeline.length+1 && <p role="status">{{
                       en:"History is incomplete. Some linked reports are unavailable.",
                       it:"Cronologia incompleta. Alcune notizie collegate non sono disponibili.",

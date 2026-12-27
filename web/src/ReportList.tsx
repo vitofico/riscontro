@@ -104,6 +104,7 @@ export function ReportList({ refs, count, citation, lang, children,used=[] }: {
             <small>{source.lang.toUpperCase()} · {source.date}</small>
             <strong>{source.title}</strong>
             <p>{source.text}</p>
+            {pair.every(Boolean)&&<DistinctFigures source={source} other={originals.find(a=>a.id===pair[1-i])} lang={lang}/>}
             {url&&<a href={url} target="_blank" rel="noopener noreferrer">{source.outlet} ↗</a>}
           </div>}
         </section>;
@@ -126,4 +127,16 @@ export function ReportList({ refs, count, citation, lang, children,used=[] }: {
       {rows.slice(matches.length).map(s=>children(s,index.get(s.id)!))}
     </section>}
   </>;
+}
+
+export function uniqueFigures(source:Article,other:Article){
+  const details=(s:Article)=>[s.title,s.text].flatMap(t=>t.match(/(?<![\p{L}\d])\d+(?:[.,]\d+)?(?:\s?(?:%|€|USD|EUR|km|kg))?(?![\p{L}\d])/gu)??[]);
+  const key=(s:string)=>s.replace(/\s/g,"").replace(",",".");
+  const shared=new Set(details(other).map(key));
+  return [...new Set(details(source).filter(s=>!shared.has(key(s))))];
+}
+function DistinctFigures({source,other,lang}:{source:Article;other?:Article;lang:Language}){
+  if(!other)return null;
+  const figures=uniqueFigures(source,other);
+  return figures.length?<small>{{en:"Figures only in this excerpt or title",es:"Cifras solo en este extracto o titular",it:"Cifre solo in questo estratto o titolo",fr:"Chiffres propres à cet extrait ou titre",de:"Zahlen nur in diesem Auszug oder Titel"}[lang]} · {figures.map(s=><mark key={s}>{s} </mark>)}</small>:null;
 }

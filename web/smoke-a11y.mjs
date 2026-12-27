@@ -197,10 +197,16 @@ try {
     await page.keyboard.press("Escape");
     await page.keyboard.press("Alt+Slash");
     await focused(".find input");
+    await page.evaluate(()=>{
+      const node=document.querySelector('[role=status][aria-atomic=true]');
+      window.changedResults=[];
+      new MutationObserver(()=>window.changedResults.push(node.textContent)).observe(node,{subtree:true,characterData:true,childList:true});
+    });
     await q(".find input").fill("noresult");
     await page.waitForFunction(() =>
       document.querySelector("[role=status]").textContent.endsWith(" 0"),
     );
+    assert.equal(await page.evaluate(()=>window.changedResults.filter(x=>x.includes("noresult")).length),1);
     await q(".find input").fill("City");
     await q(".card").first().press("Enter");
     await focused("#story-title");

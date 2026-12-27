@@ -556,7 +556,8 @@ try {
     const quote = page.locator("#context-web-1 .cited-passage");
     assert.equal(await quote.locator("blockquote:visible").innerText(), "Rental history");
     await quote.locator("summary").press("Enter");
-    assert.equal(await quote.locator("details blockquote").innerText(), "Storia degli affitti");
+    assert.equal(await quote.locator(".paired-sentences blockquote").last().innerText(),"Rental history");
+    assert.equal(await quote.locator("details blockquote[data-passage=original]").innerText(), "Storia degli affitti");
     await fits();
     if (process.env.READING_CAPTURE) await page.locator("#context-web-1").screenshot({path:process.env.READING_CAPTURE+"/citation"+width+".png"});
     await page.locator("#context-web-1 .return-reading").press("Enter");

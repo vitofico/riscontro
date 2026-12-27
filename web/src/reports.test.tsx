@@ -52,3 +52,8 @@ it("orders reports without moving missing timestamps first and scopes text looku
  expect(reportRows(refs,4,"",{...initialReports,query:"extracto"}).matches).toEqual([]);
  expect(reportRows(refs,4,"",{...initialReports,query:"extracto",excerpts:true}).matches).toHaveLength(2);
 });
+
+import {uniqueFigures} from "./ReportList";
+it("compares decimal amounts as units",()=>{
+ expect(uniqueFigures({...original,text:"3,5% and 4 km"},{...original,text:"3.5% and 5 km"})).toEqual(["4 km"]);
+});

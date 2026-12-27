@@ -88,6 +88,7 @@ export function narration<V extends Voice>(
 ) {
   const local = localVoices(voices);
   const items = [];
+  const narratedReports = new Map<string,string>();
   const seen = new Set<string>();
   for (const story of stories) {
     if (seen.has(story.id)) continue;
@@ -167,6 +168,7 @@ export function narration<V extends Voice>(
     if (!source) continue;
     const voice = regionalVoice(voices,source.lang);
     if (!voice) continue;
+    narratedReports.set(story.id,source.id);
     const language = ["it", "es", "en", "fr", "de"].includes(source.lang)
       ? (source.lang as Language)
       : undefined;
@@ -199,7 +201,35 @@ export function narration<V extends Voice>(
       chunks: passages(text),
     });
   }
-  return items;
+  const byId=new Map(stories.map(s=>[s.id,s]));
+  return items.map(item=>{
+    const chapters:{label:string;at:number}[]=[];
+    const story=byId.get(item.id)!;
+    const voiceLang=item.voice.lang.toLowerCase().split(/[-_]/)[0];
+    const add=(label:string,body:string)=>{
+      chapters.push({label,at:item.chunks.length});
+      item.chunks.push(...passages(body));
+      item.text+="\n"+body;
+    };
+    if(extended){
+      if(lang===voiceLang){
+        const index=indexReports(story.sources);
+        for(const claim of story.claims){
+          if(claim.text.trim()&&!item.text.includes(claim.text)&&evidenceFor(claim,story.sources,index))
+            add(translate(lang)(claim.kind),join([translate(lang)(claim.kind),claim.text]));
+        }
+      }
+      for(const report of story.sources){
+        if(report.social||report.local_only||!report.title.trim()||report.lang.toLowerCase().split(/[-_]/)[0]!==voiceLang)continue;
+        if (narratedReports.get(story.id) === report.id) {
+          chapters.unshift({label: report.outlet, at: 0});
+          continue;
+        }
+        add(report.outlet,join([report.outlet,report.title,report.text.trim()!==report.title.trim()?report.text:""]));
+      }
+    }
+    return {...item,chapters,paragraphEnds: paragraphEnds(item.text)};
+  });
 }
 
 export function narrationSeconds(items: { text: string }[], rate: number) {
@@ -244,4 +274,17 @@ export function positionKey(id:string,version:number,lang:string,chunks:string[]
   let hash=0;
   for(const s of chunks.join("\n"))hash=(Math.imul(hash,31)+s.codePointAt(0)!)|0;
   return [id,version,lang,hash].join("/");
+}
+
+// A repeated sentence can end one paragraph and occur inside another.
+export function paragraphEnds(text:string) {
+  const ends = new Set<number>();
+  let total=0;
+  for (const paragraph of text.split(/\n+/)) {
+    const length=passages(paragraph).length;
+    if (!length) continue;
+    total+=length;
+    ends.add(total-1);
+  }
+  return ends;
 }

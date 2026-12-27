@@ -174,6 +174,10 @@ it("avoids duplicated reading and uses local voices in the original language", (
   ]);
   expect(items).toHaveLength(1);
   expect(items[0].text).toContain("Written report");
+  const detailed=narration([s],"en",[{lang:"it-IT",localService:true}],false,true)[0];
+  expect(detailed.chapters.length).toBe(2);
+  expect(detailed.chapters[0].at).toBe(0);
+  expect(detailed.chunks.join(" ").split("Written report")).toHaveLength(2);
   expect(narrationSeconds(items, 2)).toBeLessThan(narrationSeconds(items, 1));
   expect(
     learn(empty, s, -0.05, now).signals["format:video"].score,

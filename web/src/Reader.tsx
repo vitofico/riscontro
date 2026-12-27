@@ -505,7 +505,7 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
           <blockquote lang={lang} data-passage="cited">{translated}</blockquote>
           <details>
             <summary>{translate(lang)("original")} · {source.lang.toUpperCase()}</summary>
-            <blockquote lang={source.lang} data-passage="original">{text}</blockquote>
+            <Alignment from={source.lang} to={lang} text={text} translated={translated}/>
           </details>
         </> : <blockquote lang={source.lang} data-passage="original">{text}</blockquote>}
         {parts &&
@@ -609,6 +609,9 @@ export function Ask({
   const copy = readingCopy[lang];
   const l=studio[lang];
   const [waiting,wait]=useState(false);
+  const [retrying,setRetrying]=useState(false);
+  const progress=useRef<string|undefined>(undefined);
+  useLayoutEffect(()=>()=>{progress.current=undefined},[]);
   const [skipped,skip]=useState<string[]>([]);
   const options=event.sources.filter(s=>!s.social&&!s.local_only&&(s.title||s.text));
   const eligible=options.filter(s=>!skipped.includes(s.id));
@@ -666,12 +669,25 @@ export function Ask({
     const previous = article ? [] : answers.slice(-9);
     const focus = document.activeElement;
     wait(true);
+    setRetrying(false);
+    const id=article&&web&&!skipped.length&&!singleProvider?globalThis.crypto?.randomUUID?.():undefined;
+    progress.current=id;
+    async function check(){
+      if(!id||progress.current!==id)return;
+      try{
+        const second=await api<boolean>("reading-progress/"+id);
+        if(progress.current!==id)return;
+        if(second===true)setRetrying(true);
+        else window.setTimeout(check,2500);
+      }catch{ /* status is optional */ }
+    }
+    if(id)window.setTimeout(check,2500);
     run(async () => {
       try {
         const reply = await api<Omit<ReadingTurn, "question"> & { budget: Budget }>(
           "events/" + encodeURIComponent(event.id) + "/ask",
           {
-            lang, version: event.version, token: token || undefined, question: prompt,
+            lang, version: event.version, token: token || undefined, question: prompt,progress:id,
             reading: article || previous.length || web ? {
               ...(web && {web:true}),
               ...(web && article && !found && !skipped.length && singleProvider && {single_provider:true}),
@@ -696,7 +712,7 @@ export function Ask({
         if (disclosure) disclosure.open = false;
         onBudget(reply.budget);
         if (!article) { setDraft(""); locate(undefined); edit(""); }
-      } finally { wait(false); }
+      } finally { progress.current=undefined;wait(false); }
     });
   }
   const reset = (
@@ -785,7 +801,7 @@ export function Ask({
         fr:"Seuls les titres sont disponibles. Il faut un extrait à citer pour étayer l’article.",
         de:"Nur Überschriften verfügbar. Für einen belegten Artikel fehlt eine zitierfähige Passage."
       }[lang]}</small>}
-      {waiting && <div role="status" className="studio-info"><progress/>{l.loading}</div>}
+      {waiting && <div role="status" className="studio-info"><progress/>{retrying?{en:"Checking a second provider…",fr:"Consultation d’un second fournisseur…",es:"Consultando un segundo proveedor…",it:"Consulto un secondo fornitore…",de:"Zweiter Anbieter wird abgefragt…"}[lang]:l.loading}</div>}
       {answer && (
         <>
           <h3 ref={answerHeading} className="submitted-question" data-article={generated} tabIndex={-1} id={prefix + "story-answer"}>
@@ -965,8 +981,10 @@ export function Discovery({post, available, fallback, privateOnly, primary, chil
         setResult(match);
         setManual(false);
       } else show(event ? copy.coverageEmpty : copy.empty);
-    } catch {
-      show(copy.failed);
+    } catch(error) {
+      show(error instanceof Error && ["unavailable","busy"].includes(error.message)?{
+        it:"Ricerca incompleta. Riprova.",es:"Búsqueda incompleta. Inténtalo de nuevo.",en:"Search incomplete. Try again.",fr:"Recherche incomplète. Réessayez.",de:"Suche unvollständig. Bitte erneut versuchen."
+      }[lang]:copy.failed);
     } finally {
       pending(false);
     }
@@ -1045,4 +1063,17 @@ export function Discovery({post, available, fallback, privateOnly, primary, chil
       {sourceTools}
     </SourcesDrawer>}
   </div>;
+}
+
+function Alignment({from,to,text,translated}:{from:string;to:Language;text:string;translated:string}){
+  const split=(s:string,locale:string)=>{
+    try{return [...new Intl.Segmenter(locale,{granularity:"sentence"}).segment(s)].map(p=>p.segment)}
+    catch{return [s]}
+  };
+  const a=split(text,from),b=split(translated,to);
+  if(a.length!==b.length)return <blockquote lang={from} data-passage="original">{text}</blockquote>;
+  return <div className="paired-sentences">{a.map((s,i)=><div key={i}>
+    <blockquote lang={from} data-passage="original">{s}</blockquote>
+    <blockquote lang={to}>{b[i]}</blockquote>
+  </div>)}</div>;
 }

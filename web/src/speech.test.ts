@@ -58,3 +58,8 @@ it("learns only from plausible complete passages and rejects stale positions",()
   expect(positionKey("e",1,"es",["x"])).not.toBe(positionKey("e",2,"es",["x"]));
   expect(positionKey("e",1,"es",["x"])).not.toBe(positionKey("e",1,"es",["y"]));
 });
+
+import {paragraphEnds} from "./speech";
+it("pauses only after a paragraph even with duplicate sentences",()=>{
+  expect([...paragraphEnds("First. Same.\nSame. Final.")]).toEqual([1,3]);
+});

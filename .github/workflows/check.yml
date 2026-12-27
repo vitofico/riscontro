@@ -23,6 +23,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Review changed feed endpoints
+        if: github.event_name == 'pull_request'
+        run: |
+          git show HEAD^1:sources.json > "$RUNNER_TEMP/previous.json"
+          python3 scripts/endpoint_diff.py "$RUNNER_TEMP/previous.json" sources.json > "$RISCONTRO_CI_REPORT.diff"
+          cat "$RISCONTRO_CI_REPORT.diff" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
@@ -101,6 +108,17 @@ jobs:
           cache-from: type=gha,scope=riscontro-image
           cache-to: type=gha,scope=riscontro-image,mode=max,ignore-error=true
       - run: bash .github/ci/image.sh "${{ steps.registry.outputs.image }}@${{ steps.package.outputs.digest }}" "$GITHUB_SHA"
+      - name: Export matching line tables
+        run: |
+          docker buildx build --target symbols --build-arg RISCONTRO_REVISION="$GITHUB_SHA" --output type=local,dest=debug-symbols .
+          image="${{ steps.registry.outputs.image }}@${{ steps.package.outputs.digest }}"
+          docker run --rm --entrypoint cat "$image" /usr/local/bin/riscontro | sha256sum | cut -d" " -f1 > executable.sha256
+          cut -d" " -f1 debug-symbols/binary.sha256 | diff -u executable.sha256 -
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: symbols-${{ github.sha }}
+          path: debug-symbols/
+          retention-days: 30
       - run: echo "Published digest ${{ steps.package.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
       - name: Record verified release dependencies
         run: python3 .github/ci/manifest.py "${{ steps.registry.outputs.image }}@${{ steps.package.outputs.digest }}" "$GITHUB_SHA" > release.json

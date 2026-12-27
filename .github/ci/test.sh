@@ -53,6 +53,7 @@ rust_pid=$!
 python3 scripts/review-feeds.test.py
 python3 -B scripts/test_catalogue_review.py
 python3 -B scripts/test_compare_replays.py
+python3 -B scripts/test_evidence_review.py
 python3 -B scripts/sector_keys.py
 python3 -B scripts/test_publisher_report.py
 python3 -B translation/test_worker.py
@@ -88,6 +89,16 @@ CREATE TABLE riscontro_demo.readers (
 INSERT INTO riscontro_demo.readers VALUES ('00000000-0000-4000-8000-000000000001',37,42);
 SQL
 
+# Exercise reconciliation without introducing a reader into the suite database.
+{
+  cat <<'SQL'
+CREATE TEMP TABLE attempts(started timestamptz,state text,result jsonb);
+INSERT INTO attempts VALUES (now()-interval '2 hours','pending',NULL),
+ (now(),'pending',NULL),(now(),'failed',NULL),(now(),'done','[]');
+SELECT set_config('riscontro.workers_stopped_at',(now()-interval '1 hour')::text,false);
+SQL
+  cat scripts/ledger-audit.sql
+} | docker exec -i "$db" psql -XAtq -v ON_ERROR_STOP=1 -U riscontro | grep -Fx '4|1|1|1|1|1|0'
 echo "SQL setup $((SECONDS-seed))s"
 reader() (
   export DATABASE_URL="$base/riscontro"

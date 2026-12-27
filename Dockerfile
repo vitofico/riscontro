@@ -8,7 +8,17 @@ COPY src src
 COPY fixtures fixtures
 COPY sources.json .
 ARG RISCONTRO_REVISION=development
-RUN touch src/main.rs && cargo build --locked --release && strip target/release/riscontro
+RUN touch src/main.rs && cargo rustc --locked --release --bin riscontro -- -C strip=none -C debuginfo=1 && \
+    cd target/release && mkdir /symbols && \
+    objcopy --only-keep-debug riscontro /symbols/riscontro.debug && \
+    strip riscontro && objcopy --add-gnu-debuglink=/symbols/riscontro.debug riscontro && \
+    sha256sum riscontro >/symbols/binary.sha256 && \
+    address=$(nm /symbols/riscontro.debug | awk '/[tT] .*riscontro4main/{print $1;exit}') && \
+    test -n "$address" && addr2line -e /symbols/riscontro.debug "$address" | tee /symbols/probe.txt && \
+    grep -Eq 'src/main.rs:[1-9]' /symbols/probe.txt
+
+FROM scratch AS symbols
+COPY --from=backend /symbols/ /
 
 # Web assets are platform independent. Run esbuild on the builder CPU.
 FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS frontend
