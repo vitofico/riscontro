@@ -91,12 +91,11 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     val needsToken = edition.route != null && !edition.managed
     val answers = screen.answer?.takeIf { !archived && it.matches(story, snapshot.editionLanguage) &&
         snapshot.editionLanguage == profile.language }
-    LaunchedEffect(story.id, story.version) {
-        if (!profile.paused) reader.edit(Edit("read", story.id, cursor = story.cursor()))
-    }
+    val previous = remember(story.id, story.version, profile.paused) { story.lastCursor(profile) }
+    val resume = remember { snapshot.unfinished(story)?.takeIf { it.article == answers?.readingId } }
     val sources = remember(story.sources) { story.sources.distinctBy { it.id } }
     val reports = remember(sources) { sources.filterNot { it.social } }
-    val list = rememberLazyListState()
+    val list = rememberLazyListState(resume?.item ?: 0, resume?.offset ?: 0)
     val scope = rememberCoroutineScope()
     val navigation by rememberUpdatedState(showNavigation)
     LaunchedEffect(list) {
@@ -142,6 +141,15 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         }
     } else null
     val lookup = research.requested && research.result != null
+    val area = remember(story.id, story.version, answers) { ReadingArea() }
+    val chars = remember(story, answers, display) {
+        answers?.claims?.sumOf { it.text.length } ?: story.summary.ifBlank {
+            story.originalExcerpt()?.takeIf { display != "it" || it.lang == display }?.text.orEmpty()
+        }.ifBlank { story.title }.length
+    }
+    ObserveReading(reader, snapshot, story, answers, list, area,
+        covered || lookup || screen.busy || research.loading || (answers != null &&
+            (!answers.article || answers.fallback || answers.insufficient || answers.claims.isEmpty())), chars)
     val extras: SourceExtras = { dismiss ->
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (sections.isEmpty()) {
@@ -185,13 +193,17 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     }, state = list, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             if (archived) Text(tr(R.string.archive), fontWeight = FontWeight.Bold)
-            StoryDateline(story)
-            ReadingText(passage(story.title, display), actions?.takeUnless { lookup || answers?.insufficient == true },
-                Modifier.padding(top = 8.dp, bottom = 4.dp).semantics { heading() }, MaterialTheme.typography.headlineLarge,
-                original = reports.any { it.title == story.title })
-            if (edition.live) reports.firstOrNull()?.let { OriginalLink(it, byline = true) }
-            if (!lookup && (answers == null || answers.claims.isEmpty() && answers.reading.isEmpty()))
-                StoryExtract(story, display, Int.MAX_VALUE, actions?.takeUnless { answers?.insufficient == true })
+            Column(if (answers == null) area.modifier else Modifier) {
+                StoryDateline(story)
+                ReadingText(passage(story.title, display), actions?.takeUnless { lookup || answers?.insufficient == true },
+                    Modifier.padding(top = 8.dp, bottom = 4.dp).semantics { heading() }, MaterialTheme.typography.headlineLarge,
+                    original = reports.any { it.title == story.title })
+                if (edition.live) reports.firstOrNull()?.let { OriginalLink(it, byline = true) }
+                if (!lookup && (answers == null || answers.claims.isEmpty() && answers.reading.isEmpty()))
+                    StoryExtract(story, display, Int.MAX_VALUE, actions?.takeUnless { answers?.insufficient == true })
+                if (!profile.paused && previous != null && previous.version != story.readingVersion)
+                    ReturnNews(story, previous)
+            }
             if (edition.live && story.signal() in listOf(R.string.signal_correction,
                     R.string.signal_conflict, R.string.signal_uncertain)) EvidenceSignal(story)
         }
@@ -203,7 +215,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 }
                 Exploration(story, answers, evidence, enabled, screen.busy, question, { question = it }, reader::clearConversation,
                     snapshot.learnedStyle(story), { reader.forgetStyle(story) },
-                    suggestion = suggested, consumed = { suggested = null }, canAsk = available, extras = extras) { text, article, web ->
+                    suggestion = suggested, consumed = { suggested = null }, canAsk = available, extras = extras, readingArea = area) { text, article, web ->
                     reader.ask(story, text, token, article, web)
                     token = ""
                 }

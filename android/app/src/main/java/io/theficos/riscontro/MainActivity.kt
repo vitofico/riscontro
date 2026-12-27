@@ -255,11 +255,11 @@ private fun SignIn(reader: Reader, screen: Screen) {
 internal enum class Section(val label: Int) {
     TODAY(R.string.edition), BRIEFING(R.string.briefing),
     UPDATES(R.string.updates), SAVED(R.string.saved), WEEK(R.string.week),
-    WATCH(R.string.watch), ASK(R.string.ask_all), SEARCH(R.string.local_search);
+    WATCH(R.string.watch), ASK(R.string.ask_all), SEARCH(R.string.local_search), RECENT(R.string.read_history);
 
     companion object {
         val primary = listOf(TODAY, BRIEFING, SAVED)
-        val more = listOf(UPDATES, WATCH, WEEK, SEARCH, ASK)
+        val more = listOf(UPDATES, WATCH, WEEK, RECENT, SEARCH, ASK)
     }
 }
 
@@ -428,7 +428,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
             selected = story.id
         }
     }
-    val base = remember(snapshot.edition, snapshot.profile, snapshot.interest, snapshot.archived, tab, digestIds, today, query, snapshot.multipleFirst) {
+    val base = remember(snapshot.edition, snapshot.checkpoints, snapshot.profile, snapshot.interest, snapshot.archived, tab, digestIds, today, query, snapshot.multipleFirst) {
         val now = System.currentTimeMillis()
         when (tab) {
             Section.BRIEFING -> {
@@ -437,6 +437,9 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
             Section.UPDATES -> snapshot.ranked(now).filter { it.update(snapshot.profile) }
             Section.SAVED -> (snapshot.ranked(now) + snapshot.archived).filter { it.saved(snapshot.profile) }.distinctBy { it.id }
             Section.WEEK -> snapshot.week(today)
+            Section.RECENT -> snapshot.edition.events.mapNotNull { item ->
+                (snapshot.unfinished(item)?.at ?: item.lastCursor(snapshot.profile)?.at)?.let { it to item }
+            }.sortedByDescending { it.first }.map { it.second }
             Section.WATCH -> snapshot.ranked(now).filter { it.match(snapshot.profile) != null || it.threadFollowed(snapshot.profile) }
             Section.ASK -> emptyList()
             Section.SEARCH -> snapshot.searchLocal(query)
@@ -444,8 +447,8 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
         }
     }
     var dismissed by remember(revisions) { mutableStateOf(emptySet<String>()) }
-    val stories = remember(base, tab, snapshot.profile, refinements, dismissed) {
-        if (tab == Section.TODAY) refineEdition(base, snapshot.profile, refinements).filterNot { it.id in dismissed } else base
+    val stories = remember(base, tab, snapshot.profile, snapshot.checkpoints, refinements, dismissed) {
+        if (tab == Section.TODAY) refineEdition(base, snapshot.profile, refinements) { snapshot.unfinished(it) != null }.filterNot { it.id in dismissed } else base
     }
     // Reading can remove a story from Unread or Updates. Keep the current
     // order while in the article, but skip items removed by a source change.
@@ -567,14 +570,17 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                                     Text(tr(R.string.matches_watch, it), style = MaterialTheme.typography.labelMedium)
                                 }
                                 val display = story.readingLanguage(snapshot.editionLanguage, snapshot.edition.live)
+                                val partial = snapshot.unfinished(story) != null
+                                val finished = !partial && story.lastCursor(snapshot.profile)?.version == story.readingVersion
                                 Text(passage(story.title, display), Modifier.semantics { heading() },
+                                    color = if (finished) colors.onSurfaceVariant else colors.onSurface,
                                     style = when {
                                         lead -> MaterialTheme.typography.headlineLarge
                                         compact -> MaterialTheme.typography.titleLarge
                                         else -> MaterialTheme.typography.headlineSmall
                                     })
                                 StoryExtract(story, display, if (lead) 4 else if (compact) 2 else 3)
-                                CardStatus(story, snapshot.profile)
+                                CardStatus(story, snapshot.profile, partial)
                                 if (tab == Section.TODAY) TextButton({
                                     exposures.reset()
                                     dismissed = dismissed + story.id

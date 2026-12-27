@@ -519,6 +519,7 @@ export function Settings({
                       ![
                         profile.corrections ?? {},
                         profile.read,
+                        profile.positions ?? {},
                         profile.signals,
                       ].some((o) => Object.keys(o).length)
                     }

@@ -1,3 +1,4 @@
+import { unfinished } from "./progress";
 import { published, type Story } from "./data";
 import { evidenceFor, indexReports } from "./readerEvidence";
 import { seconds } from "./desk";
@@ -82,7 +83,7 @@ export function refineEdition(base: Story[], profile: Profile, f: Refinements) {
   const matches = base.filter(story => {
     const read = f.updated || f.unread ? lastRead(profile, story) : undefined;
     if (f.updated && !read) return false;
-    if (read?.version === (story.read_version ?? story.version)) return false;
+    if (read?.version === (story.read_version ?? story.version) && (f.updated || !unfinished(profile,story))) return false;
     if (f.primary && !story.sources.some(s=>s.primary&&!s.social&&!s.context_only))return false;
     if (f.multilingual && new Set(story.sources.filter(s=>!s.social).map(s=>s.lang).filter(Boolean)).size<2)return false;
     const topics=[f.topic,...f.extraTopics].filter(Boolean);

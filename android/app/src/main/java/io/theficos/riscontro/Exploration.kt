@@ -95,7 +95,7 @@ internal fun Exploration(
     draft: String, edit: (String) -> Unit, clear: () -> Unit,
     learned: ArticleRequest? = null, forget: () -> Unit = {},
     suggestion: String? = null, consumed: () -> Unit = {}, canAsk: Boolean = true,
-    extras: SourceExtras? = null, originals: List<Source> = emptyList(),
+    extras: SourceExtras? = null, originals: List<Source> = emptyList(), readingArea: ReadingArea? = null,
     send: (String, ArticleRequest?, Boolean) -> Unit
 ) {
     var depth by rememberSaveable(story.id) {
@@ -230,7 +230,9 @@ internal fun Exploration(
                 ids.mapNotNull { references[it] } + story.sources + turn.background.orEmpty() + originals
             }
             key(turn) {
-                StudioReading(turn.claims, references, actions, turn.sections, reports, extras, followUp = {
+                StudioReading(turn.claims, references, actions, turn.sections, reports, extras,
+                    readingArea = readingArea?.takeIf { article && selected == turns.lastIndex },
+                    followUp = {
                     if (canAsk && !turn.insufficient && !composing && draft.isBlank()) {
                         TextButton({ composing = true; focusDraft = true }, enabled = !busy) {
                             Text(tr(R.string.ask))

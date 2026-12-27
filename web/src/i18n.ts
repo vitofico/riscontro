@@ -651,11 +651,11 @@ const copy = {
     "Neue Entwicklung",
   ],
   inboxNote: [
-    "Novità sulle storie che segui. Aprile per segnarle come lette.",
-    "New reporting on stories you follow. Open each update to mark it as read.",
-    "Noticias sobre los temas que sigues. Abre cada actualización para marcarla como leída.",
-    "Nouveaux articles sur les sujets suivis. Ouvrez chaque mise à jour pour la marquer comme lue.",
-    "Neue Berichte zu verfolgten Themen. Öffnen Sie jede Aktualisierung, um sie als gelesen zu markieren.",
+    "Novità sulle storie che segui. Le letture completate escono da questo elenco.",
+    "Updates leave this list when you finish reading them.",
+    "Las novedades desaparecen de esta lista cuando terminas de leerlas.",
+    "Les nouveautés quittent cette liste une fois la lecture terminée.",
+    "Fertig gelesene Meldungen verschwinden aus dieser Liste.",
   ],
   pausedNote: [
     "La cronologia è sospesa. Le letture non vengono segnate.",

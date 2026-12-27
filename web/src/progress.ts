@@ -1,0 +1,95 @@
+import { useEffect, useRef } from "react";
+import type { Story } from "./data";
+import type { Profile } from "./profile";
+
+// Never persist prose or a model response. Only resume a paragraph in the
+// very same in-memory article (a new generation can use different sources).
+export type Checkpoint = { at: number; version: number; paragraph: number; article: boolean };
+export type Positions = Record<string, Checkpoint>;
+export function positions(raw: unknown): Positions {
+  return Object.fromEntries(Object.entries((raw ?? {}) as Positions)
+    .filter(([id,p])=>id && !Object.hasOwn(Object.prototype,id) && p && Number.isFinite(p.at) &&
+      Number.isInteger(p.version) && Number.isInteger(p.paragraph) && p.paragraph >= 0 &&
+      typeof p.article === "boolean")
+    .sort((a,b)=>b[1].at-a[1].at).slice(0,100));
+}
+export function unfinished(profile: Profile, story: Story) {
+  const pos = profile.positions?.[story.id];
+  if (!profile.paused && pos?.version === story.version &&
+    ![story.id,...(story.aliases ?? [])].some(id=>profile.read[id]?.at >= pos.at)) return pos;
+}
+export function readingTime(chars: number) {
+  return Math.max(6000, Math.min(60000, chars * 28));
+}
+export function nextStep(ms: number, chars: number, end: boolean) {
+  if (end && ms >= readingTime(chars)) return "finished";
+  return ms >= 3000 ? "partial" : "preview";
+}
+export function useProgress(story: Story|undefined, blocked: boolean,
+  report: (story:Story, pos:Checkpoint|null)=>void) {
+  const latest = useRef({report, blocked});
+  latest.current = {report, blocked};
+  useEffect(()=>{
+    if (!story) return;
+    const target = story;
+    let active = performance.now(), last = active, elapsed = 0, paragraph = -1;
+    let first: Element | undefined, finished = false, previousVisible = false;
+    function touch() { active = performance.now(); }
+    function reset() { last = performance.now(); previousVisible = false; }
+    const signals = ["pointerdown","scroll","keydown"];
+    for(const name of signals) document.addEventListener(name,touch,true);
+    document.addEventListener("visibilitychange", reset);
+    window.addEventListener("blur", reset);
+    window.addEventListener("focus", touch);
+    const timer = window.setInterval(()=>{
+      const now = performance.now(), delta = now-last;
+      last = now;
+      const pane = document.getElementById("story-title")?.closest("article");
+      if (!pane || latest.current.blocked || document.hidden || !document.hasFocus() ||
+          now-active > 30000 || delta>1500 || document.querySelector("dialog[open]") ||
+          pane.querySelector(".back-research, .studio-info")) {
+        previousVisible = false;
+        return;
+      }
+      const answer = pane.querySelector("#story-answer");
+      if (answer && (!answer.matches('[data-article="true"][data-latest="true"]') ||
+          pane.querySelector('.studio[data-subset="true"]'))) {
+        previousVisible = false;
+        return;
+      }
+      const body = answer ? Array.from(pane.querySelectorAll<HTMLElement>('p[id^="answer-ref-text-"]'))
+        : [pane.querySelector<HTMLElement>(".return-news") ?? pane.querySelector<HTMLElement>(".dek") ??
+          pane.querySelector<HTMLElement>("#story-title")!];
+      if (!body.length) return;
+      if (first !== body[0]) {
+        first = body[0]; elapsed = 0; paragraph = -1; finished = false; previousVisible = false;
+      }
+      if (finished) return;
+      const bounds = pane.getBoundingClientRect();
+      const top = Math.max(bounds.top,0,pane.querySelector(".reading-bar")?.getBoundingClientRect().bottom ?? 0);
+      const bottom = Math.min(innerHeight,bounds.bottom);
+      const rects = body.map(el=>el.getBoundingClientRect());
+      const visible = rects.findIndex(r=>Math.min(bottom,r.bottom)-Math.max(top,r.top)>=12);
+      if (visible<0) { previousVisible=false; return; }
+      if (previousVisible) elapsed+=delta;
+      previousVisible=true;
+      const end=rects[rects.length-1];
+      const step=nextStep(elapsed,body.reduce((sum,node)=>sum+(node.textContent?.length??0),0),
+        end.bottom<=bottom+1 && end.bottom>top);
+      if(step==="finished") {
+        finished=true;
+        latest.current.report(target,null);
+      } else if(step==="partial" && paragraph!==visible) {
+        paragraph=visible;
+        latest.current.report(target,{at:Date.now(),version:target.version,paragraph,article:!!answer});
+      }
+    },500);
+    return ()=>{
+      clearInterval(timer);
+      for(const name of signals) document.removeEventListener(name,touch,true);
+      document.removeEventListener("visibilitychange",reset);
+      window.removeEventListener("blur",reset);
+      window.removeEventListener("focus",touch);
+    };
+  },[story?.id, story?.version]);
+}
