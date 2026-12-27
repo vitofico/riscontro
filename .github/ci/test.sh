@@ -11,8 +11,8 @@ fi
 if [[ -n ${RISCONTRO_CI_REPORT:-} ]]; then mkdir -p "$RISCONTRO_CI_REPORT"; fi
 export POSTGRES_PASSWORD
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
-db=$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_USER=riscontro -e POSTGRES_PASSWORD \
-  -e TZ=Europe/Madrid --tmpfs /var/lib/postgresql/data postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325)
+db=$(docker run -d --rm --label "riscontro-ci=${RISCONTRO_CI_LABEL:-test}" -p 127.0.0.1::5432 -e POSTGRES_USER=riscontro -e POSTGRES_PASSWORD \
+  -e TZ=Europe/Madrid -v /var/lib/postgresql/data postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325)
 work=$(mktemp -d)
 cleanup(){
   trap - EXIT
@@ -46,9 +46,9 @@ rust() {
   cargo build --locked
 }
 
-web &
+web 2>&1 | python3 .github/ci/diagnostics.py web &
 web_pid=$!
-rust &
+rust 2>&1 | python3 .github/ci/diagnostics.py rust &
 rust_pid=$!
 python3 scripts/review-feeds.test.py
 python3 -B scripts/test_catalogue_review.py
@@ -135,19 +135,22 @@ catalogue() {
 
 # Keep the real browser checks behind the web build. Each identity suite
 # bootstraps its own owner and uses an ephemeral server port.
-wait "$web_pid"
-smoke web/smoke-live.mjs & live_pid=$!
-smoke web/smoke-auth.mjs & signin_pid=$!
-smoke web/smoke-appearance.mjs & appearance_pid=$!
-wait "$rust_pid"
+# Join both builds even on failure. A killed shell can leave cargo running.
+build_status=0
+wait "$web_pid" || build_status=$?
+wait "$rust_pid" || build_status=$?
+if (( build_status )); then exit "$build_status"; fi
+smoke web/smoke-live.mjs 2>&1 | python3 .github/ci/diagnostics.py live & live_pid=$!
+smoke web/smoke-auth.mjs 2>&1 | python3 .github/ci/diagnostics.py signin & signin_pid=$!
+smoke web/smoke-appearance.mjs 2>&1 | python3 .github/ci/diagnostics.py appearance & appearance_pid=$!
 bash .github/ci/restore.sh "$db" "$base"
-catalogue & catalogue_pid=$!
+catalogue 2>&1 | python3 .github/ci/diagnostics.py catalogue & catalogue_pid=$!
 export RISCONTRO_TEST_PASSWORD
 RISCONTRO_TEST_PASSWORD=$(openssl rand -hex 32)
-DATABASE_URL="$base/oidcdb" smoke scripts/oidc-smoke.mjs & oidc_pid=$!
-DATABASE_URL="$base/askdb" smoke scripts/ask-smoke.mjs & ask_pid=$!
-reader & reader_pid=$!
-RISCONTRO_TEST_LEGACY=true DATABASE_URL="$base/authdb" smoke scripts/local-auth-smoke.mjs & auth_pid=$!
+DATABASE_URL="$base/oidcdb" smoke scripts/oidc-smoke.mjs 2>&1 | python3 .github/ci/diagnostics.py oidc & oidc_pid=$!
+DATABASE_URL="$base/askdb" smoke scripts/ask-smoke.mjs 2>&1 | python3 .github/ci/diagnostics.py ask & ask_pid=$!
+reader 2>&1 | python3 .github/ci/diagnostics.py reader & reader_pid=$!
+RISCONTRO_TEST_LEGACY=true DATABASE_URL="$base/authdb" smoke scripts/local-auth-smoke.mjs 2>&1 | python3 .github/ci/diagnostics.py local-auth & auth_pid=$!
 result=0
 for pid in "$live_pid" "$signin_pid" "$appearance_pid" "$catalogue_pid" "$oidc_pid" "$ask_pid" "$reader_pid" "$auth_pid"; do
   case "$pid" in
@@ -168,4 +171,40 @@ for pid in "$live_pid" "$signin_pid" "$appearance_pid" "$catalogue_pid" "$oidc_p
   fi
   if (( status )); then result=1; fi
 done
+if (( result == 0 )); then
+  # The other suites have released this job's disposable database.
+  drill_sql() { docker exec -i "$db" psql -XqAt -v ON_ERROR_STOP=1 -U riscontro -d cataloguedb -c "$1"; }
+  drill_sql 'CREATE SCHEMA publication_drill;
+    CREATE TABLE publication_drill.reports (LIKE riscontro_live.reports INCLUDING ALL);
+    CREATE TABLE publication_drill.publication (LIKE riscontro_live.publication INCLUDING ALL)'
+  drill_phase() {
+    local port
+    port=$(docker port "$db" 5432/tcp | cut -d: -f2)
+    [[ $port =~ ^[0-9]+$ ]]
+    DRILL_PHASE="$1" RISCONTRO_DRILL_URL="postgres://riscontro:$POSTGRES_PASSWORD@127.0.0.1:$port/cataloguedb" \
+      cargo test --locked publication_restart_drill -- --ignored
+  }
+  snapshot() {
+    drill_sql "SELECT min(id),max(id),count(*),count(DISTINCT lang),get_byte(basis,0)
+      FROM publication_drill.reports CROSS JOIN publication_drill.publication GROUP BY basis"
+  }
+  drill_phase interrupt & writer=$!
+  for _ in {1..90}; do
+    paused=$(drill_sql "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()
+      AND wait_event='PgSleep' AND query LIKE 'INSERT INTO publication(basis)%'")
+    if [[ $paused == 1 ]]; then break; fi
+    sleep .25
+  done
+  [[ $paused == 1 ]]
+  snapshot | grep -Fx 'prior|prior|5|5|1'
+  docker restart "$db" >/dev/null
+  wait "$writer"
+  for _ in {1..60}; do
+    if docker exec "$db" pg_isready -h 127.0.0.1 -U riscontro >/dev/null; then break; fi
+    sleep .5
+  done
+  snapshot | grep -Fx 'prior|prior|5|5|1'
+  drill_phase recover
+  snapshot | grep -Fx 'next|next|5|5|2'
+fi
 exit "$result"
