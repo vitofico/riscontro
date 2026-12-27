@@ -12,6 +12,7 @@ mod ingest;
 mod live;
 mod markets;
 mod model;
+mod native;
 mod research;
 mod scheduler;
 mod social;
@@ -595,6 +596,47 @@ async fn ask(
     };
     let event = selected.as_ref().unwrap_or(event);
     answers::preflight(event, &context)?;
+    if app.db.live
+        && app.managed.is_some()
+        && input.reading.web
+        && input.reading.is_article()
+        && selected.is_none()
+        && let Some(topic) = native::topic(event)
+    {
+        let key = answers::question_key("native-v1", &req.lang, &identity, &[])?;
+        let result = app
+            .infer(
+                &owner,
+                event,
+                &key,
+                Mode::Manual,
+                token.is_some(),
+                native::read(
+                    &c.0,
+                    token.unwrap_or_default(),
+                    &req.lang,
+                    &topic,
+                    &input.reading,
+                ),
+            )
+            .await;
+        let (mut claims, fallback) = reading_result(true, result)?;
+        let links = claims
+            .first_mut()
+            .map(|c| std::mem::take(&mut c.web_sources))
+            .unwrap_or_default();
+        let mut response = app
+            .deliver(&owner, &req.lang, event, Some(&related), claims)
+            .await?;
+        response.0.reading_fallback = fallback;
+        response.0.background = links;
+        if fallback {
+            response.0.source_reading =
+                translation::source_reading(event.sources.iter(), &req.lang).await;
+            response.0.coverage = Some("limited");
+        }
+        return Ok(response);
+    }
     // A research article already has its web results. A second search on the
     // first hit changes the subject and defeats an explicit source selection.
     let use_results = input.reading.is_article() && id.starts_with("research-");

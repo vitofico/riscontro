@@ -11,15 +11,17 @@ use std::{
 };
 
 fn eligible(event: &Event) -> Option<&Source> {
-    event.sources.iter().find(|s| {
-        !s.social
-            && !s.context_only
-            && !s.local_only()
-            && !s.original_only()
-            && s.private_preview.is_empty()
-            && crate::LANGUAGES.contains(&s.lang.as_str())
-            && !s.title.trim().is_empty()
-    })
+    event.sources.iter().find(|s| searchable(s))
+}
+
+pub(crate) fn searchable(s: &Source) -> bool {
+    !s.social
+        && !s.context_only
+        && !s.local_only()
+        && !s.original_only()
+        && s.private_preview.is_empty()
+        && crate::LANGUAGES.contains(&s.lang.as_str())
+        && !s.title.trim().is_empty()
 }
 
 pub(super) fn keywords(title: &str) -> Vec<String> {
@@ -1015,7 +1017,11 @@ pub(super) async fn lookup(
     // Return a readable extract in the edition language. Keep the original
     // reports in the evidence store for later, explicitly requested answers.
     let evidence = event.clone();
-    let insufficient = crate::answers::insufficient(&evidence, &[]);
+    let can_search = app.db.live
+        && app.managed.is_some()
+        && crate::native::topic(&evidence).is_some()
+        && crate::answers::preflight(&evidence, &[]).is_ok();
+    let insufficient = !can_search && crate::answers::insufficient(&evidence, &[]);
     let (source_reading, ()) = tokio::join!(
         crate::translation::source_reading(evidence.sources.iter(), &q.lang),
         async {
