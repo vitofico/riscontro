@@ -3,10 +3,9 @@ import { estimatedSeconds, hasCited } from "./editionFilter";
 import { Listen } from "./Listen";
 import { CardFacts, countryName } from "./evidence";
 import {
-  date,
   preview,
   sensitive,
-  storyDay,
+  reportingDate,
   type Language,
   type Story,
 } from "./data";
@@ -15,6 +14,7 @@ import { distinctiveFigures, seconds, type Minutes, type Window } from "./desk";
 import "./desk.css";
 
 export function FrontPage({
+  reader,
   stories,
   lang,
   choose,
@@ -25,6 +25,7 @@ export function FrontPage({
   paused,
   soften,
 }: {
+  reader?:string;
   stories: Story[];
   lang: Language;
   choose: (id: string) => void;
@@ -60,15 +61,15 @@ export function FrontPage({
       </div>
       <div className="front-controls">
         <div role="group" aria-label={t("briefing")}>
-          {(["today", "catchUp", "week", "blind"] as const).map((w) => (
+          {(["today", "catchUp", "week", "blind","changes"] as const).map((w) => (
             <button
               key={w}
               data-window={w}
               aria-pressed={mode === w}
-              disabled={paused && (w === "blind" || w === "catchUp")}
+              disabled={paused && (w==="changes"||w === "blind" || w === "catchUp")}
               onClick={() => setMode(w)}
             >
-              {t(w)}
+              {w==="changes"?{en:"Revised",it:"Revisioni",es:"Revisadas",fr:"Révisions",de:"Geändert"}[lang]:t(w)}
             </button>
           ))}
         </div>
@@ -84,7 +85,7 @@ export function FrontPage({
           ))}
         </div>
       </div>
-      <p>{t(note[mode])}</p>
+      <p>{mode==="changes"?{en:"Stories with new evidence since you read them.",es:"Noticias con información nueva desde tu lectura.",it:"Notizie con nuove informazioni dalla tua lettura.",fr:"Articles enrichis depuis votre lecture.",de:"Berichte mit neuen Informationen seit dem Lesen."}[lang]:t(note[mode])}</p>
       {paused && <small>{editionCopy(lang)("paused")}</small>}
       {total > minutes * 60 && (
         <p role="status">
@@ -102,7 +103,7 @@ export function FrontPage({
           </button>}
         </p>
       )}
-      <Listen
+      <Listen reader={paused?undefined:reader}
         lang={lang}
         stories={soften ? stories.filter((s) => !sensitive(s)) : stories}
       />
@@ -114,7 +115,7 @@ export function FrontPage({
             return (
               <button data-story={e.id} key={e.id} onClick={() => choose(e.id)}>
                 <small>
-                  ≈ {Math.ceil(estimatedSeconds(e) / 60)} min · {countryName(e, lang)} · {e.topic} · {date(storyDay(e), lang)}
+                  ≈ {Math.ceil(estimatedSeconds(e) / 60)} min · {countryName(e, lang)} · {e.topic} · {reportingDate(e, lang)}
                 </small>
                 <strong lang={subdued ? lang : e.display_lang || e.sources[0]?.lang}>
                   {subdued ? t("clipWatch") : e.title}

@@ -159,7 +159,7 @@ pub(super) fn matches(source: &Source, report: &Source) -> bool {
     let title = words(&report.title);
     report.primary
         && report.context_only == (topic_needed == Topic::SolarArrays)
-        && report.outlet == "NASA"
+        && report.evidence_role() == "station"
         && report.origin == "NASA"
         && report.lang == "en"
         && !report.local_only()
@@ -240,6 +240,7 @@ fn select(source: &Source, bytes: &[u8]) -> Vec<Source> {
         }
         let mut report = Source {
             lang: "en".into(),
+            reference_kind: "station".into(),
             outlet: "NASA".into(),
             origin: "NASA".into(),
             primary: true,

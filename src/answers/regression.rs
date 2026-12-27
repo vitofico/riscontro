@@ -9,6 +9,8 @@ fn supported(
     output: &str,
 ) -> bool {
     let report = Passage {
+        encyclopedia: false,
+        role: "",
         context_only: false,
         event: "event",
         id: "a",
@@ -398,4 +400,198 @@ fn headline_only_article_schema_limits_quotes_to_public_titles() {
     let catalog = article::Catalog::new(&reports);
     assert_eq!(catalog.quotes.len(), 1);
     assert_eq!(catalog.quotes[0].1, event.sources[0].title);
+}
+
+#[test]
+fn quantity_roles_survive_claim_validation() {
+    for (source, claim) in [
+        ("Brent costs USD 82 per barrel.", "Brent costs USD 82."),
+        (
+            "Brent costs USD 82 per barrel.",
+            "Brent costs EUR 82 per barrel.",
+        ),
+        ("Brent costs USD 82/bbl.", "Brent costs USD 82 per tonne."),
+        ("Brent costs USD 82.", "Brent costs USD 82 per barrel."),
+        ("It cost CAD 15.", "It cost USD 15."),
+        ("It cost ¥250.", "It cost CNY 250."),
+        ("Fees of €20 and £10.", "Fees of £20 and €10."),
+        ("At least 40 attended.", "Exactly 40 attended."),
+        ("We recorded 10–15 cases.", "We recorded 25 cases."),
+        ("There were 3 per thousand.", "There were 3 per million."),
+        ("An increase of 2 degrees.", "The reading was 2 degrees."),
+        (
+            "4 displaced and 20 evacuated.",
+            "20 displaced and 4 evacuated.",
+        ),
+    ] {
+        assert!(
+            !supported(source, source, claim, "emphasis", "en", "en"),
+            "{source}"
+        );
+    }
+    for (source, claim, from, to) in [
+        ("Al menos 40 llegaron.", "At least 40 arrived.", "es", "en"),
+        ("Se gastó 1 billón.", "They spent 1 trillion.", "es", "en"),
+        (
+            "Brent a 82 USD al barile.",
+            "Brent at USD 82 per barrel.",
+            "it",
+            "en",
+        ),
+        (
+            "Brent a 82 USD por barril.",
+            "Brent à 82 USD le baril.",
+            "es",
+            "fr",
+        ),
+        (
+            "Brent at USD 82/bbl.",
+            "Brent bei 82 USD je Fass.",
+            "en",
+            "de",
+        ),
+        ("An EUR250 grant.", "A 250 EUR grant.", "en", "en"),
+        ("A 5‑million grant.", "A 5 million grant.", "en", "en"),
+    ] {
+        assert!(
+            supported(source, source, claim, "emphasis", from, to),
+            "{source}"
+        );
+    }
+    assert!(!supported(
+        "Se gastó 1 billón.",
+        "Se gastó 1 billón.",
+        "They spent 1 billion.",
+        "emphasis",
+        "es",
+        "en"
+    ));
+}
+
+#[test]
+fn procedural_context_cannot_document_a_new_vote() {
+    let passage = Passage {
+        encyclopedia: false,
+        role: "government",
+        context_only: true,
+        event: "event",
+        id: "a",
+        outlet: "Government",
+        origin: "Government",
+        primary: true,
+        language: "en",
+        date: "",
+        title: "",
+        text: "The assembly votes on legislation.".into(),
+        truncated: false,
+    };
+    for text in [
+        "The assembly voted today.",
+        "Oggi si è votato.",
+        "Hoy se votó.",
+        "Le vote a eu lieu aujourd’hui.",
+        "Heute wurde abgestimmt.",
+    ] {
+        let answer = json!({"claims":[{"kind":"emphasis","text":text,"evidence":[{"source":"a","quote":"The assembly votes on legislation."}]}]});
+        assert!(
+            parse(
+                &answer.to_string(),
+                std::slice::from_ref(&passage),
+                false,
+                "en",
+                &HashMap::from([("a", "a")])
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn projected_earnings_must_keep_forecast_status() {
+    let quote = "The company expects quarterly earnings of 420 million dollars.";
+    assert!(!supported(
+        quote,
+        quote,
+        "The company earned 420 million dollars.",
+        "emphasis",
+        "en",
+        "en"
+    ));
+    assert!(supported(quote, quote, quote, "emphasis", "en", "en"));
+}
+
+#[test]
+fn quoted_opponent_and_revised_totals_survive_paraphrase() {
+    let quote = "The minister quoted her opponent, who said: “We should resign.”";
+    assert!(!supported(
+        quote,
+        quote,
+        "The minister called for resignations.",
+        "emphasis",
+        "en",
+        "en"
+    ));
+    assert!(supported(
+        quote,
+        quote,
+        "The minister’s opponent called for resignations.",
+        "emphasis",
+        "en",
+        "en"
+    ));
+    let revised = "Correction: the count was 42 on March 2, corrected to 48 on March 3.";
+    assert!(!supported(
+        revised,
+        revised,
+        "Correction: the count is 48.",
+        "correction",
+        "en",
+        "en"
+    ));
+    assert!(supported(
+        revised,
+        revised,
+        revised,
+        "correction",
+        "en",
+        "en"
+    ));
+}
+
+#[test]
+fn agreement_requires_two_effects_witnesses() {
+    fn passage(id: &str, title: &str) -> Passage<'static> {
+        let name = if id == "a" { "First" } else { "Second" };
+        Passage {
+            encyclopedia: false,
+            role: "",
+            context_only: false,
+            event: "event",
+            id: name,
+            outlet: name,
+            origin: name,
+            primary: false,
+            language: "en",
+            date: "",
+            title: "",
+            text: title.to_owned(),
+            truncated: false,
+        }
+    }
+    let dates = "The vote is on Thursday.";
+    let effect = "The effects of the vote include higher fees.";
+    for (second, expected) in [(dates, false), (effect, true)] {
+        let claims = json!({"claims":[{"kind":"agreement","text":effect,"evidence":[{"source":"First","quote":effect},{"source":"Second","quote":second}]}]});
+        assert_eq!(
+            parse(
+                &claims.to_string(),
+                &[passage("a", effect), passage("b", second)],
+                false,
+                "en",
+                &HashMap::from([("First", "First"), ("Second", "Second")])
+            )
+            .is_ok(),
+            expected
+        );
+    }
 }

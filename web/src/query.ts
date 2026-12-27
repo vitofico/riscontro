@@ -13,7 +13,7 @@ const countries: Record<Story["country"], string[]> = {
   ],
   WORLD: ["Mondo", "Mundo", "World", "Monde", "Welt"],
 };
-const normalize = (text: string) =>
+export const normalize = (text: string) =>
   text
     .normalize("NFKD")
     .replace(/[‘’ʼ]/g, "'")
@@ -80,6 +80,7 @@ const searchIndexes = new WeakMap<
     corpus: string;
     origins: string[];
     hosts: string[];
+    headlines:string[];
     tokens: Set<string>;
   }
 >();
@@ -113,7 +114,7 @@ function searchIndex(e: Story) {
     ].join("\u0000"),
   );
   const tokens = new Set(corpus.split(/[^\p{L}\p{N}]+/u));
-  const index = { day, corpus, tokens, origins, hosts };
+  const index = { day, corpus, tokens, origins, hosts, headlines:reports.map(s=>normalize(s.title)) };
   searchIndexes.set(e, index);
   return index;
 }
@@ -121,20 +122,30 @@ function searchIndex(e: Story) {
 type Index = ReturnType<typeof searchIndex>;
 type Predicate = (index: Index) => boolean;
 
+function validHost(value:string){
+  if (!value || /[\s/?#@:]/u.test(value)) return "";
+  try {
+    const host=new URL("https://"+value).hostname.replace(/\.$/,"");
+    return host.includes(".") && host.split(".").every(label=>/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label)) ? host:"";
+  }catch{return "";}
+}
 function term(value: string): Predicate {
+  if(value.startsWith("word:"))return index=>index.tokens.has(value.slice(5));
+  if(value.startsWith("headline:"))return index=>index.headlines.some(t=>t.includes(value.slice(9).replace(/^"|"$/g,"")));
+  if(value.startsWith("date:")){
+    const [start,end=start,...extra]=value.slice(5).split("..");
+    if(extra.length||![start,end].every(day=>/^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day))return ()=>false;
+    return index=>index.day>=start&&index.day<=end;
+  }
+
   if (value.startsWith('"') && value.endsWith('"')) {
     const phrase = value.slice(1, -1).trim();
     return (index) => index.corpus.includes(phrase);
   }
   if (value.startsWith("origin:"))
-    return (index) => index.origins.includes(value.slice(7));
+    return (index) => index.origins.includes(value.slice(7).replace(/^"|"$/g,""));
   if (value.startsWith("host:")) {
-    let host: string;
-    try {
-      host = new URL("https://" + value.slice(5)).hostname.replace(/\.$/, "");
-    } catch {
-      return () => false;
-    }
+    const host=validHost(value.slice(5));
     return (index) =>
       !!host && index.hosts.some((h) => h === host || h.endsWith("." + host));
   }
@@ -151,29 +162,95 @@ function term(value: string): Predicate {
 }
 
 // Uppercase operators keep ordinary Italian and Spanish conjunctions searchable.
-export function compileQuery(query: string) {
-  const groups: Predicate[][] = [[]];
-  for (const raw of query
-    .replace(/−/g, "-")
-    .replace(/[“”«»]/g, '"')
-    .replace(/"[^"]*"|\bmedio\s+ambiente\b/giu, (part) =>
-      part.startsWith('"') ? part : "ambiente",
-    )
-    .match(/-?"[^"]+"|\S+/gu) ?? []) {
-    if (["OR", "O", "OU", "ODER"].includes(raw)) {
-      if (groups.at(-1)!.length) groups.push([]);
-      continue;
-    }
-    const negative = raw.startsWith("-") && raw.length > 1;
-    const token = negative ? raw.slice(1) : raw;
-    const test = term(/^host:/i.test(token) ? token.toLowerCase() : normalize(token));
-    groups.at(-1)!.push(negative ? (index) => !test(index) : test);
-  }
-  if (!groups[0].length) return null;
-  return (story: Story) => {
-    const index = searchIndex(story);
-    return groups.some(
-      (group) => group.length && group.every((test) => test(index)),
-    );
+const alternative = new Set(["OR","O","OU","ODER"]);
+function tokenize(query:string){
+  return query.replace(/−/g,"-").replace(/[“”«»]/g,'"')
+    .replace(/"[^"]*"|\bmedio\s+ambiente\b/giu, part=>part.startsWith('"')?part:"ambiente")
+    .match(/-?(?:(?:origin|headline):)?"[^"]+"|[()]|[^\s()]+/giu)??[];
+}
+
+export function diagnostics(query:string){
+  const words=tokenize(query);
+  return {
+    quote:(query.match(/["“”«»]/g)?.length??0)%2===1,
+    host:words.some(w=>/^-?host:/i.test(w)&&!validHost(w.slice(w.indexOf(":")+1))),
+    preview:words.map(w=>alternative.has(w)?" ∨ ":w.startsWith("-")?"¬ "+w.slice(1):w).join(" "),
   };
+}
+
+export function compileQuery(query:string){
+  const tokens=tokenize(query);
+  if(!tokens.length)return null;
+  let at=0;
+  function branch(depth:number):Predicate{
+    const groups:Predicate[][]=[[]];
+    while(at<tokens.length){
+      const raw=tokens[at++];
+      if(raw===")"){
+        if(depth)break;
+        continue;
+      }
+      if(raw==="("){
+        if(depth>=12){at=tokens.length;return ()=>false;}
+        groups.at(-1)!.push(branch(depth+1));
+        continue;
+      }
+      if(alternative.has(raw)){
+        if(groups.at(-1)!.length)groups.push([]);
+        continue;
+      }
+      const negative=raw.startsWith("-")&&raw.length>1;
+      const token=negative?raw.slice(1):raw;
+      const test=term(/^host:/i.test(token)?token.toLowerCase():normalize(token));
+      groups.at(-1)!.push(negative?index=>!test(index):test);
+    }
+    return index=>groups.some(group=>group.length&&group.every(test=>test(index)));
+  }
+  const matches=branch(0);
+  return (story:Story)=>matches(searchIndex(story));
+}
+
+export function suggestions(events:Story[]){
+  const counts=new Map<string,number>();
+  for(const story of events){
+    for(const origin of new Set(searchIndex(story).origins)){
+      if(origin && origin!=="unknown"&&!origin.includes('"')) counts.set(origin,(counts.get(origin)??0)+1);
+    }
+  }
+  const example=events[0];
+  const word=example?.title.match(/[\p{L}]{3,}/u)?.[0];
+  const source=example&&searchIndex(example).headlines[0]?.match(/[\p{L}]{3,}/u)?.[0];
+  const values=example?["date:"+storyDay(example),word&&"word:"+word,source&&"headline:"+source]:[];
+  return {values:values.filter((s):s is string=>!!s&&!!compileQuery(s)?.(example)),
+          origins:[...counts].sort((a,b)=>b[1]-a[1])};
+}
+
+// Show an actual contributing term, preserving the publisher’s spelling.
+// Do not display private excerpts or social leads in search explanations.
+export function searchHit(story:Story,query:string) {
+  const values=tokenize(query).filter(w=>!alternative.has(w)&&!w.startsWith("-")&&!["(",")"].includes(w));
+  const articles=story.sources.filter(a=>!a.social&&!a.local_only);
+  const fields=[
+    ...(!story.sources.some(a=>a.local_only)?[{text:story.title,title:true},{text:story.summary,title:false}]:[]),
+    ...articles.map(a=>({text:a.title,title:true,outlet:a.outlet})),
+    ...articles.map(a=>({text:a.text,title:false,outlet:a.outlet}))
+  ].sort((a,b)=>Number(b.title)-Number(a.title));
+  for(const field of fields){
+    if(!field.text)continue;
+    const tokens=[...field.text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)];
+    for(const input of values){
+      if(input.includes(":")||input.startsWith('"'))continue;
+      const key=normalize(input);
+      const matched=tokens.find(m=>normalize(m[0])===key) ??
+        tokens.find(m=>equivalents.get(key)?.includes(normalize(m[0])));
+      if(!matched)continue;
+      const at=matched.index!;
+      return {
+        title:field.title, label:"outlet" in field?String(field.outlet):"",
+        synonym:normalize(matched[0])!==key?input:"",
+        before:(at>36?"…":"")+field.text.slice(Math.max(0,at-36),at),
+        word:matched[0], after:field.text.slice(at+matched[0].length,at+matched[0].length+48)
+      };
+    }
+  }
 }

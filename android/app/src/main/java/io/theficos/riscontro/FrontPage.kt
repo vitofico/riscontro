@@ -14,7 +14,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 @Composable
-internal fun EditionStatus(refreshed: Long, live: Boolean) {
+internal fun EditionStatus(refreshed: Long, live: Boolean, downloaded: Long = 0) {
     val locale = LocalReaderResources.current.configuration.locales[0]
     val status = when {
         !live -> EditionLabels(locale.language)("demo")
@@ -23,6 +23,11 @@ internal fun EditionStatus(refreshed: Long, live: Boolean) {
             val stamp = Instant.ofEpochMilli(refreshed).atZone(ZoneId.systemDefault())
             tr(R.string.last_sync, stamp.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withLocale(locale)))
         }
+    }
+    if (live && downloaded > 0) {
+        val stamp = Instant.ofEpochMilli(downloaded).atZone(ZoneId.systemDefault())
+        Text(tr(R.string.download_stamp) + " · " + stamp.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withLocale(locale)),
+            style = MaterialTheme.typography.labelLarge)
     }
     Text(status, Modifier.padding(vertical = 4.dp),
         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)

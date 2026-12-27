@@ -179,6 +179,17 @@ pub(crate) fn normalize(s: &str) -> String {
 }
 
 pub fn reclassify(card: &mut Event, lang: &str) {
+    let series = card
+        .sources
+        .iter()
+        .filter(|s| s.primary && s.outlet.eq_ignore_ascii_case("istat"))
+        .filter_map(|s| crate::markets::series(&s.title))
+        .collect::<std::collections::BTreeSet<_>>();
+    card.series_id = if series.len() == 1 {
+        series.first().unwrap().to_string()
+    } else {
+        String::new()
+    };
     let mut tokens = std::collections::BTreeSet::new();
     let mut headlines = Vec::new();
     for s in &card.sources {
@@ -406,10 +417,15 @@ pub fn reclassify(card: &mut Event, lang: &str) {
     // article with a price movement in an unrelated secondary headline.
     let mut sectors = Vec::new();
     for (s, title) in card.sources.iter().zip(&headlines) {
-        if let Some(sector) = crate::markets::classify(title, &s.url)
-            && !sectors.contains(&sector.labels())
-        {
-            sectors.push(sector.labels());
+        if let Some(sector) = crate::markets::classify(title, &s.url) {
+            if !sectors.contains(&sector.labels()) {
+                sectors.push(sector.labels());
+            }
+            for detail in crate::markets::subsectors(title) {
+                if !sectors.contains(&detail) {
+                    sectors.push(detail);
+                }
+            }
         }
     }
     if !sectors.is_empty() {

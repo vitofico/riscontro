@@ -12,28 +12,157 @@ fn supported(lang: &str) -> bool {
     crate::LANGUAGES.contains(&lang)
 }
 
-async fn translations(events: &[Event], lang: &str) -> Option<Texts> {
+fn distinct_inputs<T: Ord>(items: impl Iterator<Item = T>, limit: usize) -> BTreeSet<T> {
+    let mut entries = BTreeSet::new();
+    for item in items {
+        if entries.len() == limit {
+            break;
+        }
+        entries.insert(item);
+    }
+    entries
+}
+
+#[test]
+fn repeated_titles_dont_exhaust_translation_budget() {
+    let items = std::iter::repeat_n("wire", 5000).chain(["new", "extra"]);
+    assert_eq!(distinct_inputs(items, 2), BTreeSet::from(["wire", "new"]));
+}
+
+// Limit preview input to a complete sentence prefix. Retain the full
+// original as the display lookup key, and never truncate headlines.
+fn preview(text: &str) -> &str {
+    let Some((limit, _)) = text.char_indices().nth(1024) else {
+        return text;
+    };
+    let prefix = &text[..limit];
+    for (offset, c) in prefix.char_indices().rev() {
+        if !matches!(c, '.' | '?' | '!' | '…') {
+            continue;
+        }
+        let end = offset + c.len_utf8();
+        let rest = &text[end..];
+        if rest.starts_with(char::is_whitespace)
+            && rest.trim_start().starts_with(char::is_uppercase)
+            && !prefix[..offset]
+                .split_whitespace()
+                .next_back()
+                .is_some_and(|s| {
+                    s.chars().count() <= 2 || matches!(s, "Prof" | "Dott" | "Mrs" | "Dra")
+                })
+        {
+            return &text[..end];
+        }
+    }
+    ""
+}
+
+#[test]
+fn translation_preview_keeps_complete_sentences() {
+    let s = format!("Price 1.25 today. Next {}", "word ".repeat(260));
+    assert_eq!(preview(&s), "Price 1.25 today.");
+    assert_eq!(preview(&"x".repeat(1025)), "");
+}
+type Input<'a> = (&'a str, &'a str, &'a str);
+
+fn translation_page(entries: &[Input<'_>], round: usize) -> std::ops::Range<usize> {
+    // Match both limits enforced by the local worker, including JSON escaping.
+    let mut pages = Vec::new();
+    let mut start = 0;
+    let mut bytes = 2;
+    for (index, entry) in entries.iter().enumerate() {
+        let size = serde_json::to_vec(entry).expect("translation tuple").len();
+        if index - start >= 5000 || bytes + size + usize::from(index > start) > 3_000_000 {
+            pages.push(start..index);
+            start = index;
+            bytes = 2;
+        }
+        bytes += size + usize::from(index > start);
+    }
+    pages.push(start..entries.len());
+    pages[round % pages.len()].clone()
+}
+
+#[test]
+fn warm_cycle_advances_by_distinct_inputs_and_json_bytes() {
+    let mut entries = vec![("it", "en", "headline"); 5001];
+    entries[5000].2 = "late";
+    assert_eq!(translation_page(&entries, 0), 0..5000);
+    assert_eq!(translation_page(&entries, 1), 5000..5001);
+    let heavy = "界".repeat(1024);
+    let entries = vec![("it", "en", heavy.as_str()); 1200];
+    let first = translation_page(&entries, 0);
+    assert!(first.end < 1200);
+    assert_eq!(translation_page(&entries, 1), first.end..1200);
+    assert!(serde_json::to_vec(&entries[first]).unwrap().len() <= 3_000_000);
+}
+
+async fn translations(events: &[Event], lang: &str, warm: Option<usize>) -> Option<Texts> {
     if std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() != Ok("true") || !supported(lang) {
         return None;
     }
-    let entries: BTreeSet<_> = events
+    let eligible = events
         .iter()
         .flat_map(|e| &e.sources)
-        .filter(|s| !s.social && supported(&s.lang) && s.lang != lang)
-        .flat_map(|s| {
-            let context = if s.local_only && s.text.is_empty() {
-                &s.private_preview
-            } else {
-                &s.text
-            };
-            [&s.title, context]
-                .into_iter()
-                .map(move |t| (s.lang.as_str(), lang, t.as_str()))
-        })
+        .filter(|s| !s.social && supported(&s.lang) && s.lang != lang);
+    let titles = eligible
+        .clone()
+        .map(|s| (s.lang.as_str(), lang, s.title.as_str()));
+    let details = eligible.map(|s| {
+        let context = if s.local_only && s.text.is_empty() {
+            &s.private_preview
+        } else {
+            &s.text
+        };
+        (s.lang.as_str(), lang, preview(context))
+    });
+    let mut seen = BTreeSet::new();
+    let entries = titles
+        .chain(details)
         .filter(|(_, _, text)| !text.trim().is_empty() && text.chars().count() <= 1024)
-        .take(5000)
-        .collect();
-    lookup(entries).await
+        .filter(|item| seen.insert(*item))
+        .collect::<Vec<_>>();
+    let total = entries.len();
+    let page = translation_page(&entries, warm.unwrap_or(0));
+    // Keep interactive priority on the first page. Fetch already warm overflow
+    // without queueing extra translation work or extending the request deadline.
+    let cached = async {
+        let mut texts = Texts::new();
+        if warm.is_none() {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            let mut start = page.end;
+            while start < entries.len() {
+                let end = start + translation_page(&entries[start..], 0).end;
+                let Ok(Some(found)) = tokio::time::timeout_at(
+                    deadline,
+                    checked_lookup(entries[start..end].to_vec(), &mut BTreeSet::new(), true),
+                )
+                .await
+                else {
+                    break;
+                };
+                texts.extend(found);
+                start = end;
+            }
+        }
+        texts
+    };
+    let (mut result, overflow) =
+        tokio::join!(ordered_lookup(entries[page.clone()].to_vec()), cached);
+    if !overflow.is_empty() {
+        result.get_or_insert_with(Texts::new).extend(overflow);
+    }
+    let translated = result.as_ref().map_or(0, Texts::len);
+    eprintln!(
+        "Edition translation target={lang} translated={translated} pending={} unsupported={}",
+        total - translated,
+        events
+            .iter()
+            .flat_map(|e| &e.sources)
+            .filter(|s| !s.social && !supported(&s.lang))
+            .count()
+    );
+    result
 }
 
 // Match on the public headline only. Keep successful translations through a
@@ -168,6 +297,17 @@ fn translated_posts_preserve_links_and_drop_missing_translations() {
 }
 
 async fn lookup(entries: BTreeSet<(&str, &str, &str)>) -> Option<Texts> {
+    ordered_lookup(entries.into_iter().collect()).await
+}
+async fn ordered_lookup(entries: Vec<(&str, &str, &str)>) -> Option<Texts> {
+    checked_lookup(entries, &mut BTreeSet::new(), false).await
+}
+
+async fn checked_lookup(
+    entries: Vec<(&str, &str, &str)>,
+    rejected: &mut BTreeSet<(String, String)>,
+    cache_only: bool,
+) -> Option<Texts> {
     if entries.is_empty() {
         return None;
     }
@@ -177,24 +317,59 @@ async fn lookup(entries: BTreeSet<(&str, &str, &str)>) -> Option<Texts> {
         .timeout(Duration::from_secs(3))
         .build()
         .ok()?;
-    let mut res = client
-        .post("http://127.0.0.1:53941/")
-        .json(&entries)
-        .send()
-        .await
-        .ok()?
-        .error_for_status()
-        .ok()?;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = res.chunk().await.ok()? {
-        if bytes.len() + chunk.len() > 6_000_000 {
+    async fn request(
+        client: &reqwest::Client,
+        entries: &[(&str, &str, &str)],
+        poll: bool,
+    ) -> Option<(Vec<Option<String>>, bool)> {
+        let mut res = client
+            .post("http://127.0.0.1:53941/")
+            .header("X-Cache-Only", if poll { "1" } else { "0" })
+            .json(entries)
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        let pending = res.headers().get("X-Pending").is_some_and(|h| h == "1");
+        let mut bytes = Vec::new();
+        while let Some(chunk) = res.chunk().await.ok()? {
+            if bytes.len() + chunk.len() > 6_000_000 {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let results: Vec<Option<String>> = serde_json::from_slice(&bytes).ok()?;
+        if results.len() != entries.len() {
             return None;
         }
-        bytes.extend_from_slice(&chunk);
+
+        Some((results, pending))
     }
-    let results: Vec<Option<String>> = serde_json::from_slice(&bytes).ok()?;
-    if results.len() != entries.len() {
-        return None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let (mut results, pending) =
+        tokio::time::timeout_at(deadline, request(&client, &entries, cache_only))
+            .await
+            .ok()??;
+    // The worker continues translating after returning a partial response.
+    // Retry only missing positions. Cache-only reads cannot enqueue duplicates.
+    if pending && !cache_only {
+        let missing: Vec<_> = results
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| row.is_none().then_some(i))
+            .collect();
+        for indices in missing.chunks(32).take(2) {
+            let rows: Vec<_> = indices.iter().map(|&i| entries[i]).collect();
+            let Ok(Some((partial, _))) =
+                tokio::time::timeout_at(deadline, request(&client, &rows, true)).await
+            else {
+                break;
+            };
+            for (&index, value) in indices.iter().zip(partial) {
+                results[index] = value
+            }
+        }
     }
     Some(
         entries
@@ -203,6 +378,7 @@ async fn lookup(entries: BTreeSet<(&str, &str, &str)>) -> Option<Texts> {
             .filter_map(|((from, _, original), value)| {
                 let output = value?;
                 if !usable(original, &output) {
+                    rejected.insert((from.to_string(), original.to_string()));
                     return None;
                 }
                 Some(((from.into(), original.into()), output))
@@ -212,7 +388,12 @@ async fn lookup(entries: BTreeSet<(&str, &str, &str)>) -> Option<Texts> {
 }
 
 fn usable(original: &str, output: &str) -> bool {
-    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
+    let digits = |s: &str| {
+        s.split(|c: char| !c.is_ascii_digit())
+            .filter(|w| !w.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
     !output.trim().is_empty()
         && output.len() <= original.len() * 5 + 60
         && !output.chars().any(char::is_control)
@@ -227,6 +408,7 @@ pub(crate) struct ReadingItem {
     text: String,
     headline: bool,
     translated: bool,
+    translation_withheld: bool,
 }
 
 pub(crate) async fn source_reading<'a>(
@@ -262,10 +444,11 @@ pub(crate) async fn source_reading<'a>(
         })
         .take(12)
         .collect();
+    let mut rejected = BTreeSet::new();
     let translations = if supported(lang)
         && std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() == Ok("true")
     {
-        lookup(
+        checked_lookup(
             choices
                 .iter()
                 .filter(|(s, t, _)| {
@@ -273,6 +456,8 @@ pub(crate) async fn source_reading<'a>(
                 })
                 .map(|(s, t, _)| (s.lang.as_str(), lang, *t))
                 .collect(),
+            &mut rejected,
+            false,
         )
         .await
         .unwrap_or_default()
@@ -285,7 +470,12 @@ pub(crate) async fn source_reading<'a>(
         .into_iter()
         .filter_map(|(s, text, headline)| {
             let translated = translations.get(&(s.lang.clone(), text.to_owned()));
-            if lang == "it" && s.lang != lang && translated.is_none_or(|t| t.trim() == text) {
+            let translation_withheld = rejected.contains(&(s.lang.clone(), text.to_owned()));
+            if !translation_withheld
+                && lang == "it"
+                && s.lang != lang
+                && translated.is_none_or(|t| t.trim() == text)
+            {
                 return None;
             }
             has_context |= s.context_only && !headline;
@@ -301,6 +491,7 @@ pub(crate) async fn source_reading<'a>(
                 id: s.id.clone(),
                 text: translated.cloned().unwrap_or_else(|| text.to_owned()),
                 headline,
+                translation_withheld,
                 translated: translated.is_some(),
             })
         })
@@ -404,7 +595,14 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
             if s.social || s.text.trim().is_empty() || s.text.trim() == s.title.trim() {
                 return None;
             }
-            let text = translated(&s.lang, &s.text)?;
+            let text = translated(
+                &s.lang,
+                if s.lang == lang {
+                    &s.text
+                } else {
+                    preview(&s.text)
+                },
+            )?;
             Some(if i == 0 {
                 text
             } else {
@@ -510,18 +708,24 @@ pub(crate) async fn citations(
         .filter(|s| !s.social && !s.local_only() && s.lang != lang && supported(&s.lang))
         .map(|s| (&s.id, s.lang.as_str()))
         .collect();
-    let entries = claims
-        .iter()
-        .flat_map(|c| &c.passages)
-        .filter(|p| p.text.chars().count() <= 1024)
-        .filter_map(|p| Some((*langs.get(&p.source)?, lang, p.text.as_str())))
-        .take(48)
-        .collect();
-    let Some(translations) = lookup(entries).await else {
+    let entries = distinct_inputs(
+        claims
+            .iter()
+            .flat_map(|c| &c.passages)
+            .filter(|p| p.text.chars().count() <= 1024)
+            .filter_map(|p| Some((*langs.get(&p.source)?, lang, p.text.as_str()))),
+        48,
+    );
+    let mut rejected = BTreeSet::new();
+    let Some(translations) =
+        checked_lookup(entries.into_iter().collect(), &mut rejected, false).await
+    else {
         return;
     };
     for passage in claims.iter_mut().flat_map(|c| &mut c.passages) {
         if let Some(from) = langs.get(&passage.source) {
+            passage.translation_withheld =
+                rejected.contains(&(from.to_string(), passage.text.clone()));
             passage.translation = translations
                 .get(&(from.to_string(), passage.text.clone()))
                 .filter(|t| t.trim() != passage.text.trim())
@@ -542,7 +746,7 @@ fn compact_previews(events: &mut [Event]) {
 
 pub async fn present(events: &mut [Event], lang: &str) {
     compact_previews(events);
-    let texts = translations(events, lang).await.unwrap_or_default();
+    let texts = translations(events, lang, None).await.unwrap_or_default();
     apply(events, lang, &texts);
     // The Italian edition must not fill a missing translated excerpt with
     // a foreign preview. Source details still contain the original wording.
@@ -632,14 +836,16 @@ mod italian_edition {
 // Prepare all five presentations from the shared public feed. Per-reader
 // rendering still reconstructs context solely from the visible source set.
 pub async fn warm(db: crate::store::Database) {
+    let mut round: usize = 0;
     loop {
         if let Ok(mut events) = db.events("en").await
             && !events.is_empty()
         {
             compact_previews(&mut events);
             for target in crate::LANGUAGES {
-                let _ = translations(&events, target).await;
+                let _ = translations(&events, target, Some(round)).await;
             }
+            round = round.wrapping_add(1);
         }
         tokio::time::sleep(Duration::from_secs(90)).await;
     }
@@ -825,6 +1031,8 @@ mod tests {
         assert_eq!(events[1].summary, "Details");
         assert!(!usable("10 votes", "100 Stimmen"));
         assert!(usable("10 votes", "10 Stimmen"));
+        assert!(!usable("10.5 votes", "1.05 Stimmen"));
+        assert!(usable("10.5 votes", "10,5 Stimmen"));
     }
 }
 

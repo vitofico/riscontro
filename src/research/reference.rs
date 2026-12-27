@@ -117,8 +117,40 @@ fn roles(s: &str) -> TitleTerms {
     keys
 }
 
+pub(super) fn former_officeholder(text: &str) -> bool {
+    let opening = folded(&text.chars().take(240).collect::<String>());
+    [
+        "former president",
+        "former minister",
+        "former prime minister",
+        "former secretary",
+        "ex presidente",
+        "ex presidenta",
+        "expresidente",
+        "expresidenta",
+        "ex ministro",
+        "ex ministra",
+        "exministro",
+        "exministra",
+        "ex premier",
+        "ancien ministre",
+        "ancienne ministre",
+        "ancien president",
+        "ancienne presidente",
+        "ancien premier ministre",
+        "ehemaliger prasident",
+        "ehemalige prasidentin",
+        "ehemaliger minister",
+        "ehemalige ministerin",
+        "ehemaliger bundeskanzler",
+    ]
+    .iter()
+    .any(|phrase| opening.contains(phrase))
+}
+
 pub(super) fn matches(seed: &Source, reference: &Source) -> bool {
-    if reference.outlet != "Wikipedia"
+    if reference.evidence_role() != "encyclopedia"
+        || former_officeholder(&reference.text)
         || reference.social
         || reference.local_only()
         || !reference.id.starts_with("web-")
@@ -172,7 +204,9 @@ pub(super) async fn exact(lang: &str, title: &str) -> Option<Source> {
         .split(|c: char| !c.is_alphabetic())
         .find(|t| !t.is_empty())?
         .to_lowercase();
-    Provider::Wiki(lang).result(row, &[first])
+    let mut result = Provider::Wiki(lang).result(row, &[first])?;
+    result.lookup_terms = vec![title.to_owned()];
+    Some(result)
 }
 
 fn phrase(seed: &Source) -> Option<String> {
@@ -281,6 +315,25 @@ mod tests {
             "She served as an official of the United Nations. ",
         );
         assert!(matches(&news, &diplomat));
+        let renamed = Source {
+            reference_kind: "encyclopedia".into(),
+            outlet: "New name".into(),
+            ..diplomat.clone()
+        };
+        assert!(matches(&news, &renamed));
+        for phrase in [
+            "a former minister",
+            "ex ministra",
+            "expresidenta",
+            "ancienne présidente",
+            "ehemalige Ministerin",
+        ] {
+            let old = Source {
+                text: format!("She is {phrase}. {}", renamed.text),
+                ..renamed.clone()
+            };
+            assert!(!matches(&news, &old));
+        }
         assert!(!matches(
             &news,
             &wiki(

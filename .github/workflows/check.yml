@@ -18,21 +18,65 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
+      RISCONTRO_CI_REPORT: ${{ github.workspace }}/ci-results
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Review changed feed endpoints
+        if: github.event_name == 'pull_request'
+        run: |
+          git show HEAD^1:sources.json > "$RUNNER_TEMP/previous.json"
+          python3 scripts/endpoint_diff.py "$RUNNER_TEMP/previous.json" sources.json > "$RISCONTRO_CI_REPORT.diff"
+          cat "$RISCONTRO_CI_REPORT.diff" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - if: github.event_name != 'workflow_dispatch'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test Rust, web, feeds, database, reader and authentication
         run: bash .github/ci/test.sh
+      - name: Keyboard recovery in WebKit
+        working-directory: web
+        run: |
+          ./node_modules/.bin/playwright install --with-deps webkit
+          RISCONTRO_WEBKIT=1 node smoke-a11y.mjs
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: suite-results
+          path: ci-results/*.json
+          retention-days: 30
+  preview-image:
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          build-args: RISCONTRO_REVISION=${{ github.sha }}
+          push: false
+          load: true
+          tags: riscontro:preview
+          cache-from: type=gha,scope=riscontro-image
+      - run: bash .github/ci/image.sh riscontro:preview "$GITHUB_SHA"
   image:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -57,9 +101,28 @@ jobs:
         id: package
         with:
           context: .
+          build-args: RISCONTRO_REVISION=${{ github.sha }}
           push: true
           tags: ${{ steps.registry.outputs.image }}:${{ github.sha }}
           labels: org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=riscontro-image
           cache-to: type=gha,scope=riscontro-image,mode=max,ignore-error=true
+      - run: bash .github/ci/image.sh "${{ steps.registry.outputs.image }}@${{ steps.package.outputs.digest }}" "$GITHUB_SHA"
+      - name: Export matching line tables
+        run: |
+          docker buildx build --target symbols --build-arg RISCONTRO_REVISION="$GITHUB_SHA" --output type=local,dest=debug-symbols .
+          image="${{ steps.registry.outputs.image }}@${{ steps.package.outputs.digest }}"
+          docker run --rm --entrypoint cat "$image" /usr/local/bin/riscontro | sha256sum | cut -d" " -f1 > executable.sha256
+          cut -d" " -f1 debug-symbols/binary.sha256 | diff -u executable.sha256 -
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: symbols-${{ github.sha }}
+          path: debug-symbols/
+          retention-days: 30
       - run: echo "Published digest ${{ steps.package.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Record verified release dependencies
+        run: python3 .github/ci/manifest.py "${{ steps.registry.outputs.image }}@${{ steps.package.outputs.digest }}" "$GITHUB_SHA" > release.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-manifest
+          path: release.json

@@ -4,6 +4,10 @@ import { seconds } from "./desk";
 import { bookmarked, followsThread, lastRead, type Profile } from "./profile";
 
 export type Refinements = {
+  multilingual:boolean;
+  primary:boolean;
+  extraTopics:string[];
+  minutes:number;
   updated: boolean;
   short: boolean;
   corrections: boolean;
@@ -15,12 +19,13 @@ export type Refinements = {
   sort: "default" | "newest" | "shortest";
 };
 export const initialRefinements: Refinements = {
+  multilingual:false, primary:false, extraTopics:[], minutes:1,
   updated: false, short: false, corrections: false,
   unread: false, saved: false, followed: false, topic: "", language: "", sort: "default",
 };
 
 export function refinementCount(f: Refinements) {
-  return [f.short, f.corrections, f.updated, f.unread, f.saved, f.followed, f.topic, f.language, f.sort !== "default"].filter(Boolean).length;
+  return [f.multilingual,f.primary,...f.extraTopics,f.short, f.corrections, f.updated, f.unread, f.saved, f.followed, f.topic, f.language, f.sort !== "default"].filter(Boolean).length;
 }
 
 // Editions are immutable. Reuse word counts across renders, including search keystrokes.
@@ -40,7 +45,7 @@ export function hasCited(story: Story, kind: "correction" | "overview") {
 
 // Only expose finance desks inside Markets. Keep selections portable
 // between languages using the paired canonical and translated tags.
-const sectors = new Set(["Stocks and bonds", "Companies", "Macroeconomics", "Commodities", "Currencies and crypto", "Personal finance"]);
+const sectors = new Set(["Stocks and bonds", "Companies", "Macroeconomics", "Commodities", "Currencies and crypto", "Personal finance", "Fixed income", "Equities", "Digital assets", "Foreign exchange"]);
 export const isSector = (key: string) => sectors.has(key);
 
 export function topicLabels(stories: Story[]) {
@@ -77,12 +82,15 @@ export function refineEdition(base: Story[], profile: Profile, f: Refinements) {
   const matches = base.filter(story => {
     const read = f.updated || f.unread ? lastRead(profile, story) : undefined;
     if (f.updated && !read) return false;
-    if (read?.version === story.version) return false;
-    return (!f.short || estimatedSeconds(story) <= 60) &&
+    if (read?.version === (story.read_version ?? story.version)) return false;
+    if (f.primary && !story.sources.some(s=>s.primary&&!s.social&&!s.context_only))return false;
+    if (f.multilingual && new Set(story.sources.filter(s=>!s.social).map(s=>s.lang).filter(Boolean)).size<2)return false;
+    const topics=[f.topic,...f.extraTopics].filter(Boolean);
+    return (!f.short || estimatedSeconds(story) <= 60*f.minutes) &&
     (!f.corrections || hasCited(story, "correction")) &&
     (!f.saved || bookmarked(profile, story)) &&
     (!f.followed || followsThread(profile, story)) &&
-    (!f.topic || topicKeys(story).has(f.topic)) &&
+    (!topics.length || topics.some(topic=>topicKeys(story).has(topic))) &&
     (!f.language || story.sources.some(s => !s.social && s.lang === f.language));
   });
   if (f.sort === "newest") {

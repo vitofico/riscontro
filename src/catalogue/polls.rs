@@ -11,11 +11,25 @@ pub(crate) async fn record_polls(
             SELECT row->>'key' AS key, row->'stats' AS stats, row->'ids' AS ids,
                    (row->>'success')::boolean AS success
             FROM jsonb_array_elements($1::jsonb) AS row
+        ), daily AS (
+            SELECT *, (now() AT TIME ZONE 'UTC')::date::text AS day,
+              jsonb_build_object('polls',1,'usable',success::int,
+                'accepted',coalesce((stats->>'accepted')::int,0)) AS totals
+            FROM batch
         ), obsolete AS (
             DELETE FROM feed_status WHERE feed_key NOT IN (SELECT key FROM batch)
         )
         INSERT INTO feed_status AS f (feed_key, stats, ids, last_success, snapshot_at)
-        SELECT key, stats, ids, CASE WHEN success THEN now() END, CASE WHEN success THEN now() END FROM batch
+        SELECT key, stats || jsonb_build_object(
+            'day',day,'daily',jsonb_build_object(day,totals),
+            'bodyBytesTotal',coalesce((stats->>'receivedBytes')::bigint,0),
+            'timeouts',CASE WHEN stats->>'status'='timeout' THEN
+              jsonb_build_object(coalesce(nullif(stats->>'phase',''),'queue'),1) ELSE '{}'::jsonb END,
+            'avoidedEstimateTotal',0,'unchangedTotal',0,'redundantTotal',0,
+            'conditionalTotal',coalesce((stats->>'cache'='hit')::int,0),
+            'lastPollOk',CASE WHEN success OR stats->>'status' IN ('empty','stale') THEN now() END,
+            'outage',CASE WHEN NOT success THEN now() END,
+            'lastPayload', CASE WHEN stats->>'status'='ok' THEN stats->'receivedBytes' END), ids, CASE WHEN success THEN now() END, CASE WHEN success THEN now() END FROM daily
         ON CONFLICT(feed_key) DO UPDATE SET polled=now(),
             last_success=COALESCE(excluded.last_success,f.last_success),
             snapshot_at=CASE WHEN excluded.last_success IS NOT NULL AND (
@@ -23,7 +37,34 @@ pub(crate) async fn record_polls(
                 excluded.stats->>'fingerprint' IS DISTINCT FROM f.stats->>'fingerprint'
             ) THEN now() ELSE f.snapshot_at END,
             ids=CASE WHEN excluded.last_success IS NULL THEN f.ids ELSE excluded.ids END,
-            stats=excluded.stats || CASE WHEN excluded.stats->>'status'='unchanged' THEN
+            stats=excluded.stats || jsonb_build_object(
+                'lastPollOk',coalesce(excluded.stats->>'lastPollOk',f.stats->>'lastPollOk'),
+                'outage',CASE WHEN excluded.last_success IS NULL THEN coalesce(f.stats->>'outage',excluded.stats->>'outage') END,
+                'recoverySeconds',CASE WHEN excluded.last_success IS NOT NULL AND f.stats->>'outage' IS NOT NULL
+                  THEN floor(extract(epoch FROM now()-(f.stats->>'outage')::timestamptz)) ELSE (f.stats->>'recoverySeconds')::bigint END,
+                'daily',coalesce((SELECT jsonb_object_agg(k,v) FROM jsonb_each(f.stats->'daily') AS h(k,v)
+                   WHERE k>=((now() AT TIME ZONE 'UTC')::date-34)::text),'{}'::jsonb) ||
+                   jsonb_build_object(excluded.stats->>'day', jsonb_build_object(
+                     'polls',1+coalesce((f.stats->'daily'->(excluded.stats->>'day')->>'polls')::int,0),
+                     'usable',(excluded.last_success IS NOT NULL)::int+coalesce((f.stats->'daily'->(excluded.stats->>'day')->>'usable')::int,0),
+                     'accepted',coalesce((excluded.stats->>'accepted')::int,0)+coalesce((f.stats->'daily'->(excluded.stats->>'day')->>'accepted')::int,0))),
+                'timeouts',coalesce(f.stats->'timeouts','{}'::jsonb) ||
+                   coalesce((SELECT jsonb_object_agg(k,1+coalesce((f.stats->'timeouts'->>k)::bigint,0))
+                     FROM jsonb_object_keys(excluded.stats->'timeouts') AS p(k)),'{}'::jsonb),
+                'bodyBytesTotal',coalesce((f.stats->>'bodyBytesTotal')::bigint,0)+(excluded.stats->>'bodyBytesTotal')::bigint,
+                'avoidedEstimateTotal',coalesce((f.stats->>'avoidedEstimateTotal')::bigint,0)+
+                   CASE WHEN excluded.stats->>'status'='unchanged' THEN coalesce((f.stats->>'lastPayload')::bigint,0) ELSE 0 END,
+                'unchangedTotal',coalesce((f.stats->>'unchangedTotal')::bigint,0)+
+                   CASE WHEN excluded.stats->>'status'='unchanged' THEN 1 ELSE 0 END,
+                'conditionalTotal',coalesce((f.stats->>'conditionalTotal')::bigint,0)+(excluded.stats->>'conditionalTotal')::bigint,
+                'redundantTotal',coalesce((f.stats->>'redundantTotal')::bigint,0)+
+                   CASE WHEN excluded.stats->>'cache'='hit' AND excluded.stats->>'status'='ok'
+                        AND excluded.stats->>'fingerprint'=f.stats->>'fingerprint' THEN 1 ELSE 0 END,
+                'retirementReview',excluded.stats->>'status'='gone' AND f.stats->>'status'='gone',
+                'lastPayload',CASE WHEN excluded.stats->>'status'='ok' THEN excluded.stats->'receivedBytes' ELSE f.stats->'lastPayload' END,
+                'estimatedSaved',CASE WHEN excluded.stats->>'status'='unchanged' THEN f.stats->'lastPayload' END,
+                'sameContent',excluded.stats->>'status'='ok' AND excluded.stats->>'fingerprint'=f.stats->>'fingerprint'
+            ) || CASE WHEN excluded.stats->>'status'='unchanged' THEN
                 jsonb_build_object('capped',f.stats->'capped','overflow',f.stats->'overflow')
                 ELSE '{}'::jsonb END || jsonb_build_object('overlap',
                 CASE WHEN excluded.last_success IS NOT NULL AND jsonb_array_length(f.ids)>0
@@ -43,7 +84,9 @@ pub(super) async fn status(db: &Client, reader: &str) -> Result<Value, tokio_pos
             'social',stats->'social', 'primary',stats->'primary',
             'status',CASE WHEN stats->>'status'='unchanged' THEN 'ok' ELSE stats->>'status' END,
             'today',stats->'today','accepted',stats->'accepted','capped',stats->'capped',
-            'snapshotAt',snapshot_at,
+            'snapshotAt',snapshot_at,'lastUsable',CASE WHEN stats->>'outage' IS NOT NULL THEN last_success END,
+            'lastPollOk',CASE WHEN stats->>'status' IN ('empty','stale') THEN stats->'lastPollOk' END,
+            'outage',stats->'outage','recoverySeconds',stats->'recoverySeconds',
             'lastSuccess',CASE WHEN stats->>'status' NOT IN ('ok','unchanged') THEN last_success END)
             ORDER BY stats->>'outlet',stats->>'lang',feed_key), '[]'::jsonb)
          FROM feed_status WHERE NOT EXISTS (
@@ -114,19 +157,46 @@ pub(crate) async fn save_articles(
         .map(|r| (r.get(0), r.get(1), r.get(2)))
         .collect();
     reconcile_ids(rows, existing);
+    // Compare canonical UTC instants before upsert. Emit only the internal
+    // article identifier and the two reported times, never the headline.
+    for change in tx
+        .query(
+            "SELECT a.id,a.data->>'published_at',b->>'published_at'
+        FROM articles a JOIN jsonb_array_elements($1::jsonb) b ON a.id=b->>'id'
+        WHERE b->>'published_at'<>'' AND b->>'published_at'<a.data->>'published_at'",
+            &[&json!(rows)],
+        )
+        .await?
+    {
+        eprintln!(
+            "Earlier publication id={:?} previous={:?} observed={:?}",
+            change.get::<_, String>(0),
+            change.get::<_, String>(1),
+            change.get::<_, String>(2)
+        );
+    }
     tx.execute(
         "WITH batch AS MATERIALIZED (
             SELECT DISTINCT ON (s->>'id') s->>'id' AS id, s AS data
             FROM jsonb_array_elements($1::jsonb) AS s
-            ORDER BY s->>'id', s->>'published_at' DESC
+            ORDER BY s->>'id', s->>'published_at' DESC NULLS LAST, s DESC
          ), history AS (
-            INSERT INTO headline_history(article_id,title)
-            SELECT a.id, a.data->>'title' FROM articles a JOIN batch b USING(id)
+            INSERT INTO headline_history(article_id,title,replaced_at)
+            SELECT a.id, a.data->>'title', greatest(clock_timestamp(),
+                (SELECT max(h.replaced_at)+interval '1 microsecond' FROM headline_history h WHERE h.article_id=a.id))
+            FROM articles a JOIN batch b USING(id)
             WHERE b.data->>'title' <> a.data->>'title'
+            AND (a.data->>'title_fingerprint' IS NULL OR a.data->>'title_fingerprint' IS DISTINCT FROM b.data->>'title_fingerprint')
          )
          INSERT INTO articles AS a(id,data,first_seen,changed_at)
          SELECT id,data,now(),now() FROM batch
-         ON CONFLICT(id) DO UPDATE SET data=excluded.data,seen_at=now(),
+         ON CONFLICT(id) DO UPDATE SET data=excluded.data || CASE
+            WHEN a.data->>'title' IS DISTINCT FROM excluded.data->>'title'
+              AND a.data->>'title_fingerprint' IS NOT NULL AND excluded.data->>'title_fingerprint' IS NOT NULL
+              AND a.data->>'title_fingerprint' <> excluded.data->>'title_fingerprint'
+            THEN jsonb_build_object('change_window',jsonb_build_array(a.seen_at,now()))
+            WHEN a.data ? 'change_window' THEN jsonb_build_object('change_window',a.data->'change_window')
+            ELSE '{}'::jsonb END,seen_at=now(),
             first_seen=COALESCE(a.first_seen,now()),
             changed_at=CASE WHEN (a.data->>'title',a.data->>'text') IS DISTINCT FROM
                                (excluded.data->>'title',excluded.data->>'text')
@@ -135,7 +205,10 @@ pub(crate) async fn save_articles(
     )
     .await?;
     tx.execute(
-        "DELETE FROM headline_history WHERE replaced_at < now()-interval '7 days'",
+        "DELETE FROM headline_history WHERE ctid IN (
+            SELECT row_id FROM (SELECT ctid AS row_id,replaced_at,row_number() OVER
+            (PARTITION BY article_id ORDER BY replaced_at DESC) AS position FROM headline_history) ranked
+            WHERE position>64 OR replaced_at<now()-interval '7 days')",
         &[],
     )
     .await?;

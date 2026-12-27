@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AttentionTest {
+    @Test fun thresholdJitterPreservesDwellUntilFocusIsLost() {
+        val exposure = Exposure()
+        assertFalse(exposure.qualifies("x", 64, 100))
+        exposure.observe(setOf("x"), 0L, false)
+        assertTrue(exposure.qualifies("x", 64, 100))
+        assertFalse(exposure.qualifies("x", 59, 100))
+        exposure.reset()
+        assertFalse(exposure.qualifies("x", 64, 100))
+    }
+
     @Test fun onlySustainedVisibleStoriesCountOnce() {
         val exposure = Exposure()
         exposure.observe(setOf("seen"), 0L, false)

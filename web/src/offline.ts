@@ -1,3 +1,4 @@
+import {seconds} from './desk';
 import {
   calendarDay,
   date,
@@ -22,10 +23,10 @@ const escape = (text: string) =>
 
 export type ExportOptions = Partial<
   Record<
-    "noTime" | "neutral" | "current" | "noUrls" | "revisit" | "narrow" | "sans",
+    "printPages" | "noTime" | "neutral" | "current" | "noUrls" | "revisit" | "narrow" | "sans",
     boolean
   >
->;
+> & { editionTitle?:string };
 const fragment = (story: Story) =>
   "story-" +
   Array.from(story.id, (c) => c.codePointAt(0)!.toString(16)).join("-");
@@ -195,7 +196,7 @@ export function offlineEdition(
       append(days, day, storyLink(story));
       const heading = `${date(day, lang)} · ${t(story.country)} · ${escape(story.topic)}`;
       contents.push(
-        `<li>${storyLink(story)}<br><small>${heading} · ${t("sources")} ${register.size} · ${t("compare")} ${count}</small></li>`,
+        `<li>${storyLink(story)}<br><small>${heading} · ${Math.ceil(seconds(story)/60)} min · ${t("sources")} ${register.size} · ${t("compare")} ${count}</small></li>`,
       );
       append(topics, story.topic, storyLink(story));
       const groups = new Map<Story, string[]>();
@@ -218,7 +219,7 @@ export function offlineEdition(
           parent,
           `<li id="${anchor}" value="${n}"><small>[${n}] · ${title(story)}</small>
     <h4>${escape(s.outlet)} · <span lang="${escape(s.lang)}">${escape(s.title)}</span></h4>
-    <small>${date(s.date, lang)} · ${t(s.primary ? "institution" : "origin")} ${escape(s.origin)} · ${escape(s.id)} · ${t("storyVersion")} ${escape(String(parent.version))}</small>
+    <small>${s.update_only ? t("updatedSource")+" · " : ""}${date(s.date, lang)} · ${t(s.primary ? "institution" : "origin")} ${escape(s.joint_agencies?.join(" · ") || s.origin)} · ${escape(s.id)} · ${t("storyVersion")} ${escape(String(parent.version))}</small>
     <small>${blocks.length ? r("excerpt") : t("titleOnly")}</small>
     ${blocks.map((p) => `<p lang="${escape(s.lang)}">${escape(p)}</p>`).join("")}
     ${url ? `<a href="${escape(url)}" rel="noreferrer noopener">${t("original")} · ${r("online")} · ${escape(new URL(url).hostname)}</a>` : ""}
@@ -256,7 +257,7 @@ export function offlineEdition(
    ${i + 1 < stories.length ? `<a rel="next" href="#${fragment(stories[i + 1])}">${t("nextStory")} →</a>` : ""}</footer></article>`;
     })
     .join("");
-  const label = `Riscontro · ${t("saved")} (${stories.length}) · ${calendarDay(now.getTime())}`;
+  const label = escape(options.editionTitle?.trim().slice(0,120)??"") || `Riscontro · ${t("saved")} (${stories.length}) · ${calendarDay(now.getTime())}`;
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
  <meta name="viewport" content="width=device-width, initial-scale=1"><title>${label}</title>
@@ -268,11 +269,12 @@ export function offlineEdition(
  :target{background:#e7f1e9;outline:2px solid currentColor;outline-offset:3px}
  @media screen and (prefers-color-scheme:dark){body{background:#162322;color:#f2efe9}a,h3{color:#89e1ce}:target{background:#24473e}}
  @media(forced-colors:active){:target{outline-color:Highlight}}
- @media print{body{margin:0;max-width:none;background:white;color:black}h1,h2,h3,h4,small{break-after:avoid}p{orphans:3;widows:3}footer,details{display:none}:target{outline:none;background:none}article{break-before:page}}
+ @media print{${options.printPages?"article{break-before:page}":""}article,li{overflow-wrap:anywhere}body{margin:0;max-width:none;background:white;color:black}h1,h2,h3,h4,small{break-after:avoid}p{orphans:3;widows:3}footer,details{display:none}:target{outline:none;background:none}article{break-before:page}}
  </style></head>
- <body id="top"><h1 id="index">${label}</h1>
+ <body id="top">${stories.length?`<a href="#${fragment(stories[0])}">↓ ${title(stories[0])}</a>`:""}<h1 id="index">${label}</h1>
  <small>${live ? t("downloaded") : t("demo")} ${options.noTime ? "" : `· ${now.toLocaleString(lang)} · ${now.toISOString()}`}</small>
  <small>${publications} ${outlets.size} · ${sourceLanguages} ${languages.size} · ${distinctReports} ${reports.size}</small>
+ <small>${({it:"Copia statica. Controlla le rettifiche nell’edizione corrente.",en:"Snapshot. Check the current edition for corrections.",es:"Copia estática. Consulta las correcciones en la edición actual.",fr:"Copie figée. Consultez les corrections dans l’édition actuelle.",de:"Momentaufnahme. Korrekturen stehen in der aktuellen Ausgabe."})[lang]}</small>
  <nav aria-labelledby="index">
    ${directory(r("topics"), topics)}${directory(t("sources"), outlets)}
    ${directory(sourceLanguages, languages)}${directory(byDate, days, (day) => date(day, lang))}
@@ -292,9 +294,8 @@ export function downloadSaved(
   const now = new Date();
   const html = offlineEdition(stories, events, lang, live, now, options);
   const link = document.createElement("a");
-  const url = URL.createObjectURL(
-    new Blob([html], { type: "text/html;charset=utf-8" }),
-  );
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
   const time = [now.getHours(), now.getMinutes(), now.getSeconds()]
     .map((n) => String(n).padStart(2, "0"))
     .join("-");
@@ -308,11 +309,23 @@ export function downloadSaved(
     link.download = filename;
     document.body.append(link);
     link.click();
-    return { url, filename };
+    return { url, filename, blob };
   } catch (error) {
     URL.revokeObjectURL(url);
     throw error;
   } finally {
     link.remove();
   }
+}
+
+// Byte comparison works offline and never parses or uploads the chosen HTML.
+export async function matchesDownload(expected: Blob, candidate: Blob) {
+  if (candidate.size !== expected.size) return false;
+  const step = 64 * 1024;
+  for (let start=0; start<expected.size; start+=step) {
+    const [a,b]=await Promise.all([expected,candidate].map(async file =>
+      new Uint8Array(await file.slice(start,start+step).arrayBuffer())));
+    if (a.length !== b.length || a.some((value,i)=>value!==b[i])) return false;
+  }
+  return true;
 }

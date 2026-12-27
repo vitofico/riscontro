@@ -61,19 +61,76 @@ pub async fn update(
     vectors: &mut HashMap<String, Vec<f32>>,
 ) {
     let mut revisions = REVISIONS.lock().await;
+    static OUTAGE: Mutex<Option<std::time::Instant>> = Mutex::const_new(None);
     let Some(endpoint) = Endpoint::configured() else {
+        *OUTAGE.lock().await = None;
         revisions.clear();
         vectors.clear();
         cache::clear(db).await;
         return;
     };
-    let work = refresh(sources, vectors, &mut revisions, &endpoint, Some(db));
+    if endpoint.revision.trim().is_empty() {
+        static WARN: std::sync::Once = std::sync::Once::new();
+        WARN.call_once(||eprintln!("Set SVINCOLO_EMBEDDINGS_REVISION and change it when retargeting the embedding route to invalidate cached vectors."));
+    }
+    let started = std::time::Instant::now();
+    let mut staged = vectors.clone();
+    let mut next = revisions.clone();
+    let work = refresh(sources, &mut staged, &mut next, &endpoint, Some(db));
     if !matches!(
         tokio::time::timeout(Duration::from_secs(90), work).await,
         Ok(Ok(()))
     ) {
-        eprintln!("Headline embeddings incomplete. Using lexical matching for missing vectors.");
+        vectors.clear();
+        revisions.clear();
+        let since = *OUTAGE.lock().await.get_or_insert(started);
+        eprintln!(
+            "Vector outage lexical_only=true elapsed_ms={}",
+            since.elapsed().as_millis()
+        );
+    } else {
+        eprintln!(
+            "Vector refresh usable={} lexical_only={}",
+            staged.len(),
+            staged.is_empty()
+        );
+        if !staged.is_empty()
+            && let Some(since) = OUTAGE.lock().await.take()
+        {
+            eprintln!("Vector recovery outage_ms={}", since.elapsed().as_millis());
+        }
+        *vectors = staged;
+        *revisions = next;
     }
+}
+
+// Count unique titles before sending any paid request. Bound both the
+// estimated token volume and the item count. An oversized title travels alone.
+fn batch_len(items: &[&Source]) -> usize {
+    let mut budget = 1024usize;
+    for (at, item) in items.iter().take(12).enumerate() {
+        let estimate = item.title.len().div_ceil(3);
+        if estimate > budget {
+            return at.max(1);
+        }
+        budget -= estimate;
+    }
+    items.len().min(12)
+}
+
+fn plan(items: &mut Vec<&Source>, limit: usize, round: usize, copies: impl Fn(&Source) -> bool) {
+    let mut counts = HashMap::new();
+    for s in items.iter() {
+        *counts.entry(&s.lang).or_insert(0usize) += 1;
+    }
+    // Less represented languages go first on the first pass. Move the
+    // starting title across rounds even if the previous first batch failed.
+    items.sort_by_key(|s| (copies(s), counts[&s.lang]));
+    if !items.is_empty() {
+        let offset = round % items.len();
+        items.rotate_left(offset);
+    }
+    items.truncate(limit);
 }
 
 async fn refresh(
@@ -134,6 +191,28 @@ async fn refresh(
         }
         ids.push(&s.id);
     }
+    let pending_ids: usize = by_key.values().map(Vec::len).sum();
+    let distinct = pending.len();
+    let (limit, round) = if db.is_some() {
+        static ROUND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let limit = env::var("SVINCOLO_EMBEDDINGS_MAX_TITLES")
+            .map(|v| v.parse::<usize>().unwrap_or(0))
+            .unwrap_or(usize::MAX);
+        (
+            limit,
+            ROUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        )
+    } else {
+        (usize::MAX, 0)
+    };
+    plan(&mut pending, limit, round, |s| {
+        by_key[&current[&s.id]].len() > 1
+    });
+    eprintln!(
+        "Vector refresh distinct={distinct} duplicate_savings={} deferred={}",
+        pending_ids - distinct,
+        distinct - pending.len()
+    );
     if pending.is_empty() {
         return Ok(());
     }
@@ -144,7 +223,11 @@ async fn refresh(
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|_| ())?;
-    for batch in pending.chunks(12) {
+    let mut rest = pending.as_slice();
+    while !rest.is_empty() {
+        let (batch, tail) = rest.split_at(batch_len(rest));
+        rest = tail;
+        let started = std::time::Instant::now();
         let input: Vec<_> = batch.iter().map(|s| &s.title).collect();
         let mut response=client.post(endpoint.url.clone()).bearer_auth(&endpoint.token)
             .header("x-svincolo-no-retry","true")
@@ -161,6 +244,12 @@ async fn refresh(
             bytes.extend_from_slice(&chunk);
         }
         let embeddings = decode(&bytes, batch.len())?;
+        eprintln!(
+            "Vector request titles={} bytes={} elapsed_ms={}",
+            batch.len(),
+            bytes.len(),
+            started.elapsed().as_millis()
+        );
         if vectors
             .values()
             .next()
@@ -365,5 +454,68 @@ mod tests {
         assert_eq!(total.load(Ordering::SeqCst), initial + 1 + unique(&sources));
         assert_eq!(vectors["syndicated"], vectors[&sources[0].id]);
         task.abort();
+    }
+}
+
+#[test]
+fn plans_bounded_batches_and_rotates_languages() {
+    let sources: Vec<_> = ["en", "en", "en", "fr"]
+        .into_iter()
+        .enumerate()
+        .map(|(id, lang)| Source {
+            id: id.to_string(),
+            lang: lang.into(),
+            title: "a".repeat(1550),
+            ..Default::default()
+        })
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    for round in 0..sources.len() {
+        let mut batch = sources.iter().collect();
+        plan(&mut batch, 2, round, |_| false);
+        assert_eq!(batch.len(), 2);
+        if round == 0 {
+            assert_eq!(batch[0].lang, "fr");
+        }
+        assert_eq!(batch_len(&batch), 1);
+        seen.insert(&batch[0].id);
+    }
+    assert_eq!(seen.len(), 4);
+    let mut batch = sources.iter().collect();
+    plan(&mut batch, 1, 0, |s| s.lang == "fr" || s.id == "0");
+    assert_eq!(batch[0].id, "1");
+}
+
+#[test]
+fn offline_batch_costs() {
+    let Some(path) = std::env::var_os("RISCONTRO_VECTOR_SAMPLE") else {
+        return;
+    };
+    let raw = std::fs::read(path).unwrap();
+    let rows: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let rows = rows["data"].as_array().unwrap();
+    let vectors = decode(&raw, rows.len()).expect("Invalid saved batch");
+    for n in [1, 2, 4, 8, 12] {
+        if n > rows.len() {
+            continue;
+        }
+        let prefix: Vec<_> = rows
+            .iter()
+            .filter(|v| v["index"].as_u64().unwrap() < n as u64)
+            .collect();
+        let body = serde_json::to_vec(&serde_json::json!({"data":prefix})).unwrap();
+        let mut samples = [0u128; 40];
+        for duration in &mut samples {
+            let start = std::time::Instant::now();
+            let parsed = decode(&body, n).unwrap();
+            *duration = start.elapsed().as_micros();
+            assert_eq!(parsed, &vectors[..n]);
+        }
+        samples.sort_unstable();
+        println!(
+            "batch={n} p95_decode_us={} rows_per_second={}",
+            samples[37],
+            n as u128 * 1_000_000 / samples[37].max(1)
+        );
     }
 }

@@ -4,6 +4,46 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecoveryTest {
+    @Test fun reconnectCannotResumeAnInterruptedSpeechRun() {
+        val playback = SpeechRun()
+        val beforeDisconnect = playback.generation
+        playback.cancel()
+        assertFalse(playback.accepts(beforeDisconnect))
+        // Reconnecting produces no new play request. Even after an explicit
+        // new run, delayed utterance callbacks from the old run stay stale.
+        val next = playback.generation
+        assertTrue(playback.accepts(next))
+        assertFalse(playback.accepts(beforeDisconnect))
+    }
+
+    @Test fun distinguishStorageFromIncompatibleData() {
+        assertEquals(R.string.storage_unavailable, unlockProblem(java.io.IOException()))
+        assertEquals(R.string.incompatible_snapshot, unlockProblem(kotlinx.serialization.SerializationException("invalid")))
+    }
+
+    @Test fun aRestartReconstructsTheSameNotificationReceipt() {
+        val previous = receiptKey("one", setOf("a:1","b:1"))
+        assertEquals(previous, receiptKey("one", setOf("b:1","a:1")))
+        assertNotEquals(previous, receiptKey("two", setOf("a:1","b:1")))
+        assertNotEquals(previous, receiptKey("one", setOf("a:1","b:2")))
+    }
+
+    @Test fun oldOfflineSnapshotAndRenamedStoryStayReadable() {
+        val old = """{"edition":{"events":[{"id":"new","aliases":["old"],"version":2,
+          "title":"Headline","date":"2026-03-01","topic":"Local","country":"IT","sources":[]}],
+          "budget":{"spent":0,"limit":5,"automatic":50}},"announced":["old:2"]}"""
+        val state = json.decodeFromString(Snapshot.serializer(), old)
+        assertTrue(state.exportedVersions.isEmpty())
+        assertTrue("new:2" in state.currentReceipts())
+        assertEquals(setOf("new:2"), deliveredIds(state.currentReceipts(), setOf("new:2")) {
+            error("Alias migration posted a duplicate alert")
+        })
+        assertFalse("new:2" in state.copy(announced=setOf("old:1")).currentReceipts())
+        val edition = state.edition!!
+        val split = edition.copy(events=edition.events + edition.events.first().copy(id="another"))
+        assertFalse("new:2" in state.copy(edition=split).currentReceipts())
+    }
+
     @Test fun previousItalianCacheHidesForeignCardsUntilTranslated() {
         val spanish = Source("r", "El Mundo", "es", "Noticias", "2026-12-25", text = "El presidente", local_only = true)
         val old = Story("es", 1, spanish.title, spanish.date, "Esteri", "WORLD", listOf(spanish))

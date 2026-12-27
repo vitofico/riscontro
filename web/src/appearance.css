@@ -384,3 +384,15 @@ dialog {
     max-width: 66px;
   }
 }
+
+:root[data-typeface=device] {
+  --body-face:system-ui,sans-serif;
+  --reading-face:system-ui,sans-serif;
+  --serif:system-ui,sans-serif;
+}
+:root[data-spacing=spaced] article :is(p,blockquote,[data-claim]) { margin-block-end: 1.75em; }
+:root[data-targets=generous] :is(button,select,summary,input:not([type=radio],[type=checkbox])) {
+  min-height:48px;
+  min-width:48px;
+}
+.appearance-preview details p {line-height:1.55;overflow-wrap:anywhere}

@@ -27,7 +27,7 @@ fn normalized(word: &str) -> String {
 
 impl Signature {
     fn new(s: &Source, pivot: Option<&String>) -> Option<Self> {
-        if s.primary || s.social || s.title.contains('?') {
+        if s.clipped_title || s.primary || s.social || s.title.contains('?') {
             return None;
         }
         let words: Terms = s

@@ -1,0 +1,6 @@
+{
+  "base": {"language":"it","saved":["old"],"watch":["Roma"]},
+  "web": {"language":"it","saved":["old"],"watch":["Roma","Lione"],"watchRules":{"Lione":{"titles":true}}},
+  "mobile": {"language":"it","saved":["old","new"],"watch":["Roma"]},
+  "expected": {"language":"it","saved":["old","new"],"watch":["Roma","Lione"],"watchRules":{"Lione":{"titles":true}}}
+}

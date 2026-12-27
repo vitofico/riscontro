@@ -71,6 +71,44 @@ mod lexicon;
 
 pub(super) fn headline(title: &str) -> Terms {
     let mut keys = lexicon::tokens(title);
+    let lower = title.to_lowercase();
+    if lower.contains("madrid")
+        && [
+            "italian official",
+            "portavoz italiano",
+            "funzionario italiano",
+            "responsable italien",
+            "italienischer sprecher",
+        ]
+        .iter()
+        .any(|label| lower.contains(label))
+        && !lower
+            .split_whitespace()
+            .any(|w| matches!(w, "italy" | "italia" | "italie" | "italien"))
+    {
+        keys.remove("italy");
+        keys.insert("spain".into());
+    }
+    if keys.contains("budget") {
+        let words: Vec<_> = lower
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        for pair in words.windows(2) {
+            if matches!(pair[0], "budget" | "bilancio" | "presupuesto" | "haushalt")
+                && pair[1]
+                    .parse::<u16>()
+                    .is_ok_and(|y| (2000..=2100).contains(&y))
+            {
+                keys.insert(format!("bill:budget:{}", pair[1]));
+            }
+        }
+    }
+    if keys.contains("badalona")
+        && (lower.contains("palau olimpic") || lower.contains("palau olímpic"))
+    {
+        keys.insert("barcelona".into());
+    }
     // Containment supports a regional caption paired to a national report.
     // The country alone never establishes an incident.
     for (region, country) in [
@@ -93,9 +131,9 @@ fn eligible(group: &[Source]) -> bool {
     let first = &group[0];
     !first.primary
         && !first.origin.is_empty()
-        && group
-            .iter()
-            .all(|s| !s.primary && s.origin == first.origin && s.outlet == first.outlet)
+        && group.iter().all(|s| {
+            !s.primary && !s.clipped_title && s.origin == first.origin && s.outlet == first.outlet
+        })
 }
 
 fn translation(
@@ -180,6 +218,11 @@ pub(super) fn translations(
                     for b in &group {
                         if a.lang == b.lang {
                             return None;
+                        }
+                        if a.translations.contains(&super::digest(&b.url))
+                            || b.translations.contains(&super::digest(&a.url))
+                        {
+                            continue;
                         }
                         rank =
                             rank.min(translation(a, b, &titles[&a.id], &titles[&b.id], vectors)?);

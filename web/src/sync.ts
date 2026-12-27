@@ -1,4 +1,4 @@
-import { watched, watchLimit } from "./watch";
+import { cleanWatches, watched, watchLimit } from "./watch";
 import { useEffect, useRef, useState } from "react";
 import type { Language } from "./data";
 import type { FollowRule, Profile } from "./profile";
@@ -6,7 +6,7 @@ import type { Requester } from "./session";
 
 export type Preferences = Omit<
   Profile,
-  "signals" | "corrections" | "soften" | "exports"
+  "signals" | "corrections" | "soften" | "exports" | "savedDays" | "savedVersions"
 > & { language: Language };
 export type Revision = { revision: number; profile: Preferences | null };
 export type AccountSync = { api: Requester; id: string; initial: Revision };
@@ -81,6 +81,7 @@ export function preferences(value: unknown, language: Language): Preferences {
     saved: validStrings(p.saved) ? p.saved : [],
     following,
     watch: watched(p.watch),
+    watchRules:cleanWatches(watched(p.watch),p.watchRules),
     pins: validStrings(p.pins)
       ? p.pins.filter((c) => ["IT", "ES", "EU", "WORLD"].includes(c))
       : [],
@@ -111,8 +112,12 @@ export function importedProfile() {
     return null;
   }
 }
-export async function fetchProfile(api: Requester) {
-  const result = await api<Revision>("me/profile");
+export async function fetchProfile(api: Requester, known?: Revision):Promise<Revision> {
+  const result = await api<Revision & {unchanged?: boolean}>("me/profile" + (known ? "?since="+known.revision : ""));
+  if (result.unchanged) {
+    if (!known || known.revision !== result.revision) throw new Error("invalid");
+    return known;
+  }
   if (!Number.isSafeInteger(result.revision) || result.revision < 0)
     throw new Error("invalid");
   if (result.profile) {
@@ -134,20 +139,37 @@ function edits(before: string[], mine: string[], remote: string[]) {
     ]),
   );
 }
+export function watchChoices(before: Preferences, mine: Preferences, remote: Preferences) {
+  return watched(edits(before.watch, mine.watch, remote.watch), 2 * watchLimit);
+}
+
+export function expiryChoices(before:Preferences,mine:Preferences,remote:Preferences){
+  return edits(before.following,mine.following,remote.following).flatMap(id=>{
+    const base=before.rules?.[id]?.until??"", local=mine.rules?.[id]?.until??"", server=remote.rules?.[id]?.until??"";
+    return local!==server && local!==base && server!==base ? [{id, local, server}] : [];
+  });
+}
 export function merge(
   before: Preferences,
   mine: Preferences,
   remote: Preferences,
+  selected?: string[],
+  dates:Record<string,string>={},
 ) {
   // Leave local edits pending and surface the existing sync failure state
   // when combining concurrent additions exceeds the server limit.
-  const watch = watched(edits(before.watch, mine.watch, remote.watch), watchLimit + 1);
-  if (watch.length > watchLimit) throw new Error("watch_limit");
+  const choices = watchChoices(before, mine, remote);
+  const watch = selected === undefined ? choices : choices.filter(item => selected.includes(item));
+  if (watch.length > watchLimit || (selected && watch.length !== selected.length))
+    throw new Error("watch_limit");
   const read = { ...remote.read };
+  // Do not let a clock set far ahead win against a later deliberate read.
+  const ceiling = Date.now()+300000;
+  const time = (stamp:number) => stamp>ceiling ? 0 : stamp;
   for (const id of Object.keys(before.read))
     if (!mine.read[id] && same(read[id], before.read[id])) delete read[id];
   for (const [id, value] of Object.entries(mine.read)) {
-    if (!same(value, before.read[id]) && (!read[id] || read[id].at <= value.at))
+    if (!same(value, before.read[id]) && (!read[id] || time(read[id].at) <= time(value.at)))
       read[id] = value;
   }
   const following = edits(before.following, mine.following, remote.following);
@@ -160,7 +182,7 @@ export function merge(
     merged[id] = {
       confirm:
         local?.confirm !== base?.confirm ? local?.confirm : server?.confirm,
-      until: local?.until !== base?.until ? local?.until : server?.until,
+      until: Object.hasOwn(dates,id) ? dates[id] : local?.until !== base?.until ? local?.until : server?.until,
     };
   }
   const rules = followRules(following, merged);
@@ -171,7 +193,8 @@ export function merge(
     saved: edits(before.saved, mine.saved, remote.saved),
     following,
     watch,
-    pins: edits(before.pins, mine.pins, remote.pins),
+    watchRules:cleanWatches(watch,Object.fromEntries(watch.map(name=>[name,same(mine.watchRules?.[name],before.watchRules?.[name])?remote.watchRules?.[name]:mine.watchRules?.[name]]))),
+    pins: same(mine.pins,before.pins)?remote.pins:edits(before.pins,remote.pins,mine.pins),
     read,
     initialized:
       mine.initialized !== before.initialized
@@ -188,7 +211,7 @@ export function merge(
 }
 export function bounded(p: Preferences) {
   const read = Object.entries(p.read)
-    .sort((a, b) => b[1].at - a[1].at)
+    .sort((a, b) => b[1].at - a[1].at || (a[0]<b[0] ? -1 : a[0]>b[0] ? 1 : 0))
     .slice(0, 500);
   const packed = { ...p, read: Object.fromEntries(read) };
   // Prefer trimming the oldest cursors over losing explicit bookmarks or follows.
@@ -209,7 +232,11 @@ export function useSync(
   lang: Language,
   apply: (p: Preferences) => void,
 ) {
-  const [failed, fail] = useState(false);
+  const [conflict, setConflict] = useState<{next: Revision; choices: string[]; dates:ReturnType<typeof expiryChoices>}>();
+  const [failure, fail] = useState<"conflict" | "size" | "network">();
+  const active = useRef(true);
+  const retryCount = useRef(0);
+  const [acknowledged, setAcknowledged] = useState<number>();
   const [syncing, status] = useState(false);
   const base = useRef(account?.initial.profile ?? preferences(null, lang));
   const revision = useRef(account?.initial.revision ?? 0);
@@ -223,11 +250,19 @@ export function useSync(
     current.current = pref;
     if (account && !same(base.current, pref)) void flush();
   }, [key]);
-  function accept(next: Revision) {
+  function accept(next: Revision, selected?:string[], datesPicked?:Record<string,string>) {
+    if (!active.current) return;
     const remote = next.profile ?? preferences(null, lang);
+    const choices = watchChoices(base.current, current.current, remote);
+    const dates=expiryChoices(base.current,current.current,remote);
+    if (!selected && (dates.length || choices.length > watchLimit)) {
+      setConflict({next, choices,dates});
+      throw new Error("watch_limit");
+    }
+    setConflict(undefined);
     const combined = same(base.current, current.current)
       ? remote
-      : merge(base.current, current.current, remote);
+      : merge(base.current, current.current, remote, selected, datesPicked);
     base.current = remote;
     revision.current = next.revision;
     if (!same(current.current, combined)) {
@@ -241,9 +276,9 @@ export function useSync(
     const { api } = account;
     status(true);
     const task = (async () => {
-      if (refresh) accept(await fetchProfile(api));
+      if (refresh) accept(await fetchProfile(api,{revision:revision.current,profile:base.current}));
       let retries = 0;
-      while (!same(base.current, current.current)) {
+      while (active.current && !same(base.current, current.current)) {
         const sent = current.current;
         try {
           const payload = bounded(sent);
@@ -262,12 +297,22 @@ export function useSync(
             ++retries > 2
           )
             throw error;
-          accept(await fetchProfile(api));
+          if (!active.current) return;
+          await new Promise(resolve=>setTimeout(resolve,50+Math.random()*150));
+          if (active.current) accept(await fetchProfile(api));
         }
       }
-      fail(false);
+      retryCount.current=0;
+      if (active.current) {
+        setAcknowledged(Date.now());
+        fail(undefined);
+      }
     })()
-      .catch(() => fail(true))
+      .catch(error => {
+        retryCount.current++;
+        const code = error instanceof Error ? error.message : "";
+        fail(code==="conflict" || code==="watch_limit" ? "conflict" : code==="profile_size" ? "size" : "network");
+      })
       .finally(() => {
         pending.current = null;
         status(false);
@@ -280,12 +325,62 @@ export function useSync(
     const refresh = () => {
       if (!document.hidden) void flush(true);
     };
+    active.current=true;
     window.addEventListener("focus", refresh);
-    const timer = setInterval(refresh, 60000);
+    window.addEventListener("online", refresh);
+    let timer:number;
+    function schedule(){
+      timer=window.setTimeout(async()=>{
+        if (!document.hidden && account) {
+          await sharePoll(account.id, () => revision.current, async () => {
+            if (!active.current || pending.current || document.hidden) return false;
+            await flush(true);
+            return retryCount.current===0;
+          });
+        }
+        if (active.current) schedule();
+      },60000*2**Math.min(4,retryCount.current));
+    }
+    schedule();
     return () => {
+      active.current=false;
       window.removeEventListener("focus", refresh);
-      clearInterval(timer);
+      window.removeEventListener("online", refresh);
+      window.clearTimeout(timer);
     };
   }, []);
-  return { failed, syncing, retry: () => void flush(true) };
+  function resolve(selected: string[], picked:Record<string,string>) {
+    if (!conflict || pending.current || selected.length > watchLimit) return;
+    const choices = watchChoices(base.current, current.current, conflict.next.profile ?? preferences(null,lang));
+    const dates=expiryChoices(base.current,current.current,conflict.next.profile??preferences(null,lang));
+    if (!same(dates,conflict.dates) || !same(choices, conflict.choices)) {
+      void flush(true);
+      return;
+    }
+    if(dates.some(({id,local,server})=>![local,server].includes(picked[id]))) return;
+    accept(conflict.next, selected,picked);
+    void flush();
+  }
+  return { acknowledged, conflict, resolve, failure, failed:!!failure, syncing, retry: () => void flush(true) };
+}
+
+// Store only the time and revision. A tab with an older revision must still
+// fetch its own authenticated copy. Focus and reconnect always bypass this.
+export async function sharePoll(id:string, revision:()=>number, poll:()=>Promise<boolean>){
+  const key="riscontro.poll.1."+id;
+  if (!navigator.locks) { await poll(); return; }
+  let started=false;
+  try {
+    await navigator.locks.request(key, async()=>{
+      started=true;
+      try {
+        const last=JSON.parse(localStorage.getItem(key) || "null");
+        const elapsed=Date.now()-last?.time;
+        if(last?.revision===revision() && elapsed>=0 && elapsed<55000) return;
+      } catch { /* Storage is optional. */ }
+      if(await poll()){
+        try { localStorage.setItem(key,JSON.stringify({time:Date.now(),revision:revision()})); } catch { /* private browsing */ }
+      }
+    });
+  } catch { if(!started) await poll(); }
 }

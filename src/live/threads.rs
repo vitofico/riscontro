@@ -74,6 +74,29 @@ fn relation(a: &Terms, b: &Terms, same_day: bool, score: f32) -> Option<(usize, 
     Some((rank, reason))
 }
 
+fn intraday(a: &str, b: &str) -> std::cmp::Ordering {
+    match (
+        chrono::DateTime::parse_from_rfc3339(a),
+        chrono::DateTime::parse_from_rfc3339(b),
+    ) {
+        (Ok(a), Ok(b)) => a.cmp(&b),
+        _ => std::cmp::Ordering::Equal,
+    }
+}
+
+#[test]
+fn same_day_direction_needs_two_known_times() {
+    let early = "2026-03-01T10:00:00+02:00";
+    let late = "2026-03-01T09:00:00Z";
+    assert!(intraday(early, late).is_lt());
+    assert!(intraday(late, early).is_gt());
+    assert!(intraday(early, "").is_eq());
+    assert_eq!(
+        kind(&Terms::new(), &Terms::new(), "topic", intraday(early, "")),
+        "related"
+    );
+}
+
 fn kind(source: &Terms, target: &Terms, reason: &str, order: std::cmp::Ordering) -> &'static str {
     if target.contains("phonecall") && reason == "truce" {
         return "reaction";
@@ -100,7 +123,33 @@ fn kind(source: &Terms, target: &Terms, reason: &str, order: std::cmp::Ordering)
 }
 
 pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
+    #[cfg(not(test))]
+    let reservation = 130;
+    #[cfg(test)]
+    let reservation = match std::env::var("RISCONTRO_REPLAY_RESERVATION").as_deref() {
+        Ok("125") => 125,
+        Ok("135") => 135,
+        _ => 130,
+    };
     let mut index = Index::default();
+    let corrected: Vec<_> = cards
+        .iter()
+        .map(|card| {
+            card.sources.iter().any(|s| {
+                let lower = s.title.to_lowercase();
+                [
+                    "correction:",
+                    "rettifica:",
+                    "corrección:",
+                    "rectificatif:",
+                    "korrektur:",
+                    "erratum:",
+                ]
+                .iter()
+                .any(|prefix| lower.starts_with(prefix))
+            })
+        })
+        .collect();
     let mut edges = Vec::new();
     for (i, tokens) in terms.iter().enumerate() {
         let mut candidates = Vec::new();
@@ -128,7 +177,22 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
             ) {
                 #[cfg(test)]
                 super::replay::record("thread", &previous.sources, &cards[i].sources, "outranked");
-                candidates.push((rank, j, reason));
+                // Promote only already qualified relations. A correction label
+                // on its own must never link two otherwise unrelated stories.
+                let priority = if corrected[i] || corrected[j] {
+                    1000
+                } else {
+                    0
+                };
+                let milestone = if has(
+                    &terms[j],
+                    "implementation implemented attuazione aplicacion entrata vigueur inkrafttreten",
+                ) {
+                    25
+                } else {
+                    0
+                };
+                candidates.push((priority + rank + milestone, j, reason));
             }
         }
         candidates.sort_unstable_by(|a, b| b.cmp(a));
@@ -141,19 +205,72 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
                 chosen.push((rank, j, reason));
             }
         }
+        if policy.len() > 1 {
+            for branch in ["budget", "decree"] {
+                if chosen.len() < limit
+                    && let Some(&first) = candidates
+                        .iter()
+                        .filter(|x| x.2 == branch && x.0 >= reservation)
+                        .min_by_key(|x| {
+                            (
+                                &cards[x.1].date,
+                                &cards[x.1].sources[0].published_at,
+                                &cards[x.1].id,
+                            )
+                        })
+                    && !chosen.contains(&first)
+                {
+                    chosen.push(first);
+                }
+            }
+        }
         if chosen.len() < limit
             && !tokens.contains("budget")
-            && let Some(&first) = candidates.iter().filter(|x| x.0 >= 130).min_by_key(|x| x.1)
+            && let Some(&first) = candidates
+                .iter()
+                .filter(|x| x.0 >= reservation)
+                .min_by_key(|x| x.1)
             && !chosen.contains(&first)
         {
             chosen.push(first);
         }
-        for candidate in candidates {
+        for &candidate in &candidates {
             if chosen.len() == limit {
                 break;
             }
+            if candidate.0 < 1000
+                && has(
+                    &terms[candidate.1],
+                    "reaction reactions comment reactions reacciones reazioni reaktionen",
+                )
+                && chosen.iter().any(|&(_, other, branch)| {
+                    branch == candidate.2
+                        && has(
+                            &terms[other],
+                            "reaction reactions comment reacciones reazioni reaktionen",
+                        )
+                })
+            {
+                continue;
+            }
             if !chosen.contains(&candidate) {
                 chosen.push(candidate);
+            }
+        }
+        #[cfg(test)]
+        for &(rank, j, reason) in &candidates {
+            if !chosen.contains(&(rank, j, reason)) {
+                super::replay::edge(
+                    &cards[i],
+                    &cards[j],
+                    rank,
+                    reason,
+                    if rank < reservation {
+                        "not-reserved"
+                    } else {
+                        "branch-cap"
+                    },
+                );
             }
         }
         for (rank, j, reason) in chosen {
@@ -165,25 +282,68 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
     // early, weaker connections cannot crowd out a later strong update.
     edges.sort_unstable_by(|a, b| b.cmp(a));
     let mut neighbors = vec![vec![]; cards.len()];
-    for (_, i, j, reason) in edges {
+    for (_rank, i, j, reason) in edges {
+        #[cfg(test)]
+        super::replay::edge(
+            &cards[i],
+            &cards[j],
+            _rank,
+            reason,
+            if neighbors[i].len() < 6 && neighbors[j].len() < 6 {
+                "selected"
+            } else {
+                "endpoint-cap"
+            },
+        );
         if neighbors[i].len() < 6 && neighbors[j].len() < 6 {
             #[cfg(test)]
             super::replay::record("thread", &cards[j].sources, &cards[i].sources, "selected");
             neighbors[i].push((j, reason));
             neighbors[j].push((i, reason));
+        } else {
+            // Navigation only. Never count overflow links as evidence or follows.
+            for (from, to) in [(i, j), (j, i)] {
+                if cards[from].more_history.len() < 24 {
+                    let id = cards[to].id.clone();
+                    cards[from].more_history.push(id);
+                }
+            }
         }
     }
     for (i, mut neighbors) in neighbors.into_iter().enumerate() {
-        neighbors
-            .sort_unstable_by_key(|&(j, _)| (&cards[j].date, &cards[j].sources[0].published_at, j));
+        neighbors.sort_unstable_by_key(|&(j, _)| {
+            (
+                &cards[j].date,
+                &cards[j].sources[0].published_at,
+                &cards[j].id,
+            )
+        });
         for (j, reason) in neighbors {
-            let order = cards[i].date.cmp(&cards[j].date);
+            let order = cards[i].date.cmp(&cards[j].date).then_with(|| {
+                let a = &cards[i].sources[0];
+                let b = &cards[j].sources[0];
+                if a.update_only || b.update_only {
+                    std::cmp::Ordering::Equal
+                } else {
+                    intraday(&a.published_at, &b.published_at)
+                }
+            });
             let id = cards[j].id.clone();
             cards[i].timeline.push(id.clone());
+            let historical = cards[i]
+                .sources
+                .iter()
+                .chain(&cards[j].sources)
+                .any(|s| super::retrospective(&s.title));
             cards[i].links.push(Link {
                 id,
                 reason: reason.into(),
-                kind: kind(&terms[i], &terms[j], reason, order).into(),
+                kind: if historical {
+                    "related"
+                } else {
+                    kind(&terms[i], &terms[j], reason, order)
+                }
+                .into(),
             });
         }
     }

@@ -467,6 +467,8 @@ mod tests {
         assert!(insufficient(&event(vec![item]), &[]));
         let mut wiki = rich_report("Wikipedia");
         wiki.title = "Jean Dupont".into();
+        wiki.reference_kind = "encyclopedia".into();
+        wiki.outlet = "Renamed encyclopedia".into();
         wiki.context_only = true;
         let mut search = event(vec![
             source("one", "Jean Dupont announces tax policy"),
@@ -654,6 +656,7 @@ mod tests {
                         s.title.clone()
                     },
                     translation: None,
+                    translation_withheld: false,
                 })
                 .collect(),
             ..Default::default()
@@ -681,6 +684,7 @@ mod tests {
                 source: "main".into(),
                 text: e.sources[0].title.clone(),
                 translation: None,
+                translation_withheld: false,
             }],
             ..Default::default()
         }];

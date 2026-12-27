@@ -23,12 +23,17 @@ internal fun EditionList(
     title: String,
     busy: Boolean,
     refresh: () -> Job,
+    exposure: Exposure? = null,
     content: LazyListScope.() -> Unit
 ) {
     val state = rememberPullToRefreshState()
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     val label = tr(R.string.refresh)
+    // The pull indicator floats over the top cards. Avoid counting them
+    // while the list is obscured, including during the return animation.
+    if (exposure != null && !refreshing && state.distanceFraction == 0f)
+        ObserveEdition(list, exposure)
 
     fun requestRefresh(): Boolean {
         if (busy || refreshing) return false

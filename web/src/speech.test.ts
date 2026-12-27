@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { chosenVoices, duration, remainingSeconds, voiceGroups } from "./speech";
+import { passages, chosenVoices, duration, remainingSeconds, voiceGroups } from "./speech";
 
 it("honors per-language preferences only while that local voice is installed", () => {
   const voice = (lang: string, voiceURI: string, localService = true) =>
@@ -22,4 +22,44 @@ it("estimates remaining time from the current passage at the chosen rate", () =>
   expect(remainingSeconds(items, 1, 2, 1, true)).toBe(1);
   expect(remainingSeconds(items, 2, 2, 1, false)).toBe(1);
   expect(duration(65)).toBe("1:05");
+});
+
+it("keeps an amount with its unit and reads only the link host",()=>{
+ const speech=passages("a".repeat(176)+" 25 EUR total https://example.org/story/extension");
+ expect(speech[1]).toBe("25 EUR total example.org");
+ expect(passages("a".repeat(125)+", "+"b ".repeat(45))[0].endsWith(",")).toBe(true);
+});
+
+import { regionalVoice, fitQueue } from "./speech";
+
+it("matches regional local voices before a base-language fallback",()=>{
+  const voices=["es-ES","es-MX","es_AR"].map(lang=>({lang,localService:lang!=="es_AR"}));
+  expect(regionalVoice(voices,"ES_mx")).toBe(voices[1]);
+  expect(regionalVoice(voices,"es-AR")).toBe(voices[0]);
+});
+it("fits complete stories into a time budget at the chosen speed",()=>{
+  const items=[120,30,1].map(n=>({text:"word ".repeat(n)}));
+  expect(fitQueue(items,1,1)).toEqual(items.slice(0,2));
+  expect(fitQueue(items,1,2)).toEqual(items);
+  expect(fitQueue(items,1,.5)).toEqual([]);
+  expect(passages("One\n\nTwo")).toEqual(["One","Two"]);
+});
+
+import {pronounce,measuredRate,positionKey} from "./speech";
+it("spells local initials without splitting acronyms spoken as words",()=>{
+  expect(pronounce("EU NATO US","en-US")).toBe("E U NATO U S");
+  expect(pronounce("UE ONU BCE","es")).toBe("U E ONU B C E");
+});
+it("learns only from plausible complete passages and rejects stale positions",()=>{
+  let speed=150;
+  for(let n=0;n<12;n++)speed=measuredRate(speed,"one two three four five",3,1);
+  expect(speed).toBeCloseTo(100,-1);
+  expect(measuredRate(speed,"one",60,1)).toBe(speed);
+  expect(positionKey("e",1,"es",["x"])).not.toBe(positionKey("e",2,"es",["x"]));
+  expect(positionKey("e",1,"es",["x"])).not.toBe(positionKey("e",1,"es",["y"]));
+});
+
+import {paragraphEnds} from "./speech";
+it("pauses only after a paragraph even with duplicate sentences",()=>{
+  expect([...paragraphEnds("First. Same.\nSame. Final.")]).toEqual([1,3]);
 });

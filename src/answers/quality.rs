@@ -14,18 +14,88 @@ struct Detail {
     statements: usize,
 }
 
+// Keep decimal points and digit grouping inside a statement.
+fn statements(text: &str) -> impl Iterator<Item = &str> {
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    (0..=bytes.len()).filter_map(move |i| {
+        if i < start {
+            return None;
+        }
+        let mut end = match bytes.get(i) {
+            Some(b'.')
+                if text[start..i]
+                    .split_whitespace()
+                    .next_back()
+                    .is_some_and(|s| {
+                        matches!(
+                            s,
+                            "Dr" | "Dott"
+                                | "Prof"
+                                | "Mr"
+                                | "Mrs"
+                                | "Ms"
+                                | "Sr"
+                                | "Sra"
+                                | "Mme"
+                                | "Sig"
+                                | "Dra"
+                        )
+                    }) =>
+            {
+                return None;
+            }
+            None => i,
+            Some(b'.')
+                if i > 0
+                    && bytes[i - 1].is_ascii_digit()
+                    && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) =>
+            {
+                return None;
+            }
+            Some(b'.' | b'!' | b'?' | b'\n') => i + 1,
+            _ => return None,
+        };
+        for c in text[end..]
+            .chars()
+            .take_while(|c| matches!(c, '”' | '’' | '»' | '"' | ')'))
+        {
+            end += c.len_utf8();
+        }
+        let sentence = &text[start..end];
+        start = end;
+        (!sentence.is_empty()).then_some(sentence)
+    })
+}
+
+#[test]
+fn decimal_statements() {
+    for number in ["3.5", "3,5", "1.234,56"] {
+        let s = format!("È aumentato del {number} per cento. Fine!");
+        assert_eq!(
+            statements(&s).collect::<Vec<_>>(),
+            [&s[..s.len() - 6], " Fine!"]
+        );
+    }
+}
+
 impl Detail {
     fn from(p: &Passage<'_>) -> Self {
         let title = terms(p.title);
         let mut detail = Self::default();
         // RSS descriptions often end mid-sentence or with a subscription
         // prompt. Never count that tail, even when repeated on other sites.
-        let text = p.text.split("...").next().unwrap_or_default();
+        let clean = p.text.replace("[…]", " ").replace("[...]", " ");
+        let text = clean.split("...").next().unwrap_or_default();
         let text = text.split('…').next().unwrap_or_default();
-        let clipped = text.len() != p.text.len();
-        for sentence in text.split_inclusive(['.', '!', '?', ';', '\n']) {
-            let sentence = sentence.trim();
-            if clipped && !sentence.ends_with(['.', '!', '?', ';']) {
+        let clipped = text.len() != clean.len();
+        for sentence in statements(text) {
+            let sentence = facts_before_cta(sentence.trim());
+            if clipped
+                && !sentence
+                    .trim_end_matches(['”', '’', '»', '"', ')'])
+                    .ends_with(['.', '!', '?'])
+            {
                 continue;
             }
             if !quotable(sentence) || teaser(sentence) {
@@ -64,15 +134,47 @@ impl Detail {
     }
 }
 
+fn facts_before_cta(s: &str) -> &str {
+    [
+        " Subscribe now",
+        " Read more",
+        " Leggi tutto",
+        " Suscríbete",
+        " Abonnez-vous",
+        " Jetzt abonnieren",
+    ]
+    .iter()
+    .filter_map(|button| s.find(button))
+    .min()
+    .map(|end| s[..end].trim_end_matches([' ', '·', '|', '—']))
+    .unwrap_or(s)
+}
 fn teaser(sentence: &str) -> bool {
     let lower = sentence.to_lowercase().replace('’', "'");
+    if [
+        "foto:",
+        "bild:",
+        "bildquelle:",
+        "fotonachweis:",
+        "aufnahme:",
+        "symbolfoto:",
+    ]
+    .iter()
+    .any(|label| lower.starts_with(label))
+        || lower.starts_with("subscribe ")
+        || lower.contains("subscribe now")
+        || lower.contains("subscribe to our")
+        || lower.contains("our newsletter")
+        || lower.starts_with("newsletter:")
+    {
+        return true;
+    }
     [
         "read more",
         "find out more",
         "everything you need to know",
         "full article",
         "click here",
-        "subscribe",
         "sign up",
         "watch the video",
         "leggi anche",
@@ -94,7 +196,14 @@ fn teaser(sentence: &str) -> bool {
         "weiterlesen",
         "mehr erfahren",
         "abonnieren",
-        "newsletter",
+        "all rights reserved",
+        "terms and conditions",
+        "tutti i diritti riservati",
+        "todos los derechos reservados",
+        "tous droits réservés",
+        "alle rechte vorbehalten",
+        "bildnachweis",
+        "foto mit freundlicher genehmigung",
         "originally published",
         "image courtesy",
         "used with permission",
@@ -119,7 +228,7 @@ fn teaser(sentence: &str) -> bool {
 }
 
 fn reference(p: &Passage<'_>) -> bool {
-    p.context_only || matches!(p.outlet, "Wikipedia" | "Europe PMC" | "GOV.UK")
+    p.context_only
 }
 
 fn independent(a: &Passage<'_>, b: &Passage<'_>) -> bool {
@@ -144,7 +253,7 @@ pub(super) fn enough(items: &[Passage<'_>], current: &str) -> bool {
         let detail = Detail::from(p);
         if reference(p) {
             if detail.substantial() {
-                let subject = (p.outlet == "Wikipedia").then(|| coverage_terms(p.title));
+                let subject = p.encyclopedia.then(|| coverage_terms(p.title));
                 context.push((
                     coverage_terms(&format!("{} {}", p.title, p.text)),
                     subject,
@@ -166,7 +275,7 @@ pub(super) fn enough(items: &[Passage<'_>], current: &str) -> bool {
             // The station feed is already matched to a specific incident by
             // research::space across languages, including translated titles.
             let station =
-                b.event != current && b.primary && b.outlet == "NASA" && b.origin == "NASA";
+                b.event != current && b.primary && b.role == "station" && b.origin == "NASA";
             let statistic = b.event != current
                 && b.primary
                 && b.outlet == "Istat"
@@ -216,4 +325,25 @@ pub(super) fn enough(items: &[Passage<'_>], current: &str) -> bool {
         }
     }
     false
+}
+
+#[test]
+fn distinguish_subscription_coverage_from_promotions() {
+    assert!(!teaser(
+        "The newsletter regulation passed after a public hearing."
+    ));
+    assert!(!teaser("Twelve thousand readers subscribed last year."));
+    assert!(teaser("Subscribe now for details."));
+    assert!(teaser("Bildnachweis: Redaktion."));
+}
+
+#[test]
+fn attribution_and_enumerations_keep_sentence_boundaries() {
+    let sentence = "Dr. Rossi said “One, two; three.”";
+    assert_eq!(statements(sentence).collect::<Vec<_>>(), [sentence]);
+    assert!(teaser("Bildquelle: Deutsche Presse Agentur"));
+    assert_eq!(
+        facts_before_cta("The town voted today | Subscribe now"),
+        "The town voted today"
+    );
 }

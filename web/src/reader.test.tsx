@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { calendarDay, type Article, type Story, type Claim } from "./data";
 import { translate } from "./i18n";
-import { Ask, Claims, Evidence } from "./Reader";
+import { Ask, Claims, Evidence, SourceReading } from "./Reader";
 import { ExportSaved } from "./ExportSaved";
 import { SocialDesk } from "./SocialDesk";
 import { AskEdition, WatchSettings } from "./coverageTools";
@@ -77,7 +77,8 @@ it("masks sensitive story previews even inside collapsed controls and warns befo
       <ExportSaved {...props} stories={events} live onDownload={() => {}} />
     </>);
     expect(html).not.toContain(title);
-    expect(html.split(translate(lang)("clipWatch"))).toHaveLength(4);
+    // The change manifest must mask its copy of the title too.
+    expect(html.split(translate(lang)("clipWatch"))).toHaveLength(5);
     expect(html).toContain(readerCopy(lang)("fullExport"));
     const plain = renderToStaticMarkup(<SocialDesk {...props} soften={false}
       posts={posts} explore={() => null} />);
@@ -425,4 +426,13 @@ it("shows a linked official record without a numeric score and keeps uncertain d
   expect(html).toContain('href="https://example.org');
   expect(html).toContain("Effetti incerti");
   expect(html).not.toContain("/4");
+});
+
+it("shows the original decimal with a warning for rejected source previews",()=>{
+  for(const lang of ["en","it"] as const){
+    const html=renderToStaticMarkup(<SourceReading sources={[source]} lang={lang}
+      items={[{id:source.id,headline:false,translated:false,text:"Tasa 10,5%",translation_withheld:true}]} />);
+    expect(html).toContain("Tasa 10,5%");
+    expect(html).toContain(lang==="en"?"Translation failed validation":"Traduzione non convalidata");
+  }
 });

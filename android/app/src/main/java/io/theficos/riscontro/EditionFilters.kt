@@ -41,8 +41,7 @@ internal data class Refinements(
     }
 }
 
-private val marketSectors = setOf("Stocks and bonds", "Companies", "Macroeconomics",
-    "Commodities", "Currencies and crypto", "Personal finance")
+private val marketSectors = setOf("Stocks and bonds", "Companies", "Macroeconomics", "Commodities", "Currencies and crypto", "Personal finance", "Fixed income", "Equities", "Digital assets", "Foreign exchange")
 
 internal fun topicLabels(stories: List<Story>) = buildMap {
     for (story in stories) {
@@ -57,7 +56,7 @@ internal fun refineEdition(base: List<Story>, profile: Profile, filters: Refinem
     if (filters.count == 0) return base
     val matches = base.filter { story ->
         (!filters.multiple || story.originCount >= 2) &&
-            (!filters.unread || story.lastCursor(profile)?.version != story.version) &&
+            (!filters.unread || story.lastCursor(profile)?.version != story.readingVersion) &&
             (!filters.saved || story.saved(profile)) &&
             (!filters.followed || story.threadFollowed(profile)) &&
             (filters.topic.isEmpty() || story.readingTopic() == filters.topic ||
@@ -169,7 +168,7 @@ internal fun StoryDateline(story: Story) {
     val locale = LocalReaderResources.current.configuration.locales[0]
     val section = listOf(localCountry(story.country), story.topic).filter(String::isNotBlank).distinct()
     val colors = MaterialTheme.colorScheme
-    val date = displayDay(story.localDay())
+    val date = story.reportDate()
     Text(buildAnnotatedString {
         if (section.isNotEmpty()) {
             withStyle(SpanStyle(color = colors.primary, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)) {
@@ -194,7 +193,7 @@ internal fun CardStatus(story: Story, profile: Profile) {
     val status = listOfNotNull(
         if (story.saved(profile)) tr(R.string.refine_saved) else null,
         if (story.threadFollowed(profile)) tr(R.string.refine_followed) else null,
-        if (read == null) null else tr(if (read.version == story.version) R.string.refine_read else R.string.refine_updated)
+        if (read == null) null else tr(if (read.version == story.readingVersion) R.string.refine_read else R.string.refine_updated)
     )
     Text(buildAnnotatedString {
         story.sources.firstOrNull()?.outlet?.takeIf(String::isNotBlank)?.let {
@@ -207,4 +206,16 @@ internal fun CardStatus(story: Story, profile: Profile) {
             withStyle(SpanStyle(color = colors.primary)) { append(" · " + status.joinToString(" · ")) }
         }
     }, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+}
+
+@Composable
+internal fun Story.reportDate(): String {
+    val reports = sources.filter { !it.social && it.date == date }
+    val day = displayDay(localDay())
+    return when {
+        reports.isEmpty() -> day
+        reports.all { it.retrospective } -> tr(R.string.retrospective) + " · " + day
+        reports.all { it.update_only || it.retrospective } -> tr(R.string.update_only) + " · " + day
+        else -> day
+    }
 }

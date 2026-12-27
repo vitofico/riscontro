@@ -439,13 +439,13 @@ export function AccountButton({
   openRef,
   lang,
   access,
-  syncing,
+  syncing,acknowledged,
   failed,
   importData,
 }: {
   lang: Language;
   access: Access;
-  syncing: boolean;
+  syncing: boolean; acknowledged?:number;
   failed: boolean;
   openRef: React.Ref<() => void>;
   importData?: () => void;
@@ -533,6 +533,8 @@ export function AccountButton({
           {user.linked && <small>{a("connected")}</small>}
         </div>
         <small>{a("syncNote")}</small>
+        <small>{({en:"Up to 500 recent reading records sync. Older stories may appear unread.",it:"Si sincronizzano fino a 500 letture recenti. Le notizie precedenti possono apparire non lette.",es:"Se sincronizan hasta 500 lecturas. Las anteriores pueden aparecer sin leer.",fr:"Jusqu’à 500 lectures sont synchronisées. Les précédentes peuvent apparaître non lues.",de:"Bis zu 500 Leseeinträge werden synchronisiert. Ältere Artikel können ungelesen erscheinen."})[lang]}</small>
+        {acknowledged && <small>{({en:"Last confirmed",it:"Ultima conferma",es:"Última confirmación",fr:"Dernière confirmation",de:"Zuletzt bestätigt"})[lang]} · {new Date(acknowledged).toLocaleString(lang)}</small>}
         {failed && <p className="alert" role="alert">{a("syncError")}</p>}
         {syncing && <small role="status">{a("syncing")}</small>}
         {error && (

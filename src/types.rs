@@ -1,6 +1,34 @@
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Source {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title_fingerprint: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub change_window: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reference_kind: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lookup_terms: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub publisher_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin_basis: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source_time: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub credit_kind: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub translations: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joint_agencies: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update_only: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retrospective: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clipped_title: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editorial_end: Option<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub context_only: bool,
     #[serde(default)]
@@ -89,6 +117,8 @@ pub fn evidence_version(sources: &[Source]) -> i32 {
 pub struct CitedPassage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translation: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub translation_withheld: bool,
     pub source: String,
     pub text: String,
 }
@@ -112,6 +142,8 @@ pub struct Claim {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Event {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub series_id: String,
     // Presentation only. Original evidence and revision identifiers stay intact.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub display_lang: String,
@@ -121,6 +153,10 @@ pub struct Event {
     pub places: Vec<String>,
     #[serde(default)]
     pub aliases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub possible_predecessors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_history: Vec<String>,
     #[serde(default)]
     pub topic_key: String,
     #[serde(default)]
@@ -141,6 +177,8 @@ pub struct Event {
     pub classification_basis: String,
     pub id: String,
     pub version: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_version: Option<i32>,
     pub date: String,
     pub country: String, // ES IT EU WORLD
     pub topic: String,   // localized
@@ -194,10 +232,15 @@ impl Event {
         if !self.comparable() {
             return false;
         }
-        let latest = self
+        let dated = self
             .sources
             .iter()
-            .filter(|s| s.date == self.date && !s.primary && !s.social)
+            .filter(|s| s.date == self.date && !s.primary && !s.social);
+        if dated.clone().all(|s| s.update_only || s.retrospective) {
+            return false;
+        }
+        let latest = dated
+            .filter(|s| !s.update_only && !s.retrospective)
             .filter_map(|s| chrono::DateTime::parse_from_rfc3339(&s.published_at).ok())
             .max();
         match latest {
@@ -207,6 +250,22 @@ impl Event {
     }
     pub fn comparable(&self) -> bool {
         self.reporting_origins() >= 2
+    }
+}
+
+impl Source {
+    /// Legacy snapshots predate explicit provider roles.
+    pub(crate) fn evidence_role(&self) -> &str {
+        if !self.reference_kind.is_empty() {
+            return &self.reference_kind;
+        }
+        match self.outlet.as_str() {
+            "Wikipedia" => "encyclopedia",
+            "Europe PMC" => "literature",
+            "GOV.UK" => "government",
+            "NASA" if self.primary && self.origin == "NASA" => "station",
+            _ => "",
+        }
     }
 }
 
@@ -247,7 +306,70 @@ mod tests {
         assert!(!event.recent_comparison(now));
         event.sources[0].published_at = "2026-03-02T22:00:00Z".into();
         assert!(event.recent_comparison(now));
+        event.sources[0].update_only = true;
+        assert!(!event.recent_comparison(now));
+        event.sources[0].update_only = false;
+        event.sources[0].retrospective = true;
+        assert!(!event.recent_comparison(now));
         event.sources.last_mut().unwrap().outlet = " NEWSROOM ".into();
         assert!(!event.comparable());
     }
+}
+
+// Keep the full evidence digest for citations and cache keys. Only the read
+// cursor may survive typography-only edits, never a changed question or number.
+pub fn reading_revision(old: &Event, new: &Event) -> Option<i32> {
+    if old.version == new.version {
+        return old.read_version;
+    }
+    if old.sources.len() != new.sources.len() {
+        return None;
+    }
+    fn clean(s: &str) -> String {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace(['“', '”'], "\"")
+            .replace('’', "'")
+            .trim_end_matches('.')
+            .to_string()
+    }
+    let mut previous: Vec<_> = old.sources.iter().collect();
+    previous.sort_by_key(|s| &s.id);
+    let mut current: Vec<_> = new.sources.iter().collect();
+    current.sort_by_key(|s| &s.id);
+    for (a, b) in previous.into_iter().zip(current) {
+        if clean(&a.title) != clean(&b.title) || clean(&a.text) != clean(&b.text) {
+            return None;
+        }
+        let mut x = a.evidence();
+        x.title = &b.title;
+        x.text = &b.text;
+        if serde_json::to_value(x).ok() != serde_json::to_value(b.evidence()).ok() {
+            return None;
+        }
+    }
+    Some(old.read_version.unwrap_or(old.version))
+}
+
+#[test]
+fn punctuation_preserves_read_without_reusing_evidence() {
+    let old = Event {
+        version: 7,
+        sources: vec![Source {
+            title: "Price 10.5".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut new = old.clone();
+    new.version = 8;
+    new.sources[0].title.push('.');
+    assert_eq!(reading_revision(&old, &new), Some(7));
+    assert_ne!(
+        evidence_version(&old.sources),
+        evidence_version(&new.sources)
+    );
+    new.sources[0].title = "Price 105".into();
+    assert_eq!(reading_revision(&old, &new), None);
 }

@@ -92,6 +92,25 @@ class ComparisonReaderTest {
         edition = Edition(stories.toList(), Budget(0, 10, 0), route = "mock", live = true, managed = true)
     ), ready = true)
 
+    @Test fun declinedDecimalTranslationShowsOriginalWithWarning() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val item = json.decodeFromString<ReadingItem>(
+                    """{"id":"r","text":"Tasa 10,5%","headline":false,"translated":false,"translation_withheld":true}"""
+                )
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        Column(Modifier.safeDrawingPadding()) {
+                            SourceReading(listOf(item), mapOf("r" to source.copy(lang="es", text=item.text)))
+                        }
+                    }
+                }
+            }
+            awaitText("Translation failed validation")
+            awaitText("Tasa 10,5%")
+        }
+    }
+
     @Test fun selectNewsTextToStartAnEditableTranslation() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->

@@ -1,5 +1,6 @@
 package io.theficos.riscontro
 
+import okio.buffer
 import java.io.IOException
 import java.net.URI
 import java.security.MessageDigest
@@ -49,14 +50,40 @@ internal val defaultHttp = OkHttpClient.Builder()
 internal val inferenceHttp = defaultHttp.newBuilder()
     .readTimeout(70, TimeUnit.SECONDS).callTimeout(75, TimeUnit.SECONDS).build()
 
+internal val conditionalCount = java.util.concurrent.atomic.AtomicLong()
+internal val recoveryCount = java.util.concurrent.atomic.AtomicLong()
+
 internal class Api(
     private val host: String,
     private val session: Session? = null,
-    private val http: Call.Factory = defaultHttp
+    private val http: Call.Factory = defaultHttp,
+    private val progress: (Int) -> Unit = {},
+    private val active: (Call?) -> Unit = {}
 ) {
     init { require(origin(host) == host && (session == null || session.origin == host)) }
 
-    private class Reply(val first: String, val cookie: Cookie?, val tag: String?, val unchanged: Boolean = false)
+    private class Reply(val first: String, val cookie: Cookie?, val tag: String?, val unchanged: Boolean = false, val edition: Edition? = null)
+
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    internal fun streamEdition(body: ResponseBody): Edition {
+        val total = body.contentLength()
+        var received = 0L
+        var last = -2
+        val stream = object : okio.ForwardingSource(body.source()) {
+            override fun read(sink: okio.Buffer, byteCount: Long): Long {
+                val count = super.read(sink, minOf(byteCount, EDITION_BYTES - received + 1))
+                if (count > 0) {
+                    received += count
+                    if (received > EDITION_BYTES) throw ResponseTooLarge(EDITION_BYTES)
+                    val percent = if (total > 0) minOf(100L, 100L * received / total).toInt() else -1
+                    if (percent != last) progress(percent)
+                    last = percent
+                }
+                return count
+            }
+        }.buffer()
+        return stream.use { json.decodeFromStream<Edition>(it.inputStream()) }
+    }
 
     private fun send(path: String, payload: String? = null, put: Boolean = false, tag: String? = null, inference: Boolean = false): Reply {
         val request = Request.Builder().url(host + path)
@@ -68,17 +95,28 @@ internal class Api(
             if (put) request.put(body) else request.post(body)
         }
         val transport = if (inference && http === defaultHttp) inferenceHttp else http
-        transport.newCall(request.build()).execute().use { response ->
+        val editionRequest = path.startsWith("/api/v1/edition?")
+        val call = transport.newCall(request.build())
+        if (editionRequest && tag != null) conditionalCount.incrementAndGet()
+        if (editionRequest) active(call)
+        try {
+        call.execute().use { response ->
             if (response.code == 304 && tag != null) {
                 val returned = response.header("ETag")
                 if (returned == null || returned == tag) return Reply("", null, tag, true)
                 response.close()
+                recoveryCount.incrementAndGet()
                 return send(path)
             }
             val ceiling = when {
                 !response.isSuccessful -> 64L * 1024
                 path.startsWith("/api/v1/edition?") || inference -> EDITION_BYTES
                 else -> 512L * 1024
+            }
+            if ((response.body?.contentLength() ?: -1L) > ceiling) throw ResponseTooLarge(ceiling)
+            if (editionRequest && response.isSuccessful) {
+                val tagValue = response.header("ETag")?.takeIf { it.length in 2..160 && it.all { c -> c.code in 32..126 } }
+                return Reply("", null, tagValue, edition = streamEdition(requireNotNull(response.body)))
             }
             val source = response.body?.source()
             if (source?.request(ceiling + 1) == true) throw ResponseTooLarge(ceiling)
@@ -92,6 +130,12 @@ internal class Api(
             }
             val etag = response.header("ETag")?.takeIf { it.length in 2..160 && it.all { c -> c.code in 32..126 } }
             return Reply(text, cookie, etag)
+        }
+        } catch (e: IOException) {
+            if (call.isCanceled()) throw kotlinx.coroutines.CancellationException("Edition cancelled")
+            throw e
+        } finally {
+            if (editionRequest) active(null)
         }
     }
 
@@ -123,7 +167,7 @@ internal class Api(
         require(language in languages)
         val cached = snapshot.edition?.takeIf { snapshot.editionLanguage == language && snapshot.session == session }
         val response = send("/api/v1/edition?lang=$language", tag = cached?.let { snapshot.editionTag })
-        val value = if (response.unchanged) requireNotNull(cached) else json.decodeFromString<Edition>(response.first)
+        val value = if (response.unchanged) requireNotNull(cached) else requireNotNull(response.edition)
         if (!response.unchanged) {
             val ids = hashSetOf<String>()
             for (event in value.events) {

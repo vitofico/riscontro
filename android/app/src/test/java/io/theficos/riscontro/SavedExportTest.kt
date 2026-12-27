@@ -11,6 +11,25 @@ class SavedExportTest {
     private val snapshot = Snapshot(session = user, profile = Profile(saved = listOf("old", "b")),
         edition = Edition(listOf(a), Budget(0, 0, 0)), archived = listOf(b), exportedVersions = mapOf("old" to 1, "b" to 2))
 
+    @Test fun staleSelectionAndLanguageAreRechecked() {
+        val request = ExportRequest(user, mapOf("a" to 2, "b" to 2), "es")
+        assertEquals(setOf("b"), snapshot.copy(archived = listOf(b.copy(version = 3))).staleExports(request))
+        assertNull(snapshot.copy(editionLanguage = "it").resolveExport(request))
+        assertNull(snapshot.copy(profile = snapshot.profile.copy(language = "it")).resolveExport(request))
+    }
+
+    @Test fun finalizationFailureDoesNotReachRecording() {
+        val output = object : java.io.ByteArrayOutputStream() {
+            override fun close() { throw java.io.IOException("storage full") }
+        }
+        var state = snapshot
+        assertThrows(java.io.IOException::class.java) {
+            writeExport(output, "example")
+            state = snapshot.copy(exportedVersions = snapshot.recordExport(listOf(a)))
+        }
+        assertEquals(snapshot, state)
+    }
+
     @Test fun selectionAndHistory() {
         assertEquals(listOf(a), exportMatches(listOf(b, a), "pais mas"))
         assertTrue(a.needsExport(snapshot.exportedVersions))

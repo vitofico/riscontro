@@ -126,26 +126,42 @@ fn canonical_article(href: &str, host: &str) -> Option<String> {
 
 // Publishers often prefix wire credits with punctuation, e.g. "(EFE)".
 pub(crate) fn agency(title: &str, text: &str) -> Option<&'static str> {
-    let lower = format!("{title} {text}").to_lowercase();
+    agency_credits(&format!("{title} {text}"))
+        .into_iter()
+        .next()
+}
+
+fn agency_credits(text: &str) -> Vec<&'static str> {
+    let lower = text.to_lowercase();
     let words = lower
         .split(|c: char| !c.is_alphabetic())
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>();
+    let mut credits = Vec::new();
     if words.windows(2).any(|p| p == ["europa", "press"]) {
-        return Some("Europa Press");
+        credits.push("Europa Press");
     }
     if words.windows(2).any(|p| p == ["associated", "press"]) {
-        return Some("Associated Press");
+        credits.push("Associated Press");
     }
-    ["Reuters", "AFP", "EFE", "ANSA", "dpa", "Adnkronos"]
-        .into_iter()
-        .find(|name| words.contains(&name.to_lowercase().as_str()))
+    credits.extend(
+        ["Reuters", "AFP", "EFE", "ANSA", "dpa", "Adnkronos"]
+            .into_iter()
+            .filter(|name| words.contains(&name.to_lowercase().as_str())),
+    );
+    credits
 }
 
 #[derive(Default)]
 struct Intake {
     status: &'static str,
     received: usize,
+    missing_title: usize,
+    invalid_destination: usize,
+    bytes: usize,
+    phase: &'static str,
+    cache: &'static str,
+    cache_write: &'static str,
     rejected: usize,
     duplicate: usize,
     expired: usize,
@@ -294,8 +310,58 @@ fn market_day(feed: &Feed) -> bool {
 }
 
 fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
-    let url = e.links.iter().find_map(|l| article(&l.href, feed))?;
-    let title = visible(&e.title?.content, 220);
+    let title_fingerprint = digest(&e.title.as_ref()?.content);
+    let language = e
+        .language
+        .as_deref()
+        .and_then(|s| s.split('-').next())
+        .map(str::to_ascii_lowercase)
+        .filter(|s| crate::LANGUAGES.contains(&s.as_str()))
+        .unwrap_or_else(|| feed.lang.clone());
+    let alternate = |link: &feed_rs::model::Link| {
+        link.rel
+            .as_deref()
+            .is_none_or(|rel| rel.eq_ignore_ascii_case("alternate"))
+            && link.media_type.as_deref().is_none_or(|value| {
+                matches!(
+                    value.split(';').next().unwrap_or("").trim(),
+                    "text/html" | "application/xhtml+xml"
+                )
+            })
+    };
+    let url = e
+        .links
+        .iter()
+        .filter(|l| alternate(l))
+        .filter(|l| {
+            l.href_lang.as_deref().is_none_or(|lang| {
+                lang.split('-')
+                    .next()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(&language))
+            })
+        })
+        .filter_map(|l| {
+            Some((
+                (l.rel.is_none(), l.media_type.is_none()),
+                article(&l.href, feed)?,
+            ))
+        })
+        .min_by_key(|(rank, _)| *rank)?
+        .1;
+    // Keep only identifiers. A declaration can join two already collected
+    // articles at this publisher, never introduce another fetch destination.
+    let translations = e
+        .links
+        .iter()
+        .filter(|l| alternate(l) && l.href_lang.is_some())
+        .filter_map(|l| article(&l.href, feed))
+        .filter(|other| other != &url)
+        .map(digest)
+        .take(16)
+        .collect();
+    let raw_title = e.title?.content;
+    let title = visible(&raw_title, 220);
+    let clipped_title = title.ends_with('…') && visible(&raw_title, 221) != title;
     if title.is_empty()
         || (market_day(feed) && title.to_ascii_lowercase().contains("investingpro"))
         || (feed.url.starts_with("https://www.istat.it/tema/")
@@ -306,13 +372,8 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
     // RSS description / Atom summary only. Never fall back to content:encoded.
     let mut text = if feed.summary {
         let preview = excerpt(&title, e.summary.as_ref().map(|s| s.content.as_str()), None);
-        let suffix = match feed.outlet.as_str() {
-            "El Mundo" => " Leer",
-            "taz" => " mehr...",
-            _ => "",
-        };
-        let clean = preview.strip_suffix(suffix).unwrap_or(&preview).trim();
-        if clean == title || matches!(clean, "Leer" | "mehr..." | "Read more") {
+        let clean = without_teaser(&feed.outlet, &preview);
+        if clean == title || matches!(clean, "Leer" | "mehr..." | "mehr…" | "Read more") {
             String::new()
         } else {
             clean.to_owned()
@@ -327,25 +388,102 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
             e.summary.as_ref().map(|s| s.content.as_str()),
             e.content.as_ref().and_then(|c| c.body.as_deref()),
         );
+        let mut credited = HashSet::new();
         let authors = e
             .authors
             .iter()
             .map(|author| visible(&author.name, 80))
             .filter(|name| !name.is_empty() && !name.contains('@'))
-            .take(3)
+            .filter(|name| credited.insert(name.to_lowercase()))
+            .take(4)
             .collect::<Vec<_>>();
-        byline = authors.join(", ");
+        byline = authors[..authors.len().min(3)].join(", ");
+        if authors.len() > 3 {
+            byline.push_str(" …");
+        }
     }
     let published = e.published.or(e.updated)?;
     let timestamp = |dt: DateTime<Utc>| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     // Even headline-only feeds may identify a wire in the author field.
     // Inspect the attribution without storing a byline or article body.
-    let wire = e.authors.iter().find_map(|author| agency(&author.name, ""));
+    let agencies = e
+        .authors
+        .iter()
+        .flat_map(|author| agency_credits(&author.name))
+        .collect::<BTreeSet<_>>();
+    let joint_agencies = if agencies.len() > 1 {
+        agencies.iter().map(|name| name.to_string()).collect()
+    } else {
+        Vec::new()
+    };
+    // A joint dispatch cannot add independent corroboration to either wire.
+    let wire = if agencies.len() > 1 {
+        Some("unknown")
+    } else {
+        agencies.first().copied()
+    };
     let origin = wire
         .or_else(|| agency(&title, &text))
         .or_else(|| agency(&byline, ""))
         .map_or_else(|| feed.outlet.clone(), str::to_owned);
+    let publisher_id = Url::parse(&url)
+        .ok()?
+        .host_str()?
+        .trim_start_matches("www.")
+        .to_owned();
+    let origin_basis = if wire.is_some() || agency(&byline, "").is_some() {
+        "author"
+    } else if agency(&title, "").is_some() {
+        "title"
+    } else if origin != feed.outlet {
+        "excerpt"
+    } else {
+        "publisher"
+    };
+    let credits = byline.to_lowercase();
+    let credit_kind = if [
+        "in partnership with",
+        "in collaborazione con",
+        "en colaboración con",
+        "en partenariat avec",
+        "in zusammenarbeit mit",
+        "joint investigation",
+    ]
+    .iter()
+    .any(|term| credits.contains(term))
+    {
+        "partner"
+    } else if wire.is_some()
+        && [
+            "additional reporting",
+            "adapted by",
+            "con aportaciones",
+            "adattamento",
+            "avec la rédaction",
+            "bearbeitet von",
+        ]
+        .iter()
+        .any(|term| credits.contains(term))
+    {
+        "adaptation"
+    } else {
+        ""
+    };
     Some(Source {
+        publisher_id,
+        title_fingerprint,
+        change_window: vec![],
+        reference_kind: String::new(),
+        lookup_terms: Vec::new(),
+        origin_basis: origin_basis.into(),
+        source_time: String::new(),
+        credit_kind: credit_kind.into(),
+        translations,
+        joint_agencies,
+        clipped_title,
+        editorial_end: None,
+        retrospective: retrospective(&title),
+        update_only: e.published.is_none(),
         context_only: false,
         country_hint: if feed.outlet == "elDiario.es"
             && [
@@ -388,12 +526,56 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
         origin,
         date: published.date_naive().to_string(),
         outlet: feed.outlet.clone(),
-        lang: feed.lang.clone(),
+        lang: language,
         social: false,
         private_preview: String::new(),
         local_only: false,
         primary: feed.kind == "primary",
     })
+}
+
+// feed-rs normalizes dates to UTC. Preserve explicit offsets for display
+// only if both the entry position and parsed instant agree.
+fn source_times(bytes: &[u8]) -> Vec<Vec<DateTime<chrono::FixedOffset>>> {
+    use quick_xml::events::Event;
+    let mut xml = quick_xml::Reader::from_reader(bytes);
+    let mut dates = Vec::new();
+    let mut inside = false;
+    let mut current = Vec::new();
+    loop {
+        match xml.read_event() {
+            Ok(Event::Start(e)) if matches!(e.local_name().as_ref(), b"entry" | b"item") => {
+                if inside {
+                    return Vec::new();
+                }
+                inside = true;
+            }
+            Ok(Event::End(e)) if matches!(e.local_name().as_ref(), b"entry" | b"item") => {
+                dates.push(std::mem::take(&mut current));
+                inside = false;
+            }
+            Ok(Event::Start(e))
+                if inside
+                    && matches!(
+                        e.local_name().as_ref(),
+                        b"published" | b"pubDate" | b"updated" | b"date"
+                    ) =>
+            {
+                if let Ok(value) = xml.read_text(e.name())
+                    && value.len() < 80
+                    && let Ok(value) = std::str::from_utf8(value.as_ref())
+                    && let Ok(time) = DateTime::parse_from_rfc3339(value.trim())
+                        .or_else(|_| DateTime::parse_from_rfc2822(value.trim()))
+                {
+                    current.push(time);
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => return Vec::new(),
+            _ => {}
+        }
+    }
+    dates
 }
 
 fn parse_reports(
@@ -403,7 +585,9 @@ fn parse_reports(
     today: Option<NaiveDate>,
 ) -> Option<Vec<Source>> {
     // IDs synthesized by the library are not publisher-supplied GUIDs.
-    let mut parser = feed_rs::parser::Builder::new().id_generator(|_, _, _| String::new());
+    let mut parser = feed_rs::parser::Builder::new()
+        .base_uri(Some(&feed.url))
+        .id_generator(|_, _, _| String::new());
     if market_day(feed) {
         parser = parser.timestamp_parser(|value| {
             let time =
@@ -415,7 +599,12 @@ fn parse_reports(
     intake.received = parsed.entries.len();
     let mut seen = HashSet::new();
     let mut rows = Vec::new();
-    for entry in parsed.entries {
+    let times = if market_day(feed) {
+        vec![]
+    } else {
+        source_times(bytes)
+    };
+    for (index, entry) in parsed.entries.into_iter().enumerate() {
         let Some(published) = entry.published.or(entry.updated) else {
             intake.rejected += 1;
             continue;
@@ -424,10 +613,31 @@ fn parse_reports(
             intake.expired += 1;
             continue;
         }
-        let Some(row) = report(feed, entry) else {
+        if entry
+            .title
+            .as_ref()
+            .is_none_or(|t| visible(&t.content, 220).is_empty())
+        {
+            intake.missing_title += 1;
+            intake.rejected += 1;
+            continue;
+        }
+        if !entry.links.iter().any(|l| article(&l.href, feed).is_some()) {
+            intake.invalid_destination += 1;
+            intake.rejected += 1;
+            continue;
+        }
+        let Some(mut row) = report(feed, entry) else {
             intake.rejected += 1;
             continue;
         };
+        if times.len() == intake.received
+            && let Some(local) = times
+                .get(index)
+                .and_then(|dates| dates.iter().find(|time| **time == published))
+        {
+            row.source_time = local.to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+        }
         if seen.insert(row.id.clone()) {
             rows.push(row);
         } else {
@@ -443,6 +653,7 @@ fn parse_reports(
     }
     intake.overflow = rows.len().saturating_sub(28);
     rows.truncate(28);
+    mark_repeated_endings(&mut rows);
     Some(rows)
 }
 
@@ -549,7 +760,46 @@ pub(crate) fn internet(ip: IpAddr) -> bool {
         }
     }
 }
+// Back off the affected host only. The table contains configured feed
+// hosts, never article URLs. Refreshes run in one worker per process.
+static THROTTLED: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn retry_delay(value: &str, now: DateTime<Utc>) -> Option<Duration> {
+    let seconds = value.trim().parse::<u64>().ok().or_else(|| {
+        let until = DateTime::parse_from_rfc2822(value).ok()?;
+        Some((until.timestamp() - now.timestamp()).max(0) as u64)
+    })?;
+    Some(Duration::from_secs(seconds.min(86400)))
+}
+
+#[test]
+fn retry_window_is_bounded() {
+    let now = "2026-03-01T10:00:00Z".parse().unwrap();
+    assert_eq!(retry_delay("999999", now), Some(Duration::from_secs(86400)));
+    assert_eq!(
+        retry_delay("Sun, 01 Mar 2026 10:01:00 GMT", now),
+        Some(Duration::from_secs(60))
+    );
+    assert_eq!(retry_delay("later", now), None);
+}
+
+// Share the resolved client only for the lifetime of a single refresh.
+struct Host {
+    client: tokio::sync::OnceCell<Client>,
+    permit: tokio::sync::Semaphore,
+}
+impl Default for Host {
+    fn default() -> Self {
+        Self {
+            client: Default::default(),
+            permit: tokio::sync::Semaphore::new(2),
+        }
+    }
+}
 async fn poll(
+    pool: &Host,
     feed: &Feed,
     db: Option<&tokio_postgres::Client>,
     intake: &mut Intake,
@@ -566,58 +816,102 @@ async fn poll(
     {
         return None;
     }
-    intake.status = "transport";
-    let addresses: Vec<_> = tokio::net::lookup_host((host, 443))
-        .await
+    intake.phase = "queue";
+    let _slot = pool.permit.acquire().await.ok()?;
+    if THROTTLED
+        .lock()
         .ok()?
-        .filter(|addr| internet(addr.ip()))
-        .collect();
-    if addresses.is_empty() {
+        .get(host)
+        .is_some_and(|until| *until > std::time::Instant::now())
+    {
+        intake.status = "throttled";
         return None;
     }
-    let client = Client::builder()
-        .no_proxy()
-        .resolve_to_addrs(host, &addresses)
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
-        .user_agent("Riscontro/0.1 (personal RSS reader)")
-        .build()
+    intake.status = "transport";
+    intake.phase = "lookup";
+    let client = pool
+        .client
+        .get_or_try_init(|| async {
+            let addresses: Vec<_> = tokio::net::lookup_host((host, 443))
+                .await
+                .map_err(|_| ())?
+                .filter(|addr| internet(addr.ip()))
+                .collect();
+            if addresses.is_empty() {
+                return Err(());
+            }
+            Client::builder()
+                .no_proxy()
+                .resolve_to_addrs(host, &addresses)
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .user_agent("Riscontro/0.1 (personal RSS reader)")
+                .build()
+                .map_err(|_| ())
+        })
+        .await
         .ok()?;
-    let prior = validators::read(db, feed).await;
-    let mut request = client.get(u);
+    intake.phase = "cache";
+    let prior = validators::lookup(db, feed, &mut intake.cache).await;
+    intake.phase = "headers";
+    let mut request = client.get(u.clone());
     if let Some(snapshot) = &prior {
         request = snapshot.conditional(request);
     }
     let mut r = request.send().await.ok()?;
     if r.status() == reqwest::StatusCode::NOT_MODIFIED {
         intake.status = "validator";
-        let rows = prior?.revalidated(r.headers());
-        if let Some(rows) = &rows {
+        if let Some(snapshot) = prior?.revalidated(r.headers()) {
+            let rows = snapshot.reuse(db, feed, r.headers()).await;
             intake.status = "unchanged";
             intake.received = rows.len();
+            return Some(rows);
         }
-        if rows.is_none() || !validators::storable(r.headers()) {
-            validators::save(db, feed, r.headers(), &[]).await;
+        validators::save(db, feed, r.headers(), &[]).await;
+        // One unconditional recovery inside the existing timeout.
+        r = client.get(u.clone()).send().await.ok()?;
+    }
+    if r.status() == 429 {
+        intake.status = "throttled";
+        if let Some(delay) = r
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| retry_delay(v.to_str().ok()?, Utc::now()))
+        {
+            let until = std::time::Instant::now() + delay;
+            THROTTLED
+                .lock()
+                .ok()?
+                .entry(host.to_owned())
+                .and_modify(|v| *v = (*v).max(until))
+                .or_insert(until);
         }
-        return rows;
+        return None;
     }
     const MAX: usize = 2_500_000;
     if r.status() != 200 {
-        intake.status = "http";
+        intake.status = match r.status().as_u16() {
+            410 => "gone",
+            301 | 302 | 303 | 307 | 308 => "redirect",
+            _ => "http",
+        };
         return None;
     }
+    intake.phase = "body";
     if r.content_length().is_some_and(|n| n > MAX as u64) {
         intake.status = "oversize";
         return None;
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = r.chunk().await.ok()? {
+        intake.bytes += chunk.len();
         if bytes.len() + chunk.len() > MAX {
             intake.status = "oversize";
             return None;
         }
         bytes.extend_from_slice(&chunk);
     }
+    intake.phase = "parse";
     intake.status = "parse";
     let rows = if feed.social {
         let rows = leads(feed, &bytes, intake)?;
@@ -625,11 +919,25 @@ async fn poll(
         rows
     } else {
         let rows = parse_reports(feed, &bytes, intake, Some(today))?;
-        validators::save(db, feed, r.headers(), &rows).await;
+        intake.cache_write = validators::save(db, feed, r.headers(), &rows).await;
         rows
     };
     intake.status = "ok";
     Some(rows)
+}
+
+fn plausible_publication(timestamp: &str, now: DateTime<Utc>) -> bool {
+    timestamp.is_empty()
+        || DateTime::parse_from_rfc3339(timestamp)
+            .is_ok_and(|at| at <= now + chrono::Duration::minutes(5))
+}
+
+#[test]
+fn quarantine_future_publications_until_near_release() {
+    let now = "2026-04-04T06:00:00Z".parse::<DateTime<Utc>>().unwrap();
+    assert!(!plausible_publication("2026-04-04T23:00:00Z", now));
+    assert!(plausible_publication("2026-04-04T08:05:00+02:00", now));
+    assert!(plausible_publication("", now));
 }
 
 pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, String> {
@@ -639,14 +947,41 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
     if let Some(db) = db {
         validators::prune(db, &feeds).await;
     }
-    let today = Utc::now().date_naive();
-    let batches = stream::iter(feeds)
-        .map(|feed| async move {
-            let mut intake = Intake::default();
-            let rows = match tokio::time::timeout(
-                Duration::from_secs(10),
-                poll(&feed, db, &mut intake, today),
-            )
+    let now = Utc::now();
+    let today = now.date_naive();
+    let social_deadline = std::sync::OnceLock::new();
+    let deadline = &social_deadline;
+    let mut pools = std::collections::HashMap::<String, (std::sync::Arc<Host>, usize)>::new();
+    let mut queue = Vec::new();
+    for (index, feed) in feeds.into_iter().enumerate() {
+        let host = Url::parse(&feed.url)
+            .ok()
+            .and_then(|u| u.domain().map(str::to_owned))
+            .unwrap_or_default();
+        let (pool, round) = pools.entry(host).or_default();
+        queue.push((feed.social, *round, index, feed, pool.clone()));
+        *round += 1;
+    }
+    queue.sort_by_key(|row| (row.0, row.1, row.2));
+    let mut batches = stream::iter(queue)
+        .map(|(_, _, index, feed, pool)| async move {
+            let mut intake = Intake {
+                phase: "queue",
+                ..Default::default()
+            };
+            let limit = tokio::time::Instant::now() + Duration::from_secs(10);
+            let until = if feed.social {
+                *deadline.get_or_init(|| limit)
+            } else {
+                limit
+            };
+            let rows = match tokio::time::timeout_at(until, async {
+                if tokio::time::Instant::now() >= until {
+                    intake.status = "timeout";
+                    return None;
+                }
+                poll(&pool, &feed, db, &mut intake, today).await
+            })
             .await
             {
                 Err(_) => {
@@ -655,21 +990,23 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
                 }
                 Ok(rows) => rows.unwrap_or_default(),
             };
-            (feed, intake, rows)
+            (index, feed, intake, rows)
         })
-        .buffered(4)
+        .buffer_unordered(4)
         .collect::<Vec<_>>()
         .await;
+    // Completion order must never decide which duplicate wins.
+    batches.sort_unstable_by_key(|batch| batch.0);
     let mut seen = HashSet::new();
     let mut sources = Vec::new();
     let mut health = Vec::new();
     let today_label = today.to_string();
-    for (feed, mut intake, mut rows) in batches {
+    for (_, feed, mut intake, mut rows) in batches {
         rows.retain(|s| {
-            let fresh = s
-                .date
-                .parse::<NaiveDate>()
-                .is_ok_and(|d| (0..=14).contains(&(today - d).num_days()));
+            let fresh = plausible_publication(&s.published_at, now)
+                && s.date
+                    .parse::<NaiveDate>()
+                    .is_ok_and(|d| (0..=14).contains(&(today - d).num_days()));
             if !fresh {
                 intake.expired += 1;
             }
@@ -702,8 +1039,11 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
         health.push(serde_json::json!({
             "key":validators::key(&feed), "ids":ids, "success":success && !ids.is_empty(),
             "stats":{
-                "outlet":feed.outlet,"lang":feed.lang,"status":intake.status,
+                "outlet":feed.outlet,"lang":feed.lang,"country":feed.country,"status":intake.status,
                 "fingerprint":digest(serde_json::to_vec(&rows).expect("serializable news")),
+                "missingTitle":intake.missing_title,"invalidDestination":intake.invalid_destination,
+                "receivedBytes":intake.bytes,"nearLimit":intake.bytes>=2_000_000,
+                "phase":intake.phase,"cache":intake.cache,"cacheWrite":intake.cache_write,
                 "received":intake.received,"accepted":accepted,"today":current,
                 "expired":intake.expired,"duplicate":intake.duplicate,"rejected":intake.rejected,
                 "capped":intake.overflow>0,"overflow":intake.overflow,"oldest":oldest,
@@ -786,7 +1126,7 @@ fn alias(word: &str) -> &str {
         "cdm" => "cabinet",
         "visita" => "visit",
         "profesorado" | "docenti" | "insegnanti" => "teachers",
-        "rome" => "roma",
+        "rome" | "rom" => "roma",
         "bruselas" | "brussels" => "bruxelles",
         "milan" => "milano",
         "cataluna" | "catalonia" => "catalunya",
@@ -1100,11 +1440,69 @@ fn cluster(sources: &[Source], vectors: &Vectors, previous: &[Event]) -> Catalog
     DayCache::default().build(sources, vectors, previous)
 }
 
+// Only complete days in documented tenures. Never guess a successor or
+// resolve an ambiguous handover day. See docs/dated-matching.md.
+fn dated_terms(s: &Source) -> Terms {
+    let mut keys = pairing::headline(&s.title);
+    let title = s.title.to_lowercase();
+    if let Some(person) = if title.contains("jeremy hunt") {
+        Some("hunt")
+    } else if title.contains("kwasi kwarteng") {
+        Some("kwarteng")
+    } else {
+        None
+    } {
+        keys.insert(format!("chancellor:{person}"));
+    } else if (title.contains("chancellor of the exchequer") || title.contains("uk chancellor"))
+        && !retrospective(&title)
+        && !["former", "previous", "next", "incoming", "ex-", "outgoing"]
+            .iter()
+            .any(|w| title.contains(w))
+        && let Ok(day) = chrono::NaiveDate::parse_from_str(&s.date, "%Y-%m-%d")
+    {
+        for (start, end, name) in [
+            ("2022-09-06", "2022-10-14", "kwarteng"),
+            ("2022-10-14", "2024-07-05", "hunt"),
+        ] {
+            if day > start.parse().unwrap() && day < end.parse().unwrap() {
+                keys.insert(format!("chancellor:{name}"));
+            }
+        }
+    }
+    keys
+}
+#[test]
+fn transition_does_not_transfer_an_office_alias() {
+    let keys = |date: &str| {
+        dated_terms(&Source {
+            title: "UK Chancellor proposes tax reform".into(),
+            date: date.into(),
+            ..Default::default()
+        })
+    };
+    assert!(keys("2022-10-13").contains("chancellor:kwarteng"));
+    assert!(keys("2022-10-15").contains("chancellor:hunt"));
+    assert!(matching::conflict(&keys("2022-10-13"), &keys("2022-10-15")));
+    assert!(
+        !keys("2022-10-14")
+            .iter()
+            .any(|k| k.starts_with("chancellor:"))
+    );
+}
+
 fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
     let mut groups: Vec<(Vec<Terms>, Vec<Source>)> = vec![];
     let mut index = Index::default();
-    for s in articles {
-        let tokens = pairing::headline(&s.title);
+    let prepared: Vec<_> = articles.into_iter().map(|s| (s, dated_terms(s))).collect();
+    let common_people: Vec<_> = matching::PEOPLE
+        .iter()
+        .copied()
+        .filter(|name| {
+            prepared.iter().filter(|(_, t)| t.contains(*name)).count()
+                >= 8.max(prepared.len().div_ceil(10))
+        })
+        .collect();
+    for (s, tokens) in prepared {
         let target = index
             .candidates(&tokens, 2)
             .into_iter()
@@ -1112,7 +1510,11 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
                 let (headlines, group) = &groups[i];
                 #[cfg(test)]
                 replay::record("cluster", group, std::slice::from_ref(s), "vetoed");
-                if group[0].date != s.date || group.len() >= 8 {
+                if s.clipped_title
+                    || group[0].clipped_title
+                    || group[0].date != s.date
+                    || group.len() >= 8
+                {
                     return None;
                 }
                 // Compare against every member. A broad headline must not bridge
@@ -1136,7 +1538,16 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
                         similarity(vectors, &s.id, &item.id),
                         matching::Mode::Cluster,
                     )?;
-                    least = least.min(score);
+                    let frequent = common_people
+                        .iter()
+                        .any(|name| tokens.contains(*name) && other.contains(*name));
+                    if frequent
+                        && tokens != *other
+                        && !tokens.intersection(other).any(|k| matching::specific(k))
+                    {
+                        return None;
+                    }
+                    least = least.min(score.saturating_sub(if frequent { 10 } else { 0 }));
                 }
                 #[cfg(test)]
                 replay::record("cluster", group, std::slice::from_ref(s), "outranked");
@@ -1161,6 +1572,55 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
         .collect()
 }
 
+// Exact long pivot matches inside a confirmed event are a reason to
+// withhold independent credit. Never assign a wire solely from a translation.
+fn discount_translated_copies(group: &mut [Source], pivot: &Pivot) {
+    if group.len() < 2 || pivot.is_empty() {
+        return;
+    }
+    let mut titles = std::collections::BTreeMap::<String, Vec<usize>>::new();
+    for (i, s) in group.iter().enumerate() {
+        if s.primary || s.social || s.clipped_title || s.local_only() {
+            continue;
+        }
+        let text = if s.lang == "en" {
+            &s.title
+        } else if let Some(t) = pivot.get(&s.id) {
+            t
+        } else {
+            continue;
+        };
+        let key = text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        if key.split_whitespace().count() >= 7 {
+            titles.entry(key).or_default().push(i);
+        }
+    }
+    for ids in titles.values() {
+        if ids.iter().all(|i| group[*i].lang == group[ids[0]].lang) {
+            continue;
+        }
+        let keep = ids.iter().copied().min_by_key(|i| {
+            let row = &group[*i];
+            (
+                row.origin.is_empty() || row.origin == "unknown",
+                row.origin == row.outlet,
+                &row.id,
+            )
+        });
+        for i in ids {
+            let row = &mut group[*i];
+            if Some(*i) != keep && row.origin == row.outlet {
+                row.origin = "unknown".into();
+                row.origin_basis = "translated-copy".into();
+            }
+        }
+    }
+}
+
 fn connect(
     groups: impl Iterator<Item = (Terms, Vec<Source>)>,
     vectors: &Vectors,
@@ -1169,7 +1629,8 @@ fn connect(
 ) -> Catalogue {
     let mut cards = Vec::<Event>::new();
     let mut known = Vec::new();
-    for (tokens, group) in pairing::translations(groups, vectors, pivot) {
+    for (tokens, mut group) in pairing::translations(groups, vectors, pivot) {
+        discount_translated_copies(&mut group, pivot);
         let id = format!("live-{}", group[0].id);
         let version = crate::types::evidence_version(&group);
         known.push(tokens);
@@ -1188,6 +1649,12 @@ fn connect(
         });
     }
     retain_ids(&mut cards, previous);
+    let prior: std::collections::HashMap<_, _> = previous.iter().map(|e| (&e.id, e)).collect();
+    for card in &mut cards {
+        card.read_version = prior
+            .get(&card.id)
+            .and_then(|old| crate::types::reading_revision(old, card));
+    }
     threads::connect(&mut cards, &known, vectors);
     Catalogue { cards }
 }
@@ -1220,6 +1687,62 @@ impl Catalogue {
             ))
         });
         cards
+    }
+}
+
+// Limit this to the bounded edition slice of one publisher. Keep the original
+// excerpt for inspection. Repeated tails are excluded only from generated prose.
+fn mark_repeated_endings(rows: &mut [Source]) {
+    let mut endings = std::collections::HashMap::<String, Vec<usize>>::new();
+    for (i, s) in rows.iter().enumerate() {
+        let text = s.text.trim_end();
+        let body = text.trim_end_matches(['.', '!', '?']);
+        let Some(at) = [". ", "! ", "? "]
+            .iter()
+            .filter_map(|sep| body.rfind(sep))
+            .max()
+        else {
+            continue;
+        };
+        let tail = text[at + 2..].trim();
+        if tail.split_whitespace().count() >= 8 {
+            endings.entry(tail.to_string()).or_default().push(i);
+        }
+    }
+    for (tail, indices) in endings {
+        if indices.len() < 3 {
+            continue;
+        }
+        let titles: Vec<_> = indices.iter().map(|&i| terms(&rows[i].title)).collect();
+        if !titles.iter().enumerate().any(|(i, a)| {
+            !a.is_empty()
+                && titles[..i]
+                    .iter()
+                    .any(|b| !b.is_empty() && a.is_disjoint(b))
+        }) {
+            continue;
+        }
+        for i in indices {
+            rows[i].editorial_end = Some(rows[i].text.trim_end().len() - tail.len());
+        }
+    }
+}
+
+#[test]
+fn recurring_footer_is_visible_but_does_not_count_as_evidence() {
+    let tail = "Independent reporting is made possible by the generosity of our valued community.";
+    let mut rows = ["Coastal floods", "Markets rise", "Parliament votes"].map(|title| Source {
+        title: title.into(),
+        text: format!("Short report. {tail}"),
+        ..Default::default()
+    });
+    mark_repeated_endings(&mut rows);
+    for row in rows {
+        assert!(row.text.ends_with(tail));
+        assert_eq!(
+            row.text[..row.editorial_end.unwrap()].trim(),
+            "Short report."
+        );
     }
 }
 
@@ -1566,6 +2089,10 @@ mod tests {
             Some("Associated Press")
         );
         assert_eq!(agency("Referendum", "Preferences"), None);
+        assert_eq!(
+            agency_credits("Associated Press and Reuters with AFP"),
+            ["Associated Press", "Reuters", "AFP"]
+        );
     }
 
     #[test]
@@ -1833,6 +2360,8 @@ mod finance_intake {
                 let s = &e.sources[0];
                 if e.topic_key == "Markets" {
                     sectors.insert(e.tag_keys[1].clone());
+                } else {
+                    println!("UNCLASSIFIED\t{}\t{}\t{}", f.outlet, s.id, s.title);
                 }
                 println!(
                     "SAMPLE\t{}\t{}\t{}\t{}\t{}",
@@ -1852,4 +2381,56 @@ mod finance_intake {
         )
         .unwrap();
     }
+}
+
+pub(crate) fn retrospective(title: &str) -> bool {
+    let s = normalized_title(title);
+    [
+        "anniversary",
+        "years ago",
+        "on this day",
+        "anniversario",
+        "anni fa",
+        "aniversario",
+        "hace anos",
+        "anniversaire",
+        "il y a dix ans",
+        "jahrestag",
+        "jahre zuvor",
+    ]
+    .iter()
+    .any(|w| s.contains(w))
+}
+
+const TEASERS: &[(&str, &str, &str, &str)] = include!("../fixtures/publisher-teasers-v1.rs");
+fn without_teaser<'a>(outlet: &str, text: &'a str) -> &'a str {
+    TEASERS
+        .iter()
+        .filter(|(name, ..)| *name == outlet)
+        .find_map(|(_, suffix, ..)| text.strip_suffix(suffix))
+        .unwrap_or(text)
+        .trim()
+}
+#[test]
+fn teaser_rules_are_terminal_and_publisher_scoped() {
+    for (name, suffix, example, preserve) in TEASERS {
+        assert_eq!(
+            without_teaser(name, example),
+            example.strip_suffix(suffix).unwrap()
+        );
+        assert_eq!(without_teaser(name, preserve), *preserve);
+        assert_eq!(without_teaser(name, &format!("News{suffix}")), "News");
+        let phrase = format!("News{suffix} tomorrow");
+        assert_eq!(without_teaser(name, &phrase), phrase);
+        let title = format!("News{suffix}");
+        assert_eq!(without_teaser("unrelated", &title), title);
+    }
+    assert_eq!(
+        excerpt(
+            "Vote today",
+            Some("Vote today. The debate continues."),
+            None
+        ),
+        "The debate continues."
+    );
 }

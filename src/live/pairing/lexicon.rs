@@ -8,6 +8,17 @@ fn word(raw: &str) -> &str {
     match raw {
         "lagerhalle" | "lagerhaus" | "entrepôt" => "warehouse",
         "effondrement" | "effondre" | "effondree" | "eingestürzt" | "einsturz" => "collapse",
+        "kenia" => "kenya",
+        "etiopia" | "ethiopie" => "ethiopia",
+        "marocco" | "marruecos" | "maroc" => "morocco",
+        "algerie" | "argelia" => "algeria",
+        "egitto" | "egipto" | "egypte" => "egypt",
+        "annuale" | "anual" | "interanual" | "annuel" | "jahrlich" | "yearly" => "annual",
+        "mensile" | "mensual" | "mensuel" | "monatlich" => "monthly",
+        "trimestrale" | "trimestral" | "trimestriel" => "quarterly",
+        "previsioni" | "previsione" | "prevision" | "previsiones" | "forecast" | "forecasts"
+        | "prognose" => "forecast",
+        "disoccupazione" | "desempleo" | "paro" | "chomage" | "arbeitslosigkeit" => "unemployment",
         "mexique" | "mexiko" => "mexico",
         "kalifornien" | "californie" => "california",
         "morts" | "tote" | "toten" => "dead",
@@ -59,6 +70,7 @@ fn phrase(words: &[&str]) -> Option<(&'static str, usize)> {
         ["etats", "unis", ..] | ["vereinigte" | "vereinigten", "staaten", ..] => {
             Some(("america", 2))
         }
+        ["san", "antonio", ..] => Some(("sanantonio", 2)),
         ["via", "libera", ..] => Some(("approves", 2)),
         ["votes", "to", "approve", ..] => Some(("approves", 3)),
         ["consiglio", "dei", "ministri", ..] => Some(("cabinet", 3)),
@@ -94,6 +106,7 @@ fn phrase(words: &[&str]) -> Option<(&'static str, usize)> {
 // 2.5% must not both create the unordered numeric anchors {2,5}.
 fn percentages(input: &str, keys: &mut Terms) -> String {
     let mut out = String::new();
+    let multiple = input.matches('%').count() > 1;
     let mut start = 0;
     for (end, _) in input.match_indices('%') {
         let prefix = input[start..end].trim_end();
@@ -118,6 +131,36 @@ fn percentages(input: &str, keys: &mut Terms) -> String {
             ""
         };
         keys.insert(format!("percent:{sign}{value}"));
+        let previous = before
+            .split_whitespace()
+            .next_back()
+            .unwrap_or("")
+            .to_lowercase();
+        if matches!(
+            previous.as_str(),
+            "about" | "approximately" | "circa" | "environ" | "rund" | "aproximadamente"
+        ) {
+            keys.insert("approximate_rate".into());
+            out.push_str(
+                &before[..before.trim_end().len()
+                    - before.split_whitespace().next_back().unwrap().len()],
+            );
+            out.push(' ');
+            start = end + 1;
+            continue;
+        }
+        if multiple {
+            let context = before.to_lowercase();
+            if let Some(metric) = context
+                .rsplit(|c: char| !c.is_alphabetic())
+                .filter(|w| !w.is_empty())
+                .take(4)
+                .map(word)
+                .find(|w| matches!(*w, "inflation" | "unemployment"))
+            {
+                keys.insert(format!("metric:{metric}:{sign}{value}"));
+            }
+        }
         out.push_str(before);
         out.push(' ');
         start = end + 1;
@@ -147,6 +190,50 @@ pub(super) fn tokens(title: &str) -> Terms {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase();
+    let text = text
+        .replace("quarter-point", "25 bp")
+        .replace("quarter point", "25 bp");
+    let parts: Vec<_> = text.split_whitespace().collect();
+    let mut cleaned = Vec::new();
+    let mut i = 0;
+    while i < parts.len() {
+        let raw = parts[i].replace(',', ".");
+        let next = parts
+            .get(i + 1)
+            .map(|p| p.trim_end_matches(['.', ',']))
+            .unwrap_or("");
+        let unit = match (
+            next,
+            parts.get(i + 2).map(|p| p.trim_end_matches(['.', ','])),
+        ) {
+            ("bp" | "bps", _) => Some((1., 2)),
+            ("basis", Some("points" | "point"))
+            | ("punti", Some("base"))
+            | ("puntos", Some("basicos")) => Some((1., 3)),
+            ("percentage", Some("points" | "point"))
+            | ("punti", Some("percentuali"))
+            | ("puntos", Some("porcentuales")) => Some((100., 3)),
+            ("basispunkte" | "basispunkten", _) => Some((1., 2)),
+            _ => None,
+        };
+        if let Some((factor, n)) = unit
+            && raw
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+'))
+            && let Ok(value) = raw.parse::<f64>()
+            && value.abs() <= 10000.
+        {
+            let amount = value * factor;
+            if (amount - amount.round()).abs() < 1e-8 {
+                keys.insert(format!("movement:{}", amount.round() as i64));
+                i += n;
+                continue;
+            }
+        }
+        cleaned.push(parts[i]);
+        i += 1;
+    }
+    let text = cleaned.join(" ");
     let words: Vec<_> = text
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -173,6 +260,37 @@ pub(super) fn tokens(title: &str) -> Terms {
             keys.insert(concept.to_owned());
         }
         rest = tail;
+    }
+    if keys.contains("sumar")
+        && !title
+            .split(|c: char| !c.is_alphabetic())
+            .any(|s| matches!(s, "Sumar" | "SUMAR"))
+    {
+        keys.remove("sumar");
+    }
+    if keys.contains("georgia") {
+        if words
+            .iter()
+            .any(|w| matches!(*w, "atlanta" | "savannah" | "american" | "usa" | "state"))
+        {
+            keys.insert("georgia_us".into());
+        }
+        if words
+            .iter()
+            .any(|w| matches!(*w, "tbilisi" | "caucasus" | "caucaso" | "batumi"))
+        {
+            keys.insert("georgia_country".into());
+        }
+    }
+    if words
+        .iter()
+        .any(|w| matches!(*w, "station" | "estacion" | "stazione" | "bahnhof" | "gare"))
+    {
+        for name in ["atocha", "chamartin", "sol"] {
+            if words.contains(&name) {
+                keys.insert(format!("station:{name}"));
+            }
+        }
     }
     if keys.contains("ceasefire") && words.iter().any(|w| matches!(*w, "accord" | "abkommen")) {
         keys.insert("deal".into());

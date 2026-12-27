@@ -23,7 +23,48 @@ pub(crate) fn searchable(s: &Source) -> bool {
         && !s.title.trim().is_empty()
 }
 
+#[test]
+fn distinctive_search_terms() {
+    assert!(
+        keywords("Breaking News Live Updates flood in Tewkesbury").contains(&"tewkesbury".into())
+    );
+    assert_eq!(
+        keywords("Decision of European Central Bank"),
+        ["european", "central", "bank"]
+    );
+    assert_ne!(
+        keywords("Bill 124 on housing"),
+        keywords("Bill 125 on housing")
+    );
+}
 pub(super) fn keywords(title: &str) -> Vec<String> {
+    let lower = title.to_lowercase();
+    let tokens: Vec<_> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    for phrase in [
+        "european central bank",
+        "banca centrale europea",
+        "banco central europeo",
+        "banque centrale europeenne",
+        "united nations",
+    ] {
+        let words: Vec<_> = phrase.split_whitespace().collect();
+        if tokens.windows(words.len()).any(|w| w == words) {
+            return words.into_iter().map(str::to_owned).collect();
+        }
+    }
+    for pair in tokens.windows(2) {
+        if matches!(
+            pair[0],
+            "bill" | "ddl" | "legge" | "ley" | "decreto" | "loi"
+        ) && pair[1].len() <= 8
+            && pair[1].chars().all(|c| c.is_ascii_digit())
+        {
+            return pair.iter().map(|s| s.to_string()).collect();
+        }
+    }
     let mut ranked = Vec::new();
     for (i, w) in title
         .split(|c: char| !c.is_alphanumeric())
@@ -36,7 +77,22 @@ pub(super) fn keywords(title: &str) -> Vec<String> {
             " con per una dal del della delle degli alla sulle come che nel sono oggi dopo nuova nuovo dei tra gli sul dalla più the new from says for with and after why how can could does would over this that las los del por para que una con les des sur dans pour une est aux der den das die und mit von für ".split_whitespace().any(|s|s==lower) { continue }
         let proper =
             w.starts_with(char::is_uppercase) && (i > 0 || w.chars().all(char::is_uppercase));
-        ranked.push((!proper, i, lower));
+        let desk = matches!(
+            lower.as_str(),
+            "news"
+                | "latest"
+                | "breaking"
+                | "live"
+                | "updates"
+                | "update"
+                | "report"
+                | "ultime"
+                | "noticias"
+                | "diretta"
+                | "actualites"
+                | "nachrichten"
+        );
+        ranked.push(((desk, !proper), i, lower));
     }
     ranked.sort();
     let mut out = Vec::new();
@@ -124,7 +180,7 @@ impl Provider<'_> {
         let mut url = match self {
             Self::Wiki(lang) if crate::LANGUAGES.contains(&lang) => Url::parse(&format!(
                 "https://{lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=1\
-                &prop=extracts%7Cpageprops&ppprop=disambiguation&explaintext=1&exchars=1200\
+                &prop=extracts%7Cpageprops%7Cinfo&ppprop=disambiguation&explaintext=1&exchars=1200\
                 &format=json&formatversion=2"
             )).ok()?,
             Self::Wiki(_) => return None,
@@ -153,8 +209,12 @@ impl Provider<'_> {
                 "Wikipedia",
                 lang,
                 format!(
-                    "https://{lang}.wikipedia.org/?curid={}",
-                    row["pageid"].as_u64()?
+                    "https://{lang}.wikipedia.org/?curid={}{}",
+                    row["pageid"].as_u64()?,
+                    row["lastrevid"]
+                        .as_u64()
+                        .map(|rev| format!("&oldid={rev}"))
+                        .unwrap_or_default()
                 ),
                 row["extract"].as_str()?,
                 "",
@@ -222,6 +282,14 @@ impl Provider<'_> {
             lang: lang.into(),
             outlet: outlet.into(),
             origin: outlet.into(),
+            context_only: true,
+            reference_kind: match self {
+                Self::Wiki(_) => "encyclopedia",
+                Self::Science => "literature",
+                Self::Government => "government",
+            }
+            .into(),
+            lookup_terms: words.to_vec(),
             primary: matches!(self, Self::Government),
             date: date.into(),
             ..Default::default()
@@ -322,7 +390,10 @@ fn relevance(seeds: &[Headline], report: &Source) -> Option<usize> {
     // A reference page is often titled with just the subject's name. Require
     // that whole subject AND two other clues in the same seed headline;
     // a namesake or an incidental mention in the extract is not enough.
-    if report.outlet == "Wikipedia" && report.id.starts_with("web-") {
+    if report.evidence_role() == "encyclopedia" && report.id.starts_with("web-") {
+        if reference::former_officeholder(&report.text) {
+            return None;
+        }
         let context = coverage_terms(&report.text);
         return seeds
             .iter()
@@ -434,13 +505,43 @@ fn public_matches(event: &Event, edition: &[Event], seeds: &[Headline]) -> Vec<S
             }
         }
     }
-    // Every candidate already passed the date and topic checks. Prefer
-    // quotable reporting over a closer headline that only repeats the seed.
-    ranked.sort_by_key(|(score, excerpt, _)| std::cmp::Reverse((*excerpt, *score)));
+    // Require at least half the strongest overlap before preferring usable text.
+    let best = ranked
+        .iter()
+        .map(|(score, _, _)| *score)
+        .max()
+        .unwrap_or_default();
+    ranked.sort_by_key(|(score, excerpt, _)| {
+        std::cmp::Reverse((*excerpt && *score * 2 >= best, *score))
+    });
+    if let Some(index) = ranked
+        .iter()
+        .position(|(score, _, s)| s.primary && *score * 2 >= best)
+        && index >= 3
+    {
+        let official = ranked.remove(index);
+        ranked.insert(2, official);
+    }
+    let mut excerpts = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut current: Vec<_> = ranked
         .into_iter()
-        .filter(|(_, _, s)| seen.insert(s.outlet.to_lowercase()))
+        .filter(|(_, _, s)| {
+            if seen.contains(&s.outlet.to_lowercase()) {
+                return false;
+            }
+            let words = coverage_terms(&s.text);
+            if words.len() >= 10
+                && !s.primary
+                && excerpts.iter().any(|prior: &TitleTerms| {
+                    prior.intersection(&words).count() * 10 >= 9 * prior.len().max(words.len())
+                })
+            {
+                return false;
+            }
+            excerpts.push(words);
+            seen.insert(s.outlet.to_lowercase())
+        })
         .take(3)
         .map(|(_, _, s)| s.clone())
         .collect();
@@ -545,7 +646,7 @@ fn distinct(event: &Event, candidates: Vec<Source>) -> Vec<Source> {
                 || ids.contains(&r.id)
                 || urls.contains(&r.url)
                 || titles.contains(&terms)
-                || (outlets.contains(&outlet) && !(r.primary && r.outlet == "NASA"))
+                || (outlets.contains(&outlet) && !(r.primary && r.evidence_role() == "station"))
             {
                 continue;
             }
@@ -585,9 +686,16 @@ fn distinct(event: &Event, candidates: Vec<Source>) -> Vec<Source> {
 }
 
 pub async fn search(event: &Event, edition: &[Event]) -> Vec<Source> {
+    checked_search(event, edition).await.unwrap_or_default()
+}
+async fn checked_search(event: &Event, edition: &[Event]) -> Option<Vec<Source>> {
     let seeds = headlines_for_matching(event);
     let mut reports = public_matches(event, edition, &seeds);
-    let mut extra = external(event).await;
+    let result = external(event).await;
+    if reports.is_empty() && result.is_none() {
+        return None;
+    }
+    let mut extra = result.unwrap_or_default();
     // Institutional results already match the original or locally
     // translated headline. For research events, require original terms too.
     extra.retain(|report| {
@@ -597,7 +705,7 @@ pub async fn search(event: &Event, edition: &[Event]) -> Vec<Source> {
         !require_match || expansion::related(event, &seeds, report)
     });
     reports.extend(extra);
-    distinct(event, reports)
+    Some(distinct(event, reports))
 }
 
 async fn related_public(event: &Event, events: &[Event], seeds: &[Headline]) -> Vec<Source> {
@@ -608,35 +716,94 @@ async fn related_public(event: &Event, events: &[Event], seeds: &[Headline]) -> 
             sources: candidates.clone(),
             ..Default::default()
         };
-        let mut results = external(&public).await;
+        let mut results = external(&public).await.unwrap_or_default();
         results.retain(|report| expansion::related(event, seeds, report));
         candidates.extend(distinct(&public, results));
     }
     distinct(event, candidates)
 }
 
-async fn external(event: &Event) -> Vec<Source> {
-    let Some(source) = eligible(event) else {
-        return vec![];
+type SharedLookup = tokio::sync::OnceCell<Option<Vec<Source>>>;
+type Flights = std::collections::HashMap<String, std::sync::Weak<SharedLookup>>;
+fn flight(key: &str) -> std::sync::Arc<SharedLookup> {
+    static REQUESTS: std::sync::LazyLock<Mutex<Flights>> =
+        std::sync::LazyLock::new(Default::default);
+    let mut requests = REQUESTS.lock().unwrap();
+    requests.retain(|_, v| v.strong_count() > 0);
+    if let Some(active) = requests.get(key).and_then(|v| v.upgrade()) {
+        return active;
+    }
+    let active = std::sync::Arc::new(SharedLookup::new());
+    requests.insert(key.into(), std::sync::Arc::downgrade(&active));
+    active
+}
+fn cache_lifetime(empty: bool) -> Duration {
+    Duration::from_secs(if empty { 60 } else { 1800 })
+}
+fn external_key(event: &Event, source: &Source) -> String {
+    live::digest(
+        serde_json::to_string(&(
+            &event.id,
+            event.version,
+            &event.date,
+            &source.id,
+            &source.lang,
+            &source.date,
+            &source.outlet,
+            &source.title,
+        ))
+        .expect("serializable key"),
+    )
+}
+
+#[tokio::test]
+async fn simultaneous_public_lookups_share_only_the_same_revision() {
+    let source = Source::default();
+    let mut event = Event::default();
+    let first = flight(&external_key(&event, &source));
+    let second = flight(&external_key(&event, &source));
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let load = || async {
+        calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        tokio::task::yield_now().await;
+        Some(vec![])
     };
-    let key = live::digest(format!(
-        "{}:{}:{}:{}:{}",
-        source.lang, event.date, source.date, source.outlet, source.title
+    tokio::join!(first.get_or_init(load), second.get_or_init(load));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    event.version += 1;
+    assert!(!std::sync::Arc::ptr_eq(
+        &first,
+        &flight(&external_key(&event, &source))
     ));
+    assert!(cache_lifetime(true) < cache_lifetime(false));
+}
+
+async fn external(event: &Event) -> Option<Vec<Source>> {
+    let Some(source) = eligible(event) else {
+        return Some(vec![]);
+    };
+    let key = external_key(event, source);
+    let shared = flight(&key);
+    shared
+        .get_or_init(|| fetch_external(event, source, key))
+        .await
+        .clone()
+}
+async fn fetch_external(event: &Event, source: &Source, key: String) -> Option<Vec<Source>> {
     if let Some((_, _, results)) = CACHE
         .lock()
         .unwrap()
         .iter()
-        .find(|(k, at, _)| k == &key && at.elapsed() < Duration::from_secs(1800))
+        .find(|(k, at, rows)| k == &key && at.elapsed() < cache_lifetime(rows.is_empty()))
     {
-        return results.clone();
+        return Some(results.clone());
     }
     let Ok(_permit) = LIMIT.try_acquire() else {
-        return vec![];
+        return None;
     };
     let words = keywords(&source.title);
     if words.len() < 2 {
-        return vec![];
+        return Some(vec![]);
     }
     let pivot = crate::translation::HeadlineCache::default()
         .update(std::slice::from_ref(source))
@@ -650,7 +817,7 @@ async fn external(event: &Event) -> Vec<Source> {
             .unwrap_or_default()
     };
     let (native, alternate) = expansion::queries(source, &words, &english);
-    let (a, b, c, news, additional, earlier, primary) = tokio::join!(
+    let (a, b, c, news, additional, mut earlier, primary) = tokio::join!(
         reference::search(source),
         history::government(source, &english),
         Provider::Science.lookup(&english),
@@ -658,6 +825,30 @@ async fn external(event: &Event) -> Vec<Source> {
         headlines("en", &alternate, Some(&event.date)),
         history::search(source),
         space::search(source)
+    );
+    for report in &mut earlier {
+        if report.reference_kind.is_empty() && report.context_only {
+            report.reference_kind = if history::same_pause(source, report) {
+                "same_pause"
+            } else if history::earlier_step(source, report) {
+                "earlier_step"
+            } else {
+                continue;
+            }
+            .into();
+        }
+    }
+    // Only cache an empty response when a news integration actually replied.
+    let replied = news.is_some() || additional.is_some();
+    eprintln!(
+        "Public lookup reference={} government={} science={} local_news={:?} alternate_news={:?} earlier={} space={}",
+        a.is_some(),
+        b.is_some(),
+        c.is_some(),
+        news.as_ref().map(Vec::len),
+        additional.as_ref().map(Vec::len),
+        earlier.len(),
+        primary.len()
     );
     let mut found: Vec<_> = primary
         .into_iter()
@@ -682,16 +873,20 @@ async fn external(event: &Event) -> Vec<Source> {
             .collect(),
     );
     found.extend(reports);
-    if found.is_empty() {
-        return found;
+    eprintln!(
+        "Public lookup retained={} news_replied={replied}",
+        found.len()
+    );
+    if found.is_empty() && !replied {
+        return None;
     }
     let mut cache = CACHE.lock().unwrap();
-    cache.retain(|(k, t, _)| k != &key && t.elapsed() < Duration::from_secs(1800));
+    cache.retain(|(k, t, rows)| k != &key && t.elapsed() < cache_lifetime(rows.is_empty()));
     if cache.len() >= 128 {
         cache.remove(0);
     }
     cache.push((key, Instant::now(), found.clone()));
-    found
+    Some(found)
 }
 
 #[cfg(test)]
@@ -950,7 +1145,9 @@ pub(super) async fn lookup(
             return Ok(axum::Json(None));
         };
         if eligible(event).is_some() {
-            search(event, &events).await
+            checked_search(event, &events)
+                .await
+                .ok_or(Error("unavailable"))?
         } else {
             // A restricted title may only participate in local matching.
             let mut seeds = headlines_for_matching(event);

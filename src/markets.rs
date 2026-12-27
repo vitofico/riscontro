@@ -66,13 +66,13 @@ impl Sector {
     fn questions(self) -> &'static str {
         match self {
             Self::Securities => {
-                "Which index, bond or stock moved, on which exchange and over which trading session? Distinguish an intraday quote from a close, prices from yields and an index from its constituents."
+                "Which index, bond or stock moved, on which exchange and over which trading session? For daily changes name the previous close when given. Match maturity, venue and comparison baseline. Distinguish an intraday quote from a close, prices from yields and an index from its constituents."
             }
             Self::Companies => {
-                "Which reporting period, revenue, profit or earnings per share mattered? Separate results from analyst expectations and guidance. For deals or listings distinguish proposals, terms, approvals and completion."
+                "Which reporting period, revenue, profit or earnings per share mattered? Keep nominal and inflation-adjusted values separate. Separate results from analyst expectations and guidance. For deals or listings distinguish proposals, terms, approvals and completion."
             }
             Self::Macro => {
-                "Who issued the release or took the decision? Compare the relevant prior reading or policy setting. Distinguish monthly from annual, headline from core, provisional from revised data and rate changes from levels."
+                "Who issued the release or took the decision? Compare the relevant prior reading or policy setting. Flag a changed index base year before comparing levels. Preserve seasonal adjustment and geographic scope. Distinguish monthly from annual, headline from core, provisional from revised data and rate changes from levels."
             }
             Self::Commodities => {
                 "Which benchmark, unit, market and contract month? Separate spot and futures prices. Explain the documented supply, inventories or demand behind the change."
@@ -81,7 +81,7 @@ impl Sector {
                 "Which asset or currency pair and quote direction? Identify the comparison period and distinguish an observed move from a forecast. Treat crypto trading as distinct from exchange opening hours."
             }
             Self::Household => {
-                "Which jurisdiction, affected households, qualifying conditions, thresholds, fees and effective dates? Distinguish proposals from enacted rules. Do not infer individual eligibility."
+                "Which jurisdiction, affected households, qualifying conditions, thresholds, fees and effective dates? Distinguish proposals from enacted rules. State missing payment assumptions including term, principal and interest rate. Do not infer individual eligibility."
             }
         }
     }
@@ -352,7 +352,188 @@ pub fn matched_concept(title: &str) -> Option<(&'static str, &'static str)> {
     ].into_iter().find(|(_,aliases)|aliases.split('|').any(|a|words.contains(&format!(" {a} "))))
 }
 
+// Keep the broad parent tag for older editions and narrower filters for
+// explicit instruments. Never infer secondary impact from another source.
+pub const SUBSECTORS: [Labels; 4] = [
+    [
+        "Reddito fisso",
+        "Renta fija",
+        "Fixed income",
+        "Obligations",
+        "Anleihen",
+    ],
+    ["Azioni", "Acciones", "Equities", "Actions", "Aktien"],
+    [
+        "Attività digitali",
+        "Activos digitales",
+        "Digital assets",
+        "Actifs numériques",
+        "Digitale Vermögenswerte",
+    ],
+    [
+        "Cambi",
+        "Divisas",
+        "Foreign exchange",
+        "Marché des changes",
+        "Devisen",
+    ],
+];
+
+pub fn subsectors(title: &str) -> Vec<Labels> {
+    let words: std::collections::BTreeSet<_> =
+        title.split(|c: char| !c.is_alphanumeric()).collect();
+    let mut result = vec![];
+    for (i, names) in [
+        "bond bonds obbligazioni btp bund bonos obligations anleihen treasuries gilt gilts",
+        "stocks shares azioni acciones aktien equities",
+        "bitcoin bitcoins ethereum criptovalute criptovaluta criptomonedas kryptowahrungen cryptocurrency cryptocurrencies crypto cripto stablecoin stablecoins",
+        "forex devisen divisas wechselkurs valute"
+    ].iter().enumerate(){
+        if names.split_whitespace().any(|name|words.contains(name)) || (i==3 && title.split_whitespace().any(|pair|pair.split_once('/').is_some_and(|(a,b)|{
+            let codes=["usd","eur","gbp","cad","jpy","chf","aud","nzd","cny"];
+            codes.contains(&a)&&codes.contains(&b)
+        }))){
+            result.push(SUBSECTORS[i]);
+        }
+    }
+    result
+}
+
+fn dimensions(title: &str) -> [Vec<String>; 9] {
+    let title = normalized_title(title);
+    let mut keys: [Vec<String>; 9] = Default::default();
+    let tokens: Vec<_> = title
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let words = format!(" {} ", tokens.join(" "));
+    for (i,groups) in [
+        &["flash|preliminary|provvisori|provvisorio|preliminar|preliminaire|vorlaufig", "final|finale|definitivo|definitivi|endgultig"][..],
+        &["unadjusted|non destagionalizzati|not seasonally adjusted|sin ajuste estacional|unbereinigt","seasonally adjusted|destagionalizzati|saisonbereinigt|desestacionalizado"],
+        &["eu|ue|european union|unione europea|union europea", "euro area|eurozone|eurozona|zona euro|zone euro|euroraum|area euro"],
+        &["nyse","nasdaq","lse","xetra","euronext","tsx","bme","asx"],
+        &["nominal|nominali|nominale|current prices|prezzi correnti", "real terms|inflation adjusted|constant prices|prezzi costanti|termini reali"]
+    ].iter().enumerate(){
+        for group in *groups {
+            if group.split('|').any(|alias|words.contains(&format!(" {alias} "))) {
+                keys[i].push(group.to_string());
+                if i==1 && group.starts_with("unadjusted"){break}
+            }
+        }
+    }
+    for pair in tokens.windows(2) {
+        if matches!(
+            pair[1],
+            "year" | "years" | "yr" | "anni" | "anos" | "ans" | "jahre"
+        ) {
+            let n = match pair[0] {
+                "two" | "due" | "dos" | "deux" | "zwei" => "2",
+                "ten" | "dieci" | "diez" | "dix" | "zehn" => "10",
+                n => n,
+            };
+            if n.parse::<u8>().is_ok() {
+                keys[5].push(n.to_string())
+            }
+        }
+    }
+    for pair in title
+        .replace(" /", "/")
+        .replace("/ ", "/")
+        .split(|c: char| !c.is_ascii_alphabetic() && c != '/')
+    {
+        if let Some((a, b)) = pair.split_once('/')
+            && a.len() == 3
+            && b.len() == 3
+        {
+            keys[6].push(pair.into())
+        }
+    }
+    if tokens.iter().any(|w| {
+        matches!(
+            *w,
+            "futures" | "future" | "delivery" | "consegna" | "entrega" | "livraison" | "lieferung"
+        )
+    }) {
+        let months = [
+            "january gennaio enero janvier januar",
+            "february febbraio febrero fevrier februar",
+            "march marzo mars marz",
+            "april aprile abril avril",
+            "may maggio mayo mai",
+            "june giugno junio juin juni",
+            "july luglio julio juillet juli",
+            "august agosto aout",
+            "september settembre septiembre septembre",
+            "october ottobre octubre octobre oktober",
+            "november novembre noviembre",
+            "december dicembre diciembre decembre dezember",
+        ];
+        for (i, m) in months.iter().enumerate() {
+            if m.split_whitespace().any(|w| tokens.contains(&w)) {
+                keys[7].push(i.to_string());
+            }
+        }
+        for word in &tokens {
+            if word.len() == 4
+                && word
+                    .parse::<u16>()
+                    .is_ok_and(|n| (2000..=2100).contains(&n))
+            {
+                keys[7].push((*word).into());
+            }
+        }
+    }
+    for units in [
+        "barrel barrels barile barili barril barriles baril bbl",
+        "ounce ounces oncia once onza unze",
+        "tonne tonnes tonnellata tonelada tonne",
+        "mwh",
+        "mmbtu",
+    ] {
+        if units.split_whitespace().any(|w| tokens.contains(&w)) {
+            keys[8].push(units.to_owned());
+        }
+    }
+    keys
+}
+pub fn comparable(a: &str, b: &str) -> bool {
+    dimensions(a)
+        .iter()
+        .zip(dimensions(b))
+        .all(|(a, b)| a.is_empty() || b.is_empty() || *a == b)
+}
+
+pub fn guidance(s: &str) -> bool {
+    let words = format!(
+        " {} ",
+        normalized_title(s).replace(|c: char| !c.is_alphanumeric(), " ")
+    );
+    [
+        "guidance",
+        "projected",
+        "forecast",
+        "forecasts",
+        "expects",
+        "expected",
+        "prevede",
+        "attesi",
+        "previsti",
+        "previsioni",
+        "preve",
+        "previstos",
+        "prevoit",
+        "attendus",
+        "prognose",
+        "erwartet",
+    ]
+    .iter()
+    .any(|w| words.contains(&format!(" {w} ")))
+}
+
 pub fn compatible_subject(seed: &str, candidate: &str) -> bool {
+    if !comparable(seed, candidate) {
+        return false;
+    }
     // A weekly series can be republished days later. The article date
     // alone does not distinguish two different observation weeks.
     fn week_end(title: &str) -> Option<(u8, usize)> {
@@ -367,7 +548,17 @@ pub fn compatible_subject(seed: &str, candidate: &str) -> bool {
         tokens.windows(2).find_map(|pair| {
             let day = pair[0].parse::<u8>().ok()?;
             let month = MONTHS.iter().position(|m| *m == pair[1])?;
-            (1..=31).contains(&day).then_some((day, month))
+            if !(1..=31).contains(&day) {
+                return None;
+            }
+            // Weekly reporting period only, never relabel a trade timestamp.
+            let nyse = tokens.contains(&"nyse") && tokens.contains(&"2026");
+            let friday = if nyse && matches!((day, month), (2, 3) | (18, 5) | (2, 6) | (24, 11)) {
+                day + 1
+            } else {
+                day
+            };
+            Some((friday, month))
         })
     }
     if let Some(a) = week_end(seed)
@@ -422,6 +613,32 @@ const MONTHS: [&str; 12] = [
 // Italian statistical releases often use the formal series name, while
 // newspapers use a shorthand. Require an explicit institution, series and
 // reporting period before matching without ordinary headline overlap.
+pub fn series(title: &str) -> Option<&'static str> {
+    let t = normalized_title(title);
+    let series = [
+        ("istat-consumer-prices", "prezzi al consumo"),
+        ("istat-non-eu-trade", "commercio estero extra ue"),
+        ("istat-house-prices", "prezzi delle abitazioni"),
+        ("istat-producer-prices", "prezzi alla produzione"),
+        ("istat-industrial-production", "produzione industriale"),
+    ];
+    let mut matched = series.iter().filter(|(_, p)| t.contains(p));
+    let name = matched.next()?.0;
+    matched.next().is_none().then_some(name)
+}
+#[test]
+fn separate_monthly_series() {
+    assert_eq!(
+        series("Prezzi al consumo agosto"),
+        series("Prezzi al consumo settembre")
+    );
+    assert_ne!(
+        series("Prezzi al consumo agosto"),
+        series("Prezzi alla produzione agosto")
+    );
+    assert!(series("Prezzi al consumo e prezzi alla produzione").is_none());
+}
+
 pub fn same_statistic(headline: &str, release: &str) -> bool {
     fn words(s: &str) -> Vec<String> {
         normalized_title(s)
@@ -429,6 +646,9 @@ pub fn same_statistic(headline: &str, release: &str) -> bool {
             .filter(|w| !w.is_empty())
             .map(str::to_string)
             .collect()
+    }
+    if !comparable(headline, release) {
+        return false;
     }
     let a = words(headline);
     let b = words(release);
@@ -566,6 +786,47 @@ mod tests {
     }
 
     #[test]
+    fn shortened_trading_weeks_need_an_explicit_exchange_and_year() {
+        assert!(compatible_subject(
+            "NYSE settimana al 2 aprile 2026",
+            "NYSE settimana al 3 aprile 2026"
+        ));
+        assert!(!compatible_subject(
+            "NYSE settimana al 2 aprile 2026",
+            "NYSE settimana al 10 aprile 2026"
+        ));
+        assert!(!compatible_subject(
+            "NYSE settimana al 2 aprile 2025",
+            "NYSE settimana al 3 aprile 2025"
+        ));
+        assert!(!compatible_subject(
+            "Mutui settimana al 2 aprile 2026",
+            "Mutui settimana al 3 aprile 2026"
+        ));
+    }
+    #[test]
+    fn explicit_market_dimensions_must_agree() {
+        for (a, b) in [
+            ("US two-year yield", "US 10 year yield"),
+            ("NYSE:ABC", "Nasdaq:ABC"),
+            ("EUR/USD", "USD/EUR"),
+            ("flash CPI", "final CPI"),
+            ("seasonally adjusted", "not seasonally adjusted"),
+            ("Euro area GDP", "EU GDP"),
+            ("nominal sales", "inflation-adjusted sales"),
+        ] {
+            assert!(!compatible_subject(a, b), "{a} {b}");
+        }
+        assert!(comparable("two year yield", "2-year yield"));
+        assert!(!same_statistic(
+            "Istat inflazione finale ottobre",
+            "Prezzi al consumo provvisori ottobre"
+        ));
+        assert!(guidance("Company forecasts earnings of 7"));
+        assert!(!guidance("Company reported earnings of 7"));
+    }
+
+    #[test]
     fn ambiguous_words_are_not_finance() {
         for name in [
             "Borsa di studio per 730 studenti",
@@ -583,4 +844,25 @@ mod tests {
             assert_eq!(reading_guide(name, ""), None, "{name}");
         }
     }
+}
+
+#[test]
+fn secondary_assets_contracts_and_units() {
+    assert_eq!(
+        subsectors("bitcoin e usd/jpy in calo"),
+        vec![SUBSECTORS[2], SUBSECTORS[3]]
+    );
+    assert_eq!(
+        subsectors("btp bonds and shares"),
+        vec![SUBSECTORS[0], SUBSECTORS[1]]
+    );
+    assert!(!comparable(
+        "Brent futures March 2027",
+        "Brent futures April 2027"
+    ));
+    assert!(comparable(
+        "Brent futures March 2027",
+        "Brent futures marzo 2027"
+    ));
+    assert!(!comparable("Gold per ounce", "Gold per tonne"));
 }

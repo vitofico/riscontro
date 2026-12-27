@@ -1,5 +1,5 @@
 // Keyboard, recovery and consent checks on synthetic reports and credentials.
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { preview } from "vite";
 import assert from "node:assert/strict";
 
@@ -9,18 +9,21 @@ const server = await preview({
 });
 let browser;
 try {
-  browser = await chromium.launch({
+  browser = process.env.RISCONTRO_WEBKIT === '1' ? await webkit.launch() : await chromium.launch({
     channel: process.env.CHROME_CHANNEL || "chrome",
   });
   for (const [width, lang, notice] of [
     [320, "it", "frasi monitorate"],
     [390, "es", "frases seguidas"],
     [1280, "en", "watched phrases"],
+    [320, "fr", "expressions"],
+    [320, "de", "Suchbegriffe"],
+    [640, "en", "watched phrases"],
   ]) {
     const page = await browser.newPage({
-      viewport: { width, height: 800 },
+      viewport: { width, height: width===640?300:800 },
       serviceWorkers: "block",
-      reducedMotion: "reduce",
+      reducedMotion: width===640||lang==="fr"?"no-preference":"reduce",
     });
     page.setDefaultTimeout(4500);
     const errors = [];
@@ -138,17 +141,46 @@ try {
     await q("[name=password]").fill("fixture only here");
     await q(".signin .primary").click();
     await q(".card").first().waitFor();
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(process.env.RISCONTRO_WEBKIT && process.platform==="darwin" ? "Alt+Tab" : "Tab");
     await focused(".skip-reader");
     await page.keyboard.press("Enter");
     await focused("#collection-title");
-    await q(".account-open").click();
+    if(width===640)await page.addStyleTag({content:"html {font-size:150%!important}"});
+    const nav=q(".regions");
+    if(await nav.isVisible()){
+      const buttons=nav.locator(":scope > button:enabled:visible");
+      const total=await buttons.count();
+      assert.ok(total>2);
+      await buttons.first().focus();
+      for(let i=1;i<=total;i++){
+        await page.keyboard.press("ArrowRight");
+        assert.ok(await buttons.nth(i%total).evaluate(b=>b===document.activeElement));
+      }
+      await nav.evaluate(n=>{
+        n.dir="rtl";
+        n.querySelectorAll("button")[1].style.visibility="hidden";
+      });
+      await page.keyboard.press("ArrowLeft");
+      assert.ok(await nav.evaluate(n=>document.activeElement===n.querySelectorAll("button")[2]));
+      await nav.evaluate(n=>{
+        n.removeAttribute("dir");
+        n.querySelectorAll("button")[1].style.visibility="";
+        n.setAttribute("aria-orientation","vertical");
+      });
+      await page.keyboard.press("ArrowUp");
+      assert.ok(await buttons.nth(1).evaluate(b=>b===document.activeElement));
+      await nav.evaluate(n=>n.removeAttribute("aria-orientation"));
+      await q("#collection-title").focus();
+    }
+    await q(".account-open").press("Enter");
     const sheet = q(".account-sheet");
     await sheet.locator("summary").last().click();
     assert.ok((await sheet.innerText()).includes(notice));
     await page.keyboard.press("Escape");
+    await focused(".account-open");
     assert.deepEqual(snapshot.profile.watch ?? [], []);
     await q(".account-open").click();
+    await focused(".account-sheet h2");
     const importControl = sheet.locator("details").last().locator("button");
     if (!(await importControl.isVisible()))
       await sheet.locator("summary").last().click();
@@ -165,10 +197,16 @@ try {
     await page.keyboard.press("Escape");
     await page.keyboard.press("Alt+Slash");
     await focused(".find input");
+    await page.evaluate(()=>{
+      const node=document.querySelector('[role=status][aria-atomic=true]');
+      window.changedResults=[];
+      new MutationObserver(()=>window.changedResults.push(node.textContent)).observe(node,{subtree:true,characterData:true,childList:true});
+    });
     await q(".find input").fill("noresult");
     await page.waitForFunction(() =>
       document.querySelector("[role=status]").textContent.endsWith(" 0"),
     );
+    assert.equal(await page.evaluate(()=>window.changedResults.filter(x=>x.includes("noresult")).length),1);
     await q(".find input").fill("City");
     await q(".card").first().press("Enter");
     await focused("#story-title");

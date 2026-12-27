@@ -113,6 +113,8 @@ impl Selection {
                 changed.insert(event.id.clone());
                 event.links.clear();
                 event.aliases.clear();
+                event.possible_predecessors.clear();
+                event.more_history.clear();
                 event.timeline.clear();
                 if let Some(earliest) = event.sources.iter().map(|s| &s.date).min() {
                     event.date.clone_from(earliest);
@@ -121,11 +123,15 @@ impl Selection {
                 let mut evidence = event.sources.clone();
                 evidence.sort_by(|a, b| a.id.cmp(&b.id));
                 event.version = crate::types::evidence_version(&evidence);
+                event.read_version = None;
             }
             true
         });
         let ids: BTreeSet<_> = events.iter().map(|e| e.id.clone()).collect();
         for event in events {
+            event
+                .more_history
+                .retain(|id| ids.contains(id) && !changed.contains(id));
             event
                 .timeline
                 .retain(|id| ids.contains(id) && !changed.contains(id));
@@ -161,12 +167,21 @@ impl Database {
         Ok(self.selected(reader, lang).await?.0)
     }
 
-    pub async fn leads(&self, selection: Option<&Selection>) -> Result<Vec<Value>> {
-        let mut social = self.social().await?;
-        if let Some(s) = selection {
-            social.retain(|v| v["outlet"].as_str().is_some_and(|n| s.allows(n)));
-        }
-        Ok(social)
+    pub async fn leads(
+        &self,
+        selection: Option<&Selection>,
+        after: Option<&str>,
+    ) -> Result<(Vec<Value>, Option<String>)> {
+        let Some(s) = selection else {
+            return Ok(Default::default());
+        };
+        let allowed = s
+            .outlets
+            .iter()
+            .filter(|n| s.allows(n))
+            .cloned()
+            .collect::<Vec<_>>();
+        self.social(&allowed, after).await
     }
 
     pub async fn usage_stats(&self, reader: &str) -> Result<Value> {

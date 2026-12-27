@@ -24,12 +24,14 @@ export function EditionFilters({ open, close, lang, stories, topics, count, valu
 }) {
   const t = editionCopy(lang);
   const active = refinementCount(value) + Number(!!multiple);
-  const flags = ["unread", "saved", "followed", "updated", "short", "corrections"] as const;
+  const flags = ["unread", "saved", "followed", "updated", "short", "corrections","primary","multilingual"] as const;
   function display(field: "topic" | "language", key: string) {
     return field === "topic" ? topics.get(key) || key : key.toUpperCase();
   }
+  const flagLabel=(field:typeof flags[number])=>field==="short"?t(field).replace("1",String(value.minutes)):t(field);
   const applied = [
-    ...flags.filter(field => value[field]).map(field => ({label: t(field), remove: () => change({...value, [field]: false})})),
+    ...value.extraTopics.map(topic=>({label:display("topic",topic),remove:()=>change({...value,extraTopics:value.extraTopics.filter(t=>t!==topic)})})),
+    ...flags.filter(field => value[field]).map(field => ({label: flagLabel(field), remove: () => change({...value, [field]: false})})),
     ...(["topic", "language"] as const).filter(field => value[field]).map(field => ({
       label: display(field, value[field]),
       remove: () => change({...value, [field]: ""}),
@@ -44,7 +46,7 @@ export function EditionFilters({ open, close, lang, stories, topics, count, valu
     const all = [...counts.keys()].filter(k => field !== "topic" || isSector(k) === sector).sort((a,b) => display(field, a).localeCompare(display(field, b), lang));
     return (
       <label>{t(sector ? "marketSector" : field)}
-        <select value={selected} onChange={e => change({ ...value, [field]: e.target.value })}>
+        <select value={selected} onChange={e => change({ ...value, [field]: e.target.value, extraTopics:field==="topic"?value.extraTopics.filter(t=>t!==e.target.value):value.extraTopics })}>
           <option value={sector ? "Markets" : ""}>{t("all")}</option>
           {all.map(v => <option key={v} value={v}>{display(field, v)} · {counts.get(v)}</option>)}
         </select>
@@ -64,12 +66,16 @@ export function EditionFilters({ open, close, lang, stories, topics, count, valu
           {flags.map(field =>
             <button type="button" key={field} aria-pressed={value[field]}
               onClick={() => change({ ...value, [field]: !value[field] })}>
-              {value[field] && <span aria-hidden>✓ </span>}{t(field)}
+              {value[field] && <span aria-hidden>✓ </span>}{flagLabel(field)}
             </button>
           )}
         </div>
         <div className="edition-pickers">
           {options("topic")}
+          {value.short && <label>{t("short").replace("1",String(value.minutes))}
+            <select value={value.minutes} onChange={e=>change({...value,minutes:Number(e.target.value)})}>
+              {[1,2,3,5,10].map(n=><option key={n} value={n}>{n} min</option>)}
+            </select></label>}
           {(value.topic === "Markets" || isSector(value.topic)) && options("topic", true)}
           {options("language")}
           <label>{t("sort")}
@@ -79,6 +85,11 @@ export function EditionFilters({ open, close, lang, stories, topics, count, valu
             </select>
           </label>
         </div>
+        {topics.size>1 && <details><summary>{t("otherTopics")}</summary>
+          {[...topics].filter(([key])=>key!==value.topic).map(([key,title])=>
+            <label key={key}><input type="checkbox" checked={value.extraTopics.includes(key)}
+              onChange={e=>change({...value,extraTopics:e.target.checked?[...value.extraTopics,key]:value.extraTopics.filter(t=>t!==key)})}/>{title} </label>)}
+        </details>}
         {children}
         <button className="apply-filters" onClick={() => { close(); }}>
           {t("show")} · {count}
@@ -109,7 +120,7 @@ export function CardStatus({ lang, story, profile }: {
   const flags = [
     bookmarked(profile, story) && t("saved"),
     followsThread(profile, story) && t("followed"),
-    read && t(read.version === story.version ? "read" : "updated"),
+    read && t(read.version === (story.read_version ?? story.version) ? "read" : "updated"),
   ].filter(Boolean);
 
   return flags.length ? <span className="card-status">{flags.join(" · ")}</span> : null;

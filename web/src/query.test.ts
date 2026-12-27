@@ -127,3 +127,44 @@ it("prioritizes different reporting origins without promoting wire copies or ins
   ]);
   expect(coverageSelection(rows, "all").stories).toBe(rows);
 });
+
+import { diagnostics, suggestions } from "./query";
+it("applies a shared source to grouped alternatives",()=>{
+  expect(find("origin:ansa (Fuerte OR Roma)")).toEqual([story]);
+  expect(find("origin:other (Fuerte OR Roma)")).toEqual([]);
+  expect(find("origin:ansa (Madrid OR (Paris OR Roma))")).toEqual([story]);
+});
+it("distinguishes headlines, whole words and publication windows",()=>{
+  expect(find("word:rom")).toEqual([]);
+  expect(find("word:roma")).toEqual([story]);
+  expect(find("headline:fuerte")).toEqual([]);
+  expect(find("headline:affitto")).toEqual([story]);
+  expect(find("date:2026-01-01..2026-01-03")).toEqual([story]);
+  expect(find("date:2026-01-02..2026-01-04")).toEqual([]);
+  expect(find("date:2026-02-31")).toEqual([]);
+  expect(diagnostics('host:https://example.org "abc')).toMatchObject({host:true,quote:true});
+  for(const q of suggestions([story]).values)expect(find(q)).toEqual([story]);
+  expect(suggestions([story]).origins).toEqual([["ansa",1]]);
+  expect(search([{...story,title:"Price -12%"}],"all",'"-12%"',empty,new Set())).toHaveLength(1);
+});
+
+import {searchHit} from "./query";
+it("identifies body matches, expansions and hidden material",()=>{
+  expect(searchHit(story,"banco")?.title).toBe(false);
+  expect(searchHit(story,"rent")?.synonym).toBe("rent");
+  expect(searchHit({...story,sources:[{...report,local_only:true}]},"banco")).toBeUndefined();
+});
+
+it.runIf(import.meta.env.VITE_SEARCH_BENCH==="1")("times 5000 stories across typing prefixes",()=>{
+  const rows=Array.from({length:5000},(_,i)=>({...story,id:String(i),title:story.title+" "+i}));
+  const samples:number[]=[];
+  const keys="banco de españa";
+  for(let i=0;i<60;i++){
+    const q=keys.slice(0,1+i%keys.length);
+    const start=performance.now();
+    const results=search(rows,"all",q,empty,new Set());
+    samples.push(performance.now()-start);
+    expect(results).toHaveLength(find(q).length*5000);
+  }
+  console.info("5000 stories, filter p95 ms",samples.sort((a,b)=>a-b)[56]);
+},60000);

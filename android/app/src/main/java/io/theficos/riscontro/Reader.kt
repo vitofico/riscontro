@@ -33,6 +33,9 @@ internal class Answer(val id: String, val version: Int, val language: String, va
 internal data class Screen(
     val snapshot: Snapshot = Snapshot(), val ready: Boolean = false, val foreground: Boolean = false,
     val problem: Int? = null, val across: Across? = null, val answer: Answer? = null,
+    val retryEdits: List<Edit> = emptyList(),
+    val progress: Int? = null,
+    val archiveDeferred: Boolean = false,
     val generating: Boolean = false
 ) {
     val busy get() = foreground || generating
@@ -50,7 +53,8 @@ internal fun MutableStateFlow<Screen>.startGeneration(start: () -> Job): Job {
 
 internal fun Array<out Edit>.needsForeground() = any { it.field != "read" }
 
-internal val Screen.locked get() = problem == R.string.unlock_failed || problem == R.string.vault_key_missing
+internal val Screen.locked get() = problem == R.string.unlock_failed || problem == R.string.vault_key_missing ||
+    problem == R.string.incompatible_snapshot || problem == R.string.storage_unavailable
 
 internal class Reader(private val app: Application) {
     // Owned by the application reader so an activity recreation cannot
@@ -81,7 +85,8 @@ internal class Reader(private val app: Application) {
                 clear()
                 return
             }
-            val restored = vault.read().withItalianCards()
+            val projection = if (cleanup.getBoolean("sources_pending", false)) null else vault.currentEdition()
+            val restored = (projection ?: vault.read()).withItalianCards()
             // A source update may have reached the server before our last
             // encrypted commit. Discard only the uncertain evidence on restart.
             val snapshot = if (cleanup.getBoolean("sources_pending", false)) {
@@ -98,15 +103,14 @@ internal class Reader(private val app: Application) {
                 (snapshot.session?.expires ?: Long.MAX_VALUE) <= now -> clear(R.string.expired)
                 snapshot.pending?.validAt(now) == false -> clear(R.string.login_expired)
                 else -> {
-                    ui.update { it.copy(snapshot = snapshot, ready = true, problem = null) }
+                    ui.update { it.copy(snapshot = snapshot, archiveDeferred = projection != null, ready = true, problem = null) }
                     if (snapshot.notifications && snapshot.session != null) scheduleDigest()
                     if (snapshot.edits.isNotEmpty() && snapshot.session != null) scheduleEdits(ExistingWorkPolicy.KEEP)
                 }
             }
         } catch (e: Exception) {
             if (!ui.value.ready || data.session == null) {
-                val reason = if (e is MissingDeviceKey || e is android.security.keystore.KeyPermanentlyInvalidatedException)
-                    R.string.vault_key_missing else R.string.unlock_failed
+                val reason = unlockProblem(e)
                 ui.update { it.copy(ready = true, problem = reason) }
             }
         }
@@ -154,6 +158,7 @@ internal class Reader(private val app: Application) {
     }
 
     private fun persist(value: Snapshot) {
+        check(!ui.value.archiveDeferred)
         val old = data
         vault.write(value)
         ui.update { it.copy(snapshot = value) }
@@ -163,12 +168,22 @@ internal class Reader(private val app: Application) {
             if (updates.isEmpty()) manager.cancel(1)
             else if (updates.size < old.updates().size && old.announced.containsAll(updates) &&
                 manager.activeNotifications.any { it.id == 1 }) {
-                postDigest(updates.size, silent = true)
+                postDigest(updates, silent = true)
             }
         }
     }
 
-    private suspend fun guarded(foreground: Boolean = true, block: () -> Unit): Boolean {
+    fun loadArchive() = action(foreground = false) {}
+
+    private fun hydrate() {
+        if (!ui.value.archiveDeferred) return
+        val full = vault.read().withItalianCards()
+        check(full.session == data.session)
+        val restored = full.edition?.let { full.copy(archived = full.archivedFor(it, full.profile)) } ?: full
+        ui.update { it.copy(snapshot = restored, archiveDeferred = false) }
+    }
+
+    private suspend fun guarded(foreground: Boolean = true, hydrateFirst: Boolean = true, block: () -> Unit): Boolean {
         ready.await()
         return lock.withLock {
             if (ui.value.locked) return@withLock false
@@ -182,6 +197,7 @@ internal class Reader(private val app: Application) {
             }
             if (foreground) ui.update { it.copy(foreground = true) }
             try {
+                if (hydrateFirst) hydrate()
                 block()
                 true
             } catch (e: CancellationException) {
@@ -262,14 +278,18 @@ internal class Reader(private val app: Application) {
         }
     }
     fun resume() = scope.launch {
-        guarded {
+        guarded(hydrateFirst = false) {
             val now = System.currentTimeMillis()
             if (data.pending?.validAt(now) == false) clear(R.string.login_expired)
             else if (data.session != null && data.followSystem == true && data.profile.language != defaultLanguage) {
+                hydrate()
                 persist(data.withSystemLanguage(defaultLanguage))
                 ui.update { it.copy(answer = null, across = null) }
                 synchronize()
-            } else if (data.needsRefresh(now) || (data.session != null && data.editionLanguage != data.profile.language)) synchronize()
+            } else if (data.needsRefresh(now) || (data.session != null && data.editionLanguage != data.profile.language)) {
+                hydrate()
+                synchronize()
+            }
         }
     }
     fun preferMultiple(enabled: Boolean) = action {
@@ -292,7 +312,7 @@ internal class Reader(private val app: Application) {
             try {
                 val html = offlineEdition(stories, edition.events + current.archived, request.language, edition.live)
                 val output = app.contentResolver.openOutputStream(uri, "wt") ?: return@guarded
-                output.bufferedWriter(Charsets.UTF_8).use { it.write(html) }
+                writeExport(output, html)
             } catch (_: IOException) {
                 return@guarded
             } catch (_: SecurityException) {
@@ -304,12 +324,45 @@ internal class Reader(private val app: Application) {
         withContext(Dispatchers.Main) { done(written) }
     }
 
+    @Volatile private var download: okhttp3.Call? = null
+    fun stopDownload() { download?.cancel() }
     fun refresh() = action { synchronize() }
-    fun edit(vararg edits: Edit) = action(foreground = edits.needsForeground()) {
+    private val positions = mutableMapOf<Pair<String,String>,Edit>()
+    private val positionJobs = mutableMapOf<String,Job>()
+    fun edit(vararg edits: Edit): Job {
+        if (edits.isEmpty() || edits.needsForeground()) return saveChanges(*edits)
+        val session = data.session?.id ?: return Job().apply { complete() }
+        synchronized(positions) {
+            for (edit in edits) positions[session to edit.key] = edit
+            positionJobs[session]?.let { return it }
+            val job = scope.launch(start=CoroutineStart.LAZY) {
+                delay(120)
+                val batch = synchronized(positions) {
+                    val pending=positions.filterKeys { it.first == session }.values.toTypedArray()
+                    positions.keys.removeAll { it.first == session }
+                    positionJobs.remove(session)
+                    pending
+                }
+                if (batch.isNotEmpty()) saveChanges(*batch, expected=session).join()
+            }
+            positionJobs[session]=job
+            job.start()
+            return job
+        }
+    }
+    private fun saveChanges(vararg edits:Edit, expected:String?=null) = action(foreground = edits.isEmpty() || edits.needsForeground()) {
+        if (expected!=null && (expected!=data.session?.id || data.profile.paused)) return@action
         if (data.session == null) return@action
-        val next = edits.fold(data) { snapshot, edit -> snapshot.edit(edit) }
-        persist(if (next.profile.saved == data.profile.saved) next
-            else next.copy(archived = next.archived.filter { it.saved(next.profile) }))
+        val pending = ui.value.retryEdits + edits
+        val next = pending.fold(data) { snapshot, edit -> snapshot.edit(edit) }
+        try {
+            persist(if (next.profile.saved == data.profile.saved) next
+                else next.copy(archived = next.archived.filter { it.saved(next.profile) }))
+        } catch (failure: UnsavedSnapshot) {
+            ui.update { it.copy(retryEdits = pending) }
+            throw failure
+        }
+        ui.update { it.copy(retryEdits = emptyList()) }
         enqueueSync()
         scheduleEdits()
     }
@@ -356,7 +409,12 @@ internal class Reader(private val app: Application) {
 
     private fun synchronize(editsOnly: Boolean = false) {
         val session = data.session ?: return
-        val api = Api(session.origin, session)
+        val api = Api(session.origin, session,
+            progress = { value -> ui.update { it.copy(progress = value) } },
+            active = { call ->
+                download = call
+                ui.update { it.copy(progress = if (call == null) null else -1) }
+            })
         val (merged, initial, conflicted, system) = api.syncProfile(data, defaultLanguage)
         if (editsOnly && !conflicted && initial == null && data.canReuseEdition(merged, System.currentTimeMillis())) {
             persist(data.copy(profile = merged, followSystem = system, edits = emptyList(), archived = data.archived.filter { it.saved(merged) }))
@@ -384,7 +442,8 @@ internal class Reader(private val app: Application) {
             ui.update { it.copy(answer = null, across = null) }
         }
         persist(data.copy(profile = merged, followSystem = system, edits = emptyList(), archived = data.archivedFor(edition, merged),
-            edition = edition, editionLanguage = merged.language, editionTag = tag, lastRefresh = System.currentTimeMillis()))
+            edition = edition, editionLanguage = merged.language, editionTag = tag, lastRefresh = System.currentTimeMillis(),
+            lastDownload = if (edition === data.edition) data.lastDownload else System.currentTimeMillis()))
         if (cleanup.getBoolean("sources_pending", false)) {
             check(cleanup.edit().remove("sources_pending").commit())
         }
@@ -471,6 +530,13 @@ internal class Reader(private val app: Application) {
         }
     }
 
+    fun correctionsOnly(enabled: Boolean) = action {
+        if (data.session != null) {
+            persist(data.copy(correctionsOnly = enabled))
+            manager.cancel(1)
+        }
+    }
+
     fun quiet(hours: QuietHours) = action {
         if (data.session != null && hours.start in 0..23 && hours.end in 0..23 && hours.start != hours.end)
             persist(data.copy(quiet = hours))
@@ -509,7 +575,11 @@ internal class Reader(private val app: Application) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun postDigest(count: Int, silent: Boolean): Boolean {
+    private fun postDigest(updates: Set<String>, silent: Boolean): Boolean {
+        val count = updates.size
+        val key = receiptKey(data.session?.id ?: return false, updates)
+        // The system can outlive our process between notify and the vault commit.
+        if (manager.alreadyDelivered(1, key)) return true
         if (!manager.areNotificationsEnabled() ||
             (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
                 PackageManager.PERMISSION_GRANTED)) return false
@@ -521,6 +591,7 @@ internal class Reader(private val app: Application) {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         manager.notify(1, Notification.Builder(app, "news").setSmallIcon(R.drawable.news)
             .setContentTitle(local.getString(R.string.app_name)).setContentText(local.getString(R.string.pending_count, count))
+            .addExtras(android.os.Bundle().apply { putString("receipt", key) })
             .setNumber(count).setOnlyAlertOnce(silent)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build())
         return true
@@ -533,7 +604,7 @@ internal class Reader(private val app: Application) {
         // A refresh may have crossed the start of quiet hours.
         if (data.quiet.contains(java.time.LocalTime.now().hour)) return@guarded
         val updates = data.updates()
-        val announced = deliveredIds(data.announced, updates) { postDigest(updates.size, silent = false) }
+        val announced = deliveredIds(data.currentReceipts(), updates) { postDigest(updates, silent = false) }
         if (updates.isEmpty()) manager.cancel(1)
         if (data.announced != announced) persist(data.copy(announced = announced))
     }

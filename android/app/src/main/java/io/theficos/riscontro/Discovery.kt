@@ -70,6 +70,7 @@ internal fun SourceReading(items: List<ReadingItem>, sources: Map<String, Source
         items.forEach { item ->
             val source = sources[item.id]?.takeIf { it.aiEligible } ?: return@forEach
             Column {
+                if (item.translation_withheld) Text(tr(R.string.withheld_translation))
                 Text(item.text, style = MaterialTheme.typography.bodyLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.Center) {

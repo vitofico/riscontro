@@ -243,6 +243,58 @@ mod tests {
         assert!(graph(&[event]).is_err());
     }
     #[tokio::test]
+    #[ignore = "requires the CI restart drill schema"]
+    async fn publication_restart_drill() {
+        let url = std::env::var("RISCONTRO_DRILL_URL").unwrap();
+        let mut db = crate::store::Database::new(url, "test".into())
+            .connect()
+            .await
+            .unwrap();
+        db.batch_execute("SET search_path TO publication_drill")
+            .await
+            .unwrap();
+        let edition = |id: &str| {
+            let mut event = crate::ingest::events("it").remove(0);
+            event.id = id.into();
+            event.timeline.clear();
+            event.links.clear();
+            vec![event]
+        };
+        let mut state = LastEdition::default();
+        if std::env::var("DRILL_PHASE").unwrap() == "interrupt" {
+            state
+                .publish(&mut db, [1; 32], |_| edition("prior"))
+                .await
+                .unwrap();
+            db.batch_execute(
+                "CREATE FUNCTION pause_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN PERFORM pg_sleep(60); RETURN NEW; END $$;
+                CREATE TRIGGER pause_commit BEFORE UPDATE ON publication
+                FOR EACH ROW EXECUTE FUNCTION pause_commit()",
+            )
+            .await
+            .unwrap();
+            assert!(
+                state
+                    .publish(&mut db, [2; 32], |_| edition("next"))
+                    .await
+                    .is_err()
+            );
+            assert!(db.simple_query("SELECT 1").await.is_err());
+            assert_eq!(state.published, Some(([1; 32], 5)));
+        } else {
+            db.batch_execute("DROP TRIGGER pause_commit ON publication")
+                .await
+                .unwrap();
+            state
+                .publish(&mut db, [2; 32], |_| edition("next"))
+                .await
+                .unwrap();
+            assert!(state.unchanged(&db, [2; 32]).await.unwrap());
+        }
+    }
+
+    #[tokio::test]
     #[ignore = "requires initialized disposable catalogue database"]
     async fn refresh_cache_atomic_publication() {
         let mut db = crate::store::cache_test_db().await;

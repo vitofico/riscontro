@@ -13,11 +13,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 
+internal fun writeExport(output: java.io.OutputStream, html: String) {
+    output.bufferedWriter(Charsets.UTF_8).use { it.write(html) }
+}
+
+internal fun Snapshot.staleExports(request: ExportRequest): Set<String> {
+    if (session != request.session) return request.versions.keys
+    val available = (edition?.events.orEmpty() + archived).distinctBy { it.id }.associateBy { it.id }
+    return request.versions.filter { (id, version) ->
+        val story = available[id]
+        story == null || !story.saved(profile) || story.version != version
+    }.keys
+}
+
 internal class ExportRequest(val session: Session, val versions: Map<String, Int>, val language: String)
 
 // Resolve again under the reader lock after the user returns from the document picker.
 internal fun Snapshot.resolveExport(request: ExportRequest): List<Story>? {
-    if (session != request.session || request.versions.isEmpty()) return null
+    if (session != request.session || request.versions.isEmpty() ||
+        (editionLanguage.isNotEmpty() && editionLanguage != request.language) ||
+        (profile.language.isNotEmpty() && profile.language != request.language)) return null
     val available = (edition?.events.orEmpty() + archived).distinctBy { it.id }.associateBy { it.id }
     return request.versions.map { (id, version) ->
         available[id]?.takeIf { it.saved(profile) && it.version == version } ?: return null
@@ -48,16 +63,24 @@ internal fun exportMatches(stories: List<Story>, query: String): List<Story> {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reader, busy: Boolean) {
+internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reader, busy: Boolean, openStory: (String) -> Unit = {}) {
     val session = snapshot.session ?: return
     val language = LocalReaderResources.current.configuration.locales[0].language
-    var visible by remember(session) { mutableStateOf(false) }
+    var visible by remember(session) { mutableStateOf(reader.pendingExport.value?.session == session) }
+    var noPicker by remember(session) { mutableStateOf(false) }
+    var stale by remember(session) { mutableStateOf(emptySet<String>()) }
     var pending by reader.pendingExport
     var status by remember(session) { mutableIntStateOf(0) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri ->
         val request = pending
         pending = null
         if (uri != null && request != null) {
+            stale = snapshot.staleExports(request)
+            if (request.language != language || snapshot.resolveExport(request) == null) {
+                status = if (stale.isEmpty()) R.string.export_locale_changed else R.string.export_selection_changed
+                visible = true
+                return@rememberLauncherForActivityResult
+            }
             reader.exportSaved(request, uri) { success ->
                 status = if (success) R.string.export_success else R.string.export_failure
                 if (success) visible = false
@@ -71,7 +94,7 @@ internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reade
         .semantics { liveRegion = LiveRegionMode.Polite })
     if (!visible) return
     var query by remember { mutableStateOf("") }
-    var ids by remember { mutableStateOf(stories.map { it.id }.toSet()) }
+    var ids by remember(session) { mutableStateOf(pending?.takeIf { it.session == session }?.versions?.keys ?: stories.map { it.id }.toSet()) }
     val matches = remember(stories, query) { exportMatches(stories, query) }
     val selected = stories.filter { it.id in ids }
     val included = matches.count { it.id in ids }
@@ -98,6 +121,10 @@ internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reade
                     }) { Text(tr(R.string.export_fresh)) }
                     if (matches.isEmpty()) Text(tr(R.string.search_none))
                 }
+                if (noPicker) item { Text(tr(R.string.no_picker)) }
+                    if (noPicker) items(selected, key = { "fallback-" + it.id }) { story ->
+                        TextButton({ visible = false; openStory(story.id) }) { Text(story.title) }
+                    }
                 items(matches, key = { it.id }) { story ->
                     val checked = story.id in ids
                     Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox) {
@@ -106,6 +133,7 @@ internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reade
                         Checkbox(checked, null)
                         Column(Modifier.padding(8.dp)) {
                             Text(story.title)
+                            if (story.id in stale) Text(tr(R.string.story_changed), color = MaterialTheme.colorScheme.error)
                             Text(listOfNotNull(displayDay(story.localDay()), story.sources.firstOrNull { !it.social }?.outlet)
                                 .filter(String::isNotBlank).joinToString(" · "), style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -121,11 +149,13 @@ internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reade
                 TextButton({ visible = false }) { Text(tr(R.string.close)) }
                 Button({
                     status = 0
+                    stale = emptySet()
                     pending = ExportRequest(session, selected.associate { it.id to it.version }, language)
                     try {
                         launcher.launch("riscontro.html")
                     } catch (_: android.content.ActivityNotFoundException) {
                         pending = null
+                        noPicker = true
                         status = R.string.export_failure
                     }
                 }, enabled = selected.isNotEmpty() && !busy && pending == null) { Text(tr(R.string.export_file)) }

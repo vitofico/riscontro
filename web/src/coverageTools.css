@@ -183,3 +183,7 @@
 .listen summary {
   padding-block: 0.4rem;
 }
+
+.watch-settings form.watch-options{display:grid;grid-template-columns:minmax(0,1fr);gap:.6rem;padding-block:1rem}
+.watch-options input:not([type=checkbox]){max-width:100%;min-width:0}
+.watch-options input[type=checkbox]{width:auto;min-width:auto}

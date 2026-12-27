@@ -21,13 +21,15 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val url: String = "", val text: String = "", val origin: String = "", val primary: Boolean = false,
     val published_at: String = "", val updated_at: String = "", val format: String = "",
     val related: List<String> = emptyList(), val keywords: String = "",
-    val byline: String = "", val social: Boolean = false, val local_only: Boolean = false
+    val byline: String = "", val social: Boolean = false, val local_only: Boolean = false,
+    val joint_agencies: List<String> = emptyList(), val update_only: Boolean = false, val retrospective: Boolean = false
 ) {
+    val credit get() = joint_agencies.joinToString(" · ").ifBlank { origin }
     val aiEligible get() = !local_only && !social && (title.isNotBlank() || text.isNotBlank())
 }
-@Serializable data class ReadingItem(val id: String, val text: String, val headline: Boolean, val translated: Boolean)
+@Serializable data class ReadingItem(val id: String, val text: String, val headline: Boolean, val translated: Boolean, val translation_withheld: Boolean = false)
 @Serializable data class StoryLink(val id: String, val kind: String, val reason: String)
-@Serializable data class EvidencePassage(val source: String, val text: String, val translation: String? = null)
+@Serializable data class EvidencePassage(val source: String, val text: String, val translation: String? = null, val translation_withheld: Boolean = false)
 @Serializable data class Claim(val kind: String, val text: String, val sources: List<String>,
     val passages: List<EvidencePassage> = emptyList(), val verification: FactCheck? = null)
 @Serializable data class FactCheck(val status: String, val fact: String, val level: Int? = null,
@@ -43,10 +45,12 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val confidence: String = "", val genre: String = "", val links: List<StoryLink> = emptyList(),
     val tag_keys: List<String> = emptyList(), val display_lang: String? = null, val summary_kind: String = "",
     val source_reading: List<ReadingItem> = emptyList(), val insufficient: Boolean = false, val coverage: String = "",
+    val read_version: Int? = null,
     @kotlinx.serialization.Transient val researchChecked: Boolean = false
 ) {
     // Keep this conservative count aligned with web/src/data.ts. Multiple
     // outlets syndicating a wire report are still a single reporting origin.
+    val readingVersion get() = read_version ?: version
     val originCount: Int by lazy { countOrigins(sources) }
     val aiOriginCount: Int by lazy { countOrigins(sources.filter { it.aiEligible }) }
     val hasAiSource get() = sources.any { it.aiEligible }
@@ -88,14 +92,14 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
         }
     fun update(profile: Profile): Boolean {
         val last = lastCursor(profile)
-        if (last?.version == version || !followed(profile, prior = last)) return false
-        if (last != null) return true
+        if (last?.version == readingVersion || !followed(profile, prior = last)) return false
+        if (last != null || claims.any { it.kind == "correction" && it.sources.isNotEmpty() }) return true
         return thread.none { key ->
             val cursor = profile.read[key] ?: return@none false
             cursor.date > localDay() || (cursor.date == localDay() && links.any { it.id == key && it.kind == "follow-up" })
         }
     }
-    fun cursor() = Cursor(System.currentTimeMillis(), version, localDay(), sources.take(32).map { it.id })
+    fun cursor() = Cursor(System.currentTimeMillis(), readingVersion, localDay(), sources.take(32).map { it.id })
 }
 @Serializable data class Budget(val spent: Int, val limit: Int, val automatic: Int)
 @Serializable data class Selection(val outlets: List<String>, val muted: List<String>)
@@ -118,6 +122,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val pins: List<String> = emptyList(), val initialized: Boolean = false,
     val chronological: Boolean = false, val paused: Boolean = false,
     val watch: List<String> = emptyList(),
+    val watchRules: Map<String,WatchRule> = emptyMap(),
     val rules: Map<String, FollowRule> = emptyMap()
 ) {
     internal val terms by lazy {
@@ -137,7 +142,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val quiet: QuietHours = QuietHours(), val editionTag: String? = null,
     val announced: Set<String> = emptySet(), val lastRefresh: Long = 0,
     val followSystem: Boolean? = null, val multipleFirst: Boolean = false,
-    val exportedVersions: Map<String, Int> = emptyMap()
+    val exportedVersions: Map<String, Int> = emptyMap(),
+    val lastDownload: Long = 0, val correctionsOnly: Boolean = false
 ) {
     init { require(session == null || pending == null) }
 
@@ -165,7 +171,9 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
             .take(100)
             .toList()
     }
-    fun updates() = edition?.events.orEmpty().filter { it.update(profile) }.map { it.id + ":" + it.version }.toSet()
+    fun updates() = edition?.events.orEmpty().filter { story ->
+        story.update(profile) && (!correctionsOnly || story.claims.any { it.kind == "correction" && it.sources.isNotEmpty() })
+    }.map { it.id + ":" + it.readingVersion }.toSet()
     fun edit(action: Edit): Snapshot {
         if (action.field == "pins") {
             val changes = (profile.pins + action.values).distinct().filter {
@@ -193,7 +201,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 // Persist intentions instead of toggles. Replaying a write after a lost response must be safe.
 @Serializable data class Edit(
     val field: String, val key: String = "", val enabled: Boolean = false,
-    val cursor: Cursor? = null, val values: List<String> = emptyList(), val resetRule: Boolean = false
+    val cursor: Cursor? = null, val values: List<String> = emptyList(), val resetRule: Boolean = false,
+    val watchRule: WatchRule? = null
 ) {
     private fun replace(list: List<String>) = if (enabled) (list + key).distinct() else list - key
     fun applyTo(p: Profile): Profile = when (field) {
@@ -211,10 +220,11 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
         "language" -> p.copy(language = key)
         "chronological" -> p.copy(chronological = enabled)
         "paused" -> p.copy(paused = enabled)
+        "watchRule" -> if (key in p.watch && watchRule != null) p.copy(watchRules = p.watchRules + (key to watchRule)) else p
         "watch" -> {
             val existing = p.watch.filterNot { words(it) == words(key) }
             when {
-                !enabled -> p.copy(watch = existing)
+                !enabled -> p.copy(watch = existing, watchRules = p.watchRules.filterKeys { it in existing })
                 !validWatch(key) || existing.size >= 30 -> p
                 else -> p.copy(watch = existing + key)
             }
@@ -240,6 +250,7 @@ internal fun payload(remote: Revision, profile: Profile): Revision {
     var limit = recent.size
     while (true) {
         val fields = json.encodeToJsonElement(profile.copy(
+            watchRules = profile.watchRules.filterKeys { it in profile.watch },
             rules = profile.rules.filterKeys { it in profile.following }.entries.take(500).associate { it.toPair() },
             read = recent.take(limit).associate { it.key to it.value }
         )).jsonObject

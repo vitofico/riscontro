@@ -31,10 +31,11 @@ export function watched(value: unknown, limit = watchLimit) {
 // Story objects are replaced on refresh. Keep each field separate so that
 // the end of one headline cannot match the beginning of another.
 const index = new WeakMap<Story, string>();
-function corpus(story: Story) {
+function corpus(story: Story,rule?:WatchRule) {
+  const scoped=rule?.titles||rule?.accents;
   const found = index.get(story);
-  if (found !== undefined) return found;
-  const text = [
+  if (!scoped && found !== undefined) return found;
+  const text = (rule?.titles?[story.title,...story.sources.filter(s=>!s.social).map(s=>s.title)]:[
     story.topic,
     ...(story.tags ?? []),
     ...(story.tag_keys ?? []),
@@ -44,10 +45,10 @@ function corpus(story: Story) {
     story.title,
     story.summary,
     ...story.sources.filter((s) => !s.social).flatMap((s) => [s.title, s.text]),
-  ]
-    .map((field) => " " + words(field) + " ")
+  ])
+    .map((field) => " " + literal(field,rule) + " ")
     .join("\n");
-  index.set(story, text);
+  if(!scoped) index.set(story, text);
   return text;
 }
 const patterns = new WeakMap<string[], { phrase: string; key: string }[]>();
@@ -65,15 +66,41 @@ function compiled(watch: string[]) {
 
 // Keep the fast first-hit path for list filters. Detail views can explain
 // every matching phrase without creating duplicate update cards.
-export function matchWatch(watch: string[], story: Story) {
-  if (!watch.length) return;
-  const text = corpus(story);
-  return compiled(watch).find(({ key }) => text.includes(key))?.phrase;
+
+export type WatchRule={titles?:boolean;accents?:boolean;country?:string;aliases?:string[];resume?:string};
+export type WatchRules=Record<string,WatchRule>;
+const literal=(s:string,r?:WatchRule)=>r?.accents?s.toLowerCase().normalize("NFC").replace(/[^\p{L}\p{N}\p{M}]+/gu," ").trim():words(s);
+export function cleanWatches(list:string[],rules?:Record<string,WatchRule|undefined>){
+  const out:WatchRules=Object.create(null);
+  for(const name of list){
+    if(!rules||!Object.hasOwn(rules,name))continue;
+    const r=rules[name];
+    if(!r)continue;
+    const aliases=watched(r.aliases,5);
+    const rule={
+      ...(r.titles===true&&{titles:true}),...(r.accents===true&&{accents:true}),
+      ...(typeof r.country==="string"&&["IT","ES","EU","WORLD"].includes(r.country)&&{country:r.country}),
+      ...(typeof r.resume==="string"&&/^\d{4}-\d\d-\d\d$/.test(r.resume)&&Number.isFinite(Date.parse(r.resume))&&new Date(r.resume).toISOString().slice(0,10)===r.resume&&{resume:r.resume}),
+      ...(aliases.length&&{aliases})
+    };
+    if(Object.keys(rule).length)out[name]=rule;
+  }
+  return Object.keys(out).length?out:undefined;
 }
-export function matchWatches(watch: string[], story: Story) {
-  if (!watch.length) return [];
-  const text = corpus(story);
-  return compiled(watch)
-    .filter(({ key }) => text.includes(key))
-    .map(({ phrase }) => phrase);
+function hits(story:Story,rules?:WatchRules,now=Date.now()){
+  return ({phrase,key}:{phrase:string;key:string})=>{
+    const r=rules&&Object.hasOwn(rules,phrase)?rules[phrase]:undefined;
+    if(!r)return corpus(story).includes(key);
+    if(r.resume && new Date(now).toISOString().slice(0,10)<r.resume)return false;
+    if(r.country && story.country!==r.country && !story.places?.some(p=>p===r.country))return false;
+    const text=corpus(story,r);
+    return [phrase,...(r.aliases??[])].some(s=>text.includes(" "+literal(s,r)+" "));
+  };
+}
+export function matchWatch(watch:string[], story:Story,rules?:WatchRules,now=Date.now()){
+  if(!watch.length)return;
+  return compiled(watch).find(hits(story,rules,now))?.phrase;
+}
+export function matchWatches(watch:string[],story:Story,rules?:WatchRules){
+  return compiled(watch).filter(hits(story,rules)).map(x=>x.phrase);
 }

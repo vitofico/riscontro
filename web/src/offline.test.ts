@@ -111,3 +111,32 @@ it("excludes claims citing personal reports and unverifiable related summaries",
   const related = { ...saved, summary_kind: "related", summary: "Private summary" };
   expect(offlineEdition([related], [related], "en", true, now)).not.toContain("Private summary");
 });
+
+it("rehearses a saved source withdrawal across a refreshed export",()=>{
+  const retired={...report,title:"Retired heading",text:"Retired paragraph"};
+  const old={...saved,sources:[retired],summary:retired.text};
+  expect(offlineEdition([old],[old],"en",true,now)).toContain(retired.text);
+  const refreshed={...old,sources:[{...retired,local_only:true}],claims:[]};
+  const document=offlineEdition([refreshed],[refreshed],"en",true,now);
+  expect(document).not.toContain(retired.text);
+  expect(document).not.toContain(retired.title);
+  expect(document).toContain(retired.outlet);
+  expect(document).toContain(retired.id);
+});
+
+it("links to the first saved item and escapes custom titles for print",()=>{
+ const html=offlineEdition([saved],[saved],"en",true,now,{editionTitle:"Title <img>",printPages:true});
+ expect(html).toContain("<title>Title &lt;img&gt;</title>");
+ expect(html).toContain("break-before:page");
+ expect(html.indexOf('href="#story-')).toBeLessThan(html.indexOf('<nav'));
+ expect(html).toContain("Snapshot.");
+});
+
+import {matchesDownload} from "./offline";
+it("checks file contents beyond the first block, including same-sized edits",async()=>{
+  const text="X".repeat(65536);
+  const expected=new Blob([text+"A"]);
+  expect(await matchesDownload(expected,new Blob([text+"A"]))).toBe(true);
+  expect(await matchesDownload(expected,new Blob([text+"B"]))).toBe(false);
+  expect(await matchesDownload(expected,new Blob([text]))).toBe(false);
+});

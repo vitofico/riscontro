@@ -13,10 +13,72 @@ const LUNA: &str = "gpt-6-luna";
 const HAIKU: &str = "claude-haiku-5-5";
 
 pub fn topic(event: &Event) -> Option<Value> {
-    let titles: Vec<_> = event
+    let mut candidates: Vec<_> = event
         .sources
         .iter()
-        .filter(|s| crate::research::searchable(s) && s.title.split_whitespace().count() >= 3)
+        .filter(|s| {
+            crate::research::searchable(s)
+                && !s.clipped_title
+                && s.title.split_whitespace().count() >= 3
+        })
+        .collect();
+    candidates.sort_by_key(|s| {
+        (
+            std::cmp::Reverse(s.updated_at.as_str().max(&s.published_at)),
+            event.country.is_empty() || s.country_hint != event.country,
+            &s.id,
+        )
+    });
+    let mut seen = std::collections::HashSet::new();
+    candidates.retain(|s| seen.insert(&s.id));
+    let mut origins = std::collections::HashSet::new();
+    let mut seeds = Vec::new();
+    let mut rest = Vec::new();
+    for s in candidates {
+        let key = if s.origin.is_empty() || s.origin == "unknown" {
+            &s.outlet
+        } else {
+            &s.origin
+        };
+        if origins.insert(key.to_lowercase()) {
+            seeds.push(s);
+        } else {
+            rest.push(s);
+        }
+    }
+    // Preserve the most recent report. Later slots favor distinct
+    // languages and explicit incident anchors among independent desks.
+    if seeds.len() > 1 {
+        let first = &seeds[0].lang.clone();
+        let specificity = |s: &&Source| {
+            let title = s.title.to_lowercase();
+            let places = event
+                .places
+                .iter()
+                .filter(|p| title.contains(&p.to_lowercase()))
+                .count();
+            let numbered = title
+                .split_whitespace()
+                .any(|w| w.chars().any(|c| c.is_ascii_digit()));
+            std::cmp::Reverse((places, numbered))
+        };
+        seeds[1..].sort_by_key(specificity);
+        if let Some(i) = seeds.iter().position(|s| &s.lang != first) {
+            seeds[1..=i].rotate_right(1);
+        }
+        if seeds.len() > 3 {
+            let second = &seeds[1].lang.clone();
+            if let Some(i) = seeds
+                .iter()
+                .position(|s| &s.lang != first && &s.lang != second)
+            {
+                seeds[2..=i].rotate_right(1);
+            }
+        }
+    }
+    let titles: Vec<_> = seeds
+        .into_iter()
+        .chain(rest)
         .take(3)
         .map(|s| json!({"headline":s.title.chars().take(360).collect::<String>(),"date":s.date}))
         .collect();
@@ -38,30 +100,82 @@ fn payload(luna: bool, lang: &str, topic: &Value, reading: &Reading) -> Value {
     }
 }
 
+type ActiveKey = (String, uuid::Uuid);
+static ACTIVE: std::sync::Mutex<std::collections::BTreeMap<ActiveKey, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+pub(crate) struct Progress(ActiveKey);
+impl Progress {
+    pub(crate) fn start(owner: &str, id: uuid::Uuid) -> Self {
+        let key = (owner.into(), id);
+        *ACTIVE.lock().unwrap().entry(key.clone()).or_default() += 1;
+        Self(key)
+    }
+}
+impl Drop for Progress {
+    fn drop(&mut self) {
+        let mut active = ACTIVE.lock().unwrap();
+        if let Some(count) = active.get_mut(&self.0) {
+            *count -= 1;
+            if *count == 0 {
+                active.remove(&self.0);
+            }
+        }
+    }
+}
+pub(crate) async fn progress(
+    axum::Extension(crate::Reader(owner)): axum::Extension<crate::Reader>,
+    axum::extract::Path(id): axum::extract::Path<uuid::Uuid>,
+) -> axum::Json<bool> {
+    axum::Json(ACTIVE.lock().unwrap().contains_key(&(owner, id)))
+}
+#[test]
+fn fallback_status_ends_with_the_request() {
+    let id = uuid::Uuid::new_v4();
+    let status = Progress::start("one", id);
+    assert!(!ACTIVE.lock().unwrap().contains_key(&("two".into(), id)));
+    assert!(ACTIVE.lock().unwrap().contains_key(&("one".into(), id)));
+    drop(status);
+    assert!(!ACTIVE.lock().unwrap().contains_key(&("one".into(), id)));
+}
+
 pub async fn read(
     base: &str,
     token: &str,
     lang: &str,
     topic: &Value,
     reading: &Reading,
+    progress: impl Fn() -> Option<Progress>,
 ) -> Result<Vec<Claim>, String> {
     // Keep an otherwise sound first reading until a better cited one is available.
     // Never splice the second model's links into the first model's claims.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(45);
     let mut first = None;
     for luna in [true, false] {
+        let _fallback = if luna { None } else { progress() };
         let path = if luna {
             "responses"
         } else {
             "anthropic/v1/messages"
         };
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
+        let attempt = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        let result = tokio::time::timeout_at(
+            deadline.min(attempt),
             model::router_request(base, token, payload(luna, lang, topic, reading), path),
         )
         .await
         .unwrap_or(Err("model_unavailable"))
         .and_then(|v| parse(&v, luna).ok_or(INVALID));
+        if !luna {
+            eprintln!(
+                "Native fallback prior_valid={} fallback_valid={} plural_gain={}",
+                first.is_some(),
+                result.is_ok(),
+                result.as_ref().is_ok_and(|claims| plural(claims))
+            );
+        }
         match result {
+            Ok(claims) if reading.single_provider => return Ok(claims),
+            Err(error) if reading.single_provider => return Err(error.into()),
             Ok(claims) if plural(&claims) => return Ok(claims),
             Ok(claims) if luna => first = Some(claims),
             Ok(claims) => return Ok(first.unwrap_or(claims)),
@@ -78,32 +192,57 @@ pub async fn read(
 // This is a diversity threshold, not a finding of independent corroboration.
 // Different pages or subdomains of one publisher are not enough. Compare
 // pairs so a duplicate wire story cannot count as a second contribution.
+pub(crate) fn every_claim_plural(claims: &[Claim]) -> bool {
+    let Some(first) = claims.first() else {
+        return false;
+    };
+    claims.iter().all(|c| {
+        let referenced = first
+            .web_sources
+            .iter()
+            .filter(|s| c.sources.contains(&s.id))
+            .cloned()
+            .collect();
+        plural(&[Claim {
+            web_sources: referenced,
+            ..Default::default()
+        }])
+    })
+}
 pub(crate) fn plural(claims: &[Claim]) -> bool {
     let Some(lead) = claims.first() else {
         return false;
     };
-    let sources = &lead.web_sources;
-    let titles: Vec<_> = sources
-        .iter()
-        .map(|s| {
-            s.title
-                .split(|c: char| !c.is_alphanumeric())
-                .filter(|w| !w.is_empty())
-                .map(str::to_lowercase)
-                .collect::<std::collections::HashSet<_>>()
-        })
-        .collect();
-    sources.iter().enumerate().any(|(i, a)| {
-        sources[..i].iter().enumerate().any(|(j, b)| {
-            if a.outlet == b.outlet || a.origin == b.origin {
-                return false;
-            }
-            let (left, right) = (&titles[i], &titles[j]);
-            // Catch copied headlines with minor branding or punctuation changes.
-            let shared = left.intersection(right).count();
-            left != right && (shared < 6 || shared * 5 < left.len().max(right.len()) * 4)
-        })
+    lead.web_sources.iter().enumerate().any(|(i, a)| {
+        lead.web_sources[..i]
+            .iter()
+            .any(|b| diversity(a, b).0 == "distinct")
     })
+}
+
+pub(crate) fn diversity(a: &Source, b: &Source) -> (&'static str, usize) {
+    let words = |s: &Source| {
+        s.title
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect::<std::collections::HashSet<_>>()
+    };
+    let (left, right) = (words(a), words(b));
+    let shared = left.intersection(&right).count();
+    let concepts = crate::live::terms(&a.title);
+    let reason = if a.outlet == b.outlet {
+        "publisher"
+    } else if a.origin == b.origin {
+        "wire"
+    } else if left == right || (shared >= 6 && shared * 5 >= left.len().max(right.len()) * 4) {
+        "title"
+    } else if concepts.len() >= 4 && concepts == crate::live::terms(&b.title) {
+        "concepts"
+    } else {
+        "distinct"
+    };
+    (reason, shared)
 }
 
 fn origin(domain: &str, title: &str) -> String {
@@ -123,6 +262,22 @@ struct Article {
     ids: Vec<String>,
 }
 
+fn citation_title(title: &str) -> String {
+    let total = title.chars().count();
+    if total <= 340 {
+        return title.into();
+    }
+    let mut label: String = title.chars().take(240).collect();
+    label.push('…');
+    label.extend(title.chars().skip(total - 99));
+    label
+}
+#[test]
+fn preserve_citation_suffix() {
+    let label = citation_title(&format!("{} • Milano 2026", "é".repeat(420)));
+    assert_eq!(label.chars().count(), 340);
+    assert!(label.ends_with("Milano 2026"));
+}
 impl Article {
     fn cite(&mut self, c: &Value) -> Option<()> {
         let raw = c["url"].as_str()?;
@@ -160,8 +315,19 @@ impl Article {
             url.query_pairs_mut().extend_pairs(pairs);
         }
         let id = format!("web-{}", crate::live::digest(url.as_str()));
-        if !self.links.iter().any(|s| s.id == id) {
+        if let Some(prior) = self.links.iter().find(|s| s.id == id) {
+            if let Some(title) = c["title"].as_str() {
+                let normalized = title.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !prior
+                    .title
+                    .eq_ignore_ascii_case(&citation_title(&normalized))
+                {
+                    return None;
+                }
+            }
+        } else {
             if self.links.len() >= 16 {
+                eprintln!("Native refusal citation_limit");
                 return None;
             }
             let title = c["title"]
@@ -177,7 +343,7 @@ impl Article {
                 origin: origin(domain, &title),
                 outlet: domain.to_owned(),
                 id: id.clone(),
-                title: title.chars().take(340).collect(),
+                title: citation_title(&title),
                 url: url.into(),
                 // Only provider-supplied evidence. Never parse an excerpt from generated prose.
                 text: c["snippet"]
@@ -202,7 +368,7 @@ impl Article {
             && self.ids.is_empty()
             && self.text.trim().starts_with("**")
             && self.text.trim().ends_with("**")
-            && self.text.len() < 240
+            && self.text.chars().count() < 240
         {
             self.text.clear();
             return Some(());
@@ -212,8 +378,11 @@ impl Article {
         if text.is_empty() {
             return self.ids.is_empty().then_some(());
         }
+        if text.chars().count() > 4000 {
+            eprintln!("Native refusal paragraph_length");
+            return None;
+        }
         if self.ids.is_empty()
-            || text.len() > 4000
             || text.contains("://")
             || text.contains(['<', '>', '[', ']'])
             || text.contains("www.")
@@ -316,13 +485,17 @@ fn parse(v: &Value, luna: bool) -> Option<Vec<Claim>> {
             a.finish()?;
         }
     }
-    if !(2..=8).contains(&a.rows.len())
-        || a.rows
-            .iter()
-            .map(|r| r.text.split_whitespace().count())
-            .sum::<usize>()
-            < 50
+    if !(2..=8).contains(&a.rows.len()) {
+        eprintln!("Native refusal paragraph_count");
+        return None;
+    }
+    if a.rows
+        .iter()
+        .map(|r| r.text.split_whitespace().count())
+        .sum::<usize>()
+        < 50
     {
+        eprintln!("Native refusal word_count");
         return None;
     }
     a.rows[0].web_sources = a.links;
@@ -347,6 +520,19 @@ mod tests {
         let block = json!({"type":"text","text":paragraph(),"citations":[{"type":"web_search_result_location","url":URL}]});
         json!({"stop_reason":"end_turn","content":[{"type":"web_search_tool_result","content":[{"type":"web_search_result","url":URL,"title":"Report"}]},block,{"type":"text","text":"\n\n"},block]})
     }
+    #[test]
+    fn matching_provider_adapters_preserve_claim_assignment() {
+        let one = parse(&luna(), true).unwrap();
+        let other = parse(&haiku(), false).unwrap();
+        let normalize = |claims: Vec<Claim>| {
+            claims
+                .into_iter()
+                .map(|c| (c.kind, c.text, c.sources))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(normalize(one), normalize(other));
+    }
+
     #[test]
     fn citation_integrity_and_cache() {
         for (reply, primary) in [(luna(), true), (haiku(), false)] {
@@ -414,6 +600,79 @@ mod tests {
         assert!(payload.contains("public headline") && !payload.contains("Private"));
     }
     #[test]
+    fn topic_prefers_distinct_sources_and_revisions() {
+        let item = |id: &str, origin: &str, title: &str, day: &str| Source {
+            id: id.into(),
+            origin: origin.into(),
+            lang: "it".into(),
+            title: title.into(),
+            updated_at: day.into(),
+            ..Default::default()
+        };
+        let mut event = Event {
+            sources: vec![
+                item("a", "Wire", "Old figure withdrawn", "2026-03-01"),
+                item("a", "Wire", "Corrected figure today", "2026-03-02"),
+                item("b", "Wire", "Second wire story", "2026-03-01"),
+                item("c", "Wire", "Third wire story", "2026-03-01"),
+                item("d", "Local", "Local desk story", "2026-03-01"),
+            ],
+            ..Default::default()
+        };
+        let result = topic(&event).unwrap();
+        assert_eq!(result[0]["headline"], "Corrected figure today");
+        assert_eq!(result[1]["headline"], "Local desk story");
+        event.sources.reverse();
+        assert_eq!(topic(&event).unwrap(), result);
+    }
+    #[test]
+    fn local_desk_wins_equal_revision() {
+        let mut event = Event {
+            country: "ES".into(),
+            ..Default::default()
+        };
+        for (id, hint) in [("a", ""), ("z", "ES")] {
+            event.sources.push(Source {
+                id: id.into(),
+                lang: "es".into(),
+                country_hint: hint.into(),
+                title: format!("Incident at station {id}"),
+                origin: id.into(),
+                ..Default::default()
+            });
+        }
+        assert_eq!(
+            topic(&event).unwrap()[0]["headline"],
+            "Incident at station z"
+        );
+    }
+    #[test]
+    fn minority_seed_supplies_an_incident_anchor() {
+        let event = Event {
+            places: vec!["Roma".into()],
+            sources: [
+                "General election latest updates",
+                "More on election today",
+                "Officials announce 12 seats in Roma",
+                "Resultados finales de hoy",
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, title)| Source {
+                id: i.to_string(),
+                origin: i.to_string(),
+                title: title.into(),
+                lang: if i == 3 { "es".into() } else { "it".into() },
+                ..Default::default()
+            })
+            .collect(),
+            ..Default::default()
+        };
+        let result = topic(&event).unwrap();
+        assert_eq!(result[1]["headline"], "Resultados finales de hoy");
+        assert_eq!(result[2]["headline"], "Officials announce 12 seats in Roma");
+    }
+    #[test]
     fn publisher_and_syndication_are_not_link_counts() {
         fn pair(a: (&str, &str), b: (&str, &str)) -> bool {
             let mut article = Article::default();
@@ -447,6 +706,10 @@ mod tests {
             ("one.it", "La nuova legge arriva oggi alla camera"),
             ("two.it", "La nuova legge arriva oggi alla Camera - Roma")
         ));
+        assert!(!pair(
+            ("one.it", "Senato approva bilancio Roma"),
+            ("two.es", "Senado aprueba presupuesto Roma")
+        ));
         assert!(pair(
             ("istat.it", "Prezzi al consumo"),
             ("news.it", "Le conseguenze per le famiglie")
@@ -469,8 +732,12 @@ mod tests {
         let rows = run(luna(), diverse_haiku(), true).await;
         assert!(plural(&rows));
         assert_ne!(rows[0].sources, rows[1].sources);
+        assert!(!every_claim_plural(&rows));
         let mut single = luna();
         single["output"][1]["content"][0]["annotations"][0]["title"] = json!("First reading");
+        // The same URL has two conflicting titles until the second annotation is fixed.
+        assert!(parse(&single, true).is_none());
+        single["output"][1]["content"][1]["annotations"][0]["title"] = json!("First reading");
         for second in [haiku(), json!({"stop_reason":"max_tokens"})] {
             let saved = run(single.clone(), second, true).await;
             assert_eq!(saved[0].web_sources[0].title, "First reading");
@@ -501,6 +768,31 @@ mod tests {
         second_reply: Value,
         expect_fallback: bool,
     ) -> Vec<Claim> {
+        simulate(
+            first_reply,
+            second_reply,
+            expect_fallback,
+            Reading::default(),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn single_provider_never_uses_fallback() {
+        let reading = serde_json::from_value(
+            json!({"web":true,"single_provider":true,"article":{"style":"news","depth":"short"}}),
+        )
+        .unwrap();
+        let rows = simulate(luna(), diverse_haiku(), false, reading).await;
+        assert!(!plural(&rows));
+    }
+
+    async fn simulate(
+        first_reply: Value,
+        second_reply: Value,
+        expect_fallback: bool,
+        reading: Reading,
+    ) -> Vec<Claim> {
         use axum::{Json, Router, routing::post};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -530,7 +822,7 @@ mod tests {
                 }),
             );
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let rows = read(&base, "fixture", "it", &json!([]), &Reading::default())
+        let rows = read(&base, "fixture", "it", &json!([]), &reading, || None)
             .await
             .unwrap();
         assert!(rows.len() >= 2);

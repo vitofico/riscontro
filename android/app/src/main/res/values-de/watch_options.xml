@@ -1,0 +1,9 @@
+<resources>
+    <string name="watch_options">Optionen</string>
+    <string name="watch_accents">Akzente beachten</string>
+    <string name="watch_titles">Nur Überschriften</string>
+    <string name="watch_region">Region</string>
+    <string name="watch_resume">Fortsetzen am (UTC)</string>
+    <string name="watch_aliases">Aliase (bis zu 5, getrennt durch ;)</string>
+    <string name="watch_save">Speichern</string>
+</resources>

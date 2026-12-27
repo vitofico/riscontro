@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   api,
   date,
-  filterStories,
+  filterStories, elapsedUpdates,
   timeline,
   originCount,
   type Story,
@@ -73,4 +73,14 @@ it("keeps UTC date boundaries across formatter reuse and language switches", () 
     }
   }
   expect(filterStories(events, "all")).toBe(events);
+});
+
+it("only shows elapsed time between known publication instants",()=>{
+  const item=(t:string)=>({...lead,sources:[{...lead.sources[0],published_at:t}]});
+  const first=item("2026-03-03T23:55:00Z");
+  const next=item("2026-03-04T00:05:00Z");
+  expect(elapsedUpdates(first,next,"en")).toContain("10 min");
+  expect(elapsedUpdates(first,lead,"en")).toBe("");
+  first.sources[0].update_only=true;
+  expect(elapsedUpdates(first,next,"en")).toBe("");
 });

@@ -59,3 +59,31 @@ internal inline fun persistSession(session: Session, persist: (Snapshot) -> Unit
         throw e
     }
 }
+
+// Carry receipts only to a single surviving alias at the same evidence version.
+internal fun Snapshot.currentReceipts(): Set<String> {
+    val stories = edition?.events.orEmpty()
+    val active = stories.map { it.id }.toSet()
+    val owners = stories.flatMap { it.aliases.distinct() }.groupingBy { it }.eachCount()
+    val receipts = announced.toMutableSet()
+    for (story in stories) {
+        if (story.aliases.any { it !in active && owners[it] == 1 && "$it:${story.readingVersion}" in announced })
+            receipts.add("${story.id}:${story.readingVersion}")
+    }
+    return receipts
+}
+
+internal fun unlockProblem(error: Exception) = when (error) {
+    is kotlinx.serialization.SerializationException -> R.string.incompatible_snapshot
+    is MissingDeviceKey, is android.security.keystore.KeyPermanentlyInvalidatedException -> R.string.vault_key_missing
+    is java.io.IOException, is android.database.sqlite.SQLiteException -> R.string.storage_unavailable
+    else -> R.string.unlock_failed
+}
+
+internal fun receiptKey(session: String, updates: Set<String>): String {
+    val input = (listOf(session) + updates.sorted()).joinToString("") { it.length.toString() + ":" + it }
+    return java.security.MessageDigest.getInstance("SHA-256").digest(input.toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+internal fun android.app.NotificationManager.alreadyDelivered(id: Int, key: String) =
+    activeNotifications.any { it.id == id && it.notification.extras?.getString("receipt") == key }

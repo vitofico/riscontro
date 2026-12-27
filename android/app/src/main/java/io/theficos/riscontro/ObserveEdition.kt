@@ -13,16 +13,22 @@ import kotlinx.coroutines.flow.collect
 @Composable
 internal fun ObserveEdition(list: LazyListState, exposures: Exposure) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, list, exposures) {
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current
+    LaunchedEffect(lifecycle, list, exposures, window.isWindowFocused) {
+        if (!window.isWindowFocused) {
+            exposures.reset()
+            return@LaunchedEffect
+        }
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
                 snapshotFlow {
                     val layout = list.layoutInfo
-                    val visible = layout.visibleItemsInfo.mapNotNull { item ->
+                    val visible = layout.visibleItemsInfo.mapNotNullTo(mutableSetOf()) { item ->
+                        val id = item.key as? String ?: return@mapNotNullTo null
                         val start = maxOf(item.offset, layout.viewportStartOffset)
                         val end = minOf(item.offset + item.size, layout.viewportEndOffset)
-                        if (item.size > 0 && end - start >= item.size * 0.65) item.key as? String else null
-                    }.toSet()
+                        if (exposures.qualifies(id, end - start, item.size)) id else null
+                    }
                     visible to list.isScrollInProgress
                 }.collect { (ids, scrolling) ->
                     exposures.observe(ids, SystemClock.elapsedRealtime(), scrolling)

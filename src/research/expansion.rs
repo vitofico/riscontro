@@ -223,14 +223,17 @@ pub(super) fn background(event: &Event, report: &Source) -> Option<u8> {
     if report.social || report.local_only() {
         return None;
     }
-    if report.context_only && report.primary && report.outlet == "GOV.UK" && !report.text.is_empty()
+    if report.context_only
+        && report.primary
+        && report.evidence_role() == "government"
+        && !report.text.is_empty()
     {
         return history::same_release(seed, report).then_some(STATEMENT);
     }
-    if report.context_only && report.outlet == "Wikipedia" {
+    if report.context_only && report.evidence_role() == "encyclopedia" {
         return reference::matches(seed, report).then_some(REFERENCE);
     }
-    if report.outlet == "NASA" && report.primary {
+    if report.evidence_role() == "station" && report.primary {
         return (report.context_only && space::matches(seed, report)).then_some(STATEMENT);
     }
     if !matches!(days_ago(event, report), Some(1..=7)) {
@@ -349,7 +352,7 @@ pub(crate) fn reading_questions(title: &str) -> Vec<&'static str> {
 }
 
 pub(super) fn related(event: &Event, seeds: &[Headline], report: &Source) -> bool {
-    if report.outlet == "NASA" && report.primary {
+    if report.evidence_role() == "station" && report.primary {
         return lead(event).is_some_and(|s| space::matches(s, report));
     }
     if report.context_only {

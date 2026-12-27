@@ -7,7 +7,7 @@ import {
 } from "./data";
 import { lastRead, type Profile } from "./profile";
 
-export type Window = "today" | "catchUp" | "week" | "blind";
+export type Window = "changes" | "today" | "catchUp" | "week" | "blind";
 export type Minutes = 5 | 10 | 20;
 
 export function selectWindow(
@@ -28,6 +28,12 @@ export function selectWindow(
   }
   if (profile.paused) return [];
   const read = Object.values(profile.read);
+  if(mode==="changes"){
+    return events.filter(story=>{
+      const cursor=lastRead(profile,story);
+      return cursor && published(story)<=now && cursor.version!==(story.read_version??story.version);
+    }).sort((a,b)=>published(b)-published(a));
+  }
   if (mode === "catchUp") {
     const last = Math.max(0, ...read.map((c) => c.at));
     if (!Number.isFinite(last) || last <= 0) return [];
@@ -36,7 +42,7 @@ export function selectWindow(
       const cursor = lastRead(profile, s);
       return (
         published(s) <= now &&
-        (cursor ? cursor.version !== s.version : storyDay(s) >= lower)
+        (cursor ? cursor.version !== (s.read_version ?? s.version) : storyDay(s) >= lower)
       );
     });
   }

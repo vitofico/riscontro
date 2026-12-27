@@ -116,3 +116,65 @@ Your device learns from stories you open, time spent reading and cards you scrol
 [Operations and development](docs/operations.md) · [API](docs/api.md) · [Source policy](docs/sources.md) · [Product direction](docs/product.md) · [Architecture proposal](docs/architecture.md)
 
 Read [Contributing](CONTRIBUTING.md) and the [CLA](CLA.md) before submitting a patch. Report vulnerabilities [privately](SECURITY.md). See [NOTICE](NOTICE) for third-party credits.
+
+### Ledger maintenance
+
+Use psql with ON_ERROR_STOP and set search_path to riscontro_live or riscontro_demo.
+Run scripts/ledger-audit.sql first. Pending rows older than an hour need operator
+review against job completion logs. Age alone cannot establish abandonment.
+Preserve debits, including failed attempts. After resolving inconsistent rows
+and taking a backup, run scripts/ledger-validate.sql as schema owner and repeat
+the audit to confirm validation and counts. CI rehearses concurrent migrations,
+validation and a dump and restore against a disposable database.
+
+### Comparing headline routes
+
+Use the offline replay command in src/live/replay.rs twice with the same
+source snapshot and labels. Change the vector file and output path for the
+candidate. Run python3 scripts/compare_replays.py baseline.json candidate.json.
+A positive delta means more mistakes. Keep both inputs private. The report
+prints aggregate counts and rejects mismatched label sets. Check actual
+source and vector revisions separately before adopting a route.
+
+### Checking image compatibility
+
+On a host supporting the published amd64 image, run
+bash .github/ci/image.sh IMAGE REVISION PREVIOUS_IMAGE_AT_DIGEST.
+The optional third argument must include the digest of the last verified
+release. This creates a disposable demo database, checks packaged revisions,
+restarts PostgreSQL, runs the previous release against the resulting schema
+and verifies the saved reference and debit count. It never uses DATABASE_URL
+from the host.
+
+Run riscontro preview-defaults with DEFAULT_COUNTRIES set to inspect the two
+effective country pins before starting the server. Codes are case insensitive.
+Coverage version 2 keeps the original byDate counter order. Read details using
+additionalFields. The largest-origin count counts a story once per known
+non-primary origin. Stories may contribute to several origins.
+
+### Local installation checks
+
+Run **bash scripts/installation.sh** with the same Compose environment as the
+live stack. It checks PostgreSQL, the age of the latest verified publication
+and application readiness. The app and database each keep three 10 MB log
+files. The public /version endpoint reports the compiled catalogue digest
+even when an operator supplies a separate feed list.
+
+Build the **server** Docker target to omit the translation packages on hosts
+without a local worker. The default **runtime** target supports both roles.
+Review weekly Docker dependency updates. For each PostgreSQL refresh resolve
+the manifest digest with **docker buildx imagetools inspect postgres:17-alpine**
+and update the matching references in compose.yaml and both CI shell scripts
+in the same review. Require the restore rehearsal and image smoke before merging.
+
+Use **SVINCOLO_EMBEDDINGS_MAX_TITLES** to cap the number of uncached distinct
+headlines sent per refresh. Zero or malformed values disable new requests.
+The default has no title quota. The 90 second deadline remains in effect.
+Deferred titles use lexical matching until a later refresh. Inspect vector
+refresh and cache logs for counts, rejected rows and elapsed request times.
+
+The live feed status retains 35 UTC days of aggregate poll, usable response
+and accepted item counts per active endpoint. Run **scripts/feed-health.sql**
+with the live schema in the search path for a seven-day comparison and up to
+four previous matching weekdays. Feed country describes the outlet scope.
+Headline history retains at most 64 earlier titles per article for seven days.

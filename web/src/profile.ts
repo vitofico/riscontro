@@ -17,6 +17,7 @@ import {
   originCount,
   headlineOnly,
   type Story,
+  type Language,
 } from "./data";
 
 export type Scope =
@@ -34,12 +35,15 @@ export type Correction = "wrongCountry" | "duplicate" | "fewerVideos";
 export type Profile = {
   rules?: Record<string, FollowRule>;
   soften?: boolean;
-  exports?: Record<string, number>;
+  savedDays?: Record<string,string>;
+  savedVersions?: Record<string,number>;
+  exports?: Record<string, number | Partial<Record<string, number>>>;
   corrections?: Record<string, Correction>;
   initialized?: boolean;
   saved: string[];
   following: string[];
   watch: string[];
+  watchRules?:import("./watch").WatchRules;
   pins: string[];
   read: Record<string, Cursor>;
   signals: Record<string, Signal>;
@@ -62,6 +66,14 @@ export function toggle(values: string[], id: string) {
 export function storyIds(story: Story) {
   return [story.id, ...(story.aliases ?? [])];
 }
+export function successors(events: Story[], id: string) {
+  const exact=events.find(e=>e.id===id);
+  return exact ? [exact] : events.filter(e=>e.aliases?.includes(id)||e.possible_predecessors?.includes(id));
+}
+export function linkedStory(events:Story[], id:string) {
+  const candidates=successors(events,id);
+  return candidates.length===1 && storyIds(candidates[0]).includes(id) ? candidates[0] : undefined;
+}
 export function bookmarked(profile: Profile, story: Story) {
   return storyIds(story).some((id) => profile.saved.includes(id));
 }
@@ -74,7 +86,7 @@ export function lastRead(profile: Profile, story: Story) {
   return storyIds(story)
     .map((id) => profile.read[id])
     .filter(Boolean)
-    .sort((a, b) => b.at - a.at)[0];
+    .sort((a, b) => b.at - a.at || b.version - a.version)[0];
 }
 // A contextual link, such as a separate decree in a budget liveblog,
 // remains navigable without opting the reader into the other thread.
@@ -89,7 +101,7 @@ export function threadIds(story: Story) {
 }
 export function follows(profile: Profile, story: Story, now = Date.now()) {
   return (
-    activeThread(profile, story, now) || !!matchWatch(profile.watch, story)
+    activeThread(profile, story, now) || !!matchWatch(profile.watch, story,profile.watchRules,now)
   );
 }
 function active(profile: Profile, id: string, now: number) {
@@ -107,7 +119,7 @@ export function followsThread(profile: Profile, story: Story) {
 export function updated(profile: Profile, story: Story, now = Date.now()) {
   const last = lastRead(profile, story);
   if (
-    !matchWatch(profile.watch, story) &&
+    !matchWatch(profile.watch, story,profile.watchRules,now) &&
     followsThread(profile, story) &&
     !threadIds(story).some(
       (id) =>
@@ -122,10 +134,13 @@ export function updated(profile: Profile, story: Story, now = Date.now()) {
     )
   )
     return false;
-  if (last) return last.version !== story.version;
-  return (
-    follows(profile, story, now) &&
-    !threadIds(story).some((id) => {
+  if (last) return last.version !== (story.read_version ?? story.version);
+  if (story.claims.some(c=>c.kind==="correction" && c.sources.length)) return follows(profile, story, now);
+  return follows(profile,story,now)&&!coveredBy(profile,story);
+}
+export function coveredBy(profile:Profile,story:Story){
+  if(lastRead(profile,story)||story.claims.some(c=>c.kind==="correction"&&c.sources.length))return;
+  return threadIds(story).find((id) => {
       const cursor = profile.read[id];
       if (!cursor) return false;
       return (
@@ -135,8 +150,7 @@ export function updated(profile: Profile, story: Story, now = Date.now()) {
             (link) => link.id === id && link.kind === "follow-up",
           ))
       );
-    })
-  );
+    });
 }
 const day = 86400000;
 function weight(signal: Signal | undefined, now: number) {
@@ -204,7 +218,7 @@ export function record(profile: Profile, event: Story, now = Date.now()) {
     ...profile.read,
     [event.id]: {
       at: now,
-      version: event.version,
+      version: (event.read_version ?? event.version),
       date: storyDay(event),
       ids: event.sources.map((s) => s.id),
     },
@@ -467,7 +481,7 @@ function localChoices(id?: string) {
           (v === "duplicate" || v === "wrongCountry" || v === "fewerVideos"),
       ),
     ) as Record<string, Correction>;
-    const exports: Record<string, number> = {};
+    const exports: NonNullable<Profile["exports"]> = {};
     for (const [key, value] of Object.entries(saved.exports ?? {})) {
       if (
         typeof value === "number" &&
@@ -476,8 +490,19 @@ function localChoices(id?: string) {
         !Object.hasOwn(Object.prototype, key)
       )
         exports[key] = value;
+      else if (value && typeof value === "object" && !Object.hasOwn(Object.prototype,key)) {
+        const versions = Object.entries(value).filter(([lang,n]) =>
+          /^(it|en|es|fr|de)(?:-[1-9]|-1[0-5])?$/.test(lang) && typeof n === "number" && Number.isSafeInteger(n) && n >= 0);
+        if (versions.length) exports[key] = Object.fromEntries(versions);
+      }
     }
-    return { soften: saved.soften === true, corrections, exports };
+    const savedDays=Object.fromEntries(Object.entries(saved.savedDays??{}).filter(([id,value])=>
+      !Object.hasOwn(Object.prototype,id)&&typeof value==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(value)
+    ).slice(-500)) as Record<string,string>;
+    const savedVersions=Object.fromEntries(Object.entries(saved.savedVersions??{}).filter(([id,value])=>
+      Object.hasOwn(savedDays,id)&&typeof value==="number"&&Number.isSafeInteger(value)&&value>=0
+    )) as Record<string,number>;
+    return { soften: saved.soften === true, corrections, exports, savedDays, savedVersions };
   } catch {
     return {};
   }
@@ -532,6 +557,8 @@ export function useProfile(account?: AccountSync) {
             soften: profile.soften,
             corrections: profile.corrections,
             exports: profile.exports,
+            savedDays: profile.savedDays,
+            savedVersions: profile.savedVersions,
           }),
         );
         localStorage.setItem(

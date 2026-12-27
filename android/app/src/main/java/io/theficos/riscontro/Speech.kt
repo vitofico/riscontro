@@ -83,15 +83,37 @@ private fun Map<String, List<Voice>>.choices(): VoiceChoices = mapValues { (_, o
     options.map { AudioVoice(it.name, it.locale.toLanguageTag(), it.quality) }
 }
 
+// Late focus and TTS callbacks belong only to the playback that registered them.
+internal class SpeechRun {
+    var generation = 0
+        private set
+    fun cancel() { generation++ }
+    fun accepts(token: Int) = token == generation
+}
+
+internal class SpeechInterruption(private val stop: () -> Unit) {
+    private var interrupted = false
+    fun focus(change: Int) { if (change < 0) disconnected() }
+    fun disconnected() {
+        if (interrupted) return
+        interrupted = true
+        stop()
+    }
+}
+
+internal fun speechLatency(requested: Long, initialized: Long, started: Long) =
+    (initialized - requested) to (started - initialized)
+
 private class Speaker(
     private val found: (VoiceChoices) -> Unit,
     private val progress: (Int) -> Unit,
     private val missing: (Set<String>) -> Unit,
+    private val setupFailed: () -> Unit,
     private val complete: (Boolean) -> Unit
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var engine: TextToSpeech? = null
-    private var generation = 0
+    private val playback = SpeechRun()
     private var release: (() -> Unit)? = null
     private fun guarded(operation: () -> Unit) {
         try {
@@ -103,7 +125,7 @@ private class Speaker(
     }
 
     fun stop() {
-        generation++
+        playback.cancel()
         handler.removeCallbacksAndMessages(null)
         runCatching { engine?.stop() }
         runCatching { engine?.shutdown() }
@@ -113,46 +135,56 @@ private class Speaker(
     }
 
     // Enumerate on demand without acquiring audio focus or submitting text.
-    fun inspect(context: Context) {
+    fun inspect(context: Context, packageName: String?) {
         stop()
-        val run = generation
-        handler.postDelayed({ if (run == generation) stop() }, 15_000)
+        val run = playback.generation
+        handler.postDelayed({ if (playback.accepts(run)) stop() }, 15_000)
         try {
-            engine = TextToSpeech(context.applicationContext) { status ->
+            engine = TextToSpeech(context.applicationContext, { status ->
                 handler.post {
-                    if (run != generation) return@post
+                    if (!playback.accepts(run)) return@post
                     if (status == TextToSpeech.SUCCESS) {
                         runCatching { engine?.localVoices()?.choices() }.getOrNull()?.let(found)
                     }
                     stop()
                 }
-            }
+            }, packageName)
         } catch (_: RuntimeException) {
             stop()
         }
     }
 
-    fun play(context: Context, items: List<Segment>, start: Int, partial: Boolean, rate: Float, preferredVoices: Map<String, String>) {
+    fun play(context: Context, items: List<Segment>, start: Int, partial: Boolean, rate: Float, preferredVoices: Map<String, String>, packageName: String?) {
         stop()
-        val run = generation
+        val run = playback.generation
         fun finish(success: Boolean) {
-            if (generation == run) {
+            if (playback.accepts(run)) {
                 stop()
                 complete(success)
             }
         }
-        val timeout = Runnable { finish(false) }
+        val requested = android.os.SystemClock.elapsedRealtime()
+        var initialized = 0L
+        var firstAudio = false
+        fun startupFailure() {
+            if (playback.accepts(run)) {
+                stop()
+                setupFailed()
+            }
+        }
+        val timeout = Runnable { if (initialized == 0L) startupFailure() else finish(false) }
         guarded {
             val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
             val audio = context.getSystemService(AudioManager::class.java)
+            val interruption = SpeechInterruption { finish(false) }
             val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(attributes).setWillPauseWhenDucked(true)
-                .setOnAudioFocusChangeListener({ if (it < 0) finish(false) }, handler).build()
+                .setOnAudioFocusChangeListener({ interruption.focus(it) }, handler).build()
             if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return@guarded finish(false)
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
-                    if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) finish(false)
+                    if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) interruption.disconnected()
                 }
             }
             release = {
@@ -162,14 +194,15 @@ private class Speaker(
             ContextCompat.registerReceiver(context, receiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
                 ContextCompat.RECEIVER_NOT_EXPORTED)
             handler.postDelayed(timeout, 15_000)
-            engine = TextToSpeech(context.applicationContext) { status ->
+            engine = TextToSpeech(context.applicationContext, { status ->
                 handler.post {
-                    if (run != generation) return@post
+                    if (!playback.accepts(run)) return@post
                     val tts = engine
                     if (status != TextToSpeech.SUCCESS || tts == null) {
-                        finish(false)
+                        startupFailure()
                         return@post
                     }
+                    initialized = android.os.SystemClock.elapsedRealtime()
                     guarded setup@{
                         tts.setAudioAttributes(attributes)
                         if (tts.setSpeechRate(rate) != TextToSpeech.SUCCESS)
@@ -189,7 +222,7 @@ private class Speaker(
                         }
                         var current = -1
                         fun next(from: Int) {
-                            if (run != generation) return
+                            if (!playback.accepts(run)) return
                             val index = (from until items.size).firstOrNull { items[it].language in voices } ?: return finish(true)
                             current = index
                             progress(index)
@@ -204,7 +237,17 @@ private class Speaker(
                                 finish(false)
                         }
                         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(id: String?) = Unit
+                            override fun onStart(id: String?) {
+                                val began = android.os.SystemClock.elapsedRealtime()
+                                handler.post {
+                                    if (playback.accepts(run) && !firstAudio && id?.toIntOrNull() == current) {
+                                        firstAudio = true
+                                        val (setup, latency) = speechLatency(requested, initialized, began)
+                                        android.util.Log.d("RiscontroSpeech", "setup_ms=" + setup +
+                                            " first_start_ms=" + latency)
+                                    }
+                                }
+                            }
                             override fun onDone(id: String?) {
                                 handler.post { if (id?.toIntOrNull() == current) guarded { next(current + 1) } }
                             }
@@ -214,14 +257,14 @@ private class Speaker(
                         next(start)
                     }
                 }
-            }
+            }, packageName)
         }
     }
 }
 
-internal fun listeningPassages(segments: List<Segment>): List<Segment> = segments.flatMap { segment ->
+internal fun listeningPassages(segments: List<Segment>, limit: Int = 180): List<Segment> = segments.flatMap { segment ->
     segment.text.split(Regex("(?<=[.!?…])\\s+")).filter(String::isNotBlank).flatMap { sentence ->
-        spokenChunks(sentence, segment.language, 180).filter(String::isNotBlank).map { segment.copy(text = it) }
+        spokenChunks(sentence, segment.language, limit).filter(String::isNotBlank).map { segment.copy(text = it) }
     }
 }
 
@@ -257,16 +300,22 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
         listeningPassages(narration(stories, language, live, labels))
     }
     if (all.isEmpty()) return
-    val segments = remember(all, single, language) { if (single) all.filter { it.language == language } else all }
-    key(segments) {
+    val base = remember(all, single, language) { if (single) all.filter { it.language == language } else all }
+    var shorter by remember(base) { mutableIntStateOf(-1) }
+    var retry by remember(base) { mutableStateOf(false) }
+    var enginePackage by remember { mutableStateOf<String?>(null) }
+    val segments = remember(base, shorter) { retryPassages(base, shorter) }
+    key(segments, shorter) {
         val groups = remember(segments) { segments.indices.groupBy { segments[it].story } }
         var playing by remember { mutableStateOf(false) }
+        var startup by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
         var index by remember { mutableIntStateOf(-1) }
         var missing by remember { mutableStateOf(emptySet<String>()) }
         var voices by remember { mutableStateOf<VoiceChoices>(emptyMap()) }
         var skipping by remember { mutableStateOf(false) }
-        val speaker = remember { Speaker({ voices = it }, { index = it }, { playing = false; missing = it }) { success ->
+        val speaker = remember { Speaker({ voices = it }, { index = it }, { playing = false; missing = it },
+            { playing = false; startup = true; failed = true }) { success ->
             playing = false
             failed = !success
             if (success) index = -1
@@ -275,10 +324,10 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
             onPauseOrDispose { speaker.stop(); playing = false }
         }
         if (queue && !playing) {
-            LifecycleResumeEffect(Unit) {
+            LifecycleResumeEffect(enginePackage) {
                 voices = emptyMap()
-                val probe = Speaker({ voices = it }, {}, {}, {})
-                probe.inspect(context)
+                val probe = Speaker({ voices = it }, {}, {}, {}, {})
+                probe.inspect(context, enginePackage)
                 onPauseOrDispose { probe.stop() }
             }
         }
@@ -286,6 +335,7 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
             speaker.stop()
             playing = false
             failed = false
+            startup = false
             missing = emptySet()
             index = -1
         }
@@ -296,7 +346,13 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
             skipping = partial
             if (hold) return
             playing = true
-            speaker.play(context, playbackQueue(segments, index, stopAfter), index, partial, rate, preferred)
+            speaker.play(context, playbackQueue(segments, index, stopAfter), index, partial, rate, preferred, enginePackage)
+        }
+        LaunchedEffect(shorter) {
+            if (retry && shorter in segments.indices) {
+                retry = false
+                play(shorter)
+            }
         }
         fun step(position: Int) = play(position, skipping, hold = !playing && !failed && missing.isEmpty())
         val story = segments.getOrNull(index)?.story
@@ -349,7 +405,8 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
                 }
             }
             if (failed || missing.isNotEmpty()) {
-                Text(if (failed) tr(R.string.voice_failed) else tr(R.string.voice_missing, missing.joinToString()),
+                if (failed && !startup && shorter < 0 && index in base.indices && base[index].text.length > 80) TextButton({ retry = true; shorter = index }) { Text(tr(R.string.short_retry)) }
+                Text(if (startup) tr(R.string.speech_init) else if (failed) tr(R.string.voice_failed) else tr(R.string.voice_missing, missing.joinToString()),
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
                 if (missing.isNotEmpty()) {
                     val remaining = playbackQueue(segments, index, stopAfter).drop(index).distinctBy { it.story }
@@ -373,6 +430,22 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
                 val queueList = rememberLazyListState()
                 LazyColumn(state = queueList) {
                     item {
+                        val engines = remember(context) {
+                            val pm = context.packageManager
+                            @Suppress("DEPRECATION")
+                            pm.queryIntentServices(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0)
+                                .associate { it.serviceInfo.packageName to it.loadLabel(pm).toString() }
+                        }
+                        if (engines.size > 1 && !playing) {
+                            Text(tr(R.string.speech_engine))
+                            engines.forEach { (name, label) ->
+                                FilterChip(enginePackage == name, {
+                                    enginePackage = name
+                                    preferred = emptyMap()
+                                    missing = emptySet()
+                                }, { Text(label) })
+                            }
+                        }
                         Text(tr(R.string.audio_local_only_voice) + " · ≈ $minutes min")
                         for (lang in segments.map { it.language }.distinct()) {
                             val group = voices[lang].orEmpty()
@@ -430,3 +503,7 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
         )
     }
 }
+
+// Keep every completed passage in place so the old index starts the retry.
+internal fun retryPassages(base: List<Segment>, index: Int) =
+    if (index !in base.indices) base else base.take(index) + listeningPassages(base.drop(index), 80)

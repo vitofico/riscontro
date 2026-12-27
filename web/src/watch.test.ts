@@ -119,3 +119,27 @@ it("reports concurrent watch overflow instead of acknowledging a dropped phrase"
   expect(() => merge(base, {...base, watch: [...watch, "cats"]},
     {...base, watch: [...watch, "dogs"]})).toThrow("watch_limit");
 });
+
+it("lets readers resolve watch overflow while retaining unrelated edits",()=>{
+  const base=preferences({watch:[]},"it");
+  const phrases=Array.from({length:60},(_,i)=>"word"+i);
+  const mine={...base,watch:phrases.slice(0,30),saved:["local"]};
+  const remote={...base,watch:phrases.slice(30),following:["remote"]};
+  const chosen=phrases.filter((_,i)=>i%2===0);
+  const result=merge(base,mine,remote,chosen);
+  expect(new Set(result.watch)).toEqual(new Set(chosen));
+  expect(result.saved).toEqual(["local"]);
+  expect(result.following).toEqual(["remote"]);
+  expect(()=>merge(base,mine,remote,phrases)).toThrow("watch_limit");
+});
+
+it("keeps literal scoped aliases together through profile sync",()=>{
+  const rules={Sanchez:{accents:true,titles:true,country:"ES",aliases:["Senado"]}};
+  const p=preferences({watch:["Sanchez"],watchRules:rules},"es");
+  const hit=(s:Story)=>matchWatch(p.watch,s,p.watchRules);
+  expect(hit(story)).toBeUndefined();
+  expect(hit({...story,title:"Senado"})).toBe("Sanchez");
+  expect(hit({...story,title:"Senado",country:"IT"})).toBeUndefined();
+  expect(hit({...story,summary:"Senado"})).toBeUndefined();
+  expect(matchWatch(["Pedro"],story,{Pedro:{resume:"2999-01-01"}})).toBeUndefined();
+});

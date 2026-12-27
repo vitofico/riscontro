@@ -256,9 +256,35 @@ fn replay_catalogue() {
         .unwrap_or_default();
     let result = crate::live::replay::run(
         || {
-            crate::live::DayCache::default()
-                .build_with_pivot(&sources, &vectors, &[], &pivot)
-                .edition("it")
+            let catalogue =
+                crate::live::DayCache::default().build_with_pivot(&sources, &vectors, &[], &pivot);
+            let membership = |events: Vec<Event>| {
+                events
+                    .into_iter()
+                    .map(|event| {
+                        (
+                            event.id,
+                            (
+                                event.aliases,
+                                event
+                                    .sources
+                                    .into_iter()
+                                    .map(|s| s.id)
+                                    .collect::<std::collections::BTreeSet<_>>(),
+                            ),
+                        )
+                    })
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            };
+            let canonical = membership(catalogue.edition("it"));
+            for lang in crate::LANGUAGES {
+                assert_eq!(
+                    membership(catalogue.edition(lang)),
+                    canonical,
+                    "Edition mismatch for {lang}"
+                );
+            }
+            catalogue.edition("it")
         },
         labels,
     );
@@ -688,6 +714,13 @@ fn english_pivot_requires_original_evidence_and_preserves_wire_credit() {
         .edition("it");
     assert_eq!(view.len(), 1);
     assert_eq!(view[0].sources[0].title, pair[1].title);
+    assert_eq!(view[0].reporting_origins(), 1);
+    assert!(
+        view[0]
+            .sources
+            .iter()
+            .any(|s| s.origin_basis == "translated-copy")
+    );
     let mut original = first.clone();
     original.published_at = "2026-03-01T23:30:00Z".into();
     let mut wire = row("b", &first.title, "en", 2);
@@ -727,4 +760,75 @@ fn matching_a_rare_phrase_requires_consistent_action_and_provenance() {
     let mut group = vec![a];
     super::add_source(&mut group, b);
     assert_eq!(group[0].origin, group[1].origin);
+}
+
+#[test]
+fn declared_translations_share_one_reporting_family() {
+    let mut a = row("one", "New test for bicycles", "en", 1);
+    let mut b = row("two", "Una prova per le biciclette", "it", 2);
+    a.url = "https://example.org/en".into();
+    b.url = "https://example.org/it".into();
+    a.translations.push(crate::live::digest(&b.url));
+    let cards = events("it", &[a.clone(), b.clone()]);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].sources.len(), 2);
+    assert_eq!(cards[0].reporting_origins(), 1);
+    b.clipped_title = true;
+    b.title.clone_from(&a.title);
+    assert_eq!(events("it", &[a, b]).len(), 2);
+}
+
+#[test]
+fn explicit_units_approximations_and_branch_ids() {
+    use super::{headline, matching};
+    for text in [
+        "move of 25 bp",
+        "move of 0.25 percentage points",
+        "quarter-point move",
+        "25 basis points",
+    ] {
+        assert!(headline(text).contains("movement:25"), "{text}");
+    }
+    let conflict = |a: &str, b: &str| matching::conflict(&headline(a), &headline(b));
+    assert!(conflict("rate move 25 bp", "rate move 50 bp"));
+    assert!(!conflict("inflation about 3%", "inflation 2.98%"));
+    assert!(conflict("inflation 3%", "inflation 2.98%"));
+    assert!(conflict("inflation about 3%", "inflation 2.4%"));
+    assert!(conflict(
+        "budget 2027 introduced in 2026",
+        "budget 2026 introduced in 2026"
+    ));
+    assert!(!matching::different_place(
+        &headline("Italian official on Madrid incident"),
+        &headline("Madrid incident Spain")
+    ));
+    assert!(!matching::different_place(
+        &headline("Palau Olímpic Badalona"),
+        &headline("Palau Olímpic Barcelona")
+    ));
+}
+
+#[test]
+fn same_day_elections_do_not_cross_borders() {
+    // Synthetic negative labels, with identical subject, stage and vector.
+    for (a, b) in [
+        ("Ghana", "Kenya"),
+        ("Senegal", "Nigeria"),
+        ("Uganda", "Tanzania"),
+        ("Accra", "Nairobi"),
+    ] {
+        let title =
+            |place| format!("{place} national election commission announces final vote results");
+        let first = row("a", &title(a), "en", 1);
+        let mut second = row("b", &title(b), "en", 1);
+        second.outlet = "Other".into();
+        second.origin = "Other".into();
+        let data = [first, second];
+        let vectors = std::collections::HashMap::from([
+            ("a".into(), vec![1., 0.]),
+            ("b".into(), vec![1., 0.]),
+        ]);
+        let cards = events_with_vectors("en", &data, &vectors);
+        assert_eq!(cards.len(), 2, "{a} and {b}");
+    }
 }

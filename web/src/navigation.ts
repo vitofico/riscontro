@@ -2,12 +2,23 @@ import type { KeyboardEvent } from "react";
 
 export function moveFocus(event: KeyboardEvent<HTMLElement>) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(":scope > button:enabled"));
+  const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(":scope > button:enabled")).filter(button=>
+    !button.closest('[hidden],[inert],[aria-hidden="true"]') &&
+    button.getClientRects().length>0 && getComputedStyle(button).visibility==="visible" &&
+    getComputedStyle(button).opacity!=="0"
+  );
   const at = buttons.indexOf(event.target as HTMLButtonElement);
   if (at < 0) return;
   const last = buttons.length - 1;
+  const group=event.currentTarget;
+  const vertical=group.getAttribute("aria-orientation")==="vertical";
+  const style=getComputedStyle(group);
+  const reverse=vertical ? style.flexDirection==="column-reverse" :
+    (style.direction==="rtl") !== (style.flexDirection==="row-reverse");
+  const arrows=vertical?["ArrowUp","ArrowDown"]:["ArrowLeft","ArrowRight"];
+  if(reverse)arrows.reverse();
   const target = new Map([
-    ["ArrowLeft", at ? at - 1 : last], ["ArrowRight", at < last ? at + 1 : 0],
+    [arrows[0], at ? at - 1 : last], [arrows[1], at < last ? at + 1 : 0],
     ["Home", 0], ["End", last],
   ]).get(event.key);
   if (target !== undefined) {
@@ -16,10 +27,16 @@ export function moveFocus(event: KeyboardEvent<HTMLElement>) {
   }
 }
 
+let request = 0;
 export function focusRegion(id: string) {
+  const current = ++request;
   requestAnimationFrame(() => {
-    const target = document.getElementById(id);
+    if (current !== request) return;
+    const target = document.getElementById(id) ?? document.getElementById("reading");
     target?.focus({preventScroll: true});
-    target?.scrollIntoView({block: "start"});
+    if(!target)return;
+    const rect=target.getBoundingClientRect();
+    const margin=parseFloat(getComputedStyle(target).scrollMarginTop)||0;
+    if(rect.top<margin||rect.bottom>innerHeight-16)target.scrollIntoView({block: "start"});
   });
 }

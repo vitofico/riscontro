@@ -36,6 +36,13 @@ class EditionQualityTest {
         assertEquals(rows, state.copy(profile = Profile(chronological = true)).ranked(now))
     }
 
+    @Test fun updateOnlyIsNotAPublication() {
+        val updated = source.copy(update_only=true, joint_agencies=listOf("EFE","Reuters"))
+        assertEquals("EFE · Reuters", updated.credit)
+        assertEquals(story.date, story.copy(sources=listOf(updated)).localDay(ZoneId.of("Europe/Madrid")))
+        assertNull(updated.reportTime())
+    }
+
     @Test fun delayedTranslationAndMadridBoundary() {
         val second = source.copy(date="2026-03-30", published_at="2026-03-30T12:00:00Z", lang="it")
         val item = story.copy(sources=listOf(second,source,source.copy(primary=true,origin="Agency")))

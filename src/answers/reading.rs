@@ -62,6 +62,8 @@ struct Turn {
 pub(crate) struct Reading {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub web: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub single_provider: bool,
     article: Option<Article>,
     history: Vec<Turn>,
 }
@@ -109,7 +111,8 @@ impl Reading {
         }
     }
     pub fn identity(&self, question: &str) -> crate::Result<String> {
-        if self.history.len() > 3
+        if (self.single_provider && (!self.web || !self.is_article()))
+            || self.history.len() > 3
             || (self.article.is_some() && !self.history.is_empty())
             || self.history.iter().any(|t| {
                 t.question.trim().is_empty()

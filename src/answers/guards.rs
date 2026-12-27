@@ -35,13 +35,54 @@ fn clipped(left: &str, right: &str) -> bool {
             && right[b.len_utf8()..].starts_with(char::is_alphabetic)
 }
 
-pub(super) fn anchored(passage: &str, quote: &str) -> bool {
+pub(crate) fn anchored(passage: &str, quote: &str) -> bool {
     let passage: String = passage.nfc().collect();
     let quote: String = quote.nfc().collect();
+    // A repeated fragment cannot identify its speaker or subject.
+    if quote.is_empty()
+        || passage
+            .match_indices(&quote)
+            .filter(|(start, _)| {
+                !clipped(&passage[..*start], &quote)
+                    && !clipped(&quote, &passage[*start + quote.len()..])
+            })
+            .take(2)
+            .count()
+            != 1
+    {
+        return false;
+    }
     passage.match_indices(&quote).any(|(start, _)| {
         let before = &passage[..start];
         let after = &passage[start + quote.len()..];
         if clipped(before, &quote) || clipped(&quote, after) {
+            return false;
+        }
+        // The text inside quotation marks alone can omit who actually spoke.
+        // Require attributed speech to retain the introducing clause.
+        let prefix = before
+            .trim_end()
+            .trim_end_matches(['“', '«', '"', '„'])
+            .trim_end_matches([' ', ':', ',']);
+        if before.trim_end().ends_with(['“', '«', '"', '„'])
+            && !prefix.is_empty()
+            && prefix.rsplit(['.', '!', '?']).next().is_some_and(|s| {
+                s.split_whitespace().any(|w| {
+                    matches!(
+                        w.to_lowercase().as_str(),
+                        "said"
+                            | "says"
+                            | "dijo"
+                            | "disse"
+                            | "detto"
+                            | "dichiarato"
+                            | "dit"
+                            | "erklart"
+                            | "sagte"
+                    )
+                })
+            })
+        {
             return false;
         }
         let previous = before
@@ -67,40 +108,61 @@ pub(super) fn anchored(passage: &str, quote: &str) -> bool {
 }
 
 pub(super) fn explicit_correction(quote: &str) -> bool {
-    quote
-        .to_lowercase()
-        .split(|c: char| !c.is_alphabetic())
-        .any(|w| {
-            matches!(
-                w,
-                "correction"
-                    | "corrected"
-                    | "erratum"
-                    | "errata"
-                    | "retraction"
-                    | "retracted"
-                    | "correzione"
-                    | "corretto"
-                    | "corretta"
-                    | "rettifica"
-                    | "rettificato"
-                    | "rettificata"
-                    | "corrige"
-                    | "corrección"
-                    | "rectificación"
-                    | "rectifica"
-                    | "rectificó"
-                    | "corrigió"
-                    | "corregido"
-                    | "corregida"
-                    | "corrigé"
-                    | "corrigée"
-                    | "rectificatif"
-                    | "korrektur"
-                    | "berichtigt"
-                    | "korrigiert"
-            )
-        })
+    let lower = quote.to_lowercase();
+    if [
+        "demanded",
+        "demand for",
+        "demands",
+        "requested",
+        "requests",
+        "called for",
+        "asks for",
+        "seeks",
+        "no correction",
+        "no retraction",
+        "pide una",
+        "pidió una",
+        "chiede una",
+        "chiesto una",
+        "demande une",
+        "fordert eine",
+    ]
+    .iter()
+    .any(|p| lower.contains(p))
+    {
+        return false;
+    }
+    lower.split(|c: char| !c.is_alphabetic()).any(|w| {
+        matches!(
+            w,
+            "correction"
+                | "corrected"
+                | "erratum"
+                | "errata"
+                | "retraction"
+                | "retracted"
+                | "correzione"
+                | "corretto"
+                | "corretta"
+                | "rettifica"
+                | "rettificato"
+                | "rettificata"
+                | "corrige"
+                | "corrección"
+                | "rectificación"
+                | "rectifica"
+                | "rectificó"
+                | "corrigió"
+                | "corregido"
+                | "corregida"
+                | "corrigé"
+                | "corrigée"
+                | "rectificatif"
+                | "korrektur"
+                | "berichtigt"
+                | "korrigiert"
+        )
+    })
 }
 
 pub(super) fn consensus(text: &str) -> bool {
@@ -199,4 +261,120 @@ pub(super) fn publication_date(text: &str, date: &str) -> bool {
         found = true;
     }
     found
+}
+
+#[test]
+fn require_unambiguous_context() {
+    assert!(!anchored(
+        "He did not approve the motion.",
+        "approve the motion"
+    ));
+    assert!(!anchored(
+        "A said all agreed. B said all agreed.",
+        "said all agreed"
+    ));
+    assert!(anchored(
+        "A said all agreed. B said all agreed.",
+        "A said all agreed"
+    ));
+    assert!(!explicit_correction("The mayor demanded a correction."));
+    assert!(!explicit_correction("The editor called for a retraction."));
+    assert!(explicit_correction("Correction: the result was amended."));
+}
+
+pub(super) fn effects(text: &str) -> bool {
+    let normalized = crate::live::normalized_title(text);
+    normalized.split(|c: char| !c.is_alphabetic()).any(|w| {
+        matches!(
+            w,
+            "impact"
+                | "effects"
+                | "consequences"
+                | "consequence"
+                | "impacto"
+                | "efectos"
+                | "consecuencias"
+                | "impatto"
+                | "effetti"
+                | "conseguenze"
+                | "effets"
+                | "auswirkungen"
+                | "folgen"
+        )
+    })
+}
+#[test]
+fn agreement_on_dates_cannot_support_effects() {
+    assert!(effects("All reports agree on the effects of the vote"));
+    assert!(!effects("The vote is on Thursday"));
+    assert!(effects("Le conseguenze del voto"));
+}
+
+#[test]
+fn keep_introduced_speech_attributed() {
+    let statement = "The minister quoted her opponent, who said: “We should resign.”";
+    assert!(!anchored(statement, "We should resign."));
+    assert!(anchored(statement, statement));
+}
+
+/// Reference material may describe procedures, but it cannot document a fresh vote.
+pub(super) fn present_action(text: &str) -> bool {
+    let lower = text.to_lowercase().replace(['’', '\''], " ");
+    let words: Vec<_> = lower.split(|c: char| !c.is_alphabetic()).collect();
+    words.iter().any(|w| {
+        matches!(
+            *w,
+            "today" | "oggi" | "hoy" | "heute" | "hui" | "tonight" | "stamattina"
+        )
+    }) && words.iter().any(|w| {
+        matches!(
+            *w,
+            "vote"
+                | "voted"
+                | "voting"
+                | "votes"
+                | "voto"
+                | "votazione"
+                | "votato"
+                | "votó"
+                | "votación"
+                | "voté"
+                | "scrutin"
+                | "abstimmung"
+                | "abgestimmt"
+                | "issued"
+                | "emanato"
+                | "emitió"
+                | "erlassen"
+                | "publié"
+        )
+    })
+}
+
+// A quoted critic and the official repeating the quote are different speakers.
+// Keep the role in the paraphrase even if the personal name is unavailable.
+pub(super) fn retains_opponent(quote: &str, claim: &str) -> bool {
+    let Some((intro, _)) = quote.split_once(['“', '«', '"', '„']) else {
+        return true;
+    };
+    let mentions = |s: &str| {
+        s.split(|c: char| !c.is_alphabetic()).any(|word| {
+            matches!(
+                word.to_lowercase().as_str(),
+                "opponent"
+                    | "rival"
+                    | "adversary"
+                    | "avversario"
+                    | "avversaria"
+                    | "rivale"
+                    | "adversario"
+                    | "adversaria"
+                    | "adversaire"
+                    | "gegner"
+                    | "gegnerin"
+                    | "kontrahent"
+            )
+        })
+    };
+    !mentions(intro) || mentions(claim)
 }

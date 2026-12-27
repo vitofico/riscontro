@@ -35,9 +35,31 @@ it("changes only matches and counts distinct current reports", () => {
 
 it("records downloads against saved aliases and preserves excluded versions", () => {
   const profile = { ...empty, saved: ["before", "two"], exports: { before: 1, two: 3, removed: 1 } };
-  expect(needsExport(story, undefined)).toBe(true);
-  expect(needsExport(story, profile.exports)).toBe(true);
-  const versions = recordExport(profile, [story]);
-  expect(versions).toEqual({ before: 2, two: 3 });
-  expect(needsExport(story, versions)).toBe(false);
+  expect(needsExport(story, undefined,"it")).toBe(true);
+  expect(needsExport(story, profile.exports,"it")).toBe(true);
+  const versions = recordExport(profile, [story],"it");
+  expect(versions).toEqual({ before: {it:2}, two: 3 });
+  expect(needsExport(story, versions,"it")).toBe(false);
+  expect(needsExport(story, versions,"es")).toBe(true);
+  const both = recordExport({...profile,exports:versions},[story],"es");
+  expect(needsExport(story,both,"it")).toBe(false);
+  expect(needsExport(story,both,"es")).toBe(false);
+});
+
+import { inSaveRange } from "./exportSelection";
+it("retains a single history slot per merged story and distinguishes compact exports",()=>{
+  const profile={...empty,saved:["one","before"],exports:{one:{fr:2},before:{es:2}}};
+  const history=recordExport(profile,[story],"en",{current:true});
+  expect(Object.keys(history)).toEqual(["one"]);
+  expect(needsExport(story,history,"en",{current:true})).toBe(false);
+  expect(needsExport(story,history,"en")).toBe(true);
+  for(const lang of ["fr","es"] as const)expect(needsExport(story,history,lang)).toBe(false);
+  expect(inSaveRange(story,{before:"2026-03-20"},"2026-03-20","2026-03-20")).toBe(true);
+  expect(inSaveRange(story,undefined,"2026-01-01","")).toBe(false);
+});
+
+import {selectionChanges} from "./exportSelection";
+it("reconciles export aliases and language before describing selection changes",()=>{
+  expect(selectionChanges([story,{...story,id:"new",aliases:[]}],{before:{en:1},gone:{en:2},foreign:{es:2}},"en",{}))
+    .toEqual({added:["new"],revised:["one"],removed:["gone"]});
 });

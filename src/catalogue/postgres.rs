@@ -111,15 +111,20 @@ async fn source_isolation() {
 
 async fn collection(db: &Database, reader: &str, other: &str) {
     let mut client = db.connect().await.unwrap();
-    let poll =
-        json!({"key":"test","ids":["a"],"success":true,"stats":{"outlet":"DIRE","status":"ok"}});
+    let poll = json!({"key":"test","ids":["a"],"success":true,"stats":{"outlet":"DIRE","status":"ok","receivedBytes":1234,"fingerprint":"abc"}});
     record_polls(&client, std::slice::from_ref(&poll))
         .await
         .unwrap();
     let stats = db.usage_stats(other).await.unwrap();
     let mut unchanged = poll.clone();
     unchanged["stats"]["status"] = json!("unchanged");
-    record_polls(&client, &[unchanged]).await.unwrap();
+    unchanged["stats"]["receivedBytes"] = json!(0);
+    unchanged["stats"]["cache"] = json!("hit");
+    for _ in 0..2 {
+        record_polls(&client, std::slice::from_ref(&unchanged))
+            .await
+            .unwrap();
+    }
     assert_eq!(db.usage_stats(other).await.unwrap(), stats);
     assert_eq!(
         client
@@ -134,11 +139,68 @@ async fn collection(db: &Database, reader: &str, other: &str) {
     );
     assert!(stats["feeds"][0]["snapshotAt"].is_string());
     assert_eq!(db.usage_stats(reader).await.unwrap()["feeds"], json!([]));
+    assert_eq!(
+        client
+            .query_one(
+                "SELECT stats->>'estimatedSaved' FROM feed_status WHERE feed_key='test'",
+                &[]
+            )
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        "1234"
+    );
+    let values: serde_json::Value = client
+        .query_one("SELECT stats FROM feed_status WHERE feed_key='test'", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(values["bodyBytesTotal"], 1234);
+    assert_eq!(values["avoidedEstimateTotal"], 2468);
+    assert_eq!(values["unchangedTotal"], 2);
+    let mut repeated = poll.clone();
+    repeated["stats"]["cache"] = json!("hit");
+    record_polls(&client, &[repeated]).await.unwrap();
+    let values: serde_json::Value = client
+        .query_one("SELECT stats FROM feed_status WHERE feed_key='test'", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(values["conditionalTotal"], 3);
+    assert_eq!(values["redundantTotal"], 1);
+    for phase in ["lookup", "body", "lookup"] {
+        record_polls(&client,&[json!({"key":"test","ids":[],"success":false,"stats":{"outlet":"DIRE","status":"timeout","phase":phase}})]).await.unwrap();
+    }
+    let timeouts: serde_json::Value = client
+        .query_one(
+            "SELECT stats->'timeouts' FROM feed_status WHERE feed_key='test'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(timeouts, json!({"lookup":2,"body":1}));
+    let gone =
+        json!({"key":"test","ids":[],"success":false,"stats":{"outlet":"DIRE","status":"gone"}});
+    for expected in [false, true] {
+        record_polls(&client, std::slice::from_ref(&gone))
+            .await
+            .unwrap();
+        assert_eq!(client.query_one("SELECT (stats->>'retirementReview')::boolean FROM feed_status WHERE feed_key='test'",&[]).await.unwrap().get::<_,bool>(0),expected);
+    }
     let failure = json!({"key":"test","ids":[],"success":false,"stats":{"outlet":"DIRE","status":"transport"}});
     record_polls(&client, &[failure]).await.unwrap();
     let failed = db.usage_stats(other).await.unwrap();
     assert!(failed["feeds"][0]["lastSuccess"].is_string());
+    let empty =
+        json!({"key":"test","ids":[],"success":false,"stats":{"outlet":"DIRE","status":"empty"}});
+    record_polls(&client, &[empty]).await.unwrap();
+    let status = db.usage_stats(other).await.unwrap();
+    assert!(status["feeds"][0]["lastPollOk"].is_string());
+    assert!(status["feeds"][0]["outage"].is_string());
     record_polls(&client, &[poll]).await.unwrap();
+    assert!(db.usage_stats(other).await.unwrap()["feeds"][0]["recoverySeconds"].is_number());
+    assert!(client.query_one("SELECT (stats->'daily'->(stats->>'day')->>'polls')::int>=6 FROM feed_status WHERE feed_key='test'",&[]).await.unwrap().get::<_,bool>(0));
     assert_eq!(
         db.usage_stats(other).await.unwrap()["feeds"][0]["status"],
         "ok"
@@ -173,6 +235,65 @@ async fn collection(db: &Database, reader: &str, other: &str) {
         .unwrap()
         .get::<_, String>(0),
         "One"
+    );
+    a.title = "Three".into();
+    save_articles(&tx, std::slice::from_mut(&mut a))
+        .await
+        .unwrap();
+    let titles:Vec<String>=tx.query_one("SELECT array_agg(title ORDER BY replaced_at) FROM headline_history WHERE article_id='original'",&[]).await.unwrap().get(0);
+    assert_eq!(titles, ["One", "Two"]);
+    a.title_fingerprint = "same".into();
+    save_articles(&tx, std::slice::from_mut(&mut a))
+        .await
+        .unwrap();
+    a.title = "Three!".into();
+    save_articles(&tx, std::slice::from_mut(&mut a))
+        .await
+        .unwrap();
+    assert_eq!(
+        tx.query_one(
+            "SELECT count(*) FROM headline_history WHERE article_id='original'",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, i64>(0),
+        2
+    );
+    a.title = "Four".into();
+    a.title_fingerprint = "edited".into();
+    save_articles(&tx, std::slice::from_mut(&mut a))
+        .await
+        .unwrap();
+    assert_eq!(
+        tx.query_one(
+            "SELECT jsonb_array_length(data->'change_window') FROM articles WHERE id='original'",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, i32>(0),
+        2
+    );
+    tx.execute(
+        "INSERT INTO headline_history(article_id,title,replaced_at)
+        SELECT 'original','version '||i,now()-i*interval '1 minute' FROM generate_series(1,100)i",
+        &[],
+    )
+    .await
+    .unwrap();
+    save_articles(&tx, std::slice::from_mut(&mut a))
+        .await
+        .unwrap();
+    assert_eq!(
+        tx.query_one(
+            "SELECT count(*) FROM headline_history WHERE article_id='original'",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, i64>(0),
+        64
     );
     tx.execute("INSERT INTO articles(id,data) SELECT 'bulk-'||n,jsonb_build_object('id','bulk-'||n,'date',$1::text,'social',false,'outlet','bulk','lang','es') FROM generate_series(1,1820) n",&[&a.date]).await.unwrap();
     tx.execute("INSERT INTO articles(id,data) VALUES ('old','{\"id\":\"old\",\"date\":\"2000-01-01\",\"social\":false}')",&[]).await.unwrap();

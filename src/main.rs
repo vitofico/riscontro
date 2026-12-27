@@ -93,6 +93,8 @@ struct Synthesis {
 }
 #[derive(Deserialize)]
 struct Question {
+    #[serde(default)]
+    progress: Option<uuid::Uuid>,
     #[serde(flatten)]
     selection: Synthesis,
     question: String,
@@ -200,6 +202,9 @@ struct EditionResponse {
     managed: bool,
     social: Vec<Value>,
     social_unavailable: bool,
+    social_next: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    skipped: Vec<Value>,
     schedule: Option<Value>,
 }
 
@@ -208,14 +213,17 @@ impl App {
         let (mut events, sources) = self.db.selected(owner, lang).await?;
         let (budget, social, usage, schedule) = tokio::join!(
             self.db.hydrate(owner, &mut events, lang),
-            tokio::time::timeout(Duration::from_secs(2), self.db.leads(sources.as_ref())),
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                self.db.leads(sources.as_ref(), None)
+            ),
             self.db.usage_stats(owner),
             self.db.scheduled(owner),
         );
         let social = social.ok().and_then(Result::ok);
         let budget = budget?;
         let unavailable = social.is_none();
-        let mut leads = social.unwrap_or_default();
+        let (mut leads, social_next) = social.unwrap_or_default();
         if self.db.live {
             tokio::join!(
                 translation::present(&mut events, lang),
@@ -236,6 +244,8 @@ impl App {
             managed: self.managed.is_some(),
             social_unavailable: unavailable,
             social: leads,
+            social_next,
+            skipped: Vec::new(),
             schedule: schedule?,
         })
     }
@@ -354,6 +364,34 @@ impl App {
             budget,
         }))
     }
+}
+
+#[derive(Deserialize)]
+struct Continuation {
+    lang: String,
+    after: String,
+}
+
+async fn more_leads(
+    State(app): State<App>,
+    Extension(Reader(owner)): Extension<Reader>,
+    Query(query): Query<Continuation>,
+) -> Result<Json<Value>> {
+    if !LANGUAGES.contains(&query.lang.as_str())
+        || query.after.is_empty()
+        || query.after.len() > 512
+    {
+        return Err(Error("invalid"));
+    }
+    let (mut events, sources) = app.db.selected(&owner, &query.lang).await?;
+    let (mut posts, next) = app.db.leads(sources.as_ref(), Some(&query.after)).await?;
+    tokio::join!(
+        translation::present(&mut events, &query.lang),
+        translation::present_leads(&mut posts, &query.lang)
+    );
+    translation::retain_readable(&mut events, &query.lang);
+    social::relate(&mut posts, &events);
+    Ok(Json(serde_json::json!({"social":posts,"socialNext":next})))
 }
 
 async fn edition(
@@ -494,7 +532,13 @@ async fn prepare(
 ) -> Result<Json<EditionResponse>> {
     let events = app.db.for_reader(&owner, &req.lang).await?;
     let selected = preparation_targets(&events, &req, app.db.live)?;
+    let mut skipped = Vec::new();
+    let mut exhausted = false;
     for event in selected {
+        if exhausted {
+            skipped.push(serde_json::json!({"id":event.id,"reason":"exhausted"}));
+            continue;
+        }
         app.check_revision(&owner, &req.lang, event, None).await?;
         match app
             .generate(
@@ -506,12 +550,22 @@ async fn prepare(
             )
             .await
         {
-            Ok(_) | Err(Error("busy" | "previous_attempt" | "invalid_evidence")) => (),
-            Err(Error("exhausted")) => break,
+            Ok(claims) if claims.is_empty() => {
+                skipped.push(serde_json::json!({"id":event.id,"reason":"unsupported"}))
+            }
+            Ok(_) => (),
+            Err(Error(
+                reason @ ("busy" | "previous_attempt" | "invalid_evidence" | "exhausted"),
+            )) => {
+                exhausted = reason == "exhausted";
+                skipped.push(serde_json::json!({"id":event.id,"reason":reason}));
+            }
             Err(e) => return Err(e),
         }
     }
-    Ok(Json(app.edition(&owner, &req.lang).await?))
+    let mut result = app.edition(&owner, &req.lang).await?;
+    result.skipped = skipped;
+    Ok(Json(result))
 }
 #[derive(Deserialize)]
 struct Schedule {
@@ -613,6 +667,7 @@ async fn ask(
                     &req.lang,
                     &topic,
                     &input.reading,
+                    || input.progress.map(|id| native::Progress::start(&owner, id)),
                 )
                 .await?;
                 let links = claims
@@ -625,6 +680,7 @@ async fn ask(
             .await;
         let (mut claims, fallback) = reading_result(true, result)?;
         let single = !fallback && !native::plural(&claims);
+        let mixed = !fallback && !single && !native::every_claim_plural(&claims);
         let links = claims
             .first_mut()
             .map(|c| std::mem::take(&mut c.web_sources))
@@ -634,6 +690,9 @@ async fn ask(
             .await?;
         response.0.reading_fallback = fallback;
         response.0.background = links;
+        if mixed {
+            response.0.coverage = Some("limited");
+        }
         if single {
             response.0.coverage = Some("single");
         }
@@ -767,8 +826,22 @@ fn managed_token() -> std::result::Result<Option<Arc<String>>, &'static str> {
     Ok(Some(Arc::new(token.to_owned())))
 }
 
+fn build_info() -> serde_json::Value {
+    use sha2::{Digest, Sha256};
+    serde_json::json!({
+        "revision": option_env!("RISCONTRO_REVISION").unwrap_or("development"),
+        "catalogue_sha256": Sha256::digest(include_bytes!("../sources.json")).iter().map(|b| format!("{b:02x}")).collect::<String>(),
+        "schema": 1,
+        "package": env!("CARGO_PKG_VERSION")
+    })
+}
+
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    if env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", build_info());
+        return Ok(());
+    }
     if env::args().nth(1).as_deref() == Some("feed-review") {
         let path = env::args()
             .nth(2)
@@ -777,6 +850,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if let Some(command) = env::args().nth(1) {
+        if command == "preview-defaults" {
+            println!("{}", json!({"defaultCountries":briefing::defaults()}));
+            return Ok(());
+        }
         let db = database(String::new())?;
         if matches!(command.as_str(), "migrate" | "migrate-check") {
             if env::args().nth(2).is_some() {
@@ -805,6 +882,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 
     let managed = managed_token()?;
     let schedule_enabled = operator_flag("SCHEDULE_ENABLED")?;
+    let _ = briefing::defaults();
     let auto_migrate = operator_flag("RISCONTRO_AUTO_MIGRATE")?;
     if managed.is_some() && connection.is_none() {
         return Err("Managed inference requires a route".into());
@@ -879,7 +957,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                     }
                 };
                 let elapsed=started.elapsed();
-                let next=if delay==1800 { Duration::from_secs(1800).saturating_sub(elapsed) }else{ Duration::from_secs(delay) };
+                let next=if delay==1800 { Duration::from_secs(1800 + u64::from(uuid::Uuid::new_v4().as_bytes()[0]%61)).saturating_sub(elapsed) }else{ Duration::from_secs(delay) };
                 eprintln!("Refresh took {}ms, next attempt in {}s",elapsed.as_millis(),next.as_secs());
                 tokio::time::sleep(next).await;
             }
@@ -909,8 +987,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/me/schedule", put(schedule))
         .route("/research", post(research::lookup))
         .route("/events/{id}/ask", post(ask))
+        .route("/reading-progress/{id}", get(native::progress))
         .route("/ask", post(survey::ask))
         .route("/edition", get(edition))
+        .route("/leads", get(more_leads))
         .route("/prepare", post(prepare))
         .route("/me/budget", put(budget))
         .route("/events/{id}/syntheses", post(synthesize))
@@ -920,6 +1000,11 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .routes(api)
         .fallback_service(ServeDir::new("web/dist"))
         .layer(axum::middleware::from_fn(access::security_headers))
+        .route(
+            "/revision",
+            get(|| async { option_env!("RISCONTRO_REVISION").unwrap_or("development") }),
+        )
+        .route("/version", get(|| async { axum::Json(build_info()) }))
         .route("/healthz", get(|| async { "ok" }))
         .route(
             "/readyz",

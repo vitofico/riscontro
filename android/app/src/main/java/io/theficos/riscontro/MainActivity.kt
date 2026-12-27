@@ -81,10 +81,22 @@ class MainActivity : ComponentActivity() {
                 ReaderTheme {
                     Surface(Modifier.fillMaxSize()) {
                         Column(Modifier.safeDrawingPadding().imePadding()) {
-                            if (screen.busy || !screen.ready) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            val percent = screen.progress
+                            if (percent != null && screen.foreground) {
+                                if (percent < 0) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                else LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+                                TextButton({ reader.stopDownload() }) {
+                                    Text(tr(R.string.cancel_transfer) + if (percent < 0) "" else " · $percent%")
+                                }
+                            } else if (screen.busy || !screen.ready) LinearProgressIndicator(Modifier.fillMaxWidth())
                             screen.problem?.let {
                                 Text(tr(it), Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
                                     color = MaterialTheme.colorScheme.error)
+                            }
+                            if (screen.retryEdits.isNotEmpty() && screen.snapshot.session != null) {
+                                Button({ reader.edit() }, enabled = !screen.busy, modifier = Modifier.padding(horizontal = 16.dp)) {
+                                    Text(tr(R.string.retry_preferences))
+                                }
                             }
                             if (screen.ready) key(screen.snapshot.session?.id) {
                                 if (screen.locked) {
@@ -278,7 +290,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
         snapshot.edition?.events?.map { it.id to it.version }
     }
     val digestIds = remember(tab, minutes, since, today, revisions, snapshot.profile.pins,
-        snapshot.profile.paused, snapshot.profile.chronological, snapshot.profile.watch,
+        snapshot.profile.paused, snapshot.profile.chronological, snapshot.profile.watch, snapshot.profile.watchRules,
         snapshot.profile.following, snapshot.profile.rules) {
         if (tab == Section.BRIEFING) snapshot.digest(minutes, System.currentTimeMillis(), since).map { it.id } else emptyList()
     }
@@ -309,10 +321,8 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
             previousCoverage = coverage
         }
     }
-    if (tab == Section.TODAY && current == null && !account && !leads && !snapshot.profile.paused &&
-        !snapshot.profile.chronological && !screen.busy) {
-        ObserveEdition(list, exposures)
-    }
+    val tracking = exposures.takeIf { tab == Section.TODAY && current == null && !account && !leads &&
+        !snapshot.profile.paused && !snapshot.profile.chronological && !screen.busy }
     val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(NotificationManager::class.java) }
     var blocked by remember { mutableStateOf(false) }
@@ -328,7 +338,12 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
         checkDelivery()
         reader.notify(allowed)
     }
-    LaunchedEffect(current, selected) { if (current == null) selected = null }
+    LaunchedEffect(tab, account, selected, screen.archiveDeferred) {
+        if (screen.archiveDeferred && (tab == Section.SAVED || account || selected != null)) reader.loadArchive()
+    }
+    LaunchedEffect(current, selected, screen.archiveDeferred) {
+        if (current == null && !screen.archiveDeferred) selected = null
+    }
     BackHandler(account || selected != null || interruptedTab >= 0) {
         when {
             account -> account = false
@@ -380,7 +395,10 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
         }) { Text(tr(R.string.channel_blocked)) }
         if (blocked && failed) Text(tr(R.string.settings_failed),
             Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
-        if (snapshot.notifications) QuietControls(reader, snapshot.quiet)
+        if (snapshot.notifications) {
+            SettingSwitch(tr(R.string.only_corrections), snapshot.correctionsOnly, !screen.busy, { reader.correctionsOnly(it) })
+            QuietControls(reader, snapshot.quiet)
+        }
     }
     if (snapshot.edition == null) {
         if (!screen.busy) Button({ reader.refresh() }, Modifier.padding(16.dp)) { Text(tr(R.string.retry_download)) }
@@ -408,8 +426,9 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
             Section.TODAY -> snapshot.todayStories(now)
         }
     }
-    val stories = remember(base, tab, snapshot.profile, refinements) {
-        if (tab == Section.TODAY) refineEdition(base, snapshot.profile, refinements) else base
+    var dismissed by remember(revisions) { mutableStateOf(emptySet<String>()) }
+    val stories = remember(base, tab, snapshot.profile, refinements, dismissed) {
+        if (tab == Section.TODAY) refineEdition(base, snapshot.profile, refinements).filterNot { it.id in dismissed } else base
     }
     // Reading can remove a story from Unread or Updates. Keep the current
     // order while in the article, but skip items removed by a source change.
@@ -432,9 +451,9 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                     if ((tab == Section.BRIEFING || tab == Section.WEEK) && current == null && !account && !leads)
                         key(tab) { Listen(stories, snapshot.editionLanguage, snapshot.edition.live) }
                     if (tab == Section.SAVED && stories.isNotEmpty())
-                        SavedExport(stories, snapshot, reader, screen.busy)
+                        SavedExport(stories, snapshot, reader, screen.busy) { trail = emptyList(); selected = it }
                     val sectionTitle = tr(tab.label)
-                    EditionList(list, sectionTitle, screen.busy, reader::refresh) {
+                    EditionList(list, sectionTitle, screen.busy, reader::refresh, tracking) {
                         if (tab == Section.UPDATES && stories.isNotEmpty()) item {
                             val time = stories.sumOf { it.cardSeconds() }
                             Text(tr(R.string.read_estimate, (time + 59) / 60), Modifier.padding(16.dp))
@@ -484,10 +503,11 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                         }
                         if (tab == Section.TODAY) item {
                             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp)) {
+                                if (dismissed.isNotEmpty()) TextButton({ dismissed = emptySet() }) { Text(tr(R.string.show_dismissed)) }
                                 EditionFilters(base, stories.size, refinements, status = { expanded ->
                                     if (expanded || !snapshot.edition.live || screen.problem != null ||
                                         !snapshot.canReuseEdition(snapshot.profile, System.currentTimeMillis())) {
-                                        EditionStatus(snapshot.lastRefresh, snapshot.edition.live)
+                                        EditionStatus(snapshot.lastRefresh, snapshot.edition.live, snapshot.lastDownload)
                                     }
                                 }) {
                                     if (it.multiple != multipleOnly) selected = null
@@ -538,6 +558,10 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                                     })
                                 StoryExtract(story, display, if (lead) 4 else if (compact) 2 else 3)
                                 CardStatus(story, snapshot.profile)
+                                if (tab == Section.TODAY && !compact) TextButton({
+                                    exposures.reset()
+                                    dismissed = dismissed + story.id
+                                }) { Text(tr(R.string.dismiss_story)) }
                             }
                             HorizontalDivider(Modifier.padding(horizontal = 20.dp),
                                 thickness = if (lead) 2.dp else 1.dp,

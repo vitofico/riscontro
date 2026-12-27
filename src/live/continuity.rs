@@ -42,6 +42,7 @@ pub fn retain_ids(current: &mut [Event], previous: &[Event]) {
     }
     for event in current.iter_mut() {
         event.aliases.clear();
+        event.possible_predecessors.clear();
         for id in std::iter::once(&mut event.id)
             .chain(&mut event.timeline)
             .chain(event.links.iter_mut().map(|link| &mut link.id))
@@ -65,7 +66,8 @@ fn retain_aliases(current: &mut [Event], previous: &[Event]) {
             owners.insert(source.id.as_str(), index);
         }
     }
-    let mut redirects = BTreeMap::<&str, Option<usize>>::new();
+    let mut redirects = BTreeMap::<&str, std::collections::BTreeSet<usize>>::new();
+    let mut unresolved = HashSet::new();
     for prior in previous {
         let mut votes = HashMap::<usize, usize>::new();
         let mut seeds = HashMap::new();
@@ -81,6 +83,15 @@ fn retain_aliases(current: &mut [Event], previous: &[Event]) {
         }) else {
             continue;
         };
+        for id in &prior.possible_predecessors {
+            if !active.contains(id.as_str()) && !id.is_empty() {
+                unresolved.insert(id.as_str());
+                redirects
+                    .entry(id)
+                    .or_default()
+                    .extend(votes.keys().copied());
+            }
+        }
         for id in std::iter::once(&prior.id).chain(&prior.aliases) {
             if id.is_empty() || active.contains(id.as_str()) {
                 continue;
@@ -91,19 +102,17 @@ fn retain_aliases(current: &mut [Event], previous: &[Event]) {
                 .copied()
                 .unwrap_or(survivor);
             // Do not guess if inconsistent historical records claim one ID.
-            redirects
-                .entry(id)
-                .and_modify(|owner| {
-                    if *owner != Some(target) {
-                        *owner = None;
-                    }
-                })
-                .or_insert(Some(target));
+            redirects.entry(id).or_default().insert(target);
         }
     }
-    for (id, owner) in redirects {
-        if let Some(index) = owner {
-            current[index].aliases.push(id.to_owned());
+    for (id, candidates) in redirects {
+        let ambiguous = candidates.len() != 1 || unresolved.contains(id);
+        for index in candidates {
+            if ambiguous {
+                current[index].possible_predecessors.push(id.to_owned());
+            } else {
+                current[index].aliases.push(id.to_owned());
+            }
         }
     }
 }
@@ -126,6 +135,31 @@ mod tests {
             aliases: aliases.iter().map(|s| format!("live-{s}")).collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn year_of_merges() {
+        let mut current = [story("seed", &["seed"], &[])];
+        let start = std::time::Instant::now();
+        for day in 1..=365 {
+            let id = day.to_string();
+            let previous = [current[0].clone(), story(&id, &[&id], &[])];
+            current = [story("seed", &["seed", &id], &[])];
+            retain_ids(&mut current, &previous);
+        }
+        let aliases = &current[0].aliases;
+        assert_eq!(aliases.len(), 365);
+        let build = start.elapsed();
+        let lookup = std::time::Instant::now();
+        for day in 1..=365 {
+            assert!(aliases.contains(&format!("live-{day}")));
+        }
+        println!(
+            "365 editions, {} aliases, build {:?}, lookup {:?}",
+            aliases.len(),
+            build,
+            lookup.elapsed()
+        );
     }
 
     #[test]
@@ -166,6 +200,25 @@ mod tests {
     }
 
     #[test]
+    fn saved_branch_survives_merge_refresh_and_split() {
+        let saved = "live-b";
+        let initial = [story("a", &["a"], &[]), story("b", &["b"], &[])];
+        let mut merged = [story("a", &["a", "b"], &[])];
+        retain_ids(&mut merged, &initial);
+        assert!(merged[0].aliases.iter().any(|id| id == saved));
+        let mut refreshed = [story("a", &["a", "b", "c"], &[])];
+        retain_ids(&mut refreshed, &merged);
+        let mut split = [story("a", &["a", "c"], &[]), story("b", &["b"], &[])];
+        retain_ids(&mut split, &refreshed);
+        let found: Vec<_> = split
+            .iter()
+            .filter(|e| e.id == saved || e.aliases.iter().any(|id| id == saved))
+            .collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].sources[0].id, "b");
+    }
+
+    #[test]
     fn ambiguous_and_expired_aliases_do_not_transfer() {
         let prior = [
             story("a", &["a"], &["shared"]),
@@ -175,5 +228,14 @@ mod tests {
         let mut current = [story("a", &["a"], &["stale"]), story("b", &["b"], &[])];
         retain_ids(&mut current, &prior);
         assert!(current.iter().all(|e| e.aliases.is_empty()));
+        assert!(
+            current
+                .iter()
+                .all(|e| e.possible_predecessors == ["live-shared"])
+        );
+        let mut next = [story("a", &["a"], &[])];
+        retain_ids(&mut next, &current);
+        assert!(next[0].aliases.is_empty());
+        assert_eq!(next[0].possible_predecessors, ["live-shared"]);
     }
 }

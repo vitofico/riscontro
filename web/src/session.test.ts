@@ -8,6 +8,7 @@ import {
 } from "./session";
 import {
   bounded,
+  expiryChoices,
   guestKey,
   importedProfile,
   merge,
@@ -145,4 +146,67 @@ it("discards a late response from a previous identity", async () => {
   await expect(client(user, signal.signal)("edition")).rejects.toMatchObject({
     name: "AbortError",
   });
+});
+
+import { upcomingRuns } from "./Settings";
+it("previews two scheduled UTC runs through Madrid daylight saving",()=>{
+  const runs=upcomingRuns(7,Date.parse("2026-03-28T06:00:00Z"));
+  const local=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Madrid",hour:"2-digit",minute:"2-digit"});
+  expect(runs.map(d=>local.format(d))).toEqual(["08:00","09:00"]);
+});
+
+it("prevents a future cursor from dominating a deliberate read",()=>{
+  const base=preferences(empty,"en");
+  const cursor={at:Date.now(),version:3,date:"2026-03-01",ids:["x"]};
+  const local={...base,read:{x:cursor}};
+  const remote={...base,read:{x:{...cursor,at:cursor.at+86400000,version:2}}};
+  expect(merge(base,local,remote).read.x.version).toBe(3);
+  expect(merge(base,remote,local).read.x.version).toBe(3);
+});
+it("retains concurrent changes through an acknowledged save and a retry",()=>{
+  const base=preferences(empty,"en");
+  const sent={...base,saved:["one"]};
+  const later={...sent,saved:["one","two"]};
+  const server={...sent,following:["remote"]};
+  expect(merge(sent,later,server)).toMatchObject({following:["remote"],saved:["one","two"]});
+  expect(merge(base,sent,sent)).toEqual(sent);
+});
+it("fails visibly on excessive explicit data and bounds tied multilingual cursors",()=>{
+  const base=preferences(empty,"de");
+  expect(()=>bounded({...base,saved:["語".repeat(40000)]})).toThrow("profile_size");
+  const records=Array.from({length:501},(_,i)=>["Über"+i,{at:1,version:1,ids:["語".repeat(100)],date:"2026-03-10"}]);
+  const pack=()=>bounded({...base,read:Object.fromEntries(records)});
+  const first=pack();records.reverse();
+  expect(pack()).toEqual(first);
+  expect(new TextEncoder().encode(JSON.stringify(first)).length).toBeLessThanOrEqual(94*1024);
+});
+
+it("offers both changed follow expiries, including removal",()=>{
+  const base=preferences({...empty,following:["news"],rules:{news:{until:"2027-01-03"}}},"en");
+  const mine={...base,rules:{news:{until:"2027-01-09"}}},server={...base,rules:{}};
+  expect(expiryChoices(base,mine,server)).toEqual([{id:"news",local:"2027-01-09",server:""}]);
+  expect(expiryChoices(base,base,server)).toEqual([]);
+  expect(merge(base,mine,server,[],{news:""}).rules).toBeUndefined();
+  expect(merge(base,mine,server,[],{news:"2027-01-09"}).rules).toEqual(mine.rules);
+});
+
+it("keeps a local pin reorder when the other edit is an unrelated save",()=>{
+ const base=preferences({...empty,pins:["ES","IT"]},"en");
+ const result=merge(base,{...base,pins:["IT","ES"]},{...base,saved:["a"]});
+ expect(result.pins).toEqual(["IT","ES"]);
+ expect(result.saved).toEqual(["a"]);
+});
+
+it("restores a saved edition number after article, title and read history have expired",()=>{
+  const record=JSON.stringify({
+    savedDays:{old:"2026-12-01"},savedVersions:{old:3,orphan:5}
+  });
+  vi.stubGlobal("localStorage",{getItem:(key:string)=>key==="riscontro.reader.1.a"?record:null});
+  const initial={revision:1,profile:preferences({...empty,saved:["old"]},"it")};
+  const a=restore({id:"a",api:client(user),initial});
+  expect(a.savedVersions).toEqual({old:3});
+  expect(a.savedDays?.old).toBe("2026-12-01");
+  expect(a.read.old).toBeUndefined();
+  expect(preferences(a,"it")).not.toHaveProperty("savedVersions");
+  expect(restore({id:"b",api:client(user),initial}).savedVersions).toEqual({});
 });

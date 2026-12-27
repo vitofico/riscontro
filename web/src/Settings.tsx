@@ -16,6 +16,13 @@ export const languages = {
   fr: "Français",
   de: "Deutsch",
 };
+export function upcomingRuns(hour:number, now=Date.now()) {
+  const first=new Date(now);
+  first.setUTCHours(hour,0,0,0);
+  if(first.getTime()<now) first.setUTCDate(first.getUTCDate()+1);
+  return [first,new Date(first.getTime()+86400000)];
+}
+
 export function Settings({
   appearance, openAccount,
   edition,
@@ -193,10 +200,7 @@ export function Settings({
   const current = results.some(([id]) => id === section)
     ? section
     : results[0]?.[0];
-  const localHour = new Date();
-  localHour.setUTCHours(Number(draft.hour), 0, 0, 0);
-  if (localHour.getTime() < Date.now())
-    localHour.setUTCDate(localHour.getUTCDate() + 1);
+  const runs=upcomingRuns(Number(draft.hour));
   return (
     <dialog
       className="settings"
@@ -337,12 +341,13 @@ export function Settings({
                       <>
                         <small>
                           {s("localTime")} ·{" "}
-                          {localHour.toLocaleString(lang, {
+                          {runs.map(run=>run.toLocaleString(lang, {
+                            month:"short",day:"numeric",
                             weekday: "short",
                             hour: "2-digit",
                             minute: "2-digit",
                             timeZoneName: "short",
-                          })}
+                          })).join(" · ")}
                         </small>
                         <label>
                           {s("scheduledLanguage")} · {t("language")}{" "}

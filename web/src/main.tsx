@@ -1,3 +1,6 @@
+import {coveredBy} from "./profile";
+import {elapsedUpdates} from "./data";
+import { diagnostics, suggestions, searchHit } from "./query";
 import { ReadingBar } from "./ReadingBar";
 import { focusRegion, moveFocus } from "./navigation";
 import { EditionFilters, CardStatus } from "./EditionFilters";
@@ -67,7 +70,7 @@ import {
   threadIds,
   bookmarked,
   toggleSaved,
-  storyIds,
+  storyIds, successors, linkedStory,
   lastRead,
   useImpressions,
   useReading,
@@ -75,10 +78,10 @@ import {
 } from "./profile";
 import { Artwork } from "./Artwork";
 import {
-  date,
   calendarDay,
   published,
   preview,
+  reportingDate,
   storyDay,
   sensitive,
   filterStories,
@@ -99,7 +102,8 @@ import "./briefing.css";
 import "./navigation.css";
 import { AccountButton, AuthGate, type Access } from "./Auth";
 import { WatchSettings, AskEdition } from "./coverageTools";
-import { watched, matchWatches } from "./watch";
+import { WatchConflict } from "./WatchConflict";
+import { watched, cleanWatches, matchWatches } from "./watch";
 import { authText } from "./authCopy";
 import {
   followRules,
@@ -194,6 +198,7 @@ function App({ access }: { access: Access }) {
       following: combine(profile.following, guest.following),
       rules: { ...guest.rules, ...profile.rules },
       watch: watched(combine(profile.watch, guest.watch)),
+      watchRules:cleanWatches(watched(combine(profile.watch,guest.watch)),{...guest.watchRules,...profile.watchRules}),
       pins: combine(profile.pins, guest.pins),
       read: {
         ...profile.read,
@@ -207,6 +212,9 @@ function App({ access }: { access: Access }) {
   const topics = useMemo(() => topicLabels(events), [events]);
   const [scope, setScope] = useState<Scope>("all");
   const [query, setQuery] = useState("");
+  const issues=diagnostics(query);
+  const [relevance,setRelevance]=useState(false);
+  const titleFirst={en:"Title matches first",it:"Prima i titoli",es:"Primero los títulos",fr:"Titres en premier",de:"Titel zuerst"}[lang];
   const queryInput = useRef<HTMLInputElement>(null);
   const [refinements, refine] = useState(initialRefinements);
   const ux = editionCopy(lang);
@@ -246,6 +254,27 @@ function App({ access }: { access: Access }) {
   const [copySequence, countCopies] = useState(0);
   const [settingsNotice, showSettingsNotice] = useState<string>();
   const [announcement, announce] = useState("");
+  useEffect(()=>{
+    // Only move keyboard focus when its current action becomes disabled.
+    let last:HTMLButtonElement|undefined;
+    function remember(event:FocusEvent){
+      last=event.target instanceof HTMLButtonElement?event.target:undefined;
+    }
+    const observer=new MutationObserver(records=>{
+      const button=last;
+      if(!button?.isConnected||!button.disabled||!records.some(r=>r.target===button))return;
+      last=undefined;
+      if(document.activeElement!==button && document.activeElement!==document.body)return;
+      const group=button.closest('[role="group"],.actions,.bulk,.passage-controls')??button.parentElement;
+      const buttons=[...(group?.querySelectorAll<HTMLButtonElement>("button")??[])];
+      const i=buttons.indexOf(button);
+      if(i<0)return;
+      [...buttons.slice(i+1),...buttons.slice(0,i).reverse()].find(b=>!b.disabled&&b.getClientRects().length)?.focus();
+    });
+    observer.observe(document.body,{attributes:true,attributeFilter:["disabled"],subtree:true});
+    document.addEventListener("focusin",remember);
+    return ()=>{observer.disconnect();document.removeEventListener("focusin",remember)};
+  },[]);
 
   const [anchor, setAnchor] = useState("");
   const [needsCredential, promptCredential] = useState(false);
@@ -290,7 +319,7 @@ function App({ access }: { access: Access }) {
     }
   }, [minutes]);
   const mode =
-    profile.paused && (windowMode === "blind" || windowMode === "catchUp")
+    profile.paused && (windowMode==="changes"||windowMode === "blind" || windowMode === "catchUp")
       ? "today"
       : windowMode;
   // Apply the active filters before selecting the time-limited briefing.
@@ -311,6 +340,7 @@ function App({ access }: { access: Access }) {
     profile,
     discoveries,
   );
+  const hints=tips?suggestions(events):null;
   const compareView = !!edition?.live && scope === "all";
   const coverage = coverageSelection(
     matches,
@@ -325,14 +355,28 @@ function App({ access }: { access: Access }) {
   const filtered = coverage.stories;
   const daily =
     scope === "briefing" ? timedBriefing(filtered, snapshot, minutes) : null;
-  const feed = daily ? daily.stories
+  const baseFeed = daily ? daily.stories
     : scope === "all" ? refineEdition(filtered, profile, refinements) : filtered;
+  const feed=useMemo(()=>{
+    if(!relevance||!query.trim())return baseFeed;
+    const scores=new Map(baseFeed.map(s=>[s,Number(!!searchHit(s,query)?.title)]));
+    return [...baseFeed].sort((a,b)=>scores.get(b)!-scores.get(a)!);
+  },[relevance,query,baseFeed]);
+  function whyMatched(event:Story){
+    if(!query.trim()||profile.soften&&sensitive(event))return;
+    const hit=searchHit(event,query);
+    if(!hit||hit.title&&!hit.synonym&&!hit.label)return;
+    return <small className="search-hit">
+      {hit.label&&hit.label+" · "}{hit.synonym&&hit.synonym+" → "}
+      {hit.before}<mark>{hit.word}</mark>{hit.after}
+    </small>;
+  }
   const story = detail
-    ? events.find((e) => storyIds(e).includes(selected))
+    ? linkedStory(events,selected)
     : feed[0];
   const [watchHidden, setWatchHidden] = useState(false);
   const match =
-    !watchHidden && story && matchWatches(profile.watch, story).join(" · ");
+    !watchHidden && story && matchWatches(profile.watch, story,profile.watchRules).join(" · ");
   const missing = detail && edition && !story;
   const listLabel = t(scope === "all" ? edition?.live && profile.chronological ? "latest" : "edition" : scope);
   useEffect(() => {
@@ -396,13 +440,15 @@ function App({ access }: { access: Access }) {
   const modelSources = (e: Story) =>
     e.sources.filter((s) => !s.social && !s.local_only);
   const localOnly = story && !modelSources(story).length;
-  const toPrepare = live ? feed
+  const [cap,capPreparation]=useState(5);
+  const preparationList = live ? feed
     .filter(
       (e) =>
         originCount({ sources: modelSources(e) }) >= 2 &&
         (scope !== "all" || storyDay(e) === day),
     )
     .slice(0, 5) : events.slice(0, 3);
+  const toPrepare=preparationList.slice(0,cap);
   const followedId =
     story && threadIds(story).find((id) => profile.following.includes(id));
   const rule = followedId ? profile.rules?.[followedId] : undefined;
@@ -526,7 +572,9 @@ function App({ access }: { access: Access }) {
     if (drawer instanceof HTMLDetailsElement) drawer.open = true;
     report?.focus();
   }
+  const lastReport=useRef<{story:string;scroll:number;pane:number;target:HTMLElement|null}|undefined>(undefined);
   function jump(id: string, from = "", claim?: Claim) {
+    lastReport.current=tab==="sources"&&story?{story:story.id,scroll:window.scrollY,pane:pane.current?.scrollTop??0,target:document.activeElement as HTMLElement}:undefined;
     setSelectedClaim(
       claim && story ? { story, claim, anchor: from } : undefined,
     );
@@ -548,11 +596,16 @@ function App({ access }: { access: Access }) {
       cite(state?.citation ?? "");
       setAnchor(state?.anchor ?? "");
       markCopied("");
-      const restored = events.find(e => storyIds(e).includes(linkId()));
+      const restored = linkedStory(events,linkId());
       setPrevious(restored ? lastRead(profile, restored) : undefined);
       setPanel(state?.tools ? "more" : null);
       if (linkId()) {
         focusArticle();
+        if(Number.isFinite(state?.scrollY)) requestAnimationFrame(()=>requestAnimationFrame(()=>{
+          if(history.state?.scrollY!==state.scrollY)return;
+          if(pane.current) pane.current.scrollTop=state.scrollPane??0;
+          window.scrollTo({top:state.scrollY,behavior:"instant"});
+        }));
         if (state?.citation) requestAnimationFrame(showEvidence);
         else if (view === "history" || view === "sources") requestAnimationFrame(() => {
           const drawer = pane.current?.querySelector<HTMLDetailsElement>(".sources-drawer");
@@ -638,8 +691,8 @@ function App({ access }: { access: Access }) {
         });
       else rerank();
       setEdition(result);
-      const linked = result.events.find((e) => storyIds(e).includes(linkId()));
-      if (linked && lastRead(profile, linked)?.version !== linked.version) {
+      const linked = linkedStory(result.events,linkId());
+      if (linked && lastRead(profile, linked)?.version !== (linked.read_version ?? linked.version)) {
         setPrevious(lastRead(profile, linked));
         open(linked);
       }
@@ -684,7 +737,7 @@ function App({ access }: { access: Access }) {
     if (linkId() !== id) {
       const depth = detail ? history.state?.listDepth : 0;
       history.replaceState(
-        { ...history.state, tools: !detail && panel === "more", view: tab, citation, anchor: anchor.startsWith("claim-ref-") ? anchor : "" },
+        { ...history.state, scrollY:window.scrollY, scrollPane:pane.current?.scrollTop, tools: !detail && panel === "more", view: tab, citation, anchor: anchor.startsWith("claim-ref-") ? anchor : "" },
         "",
       );
       history.pushState(
@@ -745,7 +798,7 @@ function App({ access }: { access: Access }) {
         "events/" + encodeURIComponent(event.id) + "/syntheses",
         { lang, version: event.version, token: needsToken ? token : undefined },
       );
-      markUnsupported(result.claims.length ? "" : event.id);
+      markUnsupported(result.claims.length ? "" : JSON.stringify([event.id,event.version]));
       setEdition(
         (old) =>
           old && {
@@ -782,12 +835,20 @@ function App({ access }: { access: Access }) {
     }
     focusRegion("collection-title");
   }
+  const relax=scope==="all"&&!feed.length&&filtered.length&&!detail?
+    (["saved","updated","unread","followed","short","corrections","multilingual","primary","language","topic"] as const).flatMap(field=>{
+      if(!refinements[field])return [];
+      const next={...refinements,[field]:initialRefinements[field]};
+      const count=refineEdition(filtered,profile,next).length;
+      return count?[{field,next,count}]:[];
+    }).sort((a,b)=>b.count-a.count)[0]:undefined;
   const emptyResults = !feed.length && !detail && (
     <div className="empty recovery">
       <p>{!events.length ? t("noFeeds") : constrained ? t("emptyFeed") :
         scope === "saved" ? ux("noSaves") : scope === "recent" ? (profile.paused ? t("pausedNote") : ux("noHistory")) :
         scope === "updates" ? t(profile.following.length || profile.watch.length ? "caughtUp" : "followPrompt") :
         t("emptyFeed")}</p>
+      {relax&&<button onClick={()=>{refine(relax.next);focusRegion("collection-title")}}>× {ux(relax.field)} · {relax.count}</button>}
       {constrained ? <button onClick={resetResults}>{ux("clearAll")}</button> :
         daily && mode !== "today" ? <button onClick={() => setWindowMode("today")}>{t("today")}</button> :
         scope !== "all" ? <button onClick={() => {
@@ -799,9 +860,15 @@ function App({ access }: { access: Access }) {
   );
   const CollectionHeading = detail ? "h2" : "h1";
   const alert = prepared ? (
-    <p className="notice" role="status">
+    <div className="notice" role="status">
       {t("done")} {prepared}
-    </p>
+      {edition?.skipped?.map(({id,reason})=>{
+        const item=events.find(e=>e.id===id);
+        if(!item||item.claims.length)return null;
+        const prior={en:"Previously attempted",it:"Già tentato",es:"Intento anterior",fr:"Déjà essayé",de:"Bereits versucht"}[lang];
+        return <p key={id}>{profile.soften&&sensitive(item)?t("clipWatch"):item.title} · {reason==="previous_attempt"?prior:t(reason==="invalid_evidence"?"unsupported":reason)}</p>;
+      })}
+    </div>
   ) : (
     error && (
       <p className="alert" role="alert">
@@ -827,6 +894,10 @@ function App({ access }: { access: Access }) {
       </button>
       <details>
         <summary>{t("howPrep")}</summary>
+        {live&&preparationList.length>1&&<label>{t("ready")}
+          <select disabled={busy} value={toPrepare.length} onChange={e=>capPreparation(Number(e.target.value))}>
+            {preparationList.map((item,i)=><option value={i+1} key={item.id}>{i+1}</option>)}
+          </select></label>}
         <small id="prep-guidance">{t("prepNote")}</small>
       </details>
     </div>
@@ -904,7 +975,7 @@ function App({ access }: { access: Access }) {
                 openRef={accountPanel}
                 lang={lang}
                 access={access}
-                syncing={sync.syncing}
+                syncing={sync.syncing} acknowledged={sync.acknowledged}
                 failed={sync.failed}
                 importData={guest ? importPrevious : undefined}
               />
@@ -918,9 +989,23 @@ function App({ access }: { access: Access }) {
             {settingsNotice}
           </p>
         )}
-        {sync.failed && (
+        {sync.conflict && <WatchConflict key={JSON.stringify([sync.conflict.choices,sync.conflict.dates])}
+          dates={sync.conflict.dates} choices={sync.conflict.choices} lang={lang} disabled={sync.syncing} resolve={sync.resolve}/>}
+        {sync.failed && !sync.conflict && (
           <div className="sync-warning" role="alert">
-            {a("syncError")} <button onClick={sync.retry}>{t("retry")}</button>
+            {sync.failure==="size" ? ({
+              en:"Too many saved items to sync. Reduce saved stories or follows and retry.",
+              it:"Troppi elementi da sincronizzare. Riduci i salvataggi o i seguiti e riprova.",
+              es:"Demasiados elementos. Reduce los guardados o seguimientos y vuelve a intentarlo.",
+              fr:"Trop d’éléments. Réduisez les favoris ou les suivis et réessayez.",
+              de:"Zu viele Einträge. Reduziere gespeicherte oder verfolgte Artikel und versuche es erneut."
+            })[lang] : sync.failure==="conflict" ? ({
+              en:"Another device changed your profile. Retry to merge your edits.",
+              it:"Profilo cambiato su un altro dispositivo. Riprova per unire le modifiche.",
+              es:"Otro dispositivo cambió el perfil. Reintenta para combinar los cambios.",
+              fr:"Profil modifié sur un autre appareil. Réessayez pour fusionner les changements.",
+              de:"Profil auf einem anderen Gerät geändert. Versuche die Zusammenführung erneut."
+            })[lang] : a("syncError")} <button onClick={sync.retry}>{t("retry")}</button>
           </div>
         )}
         {edition && (
@@ -998,15 +1083,22 @@ function App({ access }: { access: Access }) {
             </div>
             <div className="search-help" hidden={!tips || (panel !== "search" && !query)} id="query-tips">
               <p>{readerCopy(lang)("tipsSearch")}</p>
-              <div>{['"Roma centro"', 'Roma OR Milano', '-calcio', 'host:example.org', 'origin:ANSA'].map(value =>
+              <label><input type="checkbox" checked={relevance} onChange={e=>setRelevance(e.target.checked)}/>{titleFirst}</label>
+              {query && <div style={{overflowWrap:"anywhere"}}><code>{issues.preview}</code>
+                <button onClick={()=>navigator.clipboard?.writeText(query).catch(()=>queryInput.current?.select())}>{({en:"Copy query",it:"Copia ricerca",es:"Copiar búsqueda",de:"Suche kopieren",fr:"Copier la recherche"})[lang]}</button></div>}
+              <div>{hints?.values.map(value =>
                 <button key={value} onClick={() => {
                   clear();
                   setQuery([query.trim(), value].filter(Boolean).join(" "));
                   showTips(false);
                   queryInput.current?.focus();
                 }}><code>{value}</code></button>)}</div>
+              <div>{hints?.origins.filter(([origin])=>origin.startsWith(query.toLowerCase().match(/origin:([^ ]*)$/)?.[1]??"")).slice(0,5).map(([origin,count])=>
+                <button key={origin} onClick={()=>{setQuery(query.replace(/origin:[^ ]*$/i,"").trimEnd()+' origin:"'+origin+'"');queryInput.current?.focus();}}>{origin} · {count}</button>)}</div>
               <small>{ux("keyboard")}</small>
             </div>
+            {issues.quote && <button onClick={()=>{setQuery(query+'"');queryInput.current?.focus()}}>{({en:"Close quotation",it:"Chiudi virgolette",es:"Cerrar comillas",fr:"Fermer les guillemets",de:"Anführungszeichen schließen"})[lang]}</button>}
+            {issues.host && <small role="alert">{({en:"Enter a domain only",it:"Inserisci solo il dominio",es:"Introduce solo el dominio",fr:"Indiquez le domaine seul",de:"Nur Domain eingeben"})[lang]} · host:example.org</small>}
           </div>
         )}
         {edition && <>
@@ -1136,7 +1228,14 @@ function App({ access }: { access: Access }) {
               />
             )}
             {live && !multiOnly && scope === "all" && country === "all" && !query &&
-              !!edition.social?.length && <SocialDesk soften={live && !!profile.soften} explore={discover} posts={edition.social} events={events} lang={lang} choose={choose}/>}
+              (!!edition.social?.length||!!edition.socialNext) && <SocialDesk more={!edition.socialNext?undefined:async()=>{
+                const result=await api<Pick<Edition,"social"|"socialNext">>("leads?lang="+lang+"&after="+encodeURIComponent(edition.socialNext!));
+                setEdition(old=>{
+                  if(!old||old.social!==edition.social)return old;
+                  const seen=new Set(old.social.map(p=>p.id));
+                  return {...old,socialNext:result.socialNext,social:[...old.social,...result.social.filter(p=>!seen.has(p.id))]};
+                });
+              }} soften={live && !!profile.soften} explore={discover} posts={edition.social} events={events} lang={lang} choose={choose}/>}
           </div>
         </>}
         {edition && !detail && scope === "following" && (
@@ -1149,12 +1248,15 @@ function App({ access }: { access: Access }) {
             choose={choose}
             unseen={(s) => updated(profile, s)}
             lang={lang}
-            change={(watch) => patch({ watch })}
+            rules={profile.watchRules}
+            change={(watch,rules) => patch({ watch,watchRules:cleanWatches(watch,rules??profile.watchRules) })}
           />
         )}
         {missing && (
           <p role="alert">
             {t("unknown")}{" "}
+            {successors(events,selected).map(candidate=>
+              <button key={candidate.id} onClick={()=>choose(candidate.id)}>{candidate.title}</button>)}
             <button disabled={busy} onClick={load}>
               {t("refresh")}
             </button>{" "}
@@ -1189,7 +1291,7 @@ function App({ access }: { access: Access }) {
               </h1>
             </div>
             {alert}
-            <FrontPage
+            <FrontPage reader={account?.id??"guest"}
               stories={feed}
               lang={lang}
               choose={choose}
@@ -1222,6 +1324,20 @@ function App({ access }: { access: Access }) {
                   </small>
                 </div>
               )}
+              {scope === "saved" && edition && profile.saved.filter(id=>!events.some(e=>storyIds(e).includes(id))).map(id=>{
+                const savedVersion=profile.savedVersions?.[id];
+                const last=typeof savedVersion==="number"
+                  ? {date:profile.savedDays?.[id],version:savedVersion} : profile.read[id];
+                return <div key={id} className="brief-note"><small>{({
+                  it:"Notizia salvata assente da questa edizione. Il titolo precedente potrebbe essere scaduto o escluso dalle fonti selezionate.",
+                  en:"Saved story unavailable in this edition. The previous headline may have expired or a source may be filtered out.",
+                  es:"Noticia guardada no disponible. El titular anterior puede haber caducado o la fuente puede estar filtrada.",
+                  de:"Gespeicherte Meldung fehlt in dieser Ausgabe. Die frühere Überschrift ist eventuell abgelaufen oder die Quelle ausgeblendet.",
+                  fr:"Article enregistré indisponible. Le titre précédent a pu expirer ou la source être filtrée."
+                })[lang]} {last && <span>{last.date} · #{last.version}</span>}</small>
+                  {successors(events,id).map(e=><button key={e.id} onClick={()=>choose(e.id)}>{e.title}</button>)}
+                </div>
+              })}
               {scope === "saved" && (
                 <div hidden={!feed.length} className="brief-note">
                   <ExportSaved
@@ -1231,11 +1347,12 @@ function App({ access }: { access: Access }) {
                     lang={lang}
                     live={live}
                     history={profile.exports}
+                    savedDays={profile.savedDays}
                     soften={live && !!profile.soften}
-                    onDownload={(downloaded) => {
+                    onDownload={(downloaded,options) => {
                       setProfile((p) => ({
                         ...p,
-                        exports: recordExport(p, downloaded),
+                        exports: recordExport(p, downloaded, lang,options),
                       }));
                     }}
                   />
@@ -1267,13 +1384,14 @@ function App({ access }: { access: Access }) {
                               </span>
                             )}
                           {countryName(e, lang)} <i /> {e.topic}
-                          <time dateTime={storyDay(e)}>{date(storyDay(e), lang)}</time>
+                          <time dateTime={storyDay(e)}>{reportingDate(e, lang)}</time>
                         </div>
-                        {scope === "saved" && needsExport(e, profile.exports) &&
+                        {scope === "saved" && needsExport(e, profile.exports, lang) &&
                           storyIds(e).some(
-                            (id) =>
-                              profile.exports?.[id] !== undefined &&
-                              profile.exports[id] !== e.version,
+                            (id) => {
+                              const history = profile.exports?.[id];
+                              return typeof history === "object" && history[lang] !== undefined && history[lang] !== e.version;
+                            },
                           ) && <b>{t("freshVersion")}</b>}
                         {scope === "updates" && (
                           <b>
@@ -1303,6 +1421,7 @@ function App({ access }: { access: Access }) {
                               {preview(e.summary)}
                             </span>
                           )}
+                        {whyMatched(e)}
                         <small id={"card-meta-" + index}>
                           {live ? (
                             <CardFacts story={e} lang={lang} />
@@ -1333,7 +1452,7 @@ function App({ access }: { access: Access }) {
             )}
             {story && !subduedPreview && (
               <article ref={pane} aria-labelledby="story-title">
-                {detail && <ReadingBar key={story.id} label={t("back")} position={position} total={order.length}
+                {detail && <ReadingBar lang={lang} key={story.id} label={t("back")} position={position} total={order.length}
                   back={() => {
                     const depth = history.state?.listDepth;
                     if (depth && returnAnchor.current) history.go(-depth);
@@ -1345,7 +1464,7 @@ function App({ access }: { access: Access }) {
                 {detail && alert}
                 <div className="kicker">
                   {countryName(story, lang)} <i /> {story.topic}{" "}
-                  <time>{date(storyDay(story), lang)}</time>
+                  <time>{reportingDate(story, lang)}</time>
                 </div>
                 {match && (
                   <span className="watch-match">
@@ -1408,7 +1527,11 @@ function App({ access }: { access: Access }) {
                           saved.includes(id),
                         ),
                       );
-                      setProfile({ ...profile, saved, exports });
+                      const savedDays=Object.fromEntries(Object.entries(profile.savedDays??{}).filter(([id])=>saved.includes(id)));
+                      if(saved.includes(story.id))savedDays[story.id]=calendarDay(Date.now());
+                      const savedVersions=Object.fromEntries(Object.entries(profile.savedVersions??{}).filter(([id])=>saved.includes(id)));
+                      if(saved.includes(story.id))savedVersions[story.id]=story.version;
+                      setProfile({ ...profile, saved, exports, savedDays, savedVersions });
                     }}
                   >
                     <Bookmark size={16} />
@@ -1517,7 +1640,7 @@ function App({ access }: { access: Access }) {
                             title={before.title}
                             onClick={() => choose(before.id)}
                           >
-                            ← {t("previousStory")} · {date(storyDay(before), lang)}{" "}
+                            ← {t("previousStory")} · {reportingDate(before, lang)}{" "}
                             · {before.sources[0]?.outlet}
                             <span lang={live ? before.sources[0]?.lang : lang}>
                               {before.title}
@@ -1529,7 +1652,7 @@ function App({ access }: { access: Access }) {
                             title={after.title}
                             onClick={() => choose(after.id)}
                           >
-                            {t("nextStory")} · {date(storyDay(after), lang)} ·{" "}
+                            {t("nextStory")} · {reportingDate(after, lang)} ·{" "}
                             {after.sources[0]?.outlet} →
                             <span lang={live ? after.sources[0]?.lang : lang}>
                               {after.title}
@@ -1564,7 +1687,7 @@ function App({ access }: { access: Access }) {
                       lang={lang}
                     />
                   )}
-                  {earlier && earlier.version !== story.version && (
+                  {earlier && earlier.version !== (story.read_version ?? story.version) && (
                     <button
                       className="notice"
                       onClick={() => {
@@ -1682,7 +1805,7 @@ function App({ access }: { access: Access }) {
                         <section>
                           <p>
                             {t(
-                              unsupported === story.id
+                              unsupported === JSON.stringify([story.id,story.version])
                                 ? "unsupported"
                                 : noAI
                                   ? "noAi"
@@ -1704,6 +1827,18 @@ function App({ access }: { access: Access }) {
                         </section>
                       ))}
 
+                    {tab==="sources" && citation && lastReport.current?.story===story.id &&
+                      <button className="prep citation-return" onClick={()=>{
+                        const saved=lastReport.current;
+                        if(!saved)return;
+                        cite("");
+                        lastReport.current=undefined;
+                        requestAnimationFrame(()=>{
+                          if(pane.current)pane.current.scrollTop=saved.pane;
+                          window.scrollTo({top:saved.scroll,behavior:"instant"});
+                          (saved.target?.isConnected?saved.target:document.querySelector<HTMLElement>(".report-tools summary"))?.focus({preventScroll:true});
+                        });
+                      }}>← {({en:"Back to reports",it:"Torna alle fonti",fr:"Retour aux sources",es:"Volver a las fuentes",de:"Zurück zu den Quellen"})[lang]}</button>}
                     {tab === "sources" && citation && anchor && (
                       <button
                         className="prep citation-return"
@@ -1718,7 +1853,7 @@ function App({ access }: { access: Access }) {
                       <ReferenceDirectory story={story} lang={lang} />
                     )}
                     {tab === "sources" && (
-                      <ReportList key={story.id} refs={refs} count={story.sources.length} citation={citation} lang={lang}>
+                      <ReportList key={story.id} used={story.claims.flatMap(c=>c.sources)} refs={refs} count={story.sources.length} citation={citation} lang={lang}>
                         {(s, i) => (
                           <Evidence
                             key={s.id}
@@ -1749,6 +1884,23 @@ function App({ access }: { access: Access }) {
                         title={story.title}
                       />
                     )}
+                    {tab==="history"&&story.series_id&&<details>
+                      <summary>{{it:"Stessa serie statistica",es:"Misma serie estadística",fr:"Même série statistique",en:"Same statistical series",de:"Gleiche statistische Reihe"}[lang]}</summary>
+                      {events.filter(s=>s.id!==story.id&&s.series_id===story.series_id).sort((a,b)=>published(b)-published(a)).map(e=>
+                        <button className="event" key={e.id} onClick={()=>choose(e.id)}>{reportingDate(e, lang)} · {e.title}</button>)}
+                    </details>}
+                    {tab==="history" && thread.length<story.timeline.length+1 && <p role="status">{{
+                      en:"History is incomplete. Some linked reports are unavailable.",
+                      it:"Cronologia incompleta. Alcune notizie collegate non sono disponibili.",
+                      es:"Historial incompleto. Faltan algunas noticias vinculadas.",
+                      fr:"Historique incomplet. Certains articles liés sont indisponibles.",
+                      de:"Unvollständiger Verlauf. Einige verknüpfte Meldungen fehlen."
+                    }[lang]}</p>}
+                    {tab==="history" && !!story.more_history?.length &&
+                      <details><summary>{({en:"More related stories",it:"Altre notizie correlate",es:"Más noticias relacionadas",de:"Weitere Meldungen",fr:"Autres articles liés"})[lang]}</summary>
+                        {events.filter(e=>story.more_history?.includes(e.id)).map(e=>
+                          <button key={e.id} className="event" onClick={()=>choose(e.id)}>{e.title}</button>)}
+                      </details>}
                     {tab === "history" &&
                       (thread.length > 1 ? (
                         <ol className="reader-list" role="list">
@@ -1775,7 +1927,8 @@ function App({ access }: { access: Access }) {
                                             : "nextStory",
                                     )}
                                   </b>
-                                  {date(storyDay(e), lang)}
+                                  {reportingDate(e, lang)}
+                                  {elapsedUpdates(story,e,lang) && <> · Δ {elapsedUpdates(story,e,lang)}</>}
                                 </time>
                                 <strong>
                                   {linkLabel(story, e.id, lang) && (
@@ -1786,6 +1939,7 @@ function App({ access }: { access: Access }) {
                                   <span lang={live ? e.sources[0]?.lang : lang}>
                                     {e.title}
                                   </span>
+                                  {coveredBy(profile,story)===e.id&&<small>{{en:"Reading this update covered the earlier story",it:"Questa lettura copre la notizia precedente",es:"Esta lectura cubre la noticia anterior",fr:"Cette lecture couvre le sujet précédent",de:"Diese Meldung deckt den früheren Bericht ab"}[lang]}</small>}
                                   <Evolution story={e} lang={lang} />
                                 </strong>
                               </button>

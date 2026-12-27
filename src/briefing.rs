@@ -3,35 +3,83 @@ use crate::{Database, Result, types::Event};
 use serde_json::Value;
 
 pub fn defaults() -> Vec<String> {
-    default_countries(&std::env::var("DEFAULT_COUNTRIES").unwrap_or_default())
+    static DEFAULTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    DEFAULTS
+        .get_or_init(|| default_countries(&std::env::var("DEFAULT_COUNTRIES").unwrap_or_default()))
+        .clone()
 }
 
 fn default_countries(value: &str) -> Vec<String> {
     let mut seen = std::collections::BTreeSet::new();
-    value
+    let mut result = Vec::new();
+    for code in value
         .split(',')
-        .map(str::trim)
-        .filter(|v| matches!(*v, "IT" | "ES" | "EU" | "WORLD") && seen.insert(*v))
-        .take(2)
-        .map(str::to_string)
-        .collect()
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty())
+    {
+        if !matches!(code.as_str(), "IT" | "ES" | "EU" | "WORLD") {
+            eprintln!("Unsupported DEFAULT_COUNTRIES value {code:?}. Choose IT, ES, EU or WORLD.");
+        } else if seen.insert(code.clone()) {
+            if result.len() == 2 {
+                eprintln!("Ignoring extra DEFAULT_COUNTRIES pin {code}. Only two pins are active.");
+            } else {
+                result.push(code);
+            }
+        }
+    }
+    result
 }
 
 /// Compute after applying source preferences. Never include a muted outlet.
 pub fn coverage(events: &[Event]) -> Value {
     let mut groups = std::collections::BTreeMap::new();
+    let mut reporting =
+        std::collections::BTreeMap::<(&str, &str), std::collections::BTreeMap<String, usize>>::new(
+        );
+    let mut details =
+        std::collections::BTreeMap::<&str, std::collections::BTreeMap<&str, [usize; 4]>>::new();
     for event in events {
         let by_country = groups
             .entry(&event.date)
             .or_insert_with(std::collections::BTreeMap::new);
-        let counts = by_country.entry(&event.country).or_insert([0usize; 5]);
+        for key in ["IT", "ES", "EU", "WORLD"] {
+            by_country.entry(key).or_insert([0usize; 5]);
+        }
+        let counts = by_country
+            .entry(event.country.as_str())
+            .or_insert([0usize; 5]);
         counts[0] += 1;
         counts[1] += usize::from(event.comparable());
         counts[2] += usize::from(event.sources.iter().any(|s| s.primary));
         counts[3] += usize::from(event.sources.iter().all(|s| s.text.is_empty()));
         counts[4] += usize::from(event.confidence == "low");
+        let primary = event.sources.iter().any(|s| s.primary);
+        let origins = reporting.entry((&event.date, &event.country)).or_default();
+        let unique = event
+            .sources
+            .iter()
+            .filter(|s| !s.primary && !s.social && !s.context_only)
+            .map(|s| s.origin.trim().to_lowercase())
+            .filter(|s| !s.is_empty() && s != "unknown")
+            .collect::<std::collections::BTreeSet<_>>();
+        let row = details
+            .entry(&event.date)
+            .or_default()
+            .entry(&event.country)
+            .or_default();
+        row[0] += usize::from(primary && !unique.is_empty());
+        row[1] += usize::from(!matches!(
+            event.confidence.as_str(),
+            "low" | "medium" | "high"
+        ));
+        for origin in unique {
+            let count = origins.entry(origin).or_default();
+            *count += 1;
+            row[2] = row[2].max(*count);
+        }
+        row[3] = origins.len();
     }
-    serde_json::json!({"fields":["total","multipleOrigins","primary","headlineOnly","unresolved"], "byDate":groups})
+    serde_json::json!({"version":2,"additionalFields":["primaryWithReporting","unknownConfidence","largestOriginStories","distinctOrigins"],"details":details,"fields":["total","multipleOrigins","primary","headlineOnly","unresolved"], "byDate":groups})
 }
 
 fn prioritize(events: &mut [Event], profile: &Value, defaults: &[String]) {
@@ -53,9 +101,15 @@ fn prioritize(events: &mut [Event], profile: &Value, defaults: &[String]) {
         let direct = std::iter::once(&event.id)
             .chain(&event.aliases)
             .map(|id| &profile["read"][id])
-            .max_by_key(|row| row["at"].as_i64())
+            .max_by_key(|row| (row["at"].as_i64(), row["version"].as_i64()))
             .unwrap_or(&Value::Null);
-        let unseen = if direct.is_null() {
+        let correction = event
+            .claims
+            .iter()
+            .any(|claim| claim.kind == "correction" && !claim.sources.is_empty());
+        let unseen = if direct.is_null() && correction {
+            true
+        } else if direct.is_null() {
             !event.timeline.iter().any(|id| {
                 let kind = event
                     .links
@@ -68,7 +122,8 @@ fn prioritize(events: &mut [Event], profile: &Value, defaults: &[String]) {
                     })
             })
         } else {
-            direct["version"].as_i64() != Some(i64::from(event.version))
+            direct["version"].as_i64()
+                != Some(i64::from(event.read_version.unwrap_or(event.version)))
         };
         if !unseen {
             return (false, false, false);
@@ -126,7 +181,7 @@ impl Database {
             .await?
             .query_opt(
                 "SELECT jsonb_build_object('pins',profile->'pins','initialized',profile->'initialized',
-                   'following',profile->'following','watch',profile->'watch',
+                   'following',profile->'following','watch',profile->'watch','watchRules',profile->'watchRules',
                    'rules',profile->'rules','read',profile->'read')
                  FROM accounts WHERE reader=$1 AND NOT disabled",
                 &[&reader],
@@ -155,7 +210,7 @@ mod tests {
     use serde_json::json;
     #[test]
     fn pins_count_distinct_supported_countries_in_input_order() {
-        assert_eq!(default_countries("IT,IT,ES"), ["IT", "ES"]);
+        assert_eq!(default_countries("it,IT,es"), ["IT", "ES"]);
         assert_eq!(default_countries("xx, ES, ES, WORLD,IT"), ["ES", "WORLD"]);
         assert!(default_countries(",bad,").is_empty());
     }
@@ -204,4 +259,34 @@ mod tests {
         assert_eq!(events[1].country, "ES");
         assert_eq!(events[2].country, "WORLD");
     }
+}
+
+#[test]
+fn coverage_retains_legacy_fields_and_separates_uncertainty() {
+    let article = crate::types::Source {
+        origin: "desk".into(),
+        ..Default::default()
+    };
+    let story = Event {
+        country: "ES".into(),
+        date: "2026-03-01".into(),
+        confidence: "unknown".into(),
+        sources: vec![
+            article,
+            crate::types::Source {
+                primary: true,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let data = coverage(&[story.clone(), story]);
+    assert_eq!(
+        data["byDate"]["2026-03-01"]["IT"],
+        serde_json::json!([0, 0, 0, 0, 0])
+    );
+    assert_eq!(
+        data["details"]["2026-03-01"]["ES"],
+        serde_json::json!([2, 2, 2, 1])
+    );
 }

@@ -1,3 +1,4 @@
+import { quoteContext } from "./quoteContext";
 import {Verification} from "./Verification";
 import { readingLabels } from "./readingLabels";
 import { PassageActions } from "./PassageActions";
@@ -85,6 +86,12 @@ export function Evidence({
   const r = readerCopy(lang),
     blocks = paragraphs(s.text);
   const passage = !s.social && !s.local_only ? "original" : undefined;
+  const lookup=<>
+    {s.change_window?.length===2&&<small>{{en:"Headline change observed between checks",it:"Titolo cambiato tra i controlli",es:"Cambio de titular entre consultas",fr:"Titre modifié entre les relevés",de:"Titeländerung zwischen Prüfungen"}[lang]} · {s.change_window.map(value=>new Date(value).toLocaleString(lang)).join(" – ")}</small>}
+    {!!s.lookup_terms?.length&&<small>⌕ {s.lookup_terms.join(" · ")}</small>}
+    {s.reference_kind==="same_pause"&&<small>{{en:"Same ceasefire",it:"Stessa tregua",es:"Misma tregua",de:"Gleiche Waffenruhe",fr:"Même trêve"}[lang]}</small>}
+    {s.reference_kind==="earlier_step"&&<small>{{en:"Earlier stage of the same event",it:"Fase precedente dello stesso evento",es:"Etapa anterior del mismo suceso",fr:"Étape antérieure du même événement",de:"Frühere Phase desselben Ereignisses"}[lang]}</small>}
+  </>;
   if (compact) {
     const time = reportTime(s);
     const credit = [
@@ -97,7 +104,8 @@ export function Evidence({
       <div className="compact-report">
         <small className="report-credit"><b className="report-number">{index + 1}</b> {credit}</small>
         <strong data-passage={passage} lang={s.lang}>{s.title}</strong>
-        {s.byline && <small>{s.byline}</small>}
+        {lookup}
+      {s.byline && <small>{s.byline}</small>}
         {url ? (
           <a className="outbound" href={url} target="_blank" rel="noopener noreferrer" onClick={onVisit}>
             {new URL(url).hostname} ↗<span className="visually-hidden"> {s.title} · {t("newWindow")}</span>
@@ -114,6 +122,13 @@ export function Evidence({
       </div>
     );
   }
+  const credit={
+    en:["Author credit","Inferred from headline","Inferred from excerpt","Publisher by default","Joint investigation or partnership","Staff adaptation"],
+    it:["Firma","Dal titolo","Dall’estratto","Editore predefinito","Inchiesta congiunta o collaborazione","Adattamento della redazione"],
+    fr:["Signature","D’après le titre","D’après l’extrait","Éditeur par défaut","Enquête conjointe ou partenariat","Adaptation de la rédaction"],
+    es:["Firma","Según el titular","Según el extracto","Editor por defecto","Investigación conjunta o colaboración","Adaptación de la redacción"],
+    de:["Autorenangabe","Aus dem Titel","Aus dem Auszug","Standardmäßig Verlag","Gemeinsame Recherche oder Partnerschaft","Redaktionelle Bearbeitung"]
+  }[lang];
   const published = Date.parse(s.published_at ?? "");
   return (
     <section
@@ -142,11 +157,12 @@ export function Evidence({
         ·{" "}
         {Number.isFinite(published) ? (
           <time dateTime={s.published_at}>
-            {r("published")} ·{" "}
+            {s.update_only ? t("updatedSource") : r("published")} ·{" "}
             {new Date(published).toLocaleString(lang, {
               dateStyle: "medium",
               timeStyle: "long",
             })}
+            {s.source_time && <> · {s.outlet} <bdi>{s.source_time.replace("T"," ")}</bdi></>}
           </time>
         ) : (
           r("day") + " · " + date(s.date, lang)
@@ -155,7 +171,9 @@ export function Evidence({
       {!s.social && (
         <small>
           {t(s.primary ? "institution" : "origin")} ·{" "}
-          {s.origin || t("unknownOrigin")}
+          {s.joint_agencies?.join(" · ") || s.origin || t("unknownOrigin")}
+          {s.origin_basis && <> · {credit[{author:0,title:1,excerpt:2,publisher:3}[s.origin_basis]]}</>}
+          {s.credit_kind && <> · {credit[s.credit_kind==="partner"?4:5]}</>}
         </small>
       )}
       {s.updated_at &&
@@ -164,6 +182,7 @@ export function Evidence({
             {t("updatedSource")} · {new Date(s.updated_at).toLocaleString(lang)}
           </small>
         )}
+      {lookup}
       {s.byline && <small>{s.byline}</small>}
       {s.local_only && <small>{reportCopy(lang)("excluded")}</small>}
       {!s.social && (
@@ -417,18 +436,26 @@ export function Claims({
   );
 }
 
-function SourceReading({items, sources, lang}: {
+const translationWarning={
+      en:"Translation failed validation. Showing the original.",
+      es:"No se pudo validar la traducción. Se muestra el original.",
+      fr:"Traduction non validée. Affichage du texte original.",
+      it:"Traduzione non convalidata. Viene mostrato il testo originale.",
+      de:"Übersetzung konnte nicht geprüft werden. Der Originaltext wird angezeigt."
+    };
+export function SourceReading({items, sources, lang}: {
   items: Story["source_reading"]; sources: Article[]; lang: Language;
 }) {
   const copy = readingCopy[lang];
   return <div className="source-reading">
     {items?.map(item => {
       const report = sources.find(s => s.id === item.id && !s.local_only && !s.social);
-      if (!report || (lang === "it" && report.lang !== lang && !item.translated)) return null;
+      if (!report || (lang === "it" && report.lang !== lang && !item.translated && !item.translation_withheld)) return null;
       const link = originLink(report.url);
       const credit = [date(report.date,lang), item.headline && copy.headline,
         item.translated ? copy.translatedItem : report.lang.toUpperCase()].filter(Boolean).join(" · ");
       return <div key={item.id}>
+        {item.translation_withheld && <strong>{translationWarning[lang]}</strong>}
         <p lang={item.translated ? lang : report.lang}>{item.text}</p>
         <small>{link ? <a href={link} target="_blank" rel="noopener noreferrer">{report.outlet} ↗</a>
           : report.outlet} · {credit}</small>
@@ -459,9 +486,10 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
     const source = sources[index];
     const current = focus?.id === source.id;
     const relevant = current ? [focus.claim] : claims;
+    const withheld=translationWarning[lang];
     const excerpts = new Map(relevant.filter(c => c.sources.includes(source.id)).flatMap(c => c.passages ?? [])
       .filter(p => p.source === source.id && p.text.trim())
-      .map(p => [p.text, p.translation?.trim()]));
+      .map(p => [p.text, {translated:p.translation_withheld ? undefined : p.translation?.trim(),rejected:p.translation_withheld,parts:quoteContext(source.text,p.text)}]));
     return <div key={source.id} tabIndex={-1} id={prefix+"context-"+source.id}>
       {current && <button className="prep return-reading" onClick={()=>{
         const anchor = document.getElementById(focus.anchor) ?? document.getElementById(prefix+"story-answer");
@@ -469,17 +497,23 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
         if (section) section.open = true;
         anchor?.focus();
       }}>← {translate(lang)("returnClaim")}</button>}
-      {[...excerpts].map(([text, translated]) => <figure key={text} className="cited-passage">
-        <figcaption>{labels.quote} · {source.outlet}
+      {[...excerpts].map(([text, {translated,rejected,parts}]) => <figure key={text} className="cited-passage">
+        <figcaption>{labels.quote} · {source.outlet}{source.date && " · " + source.date}
+          {rejected && <strong> · {withheld}</strong>}
           {translated && " · " + readingCopy[lang].translatedItem}
+          {translated && source.lang!=="en" && lang!=="en" && " · "+source.lang.toUpperCase()+" → EN → "+lang.toUpperCase()}
         </figcaption>
         {translated ? <>
           <blockquote lang={lang} data-passage="cited">{translated}</blockquote>
           <details>
             <summary>{translate(lang)("original")} · {source.lang.toUpperCase()}</summary>
-            <blockquote lang={source.lang} data-passage="original">{text}</blockquote>
+            <Alignment from={source.lang} to={lang} text={text} translated={translated}/>
           </details>
         </> : <blockquote lang={source.lang} data-passage="original">{text}</blockquote>}
+        {parts &&
+          <details><summary>{translate(lang)("original")}</summary><blockquote lang={source.lang}>
+            {parts[0]}<mark>{parts[1]}</mark>{parts[2]}
+          </blockquote></details>}
       </figure>)}
       <Evidence compact s={source} lang={lang} index={index} />
     </div>;
@@ -542,7 +576,9 @@ export function Ask({
   const ui=one[lang];
   const r = readerCopy(lang);
   const [draft, setDraft] = useState("");
-  function suggest(text: string) {
+  const [locator,locate]=useState<HTMLElement>();
+  function suggest(text: string,origin?:HTMLElement) {
+    locate(origin);
     setDraft((old) => old || question);
     edit(text);
     if(composer.current) composer.current.open=true;
@@ -565,6 +601,7 @@ export function Ask({
   }
   const topic = event.topic_key || event.topic;
   const [learned, setLearned] = useState(() => learnKey ? learnedChoice(learnKey,topic) : undefined);
+  const [singleProvider, setSingleProvider] = useState(false);
   const [webChoice, setWeb] = useState<boolean>();
   // A reply may finish after the reader has left and returned to this story.
   const web = webChoice ?? (event.id.startsWith("research-") || !answers.length || answers.at(-1)?.background !== undefined);
@@ -574,6 +611,9 @@ export function Ask({
   const copy = readingCopy[lang];
   const l=studio[lang];
   const [waiting,wait]=useState(false);
+  const [retrying,setRetrying]=useState(false);
+  const progress=useRef<string|undefined>(undefined);
+  useLayoutEffect(()=>()=>{progress.current=undefined},[]);
   const [skipped,skip]=useState<string[]>([]);
   const options=event.sources.filter(s=>!s.social&&!s.local_only&&(s.title||s.text));
   const eligible=options.filter(s=>!skipped.includes(s.id));
@@ -631,14 +671,28 @@ export function Ask({
     const previous = article ? [] : answers.slice(-9);
     const focus = document.activeElement;
     wait(true);
+    setRetrying(false);
+    const id=article&&web&&!skipped.length&&!singleProvider?globalThis.crypto?.randomUUID?.():undefined;
+    progress.current=id;
+    async function check(){
+      if(!id||progress.current!==id)return;
+      try{
+        const second=await api<boolean>("reading-progress/"+id);
+        if(progress.current!==id)return;
+        if(second===true)setRetrying(true);
+        else window.setTimeout(check,2500);
+      }catch{ /* status is optional */ }
+    }
+    if(id)window.setTimeout(check,2500);
     run(async () => {
       try {
         const reply = await api<Omit<ReadingTurn, "question"> & { budget: Budget }>(
           "events/" + encodeURIComponent(event.id) + "/ask",
           {
-            lang, version: event.version, token: token || undefined, question: prompt,
+            lang, version: event.version, token: token || undefined, question: prompt,progress:id,
             reading: article || previous.length || web ? {
               ...(web && {web:true}),
+              ...(web && article && !found && !skipped.length && singleProvider && {single_provider:true}),
               ...(article ? {article:{style,depth,...(skipped.length>0 && {sources:eligible.map(s=>s.id)})}} : {history:historyFor(previous)}),
             } : undefined,
           },
@@ -659,15 +713,15 @@ export function Ask({
         const disclosure = drawer.current?.querySelector("details");
         if (disclosure) disclosure.open = false;
         onBudget(reply.budget);
-        if (!article) { setDraft(""); edit(""); }
-      } finally { wait(false); }
+        if (!article) { setDraft(""); locate(undefined); edit(""); }
+      } finally { progress.current=undefined;wait(false); }
     });
   }
   const reset = (
     <button type="button" className="prep clear-conversation" disabled={busy} onClick={() => {
       if (!window.confirm(r("replaceThread"))) return;
       onClearAnswer?.();
-      store([]); showCitation(undefined); select(undefined); setDraft(""); edit("");
+      store([]); showCitation(undefined); select(undefined); setDraft(""); locate(undefined); edit("");
       if (!composer.current) document.getElementById("story-title")?.focus();
       if (composer.current) {
         composer.current.open=false;
@@ -701,9 +755,24 @@ export function Ask({
           onClick={()=>submit(true)}>
           <BookOpen size={19}/>{waiting ? l.loading : event.id.startsWith("research-") ? ui.details : copy.explore}
         </button>
+        {web && !found && !skipped.length && <small>{{
+          en:"Managed web search has 45 seconds across providers. Verification may take longer.",
+          it:"La ricerca web gestita ha 45 secondi totali per tutti i fornitori. La verifica può richiedere più tempo.",
+          es:"La búsqueda web gestionada tiene 45 segundos entre proveedores. La verificación puede tardar más.",
+          fr:"La recherche web gérée dispose de 45 secondes au total. La vérification peut durer plus longtemps.",
+          de:"Die verwaltete Websuche hat insgesamt 45 Sekunden. Die Prüfung kann länger dauern."
+        }[lang]}</small>}
         <details className="explore">
           <summary>{ui.options}</summary>
           <small>{ui.why}</small>
+          {web && !found && !skipped.length && <label>
+            <input type="checkbox" checked={singleProvider} disabled={busy}
+              onChange={e=>setSingleProvider(e.target.checked)}/>
+            {{it:"Ricerca gestita senza secondo fornitore",en:"Use only the first provider for managed search",
+              es:"Usar solo el primer proveedor en la búsqueda gestionada",
+              fr:"Recherche gérée avec le premier fournisseur uniquement",
+              de:"Verwaltete Suche nur mit dem ersten Anbieter"}[lang]}
+          </label>}
           <div className="studio-row">
             {(["flash","short","medium"] as const).map(d=><button key={d} disabled={busy}
               aria-pressed={depth===d} onClick={()=>setDepth(d)}>{ui[d]}</button>)}
@@ -727,11 +796,18 @@ export function Ask({
         {answer && !insufficient && !answer.reading_fallback && (answer.claims.length ? t("answer") : t("unsupported"))}
       </div>
       {insufficient && <p className="notice" role="status">{labels.insufficient}</p>}
-      {waiting && <div role="status" className="studio-info"><progress/>{l.loading}</div>}
+      {!answer && eligible.length>0 && eligible.every(s=>!s.text.trim()) && <small>{{
+        en:"Only headlines are available. A supported article needs a quotable passage.",
+        it:"Sono disponibili solo i titoli. Serve un passaggio citabile per documentare l’articolo.",
+        es:"Solo hay titulares. Para documentar el artículo hace falta un pasaje citable.",
+        fr:"Seuls les titres sont disponibles. Il faut un extrait à citer pour étayer l’article.",
+        de:"Nur Überschriften verfügbar. Für einen belegten Artikel fehlt eine zitierfähige Passage."
+      }[lang]}</small>}
+      {waiting && <div role="status" className="studio-info"><progress/>{retrying?{en:"Checking a second provider…",fr:"Consultation d’un second fournisseur…",es:"Consultando un segundo proveedor…",it:"Consulto un secondo fornitore…",de:"Zweiter Anbieter wird abgefragt…"}[lang]:l.loading}</div>}
       {answer && (
         <>
           <h3 ref={answerHeading} className="submitted-question" data-article={generated} tabIndex={-1} id={prefix + "story-answer"}>
-            {insufficient ? labels[coverage ?? "limited"] : generated ? [ui.articleTitle, !answer.claims[0]?.verification && coverage && labels[coverage]].filter(Boolean).join(" · ") :
+            {insufficient ? labels[coverage ?? "limited"] : generated ? [ui.articleTitle, coverage && (coverage==="single" || coverage==="limited" || !answer.claims[0]?.verification) && labels[coverage]].filter(Boolean).join(" · ") :
               answer.reading_fallback || digest ? copy.sourceReading : answers.length===1 ? answer.question : t("answer")+" · "+(selected+1)+"/"+answers.length}
           </h3>
           {!generated && answers.length>1 && <blockquote>{answer.question}</blockquote>}
@@ -754,7 +830,7 @@ export function Ask({
           {insufficient && reset}
           {!insufficient && !generated && !answer.reading_fallback && !digest && <small>{r("answer")}</small>}
           {answer.claims.length ? (
-            <Studio key={selected+"-"+answers.length+"-"+answer.question} claims={answer.claims}
+            <Studio version={event.version} key={selected+"-"+answers.length+"-"+answer.question} claims={answer.claims}
               sources={allSources} lang={lang} busy={busy} toolSlot={toolSlot}
               explain={!canAsk ? undefined : text=>suggest(copy.explain+" «"+text+"»")}>
               {(shown,actions)=><>
@@ -793,6 +869,11 @@ export function Ask({
               {answer?copy.gaps:copy.impact}
             </button>
           </div>
+        {locator?.isConnected && <button className="passage-locator" type="button" onClick={()=>{
+          locator.tabIndex=-1;
+          locator.focus({preventScroll:true});
+          locator.scrollIntoView({block:"center"});
+        }}>← {t("original")}</button>}
         {draft && (
           <button
             className="prep"
@@ -800,6 +881,7 @@ export function Ask({
             disabled={busy}
             onClick={() => {
               edit(draft);
+              locate(undefined);
               setDraft("");
               input.current?.focus();
             }}
@@ -901,8 +983,10 @@ export function Discovery({post, available, fallback, privateOnly, primary, chil
         setResult(match);
         setManual(false);
       } else show(event ? copy.coverageEmpty : copy.empty);
-    } catch {
-      show(copy.failed);
+    } catch(error) {
+      show(error instanceof Error && ["unavailable","busy"].includes(error.message)?{
+        it:"Ricerca incompleta. Riprova.",es:"Búsqueda incompleta. Inténtalo de nuevo.",en:"Search incomplete. Try again.",fr:"Recherche incomplète. Réessayez.",de:"Suche unvollständig. Bitte erneut versuchen."
+      }[lang]:copy.failed);
     } finally {
       pending(false);
     }
@@ -981,4 +1065,17 @@ export function Discovery({post, available, fallback, privateOnly, primary, chil
       {sourceTools}
     </SourcesDrawer>}
   </div>;
+}
+
+function Alignment({from,to,text,translated}:{from:string;to:Language;text:string;translated:string}){
+  const split=(s:string,locale:string)=>{
+    try{return [...new Intl.Segmenter(locale,{granularity:"sentence"}).segment(s)].map(p=>p.segment)}
+    catch{return [s]}
+  };
+  const a=split(text,from),b=split(translated,to);
+  if(a.length!==b.length)return <blockquote lang={from} data-passage="original">{text}</blockquote>;
+  return <div className="paired-sentences">{a.map((s,i)=><div key={i}>
+    <blockquote lang={from} data-passage="original">{s}</blockquote>
+    <blockquote lang={to}>{b[i]}</blockquote>
+  </div>)}</div>;
 }

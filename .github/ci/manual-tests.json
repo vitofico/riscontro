@@ -1,0 +1,20 @@
+{
+  "answers::article::public_article_trial": "requires an explicit public source fixture and configured test endpoint",
+  "answers::package::public_retrieval_benchmark": "requires an explicit set of public feeds and network access",
+  "answers::tests::routed_answers": "requires explicit Svincolo configuration",
+  "live::finance_intake::market_samples": "requires local public feed samples indexed by catalogue URL",
+  "live::pairing::tests::replay_catalogue": "requires a local source snapshot, writes only to a new file",
+  "live::tests::live_probe": "contacts the public feed catalogue",
+  "model::tests::live_svincolo": "requires an explicitly configured Svincolo test token and route",
+  "native::replay_native_replies": "operator supplied JSONL of public native web replies",
+  "native::replay_plural_topics": "paired JSONL of public native web replies, one pair per topic",
+  "research::context_tests::live_incident_context": "live public background and quality gate, no model",
+  "research::context_tests::live_wiki_context": "public Wikipedia extract check, no inference",
+  "research::discovery_tests::live_discovery": "requires public news search",
+  "research::discovery_tests::live_italian_story": "requires live public search providers",
+  "research::space::tests::live_iss_repair": "explicit live NASA feed test, requires the December 2026 station reports to remain in the feed",
+  "research::tests::public_search_providers": "explicit network check with synthetic public keywords",
+  "translation::local_worker": "requires local translation worker and installed packs",
+  "verification::acts::tests::official_record_probe": "contacts the ECB public register",
+  "verification::replay_source_checks": "operator supplied public RSS probe, no model requests"
+}

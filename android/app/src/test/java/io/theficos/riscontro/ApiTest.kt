@@ -7,6 +7,34 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ApiTest {
+    @Test fun disjointClientChanges() {
+        val content = javaClass.getResourceAsStream("/profile-merge.json")!!.bufferedReader().use { it.readText() }
+        val cases = json.decodeFromString<Map<String,Profile>>(content)
+        val change = Edit("saved","new",true)
+        assertEquals(cases["mobile"], change.applyTo(cases.getValue("base")))
+        val web = payload(Revision(2), cases.getValue("web"))
+        assertEquals(cases["expected"], merge(web,listOf(change),"it"))
+    }
+    @Test fun unchangedDayPayloads() {
+        val session = Session(host,cookie,"one","Reporter",Long.MAX_VALUE)
+        val stories=List(250){ Story("id"+it,1,"News", "2026-03-07","News","IT",emptyList(),summary="x".repeat(512)) }
+        val body=json.encodeToString(Edition.serializer(),Edition(stories,Budget(1,10,50)))
+        var bytes=0L
+        val client=api(session) {
+            if(it.header("If-None-Match")==null){
+                bytes+=body.toByteArray().size
+                it.response(body,200,"ETag","\"v1\"")
+            }else it.response("",304,"ETag","\"v1\"")
+        }
+        val (cached,tag)=client.edition("it",Snapshot())
+        val snapshot=Snapshot(session=session,edition=cached,editionLanguage="it",editionTag=tag)
+        val first=bytes
+        repeat(24){assertSame(cached,client.edition("it",snapshot).first)}
+        assertEquals(first,bytes)
+        repeat(24){client.edition("it",Snapshot())}
+        println("24 refreshes conditional_body_bytes=0 unconditional_body_bytes="+(bytes-first))
+        assertEquals(first*25,bytes)
+    }
     private val host = "https://news.example.org"
     private val cookie = "__Host-riscontro-session=fake"
     private val identity = """{"user":{"session":"one","name":"Reporter"}}"""
@@ -92,10 +120,51 @@ class ApiTest {
                 it.response(edition, 200, "ETag", "\"new\"")
             }
         }
+        val before = recoveryCount.get()
+        val requests = conditionalCount.get()
         val (fresh, tag) = client.edition("en", snapshot)
+        assertEquals(before+1, recoveryCount.get())
+        assertEquals(requests+1, conditionalCount.get())
         assertEquals(2, count)
         assertEquals("\"new\"", tag)
         assertEquals(5, fresh.budget.limit)
+    }
+
+    @Test fun evictedBodyUsesUnconditionalReadEvenWithStaleTag() {
+        var requests = 0
+        val client = api {
+            requests++
+            assertNull(it.header("If-None-Match"))
+            it.response(edition, 200, "ETag", "\"new\"")
+        }
+        val (fresh, tag) = client.edition("it", Snapshot(editionTag = "\"old\"", editionLanguage = "it"))
+        assertEquals(1, requests)
+        assertEquals(5, fresh.budget.limit)
+        assertEquals("\"new\"", tag)
+    }
+
+    @Test fun streamedEditionHasMeasuredProgressAndSupportsCancellation() {
+        val percentages = mutableListOf<Int>()
+        val http = OkHttpClient.Builder().addInterceptor { it.request().response(edition) }.build()
+        Api(host, null, http, { percentages.add(it) }).edition("en", Snapshot())
+        assertEquals(100, percentages.last())
+        var cleared = false
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            Api(host, null, http, active = { if (it != null) it.cancel() else cleared = true }).edition("en", Snapshot())
+        }
+        assertTrue(cleared)
+    }
+
+    @Test fun chunkedProgressNeverInventsAPercentage() {
+        val percentages = mutableListOf<Int>()
+        val body = object:ResponseBody() {
+            private val bytes=Buffer().writeUtf8(edition)
+            override fun contentType():MediaType? = null
+            override fun contentLength() = -1L
+            override fun source() = bytes
+        }
+        Api(host,progress={percentages.add(it)}).streamEdition(body)
+        assertEquals(listOf(-1),percentages)
     }
 
     @Test fun responseLimitsApplyBeforeDecodingAndPreserveCache() {

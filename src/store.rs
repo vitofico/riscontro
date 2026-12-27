@@ -130,6 +130,7 @@ impl Database {
             |_| "Cannot connect to PostgreSQL. Check DATABASE_URL and server availability",
         )?;
         let tx = db.transaction().await.map_err(migration_error)?;
+        let start = std::time::Instant::now();
         if apply {
             tx.batch_execute(
                 "SET LOCAL statement_timeout='90s'; SET LOCAL lock_timeout='8s';
@@ -138,6 +139,7 @@ impl Database {
             .await
             .map_err(migration_error)?;
         }
+        let acquired = std::time::Instant::now();
         let history: bool = tx
             .query_one("SELECT to_regclass('schema_migrations') IS NOT NULL", &[])
             .await
@@ -173,10 +175,26 @@ impl Database {
             0 => {
                 return Err("Database upgrade required. Run riscontro migrate with a schema owner");
             }
-            1 => (),
+            1 => {
+                let matches:bool=tx.query_one("SELECT migration='publication-scheduler-and-ledger' AND oldest_compatible=1 FROM schema_migrations WHERE revision=1",&[]).await.map_err(migration_error)?.get(0);
+                if !matches {
+                    return Err(
+                        "Schema migration 1 identity mismatch. Check the database schema and restore matching migration history before retrying",
+                    );
+                }
+            }
             _ => return Err("Unsupported schema revision. Use the matching application version"),
         }
-        tx.commit().await.map_err(migration_error)
+        let result = tx.commit().await.map_err(migration_error);
+        if apply {
+            eprintln!(
+                "Schema lock_wait_ms={} migration_ms={} committed={}",
+                (acquired - start).as_millis(),
+                acquired.elapsed().as_millis(),
+                result.is_ok()
+            );
+        }
+        result
     }
     pub async fn load(&self, apply: bool) -> std::result::Result<(), &'static str> {
         self.migrate(apply).await?;
@@ -287,11 +305,15 @@ impl Database {
         println!("Feed refresh: {} items, {} events", fetched.len(), count);
         Ok(())
     }
-    pub async fn social(&self) -> Result<Vec<Value>> {
+    pub async fn social(
+        &self,
+        outlets: &[String],
+        after: Option<&str>,
+    ) -> Result<(Vec<Value>, Option<String>)> {
         if !self.live {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         }
-        Ok(self.connect().await?.query("SELECT data FROM articles WHERE data->>'social'='true' AND seen_at>now()-interval '1 hour' ORDER BY row_number() OVER (PARTITION BY data->>'outlet' ORDER BY data->>'published_at' DESC,id), data->>'published_at' DESC,id LIMIT 60",&[]).await?.into_iter().map(|r|r.get(0)).collect())
+        social_page(&self.connect().await?, outlets, after).await
     }
     pub async fn ready(&self) -> Result<bool> {
         let row = self
@@ -624,6 +646,19 @@ fn citations_present(event: &Event, claims: &[Claim]) -> bool {
         && claims.iter().all(|claim| {
             !claim.text.trim().is_empty()
                 && !claim.sources.is_empty()
+                && claim.passages.iter().all(|p| {
+                    claim.sources.contains(&p.source)
+                        && event.sources.iter().any(|s| {
+                            s.id == p.source
+                                && (crate::answers::anchored(&s.title, &p.text)
+                                    || crate::answers::anchored(
+                                        s.editorial_end.map_or(s.text.as_str(), |end| {
+                                            s.text.get(..end).unwrap_or_default()
+                                        }),
+                                        &p.text,
+                                    ))
+                        })
+                })
                 && claim
                     .sources
                     .iter()
@@ -799,6 +834,44 @@ mod tests {
             Err(Error("token"))
         ));
         assert_eq!(db.budget(&b, None).await.unwrap().spent, 0);
+        // A free refusal is recomputed, never persisted as a failed paid attempt.
+        // Keep the story and source IDs stable through an editorial update.
+        let mut updated = Event {
+            id: "current".into(),
+            sources: vec![crate::types::Source {
+                id: "locale".into(),
+                lang: "it".into(),
+                outlet: "locale".into(),
+                origin: "locale".into(),
+                title: "Riapre il ponte di Ravenna".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            assert!(crate::answers::insufficient(&updated, &[]));
+            assert_eq!(db.budget(&b, None).await.unwrap().spent, 0);
+        }
+        updated.sources[0].text="Durante i sei mesi di lavori i tecnici hanno sostituito tre pilastri lesionati dalla piena del fiume. Da lunedì i camion potranno attraversare il ponte soltanto nelle ore notturne, mentre per le biciclette rimarrà aperta una corsia separata.".into();
+        assert!(!crate::answers::insufficient(&updated, &[]));
+        let Reservation::New(paid) = db
+            .reserve(&b, &updated, "article-it", false, true)
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        let article = vec![Claim {
+            text: "Riapre il ponte di Ravenna".into(),
+            sources: vec!["locale".into()],
+            ..Default::default()
+        }];
+        db.finish(paid, Some(&article)).await.unwrap();
+        assert!(matches!(
+            db.reserve(&b, &updated, "article-it", false, true).await,
+            Ok(Reservation::Cached(_))
+        ));
+        assert_eq!(db.budget(&b, None).await.unwrap().spent, 1);
         let (x, y) = tokio::join!(
             db.reserve(&a, &events[1], "it", false, true),
             db.reserve(&a, &events[2], "it", false, true)
@@ -839,4 +912,73 @@ mod tests {
             .await
             .unwrap();
     }
+}
+
+#[test]
+fn withdrawn_span_invalidates_cached_comparison() {
+    let mut e = Event {
+        sources: vec![Source {
+            id: "a".into(),
+            text: "Original published quote".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let rows = [Claim {
+        text: "Reading".into(),
+        sources: vec!["a".into()],
+        passages: vec![crate::types::CitedPassage {
+            source: "a".into(),
+            text: "Original published quote".into(),
+            translation: None,
+            translation_withheld: false,
+        }],
+        ..Default::default()
+    }];
+    assert!(citations_present(&e, &rows));
+    e.sources[0].editorial_end = Some(0);
+    assert!(!citations_present(&e, &rows));
+    e.sources[0].editorial_end = None;
+    e.sources[0].text.clear();
+    assert!(!citations_present(&e, &rows));
+}
+
+async fn social_page(
+    db: &Client,
+    outlets: &[String],
+    after: Option<&str>,
+) -> Result<(Vec<Value>, Option<String>)> {
+    let rows=db.query("WITH pool AS (
+        SELECT id,data,row_number() OVER (PARTITION BY data->>'outlet' ORDER BY data->>'published_at' DESC,id) AS turn
+        FROM articles WHERE data->>'social'='true' AND seen_at>now()-interval '1 hour' AND data->>'outlet'=ANY($1)
+    ), ordered AS (
+        SELECT id,data,row_number() OVER (ORDER BY turn,data->>'published_at' DESC,id) AS pos FROM pool
+    ) SELECT id,data FROM ordered WHERE $2::text IS NULL OR pos>(SELECT pos FROM ordered WHERE id=$2)
+      ORDER BY pos LIMIT 61",&[&outlets,&after]).await?;
+    let next = (rows.len() > 60).then(|| rows[59].get(0));
+    Ok((
+        rows.into_iter().take(60).map(|row| row.get(1)).collect(),
+        next,
+    ))
+}
+
+#[tokio::test]
+#[ignore = "requires initialized disposable catalogue database"]
+async fn refresh_cache_lead_rounds() {
+    let db = cache_test_db().await;
+    db.batch_execute("BEGIN; CREATE TEMP TABLE articles (LIKE riscontro_live.articles INCLUDING ALL); INSERT INTO articles(id,data)
+        SELECT 'post-'||i,jsonb_build_object('id','post-'||i,'social',true,'outlet',CASE WHEN i<80 THEN 'desk-a' ELSE 'desk-b' END)
+        FROM generate_series(1,85)i").await.unwrap();
+    let outlets = ["desk-a".into(), "desk-b".into()];
+    let (a, cursor) = social_page(&db, &outlets, None).await.unwrap();
+    assert_eq!(a.len(), 60);
+    assert_ne!(a[0]["outlet"], a[1]["outlet"]);
+    let (b, last) = social_page(&db, &outlets, cursor.as_deref()).await.unwrap();
+    assert_eq!(b.len(), 25);
+    assert!(last.is_none() && b.iter().all(|v| !a.contains(v)));
+    assert_eq!(
+        social_page(&db, &outlets[1..], None).await.unwrap().0.len(),
+        6
+    );
+    db.batch_execute("ROLLBACK").await.unwrap();
 }
