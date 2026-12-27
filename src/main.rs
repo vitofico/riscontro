@@ -21,6 +21,7 @@ mod store;
 mod survey;
 mod translation;
 mod types;
+mod verification;
 mod watch;
 
 use axum::{
@@ -630,6 +631,7 @@ async fn ask(
             .deliver(&owner, &req.lang, event, Some(&related), claims)
             .await?;
         response.0.reading_fallback = fallback;
+        verification::attach(&mut response.0.claims, event, &links, &req.lang, true).await;
         response.0.background = links;
         if single {
             response.0.coverage = Some("single");
@@ -701,6 +703,14 @@ async fn ask(
         .await?;
     if input.reading.is_article() {
         let (sections, coverage) = answers::assemble(&mut response.0.claims, event, &context);
+        verification::attach(
+            &mut response.0.claims,
+            event,
+            &background,
+            &req.lang,
+            input.reading.web,
+        )
+        .await;
         response.0.sections = sections;
         response.0.coverage = Some(coverage);
     }

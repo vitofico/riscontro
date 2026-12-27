@@ -203,7 +203,7 @@ internal fun Exploration(
                 article -> tr(R.string.generated_article)
                 else -> turn.question
             }
-            val coverage = coverageLabel(turn.coverage)?.let { " · " + tr(it) }.orEmpty()
+            val coverage = coverageLabel(turn.coverage.takeIf { turn.claims.firstOrNull()?.verification == null }.orEmpty())?.let { " · " + tr(it) }.orEmpty()
             Text(title + coverage, Modifier.bringIntoViewRequester(start).semantics { heading() },
                 style = if (article) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleLarge,
                 color = if (article) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)

@@ -17,7 +17,12 @@ export type ReadingDetails = {
   coverage?: "single" | "multiple" | "headlines" | "limited";
   sections?: ReadingSection[];
 };
+export type FactCheck = {
+  status: string; fact: string; level?: number; detail?: string; checked_at: string;
+  proofs: { source: string; basis: string; passage: string; translated: boolean }[];
+};
 export type Claim = {
+  verification?: FactCheck;
   passages?: { source: string; text: string; translation?: string }[];
   kind:
     | "agreement"

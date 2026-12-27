@@ -1,3 +1,4 @@
+import {Verification} from "./Verification";
 import { readingLabels } from "./readingLabels";
 import { PassageActions } from "./PassageActions";
 import {one} from "./oneCopy";
@@ -374,6 +375,7 @@ export function Claims({
                       </>
                     )}
                   </p>
+                  {item && claim.verification && <Verification check={claim.verification} sources={sources} lang={lang}/>}
                   {item && actions?.(claim)}
                   {item && (group !== "answer-ref" || actions) && (
                     <details className="claim-preview">
@@ -729,7 +731,7 @@ export function Ask({
       {answer && (
         <>
           <h3 ref={answerHeading} className="submitted-question" data-article={generated} tabIndex={-1} id={prefix + "story-answer"}>
-            {insufficient ? labels[coverage ?? "limited"] : generated ? [ui.articleTitle, coverage && labels[coverage]].filter(Boolean).join(" · ") :
+            {insufficient ? labels[coverage ?? "limited"] : generated ? [ui.articleTitle, !answer.claims[0]?.verification && coverage && labels[coverage]].filter(Boolean).join(" · ") :
               answer.reading_fallback || digest ? copy.sourceReading : answers.length===1 ? answer.question : t("answer")+" · "+(selected+1)+"/"+answers.length}
           </h3>
           {!generated && answers.length>1 && <blockquote>{answer.question}</blockquote>}

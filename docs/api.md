@@ -110,3 +110,11 @@ An optional `sources` array restricts the article to a nonempty set of eligible 
 ```json
 {"reading":{"article":{"style":"analysis","depth":"short","angle":"evidence","sources":["r1","r3"]}}}
 ```
+
+### Central claim evidence
+
+Article answers can carry a server-computed `verification` on their first claim. Older cached responses without it continue to work. Revision 1 contains `fact`, `checked_at` (UTC assessment time), `status`, optional `detail`, and `proofs` with source ID, observed passage, translation flag and evidence type. Resolve IDs against the selected story and its returned background, never against a URL in generated prose.
+
+Only `scored` includes an ordinal `level`. Level 1 means matching reporting without identifiable direct evidence. Level 2 means one direct method. Level 3 requires distinct reporting origins indicating different direct methods. Level 4 requires an on-site account and a separate account explicitly identifying records or minutes examined. These are heuristics on reported methods, not authentication of footage, physical inspection or a probability of truth. They can miss paraphrases or misread attribution. Duplicate, agency, headline-only, social, context-only and local-only material cannot increase the score.
+
+`documented` links to an original act with a matching passage. Supported routes cover ECB and Federal Reserve monetary decisions, selected EUR-Lex Official Journal acts and Gazzetta Ufficiale records. Only the act itself is covered. `conflict`, `correction` and `unknown` withhold a number. The first sentence is the claim under review and a separate uncertainty note can highlight an unresolved detail. An unavailable or unsupported record, missing passage, uncertain claim or weak match can leave the result unassessed. No second inference is requested for this check.
