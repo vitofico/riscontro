@@ -595,3 +595,62 @@ fn agreement_requires_two_effects_witnesses() {
         );
     }
 }
+
+#[test]
+fn dated_order_not_generic_guidance() {
+    let order = "The court issued an order on 2026-03-19.";
+    let guide = "A court may have issued an order on 2026-03-19.";
+    for (quote, yes) in [
+        (order, true),
+        (guide, false),
+        ("The ministry issued an order on 2026-03-19.", false),
+    ] {
+        let p = Passage {
+            encyclopedia: false,
+            role: "government",
+            context_only: true,
+            event: "event",
+            id: "a",
+            outlet: "Court",
+            origin: "Court",
+            primary: true,
+            language: "en",
+            date: "2026-03-19",
+            title: "",
+            text: quote.into(),
+            truncated: false,
+        };
+        let answer = json!({"claims":[{"kind":"emphasis","text":order,"evidence":[{"source":"a","quote":quote}]}]});
+        assert_eq!(
+            parse(
+                &answer.to_string(),
+                &[p],
+                false,
+                "en",
+                &HashMap::from([("a", "a")])
+            )
+            .is_ok(),
+            yes
+        );
+    }
+}
+#[test]
+fn indirect_named_critic_and_figure_order() {
+    let quote = "The minister quoted opponent Lopez who said the plan was flawed.";
+    for (claim, yes) in [
+        ("Opponent Lopez criticized the plan.", true),
+        ("Opponent Cruz criticized the plan.", false),
+        ("The minister criticized the plan.", false),
+    ] {
+        assert_eq!(supported(quote, quote, claim, "emphasis", "en", "en"), yes);
+    }
+    let q = "Correction: the count was 42 on March 2, corrected to 48 on March 3.";
+    assert!(!supported(
+        q,
+        q,
+        "Correction: the count was 48 on March 2, corrected to 42 on March 3.",
+        "correction",
+        "en",
+        "en"
+    ));
+}

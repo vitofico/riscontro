@@ -7,19 +7,9 @@ use tokio_postgres::Client;
 
 type Key = [u8; 32];
 
-fn unpack(bytes: &[u8]) -> Option<Vec<f32>> {
-    if !(4..=16384).contains(&bytes.len()) || !bytes.len().is_multiple_of(4) {
-        return None;
-    }
-    let v: Vec<_> = bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|p| f32::from_le_bytes(*p))
-        .collect();
-    let square: f64 = v.iter().map(|x| f64::from(*x).powi(2)).sum();
-    ((square - 1.0).abs() < 0.0001).then_some(v)
-}
+#[path = "vector_bytes.rs"]
+mod vector_bytes;
+use vector_bytes::unpack;
 
 pub(super) async fn clear(db: &Client) {
     if db

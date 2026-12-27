@@ -813,6 +813,9 @@ fn same_day_elections_do_not_cross_borders() {
     // Synthetic negative labels, with identical subject, stage and vector.
     for (a, b) in [
         ("Ghana", "Kenya"),
+        ("Ghanaian", "Kenyan"),
+        ("Ghanese", "Kenia"),
+        ("Ghanesi", "Keniota"),
         ("Senegal", "Nigeria"),
         ("Uganda", "Tanzania"),
         ("Accra", "Nairobi"),

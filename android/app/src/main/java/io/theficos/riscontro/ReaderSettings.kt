@@ -30,6 +30,7 @@ internal fun languageName(tag: String): String {
 @Composable
 internal fun ReaderSettings(
     reader: Reader, screen: Screen, visible: Boolean, close: () -> Unit,
+    retryChanges: () -> Unit = { reader.edit() },
     notifications: @Composable () -> Unit
 ) {
     val snapshot = screen.snapshot
@@ -89,6 +90,7 @@ internal fun ReaderSettings(
                     if (screen.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     val pending = snapshot.edits.size
                     val status = when {
+                        screen.retryEdits.isNotEmpty() -> tr(R.string.vault_unsaved)
                         screen.problem != null -> tr(screen.problem)
                         dirty -> tr(R.string.draft)
                         pending > 0 -> tr(R.string.pending_edits, pending)
@@ -100,7 +102,9 @@ internal fun ReaderSettings(
                         Text(status, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (screen.problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-                        if (pending > 0 || screen.problem != null) TextButton({ reader.refresh() }, enabled = !screen.busy) {
+                        if (screen.retryEdits.isNotEmpty()) TextButton(retryChanges, enabled = !screen.busy) {
+                            Text(tr(R.string.retry_preferences))
+                        } else if (pending > 0 || screen.problem != null) TextButton({ reader.refresh() }, enabled = !screen.busy) {
                             Text(tr(R.string.sync_now))
                         }
                     }

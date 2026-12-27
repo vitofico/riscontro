@@ -44,6 +44,20 @@ class WatchTest {
         assertTrue(Edit("watch", "Sanchez", false).applyTo(p).watchRules.isEmpty())
     }
 
+    @Test fun overnightChangesProduceOneReceiptAfterClockJump() {
+        val hours=QuietHours(true,22,8)
+        val before=java.time.ZonedDateTime.parse("2026-03-28T23:00:00+01:00[Europe/Madrid]")
+        val delay=hours.delayUntilEnd(before)!!
+        assertEquals(8*3600000L,delay)
+        val next=before.plus(java.time.Duration.ofMillis(delay))
+        assertEquals(8,next.hour)
+        assertNull(hours.delayUntilEnd(next))
+        val updates=setOf("one","two","three")
+        var count=0
+        val receipt=deliveredIds(emptySet(),updates) { count++;true }
+        assertEquals(updates,deliveredIds(receipt,updates){count++;true})
+        assertEquals(1,count)
+    }
     @Test fun respectsLocalBoundaries() {
         val quiet = QuietHours()
         assertTrue(quiet.contains(22))

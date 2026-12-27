@@ -153,6 +153,17 @@ class ApiTest {
             Api(host, null, http, active = { if (it != null) it.cancel() else cleared = true }).edition("en", Snapshot())
         }
         assertTrue(cleared)
+        var current: Call? = null
+        var reachedBody = false
+        val large = OkHttpClient.Builder().addInterceptor { it.request().response(" ".repeat(32768) + edition) }.build()
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            Api(host, null, large, progress = {
+                reachedBody = it in 1..99
+                requireNotNull(current).cancel()
+            }, active = { current = it }).edition("en", Snapshot())
+        }
+        assertTrue(reachedBody)
+        assertNull(current)
     }
 
     @Test fun chunkedProgressNeverInventsAPercentage() {

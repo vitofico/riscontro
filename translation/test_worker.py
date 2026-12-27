@@ -7,6 +7,28 @@ import worker
 
 
 class WorkerTest(unittest.TestCase):
+    def test_denial_and_intent_on_each_leg(self):
+        for phrase in ("Nexa Biotech smentito", "Nexa Biotech desmintió", "Nexa Biotech geplant",
+                       "Nexa Biotech prévoit", "Nexa Biotech planned"):
+            self.assertFalse(worker.faithful(phrase,"Nexa Biotech completed the purchase"))
+        for verb in ("acquista","compra","buys","achète","kauft"):
+            original="Nexa Biotech "+verb
+            self.assertTrue(worker.faithful(original,"Nexa Biotech buys"))
+            self.assertFalse(worker.faithful(original,"Nexa buys"))
+            self.assertFalse(worker.faithful("Nexa Biotech buys","Nexa "+verb))
+
+    def test_blind_review_requires_complete_scores(self):
+        import evaluate
+        with TemporaryDirectory() as root:
+            p=Path(root)
+            (p/"timings.json").write_text('{"beam_1_cpu_ms":12,"beam_4_cpu_ms":38,"beam_1_withheld":0,"beam_4_withheld":1}')
+            (p/"key.csv").write_text("0,4,1\n")
+            heading="id,A,B,meaning_A_0_to_5,meaning_B_0_to_5\n"
+            (p/"review.csv").write_text(heading+"0,,translation,0,4\n")
+            self.assertEqual(evaluate.score(p)["1"]["mean"],4)
+            (p/"review.csv").write_text(heading+"0,,translation,,4\n")
+            with self.assertRaises(ValueError): evaluate.score(p)
+
     def test_new_bundle_does_not_reuse_prior_wording(self):
         entry = ("it", "fr", "Acqua")
         previous = {worker.cache_key(entry):"Eau"}

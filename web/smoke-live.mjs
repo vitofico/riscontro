@@ -399,7 +399,15 @@ try {
     await toggle.click();
     assert.equal(await page.evaluate(() => window.spoken[1].text), await chunks.nth(1).locator("span[lang]").textContent());
     await seek.nth(1).click();
+    const track=listen.locator(".follow-voice");
+    await track.click();
+    assert.equal(await track.getAttribute("aria-pressed"),"true");
+    await listen.locator(".voice-queue").dispatchEvent("wheel",{deltaY:40});
+    await listen.locator(".follow-voice[aria-pressed=false]").waitFor();
     await chunks.last().click();
+    assert.equal(await track.getAttribute("aria-pressed"),"false");
+    await track.click();
+    assert.equal(await track.getAttribute("aria-pressed"),"true");
     assert.ok(await seek.last().isDisabled());
     await page.evaluate(() => {
       window.spoken[2].onend();

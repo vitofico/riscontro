@@ -39,8 +39,12 @@ function selectedPassage(article:HTMLElement):Passage|undefined{
   const text=selection.toString().trim();
   if(!text)return;
   const viewport=window.visualViewport;
-  const midpoint=(viewport?.offsetTop??0)+(viewport?.height??innerHeight)/2;
-  const top=range.getBoundingClientRect().bottom>midpoint;
+  // Reserve space for both touch handles and use the larger clear edge.
+  const rect=range.getBoundingClientRect();
+  const start=viewport?.offsetTop??0;
+  const above=rect.top-start-32;
+  const below=start+(viewport?.height??innerHeight)-rect.bottom-44;
+  const top=above>below;
   if(node!==passage(range.endContainer)||!node.textContent?.includes(text))return {node,text:"",top};
   return {node,text,top};
 }
@@ -97,6 +101,12 @@ export function PassageActions({lang, suggest}: {
         bar.style.setProperty("--visible-height",viewport.height+"px");
       }
       if (!bar.contains(document.activeElement)) setSelection(selectedPassage(article));
+      else if (document.activeElement instanceof HTMLElement) {
+        const button=document.activeElement.getBoundingClientRect();
+        const bounds=bar.getBoundingClientRect();
+        if (button.bottom>bounds.bottom) bar.scrollTop+=button.bottom-bounds.bottom;
+        if (button.top<bounds.top) bar.scrollTop-=bounds.top-button.top;
+      }
     }
     const key = (e: KeyboardEvent) => {
       if(modal.current?.open)return;

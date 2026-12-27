@@ -778,8 +778,63 @@ async fn simultaneous_public_lookups_share_only_the_same_revision() {
     assert!(cache_lifetime(true) < cache_lifetime(false));
 }
 
+fn vague(s: &Source) -> bool {
+    let words = keywords(&s.title);
+    words.len() < 2
+        || words.iter().all(|w| {
+            matches!(
+                w.as_str(),
+                "breaking"
+                    | "updates"
+                    | "latest"
+                    | "news"
+                    | "live"
+                    | "ultima"
+                    | "notizie"
+                    | "directo"
+                    | "minuto"
+                    | "actualidad"
+                    | "aggiornamenti"
+            )
+        })
+}
+
+fn identifying_lead(event: &Event) -> Option<&Source> {
+    let first = eligible(event)?;
+    if !vague(first) {
+        return Some(first);
+    }
+    event
+        .sources
+        .iter()
+        .find(|s| searchable(s) && !vague(s))
+        .or(Some(first))
+}
+
+#[test]
+fn followup_uses_public_identifying_headline() {
+    let row = |title: &str, private| Source {
+        title: title.into(),
+        lang: "en".into(),
+        local_only: private,
+        ..Default::default()
+    };
+    let event = Event {
+        sources: vec![
+            row("Updates", false),
+            row("Private housing policy", true),
+            row("Valencia port flood", false),
+        ],
+        ..Default::default()
+    };
+    assert_eq!(
+        identifying_lead(&event).unwrap().title,
+        "Valencia port flood"
+    );
+}
+
 async fn external(event: &Event) -> Option<Vec<Source>> {
-    let Some(source) = eligible(event) else {
+    let Some(source) = identifying_lead(event) else {
         return Some(vec![]);
     };
     let key = external_key(event, source);
@@ -789,6 +844,24 @@ async fn external(event: &Event) -> Option<Vec<Source>> {
         .await
         .clone()
 }
+fn secondary_variant<'a>(
+    event: &'a Event,
+    source: &Source,
+    alternate: Vec<String>,
+) -> (&'a str, Vec<String>) {
+    if source.lang == "en" && alternate.is_empty() {
+        for row in &event.sources {
+            if row.lang != "en" && searchable(row) && !vague(row) {
+                let words = keywords(&row.title);
+                if words.len() >= 2 {
+                    return (&row.lang, words);
+                }
+            }
+        }
+    }
+    ("en", alternate)
+}
+
 async fn fetch_external(event: &Event, source: &Source, key: String) -> Option<Vec<Source>> {
     if let Some((_, _, results)) = CACHE
         .lock()
@@ -817,16 +890,28 @@ async fn fetch_external(event: &Event, source: &Source, key: String) -> Option<V
             .unwrap_or_default()
     };
     let (native, alternate) = expansion::queries(source, &words, &english);
+    let (second_lang, alternate) = secondary_variant(event, source, alternate);
     let (a, b, c, news, additional, mut earlier, primary) = tokio::join!(
         reference::search(source),
         history::government(source, &english),
         Provider::Science.lookup(&english),
         headlines(&source.lang, &native, Some(&event.date)),
-        headlines("en", &alternate, Some(&event.date)),
+        headlines(second_lang, &alternate, Some(&event.date)),
         history::search(source),
         space::search(source)
     );
     for report in &mut earlier {
+        let seed = coverage_terms(&source.title);
+        let shared = coverage_terms(&report.title);
+        let mut common: Vec<_> = seed
+            .intersection(&shared)
+            .filter(|w| w.len() >= 4)
+            .cloned()
+            .collect();
+        common.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        if common.len() >= 2 {
+            report.lookup_terms = common.into_iter().take(4).collect();
+        }
         if report.reference_kind.is_empty() && report.context_only {
             report.reference_kind = if history::same_pause(source, report) {
                 "same_pause"
@@ -909,6 +994,11 @@ mod tests {
             });
         }
         assert!(eligible(&event).is_none());
+        let lead = Source {
+            lang: "en".into(),
+            ..Default::default()
+        };
+        assert!(secondary_variant(&event, &lead, vec![]).1.is_empty());
         event.sources.push(Source {
             title: "Le missioni di NASA e SpaceX".into(),
             lang: "it".into(),
@@ -918,6 +1008,7 @@ mod tests {
             keywords(&eligible(&event).unwrap().title),
             ["nasa", "spacex"]
         );
+        assert_eq!(secondary_variant(&event, &lead, vec![]).0, "it");
         assert!(Provider::Wiki("example.com").request(&[]).is_none());
     }
     #[test]
@@ -1369,6 +1460,11 @@ mod discovery_tests {
         let matches = public_matches(&event, &[other], &headlines_for_matching(&event));
         assert_eq!(matches.len(), 1);
         assert!(eligible(&event).is_none());
+        let lead = Source {
+            lang: "en".into(),
+            ..Default::default()
+        };
+        assert!(secondary_variant(&event, &lead, vec![]).1.is_empty());
         assert!(!matches[0].local_only() && !matches[0].social);
         assert_eq!(distinct(&event, vec![public.clone(), public]).len(), 1);
     }

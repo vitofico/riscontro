@@ -196,7 +196,14 @@ if (( result == 0 )); then
     sleep .25
   done
   [[ $paused == 1 ]]
-  snapshot | grep -Fx 'prior|prior|5|5|1'
+  # Concurrent readers must see the prior complete publication even while
+  # all five replacement language views have uncommitted changes.
+  observer_pids=()
+  for _ in {1..8}; do
+    (snapshot | grep -Fx 'prior|prior|5|5|1') &
+    observer_pids+=("$!")
+  done
+  for observer in "${observer_pids[@]}"; do wait "$observer"; done
   docker restart "$db" >/dev/null
   wait "$writer"
   for _ in {1..60}; do

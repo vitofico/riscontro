@@ -19,6 +19,20 @@ class Comparison(unittest.TestCase):
         self.assertEqual(result["KE"],dict(negative_pairs=2,false_merges=1))
         self.assertEqual(result["unlisted"],dict(negative_pairs=1,false_merges=0))
 
+    def test_new_recurrent_name_passes_known_terms(self):
+        from replay_metrics import audit
+        def snapshot(n):
+            return dict(cards=[dict(id=i,timeline=[],title="Nova Delta",sources=[dict(id=i,title="Nova Delta")]) for i in range(n)],edges=[])
+        self.assertEqual(audit(snapshot(4),snapshot(1))["vocabulary"][0]["increase"],3)
+        self.assertEqual(audit(snapshot(4),snapshot(1),["nova delta"])["vocabulary"],[])
+
+    def test_router_target_uses_real_elapsed_time_and_headroom(self):
+        from vector_budget import plan
+        log=["Vector request titles=9 bytes=86740 elapsed_ms=3414"]
+        self.assertIsNone(plan(log)["recommended"])
+        self.assertEqual(plan(log*20)["recommended"]["target_titles"],207)
+        self.assertIsNone(plan(["Vector request titles=12 bytes=12 elapsed_ms=30000"]*20)["recommended"])
+
     def test_saturated_star_and_model_drift(self):
         from replay_metrics import audit, shifts
         result=audit(dict(cards=[dict(id=i,timeline=[] if i==7 else [1],sources=[]) for i in range(8)],

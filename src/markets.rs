@@ -468,10 +468,33 @@ fn dimensions(title: &str) -> [Vec<String>; 9] {
             "november novembre noviembre",
             "december dicembre diciembre decembre dezember",
         ];
-        for (i, m) in months.iter().enumerate() {
-            if m.split_whitespace().any(|w| tokens.contains(&w)) {
-                keys[7].push(i.to_string());
+        // Preserve the order of a spread and the rollover direction.
+        for (i, word) in tokens.iter().enumerate() {
+            if let Some(month) = months
+                .iter()
+                .position(|m| m.split_whitespace().any(|w| w == *word))
+            {
+                if *word == "may"
+                    && !tokens
+                        .get(i + 1)
+                        .is_some_and(|s| s.len() == 4 && s.parse::<u16>().is_ok())
+                    && !i
+                        .checked_sub(1)
+                        .is_some_and(|n| matches!(tokens[n], "for" | "delivery" | "to" | "from"))
+                    && tokens.get(i + 1) != Some(&"futures")
+                {
+                    continue;
+                }
+                keys[7].push(format!("month-{month}"));
             }
+        }
+        if tokens.iter().any(|w| {
+            matches!(
+                *w,
+                "rollover" | "rolls" | "rolling" | "rolled" | "roll" | "rinnovo" | "renovacion"
+            )
+        }) {
+            keys[7].push("rollover".into());
         }
         for word in &tokens {
             if word.len() == 4
@@ -536,7 +559,7 @@ pub fn compatible_subject(seed: &str, candidate: &str) -> bool {
     }
     // A weekly series can be republished days later. The article date
     // alone does not distinguish two different observation weeks.
-    fn week_end(title: &str) -> Option<(u8, usize)> {
+    fn week_end(title: &str) -> Option<(u8, usize, Option<u16>)> {
         let title = normalized_title(title);
         if !title.contains("settiman") {
             return None;
@@ -552,17 +575,34 @@ pub fn compatible_subject(seed: &str, candidate: &str) -> bool {
                 return None;
             }
             // Weekly reporting period only, never relabel a trade timestamp.
-            let nyse = tokens.contains(&"nyse") && tokens.contains(&"2026");
-            let friday = if nyse && matches!((day, month), (2, 3) | (18, 5) | (2, 6) | (24, 11)) {
+            let year = tokens
+                .iter()
+                .filter_map(|s| s.parse::<u16>().ok())
+                .find(|y| (2000..=2100).contains(y));
+            let closed = matches!(
+                (year, day, month),
+                (Some(2026), 2, 3)
+                    | (Some(2026), 18, 5)
+                    | (Some(2026), 2, 6)
+                    | (Some(2026), 24, 11)
+                    | (Some(2027), 25, 2)
+                    | (Some(2027), 17, 5)
+                    | (Some(2027), 23, 11)
+                    | (Some(2028), 13, 3)
+                    | (Some(2029), 29, 2)
+            );
+            let friday = if tokens.contains(&"nyse") && closed {
                 day + 1
             } else {
                 day
             };
-            Some((friday, month))
+            Some((friday, month, year))
         })
     }
     if let Some(a) = week_end(seed)
-        && week_end(candidate).is_some_and(|b| a != b)
+        && week_end(candidate).is_some_and(|b| {
+            a.0 != b.0 || a.1 != b.1 || matches!((a.2,b.2),(Some(x),Some(y)) if x!=y)
+        })
     {
         return false;
     }
@@ -865,4 +905,24 @@ fn secondary_assets_contracts_and_units() {
         "Brent futures marzo 2027"
     ));
     assert!(!comparable("Gold per ounce", "Gold per tonne"));
+    assert!(!comparable(
+        "Brent futures roll from March to April 2027",
+        "Brent futures roll from April to March 2027"
+    ));
+    assert!(!comparable(
+        "Brent futures rollover April 2027",
+        "Brent futures April 2027"
+    ));
+    assert!(comparable(
+        "Brent futures may rise in April 2027",
+        "Brent futures April 2027"
+    ));
+    assert!(compatible_subject(
+        "NYSE settimana al 25 marzo 2027",
+        "NYSE settimana al 26 marzo 2027"
+    ));
+    assert!(!compatible_subject(
+        "NYSE settimana al 25 marzo 2027",
+        "NYSE settimana al 26 marzo 2028"
+    ));
 }

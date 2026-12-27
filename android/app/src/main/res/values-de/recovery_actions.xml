@@ -13,4 +13,7 @@
     <string name="short_retry">Kürzere Abschnitte von Anfang an</string>
     <string name="no_picker">Dateiauswahl nicht verfügbar. Ausgewählte Beiträge hier lesen.</string>
     <string name="withheld_translation">Übersetzung konnte nicht geprüft werden. Der Originaltext wird angezeigt.</string>
+    <string name="history_gap">Einige frühere Meldungen fehlen.</string>
+    <string name="headline_preview">Nur Überschriften verfügbar. Für einen Artikel fehlt eine zitierfähige Passage.</string>
+    <string name="group_signals">Beiträge nach Meldung gruppieren</string>
 </resources>

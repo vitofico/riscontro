@@ -67,6 +67,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Check little-endian vector scores on the native runner
+        run: |
+          rustc --edition 2024 --test src/embeddings/vector_bytes.rs -o "$RUNNER_TEMP/vector-score"
+          "$RUNNER_TEMP/vector-score" --nocapture
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
@@ -76,7 +80,7 @@ jobs:
           load: true
           tags: riscontro:preview
           cache-from: type=gha,scope=riscontro-image
-      - run: bash .github/ci/image.sh riscontro:preview "$GITHUB_SHA"
+      - run: SMALL_HOST=1 bash .github/ci/image.sh riscontro:preview "$GITHUB_SHA"
   image:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -107,6 +111,12 @@ jobs:
           labels: org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=riscontro-image
           cache-to: type=gha,scope=riscontro-image,mode=max,ignore-error=true
+      - name: Measure published image pull before application startup
+        run: |
+          image="${{ steps.registry.outputs.image }}@${{ steps.package.outputs.digest }}"
+          start=$(date +%s%3N)
+          docker pull "$image"
+          echo "Runner image pull and unpack $(( $(date +%s%3N) - start )) ms" | tee -a "$GITHUB_STEP_SUMMARY"
       - run: bash .github/ci/image.sh "${{ steps.registry.outputs.image }}@${{ steps.package.outputs.digest }}" "$GITHUB_SHA"
       - name: Export matching line tables
         run: |

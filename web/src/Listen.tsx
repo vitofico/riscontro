@@ -52,6 +52,18 @@ export function Listen({
   const [error, fail] = useState(false);
   const generation = useRef(0);
   const timer = useRef<number>(undefined);
+  const tick = useRef<number>(undefined);
+  const queue=useRef<HTMLOListElement>(null);
+  const [following,follow]=useState(false);
+  useEffect(()=>{
+    if(!following)return;
+    const list=queue.current;
+    const target=list?.querySelector<HTMLElement>(".voice-passage[aria-current]");
+    if(list && target && target.getClientRects().length){
+      const row=target.getBoundingClientRect(),box=list.getBoundingClientRect();
+      list.scrollTop+=row.top-box.top-(box.height-row.height)/2;
+    }
+  },[following,index,part]);
   const active = useRef<SpeechSynthesisUtterance | null>(null);
   const synth = window.speechSynthesis;
   const supported = !!synth && !!window.SpeechSynthesisUtterance;
@@ -97,6 +109,7 @@ export function Listen({
   }
   function cancel() {
     generation.current++;
+    window.clearInterval(tick.current);
     setOffset(0);
     window.clearTimeout(timer.current);
     if (active.current) {
@@ -159,16 +172,21 @@ export function Listen({
     try {
       const utterance = new SpeechSynthesisUtterance(pronounce(item.chunks[passage],item.voice.lang));
       let started=0;
+      let boundaries=false;
       utterance.voice = item.voice;
       utterance.rate = rate;
       utterance.lang = item.voice.lang;
       utterance.onboundary = event=>{
-        if(id===generation.current)setOffset(event.charIndex);
+        if(id!==generation.current || event.charIndex<=0)return;
+        boundaries=true;
+        const scaled=Math.floor(event.charIndex*item.chunks[passage].length/Math.max(1,utterance.text.length));
+        setOffset(Math.min(item.chunks[passage].length-1,scaled));
       };
       utterance.onend = () => {
         if (id !== generation.current) return;
         window.clearTimeout(timer.current);
         active.current = null;
+        window.clearInterval(tick.current);
         if(started){
           const seconds=(performance.now()-started)/1000;
           setSpeeds(old=>({...old,[item.voice.voiceURI]:measuredRate(old[item.voice.voiceURI]??150,item.chunks[passage],seconds,rate)}));
@@ -198,6 +216,15 @@ export function Listen({
         started=performance.now();
         if (id !== generation.current) return;
         window.clearTimeout(timer.current);
+        // Engines without boundary events still expose a running time estimate.
+        window.clearInterval(tick.current);
+        const length=item.chunks[passage].length;
+        const estimated=Math.max(1,narrationSeconds([{text:item.chunks[passage]}],speed(item.voice)));
+        tick.current=window.setInterval(()=>{
+          if(!boundaries && id===generation.current){
+            setOffset(Math.min(length-1,Math.floor(length*(performance.now()-started)/(1000*estimated))));
+          }
+        },1000);
         timer.current = window.setTimeout(
           failed,
           Math.max(30000, (item.chunks[passage].length * 400) / rate),
@@ -405,7 +432,12 @@ export function Listen({
             </div>
           );
         })}
-        <ol className="voice-queue">
+        <button type="button" className="follow-voice" aria-pressed={following} onClick={()=>follow(!following)}>
+          {{en:"Follow spoken text",it:"Segui la lettura",es:"Seguir la lectura",de:"Lesetext folgen",fr:"Suivre la lecture"}[lang]}
+        </button>
+        <ol className="voice-queue" ref={queue} onWheel={()=>follow(false)} onTouchMove={()=>follow(false)}
+          onPointerDown={e=>{if(e.target===e.currentTarget)follow(false)}}
+          onKeyDown={e=>{if(["PageDown","PageUp","Home","End","ArrowUp","ArrowDown"].includes(e.key))follow(false)}}>
           {items.map((item, i) => (
             <li key={item.id} aria-current={index === i ? "step" : undefined}>
               <details open={i === index}>

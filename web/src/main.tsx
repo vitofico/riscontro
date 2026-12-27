@@ -1705,7 +1705,7 @@ function App({ access }: { access: Access }) {
                   <div className="tabs" onKeyDown={moveFocus} role="group" aria-label={t("readerView")}>
                     {Object.entries(tabs).filter(([id]) =>
                       (id !== "compare" || !singleReport) &&
-                      (id !== "history" || thread.length > 1 || tab === "history")).map(([id, Icon]) => (
+                      (id !== "history" || story.history_gap || thread.length > 1 || tab === "history")).map(([id, Icon]) => (
                       <button
                         key={id}
                         aria-pressed={id === tab}
@@ -1889,7 +1889,7 @@ function App({ access }: { access: Access }) {
                       {events.filter(s=>s.id!==story.id&&s.series_id===story.series_id).sort((a,b)=>published(b)-published(a)).map(e=>
                         <button className="event" key={e.id} onClick={()=>choose(e.id)}>{reportingDate(e, lang)} · {e.title}</button>)}
                     </details>}
-                    {tab==="history" && thread.length<story.timeline.length+1 && <p role="status">{{
+                    {tab==="history" && (story.history_gap || thread.length<story.timeline.length+1) && <p role="status">{{
                       en:"History is incomplete. Some linked reports are unavailable.",
                       it:"Cronologia incompleta. Alcune notizie collegate non sono disponibili.",
                       es:"Historial incompleto. Faltan algunas noticias vinculadas.",

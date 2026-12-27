@@ -482,6 +482,7 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
         joint_agencies,
         clipped_title,
         editorial_end: None,
+        occurrence_date: occurrence_date(&title),
         retrospective: retrospective(&title),
         update_only: e.published.is_none(),
         context_only: false,
@@ -1447,6 +1448,10 @@ fn dated_terms(s: &Source) -> Terms {
     let title = s.title.to_lowercase();
     if let Some(person) = if title.contains("jeremy hunt") {
         Some("hunt")
+    } else if title.contains("nadhim zahawi") && title.contains("chancellor") {
+        Some("zahawi")
+    } else if title.contains("rishi sunak") && title.contains("chancellor") {
+        Some("sunak")
     } else if title.contains("kwasi kwarteng") {
         Some("kwarteng")
     } else {
@@ -1461,6 +1466,8 @@ fn dated_terms(s: &Source) -> Terms {
         && let Ok(day) = chrono::NaiveDate::parse_from_str(&s.date, "%Y-%m-%d")
     {
         for (start, end, name) in [
+            ("2020-02-13", "2022-07-05", "sunak"),
+            ("2022-07-05", "2022-09-06", "zahawi"),
             ("2022-09-06", "2022-10-14", "kwarteng"),
             ("2022-10-14", "2024-07-05", "hunt"),
         ] {
@@ -1480,6 +1487,12 @@ fn transition_does_not_transfer_an_office_alias() {
             ..Default::default()
         })
     };
+    assert!(matching::conflict(&keys("2022-07-04"), &keys("2022-07-06")));
+    assert!(
+        !keys("2022-07-05")
+            .iter()
+            .any(|k| k.starts_with("chancellor:"))
+    );
     assert!(keys("2022-10-13").contains("chancellor:kwarteng"));
     assert!(keys("2022-10-15").contains("chancellor:hunt"));
     assert!(matching::conflict(&keys("2022-10-13"), &keys("2022-10-15")));
@@ -2381,6 +2394,54 @@ mod finance_intake {
         )
         .unwrap();
     }
+}
+
+// Only carry an explicit incident date. Never subtract years from publication.
+fn occurrence_date(title: &str) -> String {
+    if !retrospective(title) {
+        return String::new();
+    }
+    let lower = title.to_lowercase();
+    let mut dates = lower
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_ascii_digit()))
+        .filter(|s| s.len() == 10 && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok());
+    let Some(day) = dates.next() else {
+        return String::new();
+    };
+    if dates.next().is_none()
+        && [
+            "occurred on ",
+            "happened on ",
+            "avvenuto il ",
+            "avvenuta il ",
+            "ocurrido el ",
+            "ocurrida el ",
+            "survenu le ",
+            "survenue le ",
+            "ereignete sich am ",
+        ]
+        .iter()
+        .any(|cue| lower.contains(&format!("{cue}{day}")))
+    {
+        day.into()
+    } else {
+        String::new()
+    }
+}
+
+#[test]
+fn retrospective_dates_require_explicit_incident() {
+    assert_eq!(
+        occurrence_date("Anniversary of a flood that occurred on 2019-03-01"),
+        "2019-03-01"
+    );
+    assert_eq!(occurrence_date("Anniversary announced on 2026-03-01"), "");
+    assert_eq!(occurrence_date("Anniversary occurred on 2023-02-29"), "");
+    assert_eq!(
+        occurrence_date("Anniversary occurred on 2019-03-01 and 2019-03-02"),
+        ""
+    );
 }
 
 pub(crate) fn retrospective(title: &str) -> bool {

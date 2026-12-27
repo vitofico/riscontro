@@ -161,7 +161,8 @@ internal class Reader(private val app: Application) {
         check(!ui.value.archiveDeferred)
         val old = data
         vault.write(value)
-        ui.update { it.copy(snapshot = value) }
+        ui.update { it.copy(snapshot = value,
+            retryEdits = if (old.session?.id == value.session?.id) it.retryEdits else emptyList()) }
         if (value.notifications && old.announced.isNotEmpty() &&
             (value.profile != old.profile || value.edition !== old.edition)) {
             val updates = value.updates()
@@ -549,6 +550,7 @@ internal class Reader(private val app: Application) {
         if (enabled) {
             scheduleDigest()
         } else {
+            work.cancelUniqueWork("morning-digest")
             work.cancelUniqueWork("follow-ups")
             manager.cancel(1)
         }
@@ -597,12 +599,22 @@ internal class Reader(private val app: Application) {
         return true
     }
 
+    private fun deferDigest(): Boolean {
+        val delay = data.quiet.delayUntilEnd(java.time.ZonedDateTime.now()) ?: return false
+        val request = OneTimeWorkRequestBuilder<RefreshWorker>()
+            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .build()
+        work.enqueueUniqueWork("morning-digest", ExistingWorkPolicy.KEEP, request)
+        return true
+    }
+
     suspend fun background() = guarded(foreground = false) {
         if (!data.notifications || data.session == null) return@guarded
-        if (data.quiet.contains(java.time.LocalTime.now().hour)) return@guarded
+        if (deferDigest()) return@guarded
         synchronize()
         // A refresh may have crossed the start of quiet hours.
-        if (data.quiet.contains(java.time.LocalTime.now().hour)) return@guarded
+        if (deferDigest()) return@guarded
         val updates = data.updates()
         val announced = deliveredIds(data.currentReceipts(), updates) { postDigest(updates, silent = false) }
         if (updates.isEmpty()) manager.cancel(1)

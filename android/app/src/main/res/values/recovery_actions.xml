@@ -13,4 +13,7 @@
     <string name="short_retry">Use shorter passages from the beginning</string>
     <string name="no_picker">File picker unavailable. Read the selected stories here.</string>
     <string name="withheld_translation">Translation failed validation. Showing the original.</string>
+    <string name="history_gap">Some earlier reports are unavailable.</string>
+    <string name="headline_preview">Only headlines are available. An article needs a quotable passage.</string>
+    <string name="group_signals">Group posts by linked story</string>
 </resources>

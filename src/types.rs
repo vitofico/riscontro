@@ -25,6 +25,8 @@ pub struct Source {
     pub update_only: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retrospective: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub occurrence_date: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clipped_title: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -157,6 +159,8 @@ pub struct Event {
     pub possible_predecessors: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub more_history: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub history_gap: bool,
     #[serde(default)]
     pub topic_key: String,
     #[serde(default)]

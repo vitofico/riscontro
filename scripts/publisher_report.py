@@ -10,6 +10,7 @@ def weekly(rows, start):
     by_url, desks, channels = defaultdict(set), defaultdict(set), defaultdict(set)
     origins, authors, languages, access = defaultdict(set), defaultdict(set), defaultdict(set), Counter()
     coverage, sessions, summaries = defaultdict(set), defaultdict(set), defaultdict(Counter)
+    locality = defaultdict(set)
     for r in rows:
         day, endpoint, url, outlet = r["day"], r["endpoint"], r["canonical"], r["outlet"]
         if not url or not endpoint:
@@ -21,7 +22,11 @@ def weekly(rows, start):
         sessions[endpoint].add(day)
         if r.get("origin") not in (None, "", "unknown"):
             origins[r["origin"]].add(outlet)
-        authors[r.get("reportingRegion") or "unknown"].add(url)
+        region = r.get("reportingRegion") or "unknown"
+        authors[region].add(url)
+        target = r.get("subjectRegion")
+        locality[url].add("unknown" if not target or target=="unknown" or region=="unknown"
+                          else "local" if region==target else "foreign")
         languages[(r.get("originalLanguage") or "unknown", r["language"])].add(url)
         status = r.get("access", "unknown")
         if status not in {"free", "registration", "blocked", "unknown"}:
@@ -44,9 +49,15 @@ def weekly(rows, start):
                     retainedTopicFraction=(len(coverage)-len(lost))/len(coverage),
                     lostTopics=lost, quietWeekdays=[str(d) for d in weekdays
                     if d.weekday() < 5 and str(d) not in sessions[endpoint]],
-                    sampledAccess={s:n for (e,s),n in access.items() if e == endpoint},
+                    observedDays=len(sessions[endpoint]), lostVolume=unique,
+                    retainedVolume=len(by_url)-unique,
+                    sampledAccess={s:access[endpoint,s] for s in ("free","registration","blocked","unknown")},
                     summaries={d:v for (e,d),v in summaries.items() if e == endpoint})
-    return dict(observedDays=len({r["day"] for r in rows}), withheld=largest,
+    locations=Counter(next(iter(values)) if len(values)==1 else "unknown" for values in locality.values())
+    days={r["day"] for r in rows}
+    return dict(observedDays=len(days), withheld=largest,
+                missingDays=[str(start+timedelta(days=i)) for i in range(7) if str(start+timedelta(days=i)) not in days],
+                reportingLocality={k:locations[k] for k in ("local","foreign","unknown")},
                 lostTopics=sorted(set(coverage) - {r["topic"] for r in kept}),
                 lostVolume=len(set(by_url) - {r["canonical"] for r in kept}),
                 channels=sorted(map(impact, channels), key=lambda r: (-r["unique"],r["endpoint"])),

@@ -8,7 +8,11 @@ fn word(raw: &str) -> &str {
     match raw {
         "lagerhalle" | "lagerhaus" | "entrepôt" => "warehouse",
         "effondrement" | "effondre" | "effondree" | "eingestürzt" | "einsturz" => "collapse",
-        "kenia" => "kenya",
+        "kenia" | "kenyan" | "kenyans" | "keniano" | "keniana" | "keniota" | "kenianisch" => {
+            "kenya"
+        }
+        "ghanaian" | "ghanaians" | "ghanese" | "ghanesen" | "ghanesi" | "ghaneen" | "ghanes"
+        | "ghanesa" => "ghana",
         "etiopia" | "ethiopie" => "ethiopia",
         "marocco" | "marruecos" | "maroc" => "morocco",
         "algerie" | "argelia" => "algeria",

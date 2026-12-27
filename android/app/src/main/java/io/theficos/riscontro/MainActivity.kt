@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.*
 import java.util.Locale
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 
 // Keep the Activity as LocalContext so permission launchers and browser
 // intents remain available. Dialogs also inherit this reader-specific locale.
@@ -72,19 +73,31 @@ class MainActivity : ComponentActivity() {
     private var inbox by mutableIntStateOf(0)
     private val reader get() = (application as Riscontro).reader
     override fun onCreate(savedInstanceState: Bundle?) {
+        val started = android.os.SystemClock.elapsedRealtime()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handle(intent)
         setContent {
             val screen by reader.state.collectAsStateWithLifecycle()
+            LaunchedEffect(Unit) {
+                val tag = "RiscontroPerf"
+                if (android.util.Log.isLoggable(tag, android.util.Log.DEBUG)) {
+                    snapshotFlow { screen.ready }.first { it }
+                    withFrameNanos { }
+                    android.util.Log.d(tag, "ready_frame_ms=" + (android.os.SystemClock.elapsedRealtime() - started))
+                }
+            }
             ReaderLanguage(if (screen.snapshot.followSystem == true) "" else screen.snapshot.profile.language) {
                 ReaderTheme {
                     Surface(Modifier.fillMaxSize()) {
                         Column(Modifier.safeDrawingPadding().imePadding()) {
                             val percent = screen.progress
                             if (percent != null && screen.foreground) {
-                                if (percent < 0) LinearProgressIndicator(Modifier.fillMaxWidth())
-                                else LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+                                if (percent < 0) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
+                                else LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
+                                    liveRegion = LiveRegionMode.Polite
+                                    progressBarRangeInfo = ProgressBarRangeInfo((percent.coerceIn(0,100) / 25) * .25f, 0f..1f, 3)
+                                })
                                 TextButton({ reader.stopDownload() }) {
                                     Text(tr(R.string.cancel_transfer) + if (percent < 0) "" else " · $percent%")
                                 }
@@ -115,6 +128,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+    override fun onDestroy() {
+        if (isFinishing && !isChangingConfigurations && reader.state.value.foreground) reader.stopDownload()
+        super.onDestroy()
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -321,7 +338,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
             previousCoverage = coverage
         }
     }
-    val tracking = exposures.takeIf { tab == Section.TODAY && current == null && !account && !leads &&
+    val tracking = exposures.takeIf { screen.problem == null && screen.progress == null && screen.retryEdits.isEmpty() && tab == Section.TODAY && current == null && !account && !leads &&
         !snapshot.profile.paused && !snapshot.profile.chronological && !screen.busy }
     val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(NotificationManager::class.java) }
@@ -558,7 +575,7 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                                     })
                                 StoryExtract(story, display, if (lead) 4 else if (compact) 2 else 3)
                                 CardStatus(story, snapshot.profile)
-                                if (tab == Section.TODAY && !compact) TextButton({
+                                if (tab == Section.TODAY) TextButton({
                                     exposures.reset()
                                     dismissed = dismissed + story.id
                                 }) { Text(tr(R.string.dismiss_story)) }

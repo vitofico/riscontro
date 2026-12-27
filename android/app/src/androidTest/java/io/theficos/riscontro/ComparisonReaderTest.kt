@@ -92,6 +92,81 @@ class ComparisonReaderTest {
         edition = Edition(stories.toList(), Budget(0, 10, 0), route = "mock", live = true, managed = true)
     ), ready = true)
 
+    @Test fun pendingExportSurvivesRecreationAndRejectsChangedVersion() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val start=sample(park).snapshot
+            val data=start.copy(profile=start.profile.copy(saved=listOf(park.id)))
+            val request=ExportRequest(data.session!!,mapOf(park.id to park.version),"en")
+            scenario.onActivity { (it.application as Riscontro).reader.pendingExport.value=request }
+            scenario.recreate()
+            scenario.onActivity {
+                val reader=(it.application as Riscontro).reader
+                try {
+                    val restored=reader.pendingExport.value!!
+                    assertEquals(listOf(park),data.resolveExport(restored))
+                    assertNull(data.copy(edition=data.edition!!.copy(events=listOf(park.copy(version=2)))).resolveExport(restored))
+                } finally { reader.pendingExport.value=null }
+            }
+        }
+    }
+
+    @Test fun retryPendingPreferencesInsideSettings() {
+        val db=androidx.room.Room.inMemoryDatabaseBuilder(
+            InstrumentationRegistry.getInstrumentation().targetContext, ReaderDb::class.java).build()
+        try {
+            val dao=db.vault()
+            val sql=db.openHelper.writableDatabase
+            val iv=ByteArray(12)
+            val edit=Edit("saved", "park", true)
+            val initial=sample(park)
+            val pending=initial.snapshot.edit(edit)
+            val bytes=json.encodeToString(Snapshot.serializer(),pending).toByteArray()
+            sql.execSQL("CREATE TRIGGER reject_write BEFORE INSERT ON VaultRow BEGIN SELECT RAISE(ABORT, 'fixture full'); END")
+            assertTrue(runCatching { dao.put(iv,bytes) }.isFailure)
+            val retry=java.util.concurrent.CountDownLatch(1)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val reader=(activity.application as Riscontro).reader
+                    activity.setContent {
+                        ReaderLanguage("en") {
+                            ReaderSettings(reader, initial.copy(retryEdits=listOf(edit),problem=R.string.vault_unsaved),
+                                true, {}, retryChanges={ retry.countDown() }) {}
+                        }
+                    }
+                }
+                awaitText("Retry saving changes")
+                sql.execSQL("DROP TRIGGER reject_write")
+                tap("Retry saving changes")
+                assertTrue(retry.await(5,java.util.concurrent.TimeUnit.SECONDS))
+                dao.put(iv,bytes)
+                assertEquals(listOf("park"),json.decodeFromString<Snapshot>(joinRows(dao.get()).decodeToString()).profile.saved)
+            }
+        } finally { db.close() }
+    }
+
+    @Test fun oversizedDismissalDoesNotLearnASkip() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader=(activity.application as Riscontro).reader
+                activity.setContent {
+                    val density=LocalDensity.current
+                    ReaderLanguage("en") {
+                        CompositionLocalProvider(LocalDensity provides Density(density.density,2f)) {
+                            Newspaper(reader,sample(park.copy(title="Long headline ".repeat(20))),0) {}
+                        }
+                    }
+                }
+            }
+            repeat(10) { if(find("Hide for now")==null) swipe(true) }
+            tap("Hide for now")
+            awaitGone("Hide for now")
+            val exposure=Exposure()
+            assertFalse(exposure.qualifies("park",400,1200))
+            exposure.observe(emptySet(),5000,true)
+            assertTrue(exposure.opened("another").isEmpty())
+        }
+    }
+
     @Test fun declinedDecimalTranslationShowsOriginalWithWarning() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->

@@ -487,18 +487,28 @@ fn validate(
                 text: quote.into(),
             });
             events.insert(report.event);
-            direct |= !report.context_only;
+            let order = report.context_only
+                && report.primary
+                && report.role == "government"
+                && guards::issued_order(quote, report.date)
+                && text.trim() == quote.trim()
+                && !guards::present_action(text);
+            direct |= !report.context_only || order;
             if !report.context_only {
                 stated_approval.extend(approval(quote));
             }
             correction |= !report.context_only && explicit_correction(quote);
             let origin = report.origin.trim().to_lowercase();
             let numbers_in_quote = numbers(quote, report.language);
-            if kind == "correction"
-                && !report.context_only
-                && explicit_correction(quote)
-                && numbers_in_quote.len() >= 2
-            {
+            if kind == "correction" && !report.context_only && !numbers_in_quote.is_empty() {
+                let sequence = guards::ordered_figures(quote);
+                if sequence.len() >= 2
+                    && !guards::ordered_figures(text)
+                        .windows(sequence.len())
+                        .any(|w| w == sequence)
+                {
+                    return Err(INVALID);
+                }
                 revised.extend(numbers_in_quote.iter().cloned());
             }
             if crate::markets::guidance(quote) || crate::markets::guidance(report.title) {
@@ -557,7 +567,10 @@ fn validate(
             numbers(text, lang)
         };
         if sources.is_empty()
-            || (!direct && (approval(text).is_some() || guards::present_action(text)))
+            || (!direct
+                && (approval(text).is_some()
+                    || guards::present_action(text)
+                    || guards::current_assertion(text)))
             || (kind == "correction" && (!correction || !revised.is_subset(&quantities)))
             || approval(text)
                 .is_some_and(|p| stated_approval.contains(&!p) && !stated_approval.contains(&p))

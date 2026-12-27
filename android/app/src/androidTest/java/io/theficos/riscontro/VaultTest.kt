@@ -108,6 +108,32 @@ class VaultTest {
         }
     }
 
+    @Test fun projectionSizeAndEviction() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val vault=Vault(context,"launch.db","riscontro.test.launch")
+        val file=java.io.File(context.cacheDir,"launch.db.current")
+        val item=Story("current",1,"Report","2026-03-01","Local","IT",emptyList(),summary="x".repeat(4096))
+        val current=Snapshot(edition=Edition(listOf(item),Budget(1,10,50)))
+        val runtime=Runtime.getRuntime()
+        fun heap()=runtime.totalMemory()-runtime.freeMemory()
+        try {
+            var size=0L
+            for (count in listOf(1,25,100,500)) {
+                vault.write(current.copy(archived=List(count){item.copy(id="old"+it)}))
+                if (size==0L) size=file.length()
+                assertEquals(size,file.length())
+                System.gc()
+                val base=heap()
+                val start=System.nanoTime()
+                assertEquals(current,vault.currentEdition())
+                android.util.Log.i("RiscontroBench","archive=$count projection=$size heap_delta="+(heap()-base)+" restore_us="+(System.nanoTime()-start)/1000)
+                assertTrue(file.delete())
+                assertNull(vault.currentEdition())
+                assertEquals(count,vault.read().archived.size)
+            }
+        } finally { vault.erase() }
+    }
+
     @Test fun fullArchivePeakAndReopen() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val vault = Vault(context, "capacity.db", "riscontro.test.capacity")

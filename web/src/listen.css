@@ -77,3 +77,6 @@
   max-width: 100%;
   border-bottom: 1px solid var(--rule-strong);
 }
+
+.listen .voice-queue { max-height: min(52dvh, 30rem); overflow-y: auto; overscroll-behavior: contain; }
+.listen .follow-voice[aria-pressed=true] { color:var(--green); background:var(--mint); }

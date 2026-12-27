@@ -13,4 +13,7 @@
     <string name="short_retry">Utiliser des passages plus courts depuis le début</string>
     <string name="no_picker">Sélecteur indisponible. Lisez ici les articles choisis.</string>
     <string name="withheld_translation">Traduction non validée. Affichage du texte original.</string>
+    <string name="history_gap">Certains articles précédents sont indisponibles.</string>
+    <string name="headline_preview">Seuls les titres sont disponibles. Il faut un extrait à citer pour un article.</string>
+    <string name="group_signals">Regrouper les publications par article</string>
 </resources>
