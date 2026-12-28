@@ -5,7 +5,7 @@ import {elapsedUpdates} from "./data";
 import { diagnostics, suggestions, searchHit } from "./query";
 import { ReadingBar } from "./ReadingBar";
 import { focusRegion, moveFocus } from "./navigation";
-import { EditionFilters, CardStatus } from "./EditionFilters";
+import { EditionFilters, CardStatus, ReadCheck, readingState } from "./EditionFilters";
 import { editionCopy } from "./editionCopy";
 import { initialRefinements, refineEdition, refinementCount, topicLabels } from "./editionFilter";
 import { SocialDesk, Signal } from "./SocialDesk";
@@ -1414,14 +1414,15 @@ function App({ access }: { access: Access }) {
               {!detail && alert}
               {emptyResults}
               <ol className="reader-list" role="list">
-                {cards.map((e, index) => (
-                  <li key={e.id}>
+                {cards.map((e, index) => {
+                  const state = readingState(profile, e);
+                  return <li key={e.id}>
                     <button
                       key={e.id}
                       className="card"
                       id={"card-" + index}
                       data-story={e.id}
-                      data-finished={!unfinished(profile,e) && lastRead(profile,e)?.version === (e.read_version ?? e.version)}
+                      data-finished={state === "read"}
                       aria-labelledby={"card-title-" + index}
                       aria-describedby={"card-info-" + index + " card-meta-" + index}
                       aria-current={e.id === story?.id}
@@ -1429,6 +1430,7 @@ function App({ access }: { access: Access }) {
                     >
                       <div>
                         <div className="kicker" id={"card-info-" + index}>
+                          {state === "read" && <ReadCheck lang={lang} />}
                           {live &&
                             scope === "all" &&
                             storyDay(e) !== day &&
@@ -1482,13 +1484,13 @@ function App({ access }: { access: Access }) {
                           ) : (
                             e.sources.length + " " + t("sources").toLowerCase()
                           )}
-                          <CardStatus story={e} lang={lang} profile={profile} />
+                          <CardStatus story={e} lang={lang} profile={profile} state={state} />
                         </small>
                       </div>
                       {!live && <Artwork id={e.id} small />}
                     </button>
-                  </li>
-                ))}
+                  </li>;
+                })}
               </ol>
               {feed.length > 40 && <div className="batch">
                 <small>{cards.length} / {feed.length}</small>
@@ -1535,7 +1537,7 @@ function App({ access }: { access: Access }) {
                 >
                   {story.title}
                 </h1>
-                {detail&&<div className="read-state" role="status"><CardStatus story={story} profile={profile} lang={lang}/></div>}
+                {detail&&<div className="read-state" role="status"><CardStatus story={story} profile={profile} lang={lang} state={readingState(profile, story)} reader/></div>}
                 {live && (
                   <small className="byline">
                     {originalUrl ? (
