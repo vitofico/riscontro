@@ -36,23 +36,24 @@ pub fn relate(posts: &mut [Value], events: &[Event]) {
     if posts.is_empty() {
         return;
     }
-    let mut index: HashMap<String, Vec<usize>> = HashMap::new();
     let mut titles = Vec::new();
     for e in events {
         for title in std::iter::once(&e.title)
             .chain(e.sources.iter().filter(|s| !s.social).map(|s| &s.title))
         {
-            let keys = lead_terms(title);
-            for k in &keys {
-                index.entry(k.clone()).or_default().push(titles.len());
-            }
             titles.push((
                 &e.id,
-                keys,
+                lead_terms(title),
                 years(title),
                 identifiers(title),
                 incident_dates(title),
             ));
+        }
+    }
+    let mut index: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, title) in titles.iter().enumerate() {
+        for key in &title.1 {
+            index.entry(key).or_default().push(i);
         }
     }
     for p in posts {
@@ -64,19 +65,21 @@ pub fn relate(posts: &mut [Value], events: &[Event]) {
         let dates = years(text);
         let explicit = incident_dates(text);
         let retrospective = crate::live::retrospective(text);
-        let mut hits = HashMap::<usize, usize>::new();
+        let mut hits = vec![0; titles.len()];
         for key in &keys {
             if key.chars().all(char::is_numeric) {
                 continue;
             }
-            if let Some(matches) = index.get(key) {
+            if let Some(matches) = index.get(key.as_str()) {
                 for &i in matches {
-                    *hits.entry(i).or_default() += 1;
+                    hits[i] += 1;
                 }
             }
         }
         let mut scores: Vec<_> = hits
             .into_iter()
+            .enumerate()
+            .filter(|&(_, n)| n >= 3)
             .filter_map(|(i, n)| {
                 let (id, ref terms, ref incident, ref ids, ref days) = titles[i];
                 if !explicit.is_empty()
@@ -95,9 +98,9 @@ pub fn relate(posts: &mut [Value], events: &[Event]) {
                 let score = 200 * n / (keys.len() + size);
                 let distinctive = keys
                     .intersection(terms)
-                    .filter(|k| index[*k].len() * 3 < titles.len())
+                    .filter(|k| index[k.as_str()].len() * 3 < titles.len())
                     .count();
-                (n >= 3 && score >= 35).then_some((score + distinctive.min(5) * 6, n, id, i))
+                (score >= 35).then_some((score + distinctive.min(5) * 6, n, id, i))
             })
             .collect();
         scores.sort_unstable_by(|a, b| b.cmp(a));

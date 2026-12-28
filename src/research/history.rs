@@ -99,14 +99,16 @@ pub(super) fn earlier_step(seed: &Source, report: &Source) -> bool {
         return false;
     }
     let shared: TitleTerms = a.intersection(&b).cloned().collect();
+    if shared.len() < 3 {
+        return false;
+    }
     let proper: TitleTerms = seed
         .title
         .split(|c: char| !c.is_alphabetic())
         .filter(|w| w.starts_with(char::is_uppercase))
         .flat_map(coverage_terms)
         .collect();
-    shared.len() >= 3
-        && !proper.is_disjoint(&shared)
+    !proper.is_disjoint(&shared)
         && !expansion::subject_only(&a, &b, &report.title, shared.len())
         // A more detailed account of the same step across midnight
         // still belongs in current coverage.

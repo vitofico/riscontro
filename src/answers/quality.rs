@@ -227,10 +227,6 @@ fn teaser(sentence: &str) -> bool {
     .any(|phrase| lower.contains(phrase))
 }
 
-fn reference(p: &Passage<'_>) -> bool {
-    p.context_only
-}
-
 fn independent(a: &Passage<'_>, b: &Passage<'_>) -> bool {
     let mut origins = Reporting::default();
     for p in [a, b] {
@@ -251,7 +247,7 @@ pub(super) fn enough(items: &[Passage<'_>], current: &str) -> bool {
         .filter(|p| p.event == current || p.event == "web-background")
     {
         let detail = Detail::from(p);
-        if reference(p) {
+        if p.context_only {
             if detail.substantial() {
                 let subject = p.encyclopedia.then(|| coverage_terms(p.title));
                 context.push((

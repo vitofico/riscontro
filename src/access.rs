@@ -48,7 +48,7 @@ struct User {
     linked: bool,
 }
 
-fn flag(name: &str, default: bool) -> std::result::Result<bool, String> {
+pub(crate) fn flag(name: &str, default: bool) -> std::result::Result<bool, String> {
     match env::var(name).as_deref() {
         Ok("true") => Ok(true),
         Ok("false") => Ok(false),

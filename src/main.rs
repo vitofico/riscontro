@@ -889,14 +889,6 @@ fn database(adapter: String) -> std::result::Result<Database, &'static str> {
     Ok(db)
 }
 
-fn operator_flag(name: &str) -> std::result::Result<bool, String> {
-    match env::var(name).as_deref() {
-        Ok("true") | Err(env::VarError::NotPresent) => Ok(true),
-        Ok("false") => Ok(false),
-        _ => Err(format!("{name} must be true or false")),
-    }
-}
-
 fn managed_token() -> std::result::Result<Option<Arc<String>>, &'static str> {
     let direct = env::var("SVINCOLO_TOKEN")
         .ok()
@@ -971,9 +963,9 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .parse()?;
 
     let managed = managed_token()?;
-    let schedule_enabled = operator_flag("SCHEDULE_ENABLED")?;
+    let schedule_enabled = access::flag("SCHEDULE_ENABLED", true)?;
     let _ = briefing::defaults();
-    let auto_migrate = operator_flag("RISCONTRO_AUTO_MIGRATE")?;
+    let auto_migrate = access::flag("RISCONTRO_AUTO_MIGRATE", true)?;
     if managed.is_some() && connection.is_none() {
         return Err("Managed inference requires a route".into());
     }
@@ -1024,7 +1016,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         connection,
         managed,
     };
-    if app.db.live && std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() == Ok("true") {
+    if app.db.live && translation::enabled() {
         workers.spawn(translation::warm(app.db.clone()));
     }
     if app.db.live {

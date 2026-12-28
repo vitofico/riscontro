@@ -97,8 +97,12 @@ fn warm_cycle_advances_by_distinct_inputs_and_json_bytes() {
     assert!(serde_json::to_vec(&entries[first]).unwrap().len() <= 3_000_000);
 }
 
+pub(crate) fn enabled() -> bool {
+    std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() == Ok("true")
+}
+
 async fn translations(events: &[Event], lang: &str, warm: Option<usize>) -> Option<Texts> {
-    if std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() != Ok("true") || !supported(lang) {
+    if !enabled() || !supported(lang) {
         return None;
     }
     let eligible = events
@@ -171,7 +175,7 @@ async fn translations(events: &[Event], lang: &str, warm: Option<usize>) -> Opti
 pub(crate) struct HeadlineCache(Texts);
 impl HeadlineCache {
     pub async fn update(&mut self, sources: &[crate::types::Source]) -> crate::live::Pivot {
-        if std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() != Ok("true") {
+        if !enabled() {
             return Default::default();
         }
         let current: BTreeSet<_> = sources
@@ -207,7 +211,7 @@ impl HeadlineCache {
 // Restricted research stays on the loopback worker. Only request permitted
 // titles, never previews, links, or the user's search terms.
 pub(crate) async fn matching_titles(event: &Event, lang: &str) -> Vec<String> {
-    if std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() != Ok("true") || !supported(lang) {
+    if !enabled() || !supported(lang) {
         return vec![];
     }
     let entries = event
@@ -235,7 +239,7 @@ pub(crate) async fn present_leads(posts: &mut Vec<serde_json::Value>, lang: &str
     if lang != "it" {
         return;
     }
-    let texts = if std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() == Ok("true") {
+    let texts = if enabled() {
         let entries = posts
             .iter()
             .filter_map(|p| Some((p["lang"].as_str()?, lang, p["title"].as_str()?)))
@@ -445,9 +449,7 @@ pub(crate) async fn source_reading<'a>(
         .take(12)
         .collect();
     let mut rejected = BTreeSet::new();
-    let translations = if supported(lang)
-        && std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() == Ok("true")
-    {
+    let translations = if supported(lang) && enabled() {
         checked_lookup(
             choices
                 .iter()
@@ -674,7 +676,7 @@ pub(crate) async fn citations(
     context: &[Event],
     lang: &str,
 ) {
-    if !supported(lang) || std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() != Ok("true") {
+    if !supported(lang) || !enabled() {
         return;
     }
     let langs: HashMap<_, _> = std::iter::once(event)
@@ -1051,7 +1053,7 @@ pub(crate) async fn proof_texts(
         .filter(|s| supported(&s.lang) && s.lang != lang)
         .map(|s| (s.lang.as_str(), lang, s.text.as_str()))
         .collect();
-    let translations = if std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() == Ok("true") {
+    let translations = if enabled() {
         lookup(entries).await.unwrap_or_default()
     } else {
         Texts::new()
