@@ -46,3 +46,16 @@ test("a previous day's stronger account does not displace today's report", () =>
   const earlier = {...first,date:"2026-02-28",sources:[...first.sources,{...first.sources[0],outlet:"Second"}]};
   expect(coverageIndex([repeat,earlier],empty).get("incident")?.lead).toBe(repeat);
 });
+
+test("use the most recent visit and skip superseded details unless corrected",()=>{
+  const latest = {...profile,read:{...profile.read,
+    b:{...profile.read.a,ids:["b"],at:Date.parse(date+"T13:00:00Z")}}};
+  const news = report("new","decision","14");
+  for (const [specific,vague] of [["result","forecast"],["toll-21","toll-"],["death-2","death-"]]) {
+    const rows=[first,report("b",specific,"11"),report("c","search","12"),report("d",vague,"15"),news];
+    expect(coverageIndex(rows,latest).get("incident")?.updates).toEqual([news]);
+    expect(coverageIndex(rows,profile).get("incident")?.updates).toContain(rows[2]);
+    const correction={...rows[3],id:"a",version:2};
+    expect(coverageIndex([...rows.slice(1,3),correction],latest).get("incident")?.updates).toEqual([correction]);
+  }
+});

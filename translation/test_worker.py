@@ -7,6 +7,35 @@ import worker
 
 
 class WorkerTest(unittest.TestCase):
+    def test_ambiguous_headlines(self):
+        self.assertEqual(worker.prepare("en_it","Student-backed candidate wins"),
+                         "candidate supported by students wins")
+        self.assertEqual(worker.prepare("en_es","Student-backed candidate wins"),
+                         "Student-backed candidate wins")
+        self.assertTrue(worker.uncertain("en_it","Student-backed candidate wins","Vince uno studente"))
+        self.assertFalse(worker.uncertain("en_it","Student-backed candidate wins",
+                                          "Vince il candidato sostenuto dagli studenti"))
+        self.assertTrue(worker.uncertain("en_it","Explosions after strikes","Esplosioni dopo gli scioperi"))
+        self.assertFalse(worker.uncertain("en_it","Rail strike begins","Inizia lo sciopero ferroviario"))
+        self.assertTrue(worker.uncertain("en_it","A 'precision' strike against a base","Precisione contro una base"))
+        self.assertTrue(worker.uncertain("es_en","Pide a los que no irán que voten","Asks them not to go"))
+        self.assertFalse(worker.uncertain("es_en","Pide a los que no irán que voten",
+                                          "Asks those who will not go to vote"))
+
+    def test_negation_retry_is_bounded_and_rechecked(self):
+        from types import SimpleNamespace
+        processor = SimpleNamespace(encode=lambda t, **kw: [t], decode=lambda tokens: tokens[0])
+        attempts = []
+        def predict(batch, beam_size, **kw):
+            attempts.append((beam_size,len(batch)))
+            return [SimpleNamespace(hypotheses=[[text]]) for text in
+                    (["Asks them not to go"] * 3 if beam_size == 1 else
+                     ["Asks those who will not go to vote", "Asks them not to go"])]
+        with patch("worker.engine",return_value=(processor,SimpleNamespace(translate_batch=predict))):
+            self.assertEqual(worker.translate("es_en",["Pide a los que no irán que voten"]*3),
+                             ["Asks those who will not go to vote","",""])
+        self.assertEqual(attempts,[(1,3),(5,2)])
+
     def test_denial_and_intent_on_each_leg(self):
         for phrase in ("Nexa Biotech smentito", "Nexa Biotech desmintió", "Nexa Biotech geplant",
                        "Nexa Biotech prévoit", "Nexa Biotech planned"):

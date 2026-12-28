@@ -1594,7 +1594,7 @@ function App({ access }: { access: Access }) {
                   </p>
                 )}
                 {activeGroup && !(profile.soften && activeGroup.members.some(sensitive)) &&
-                  <EventCoverage key={story.id} group={activeGroup} current={story} lang={lang} open={choose}/>}
+                  <EventCoverage key={JSON.stringify([story.id,profile.clearAt,profile.paused,profile.retention])} group={activeGroup} current={story} lang={lang} open={choose}/>}
                 {detail && !profile.paused && earlier && earlier.version !== (story.read_version ?? story.version) &&
                   <ReturnNews key={JSON.stringify([story.id,story.version,lang])} ask={edition.route&&!localOnly?{api,allowed,busy,run,token:needsToken?token:"",
                   onBudget:budget=>setEdition(old=>old&&{...old,budget})}:undefined} story={story} earlier={earlier} lang={lang} jump={jump}/>}

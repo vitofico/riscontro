@@ -14,6 +14,17 @@ class EventCoverageTest {
     private val copy = report("b","strike","11",2)
     private val updated = report("c","response","12")
     private val read = Profile(read=mapOf("a" to Cursor(Instant.parse(date+"T10:00:00Z").toEpochMilli(),1,date,listOf("a"))))
+    @Test fun latestVisitSkipsSupersededDetailsUnlessCorrected() {
+        val latest = read.copy(read=read.read + ("b" to Cursor(Instant.parse(date+"T13:00:00Z").toEpochMilli(),1,date,listOf("b"))))
+        val news = report("new","decision","14")
+        for ((specific,vague) in listOf("result" to "forecast","toll-21" to "toll-","death-2" to "death-")) {
+            val rows = listOf(first,report("b",specific,"11"),updated,report("d",vague,"15"),news)
+            assertEquals(listOf(news),coverageIndex(rows,latest).getValue("incident").updates)
+            assertTrue(updated in coverageIndex(rows,read).getValue("incident").updates)
+            val correction = rows[3].copy(id="a",version=2)
+            assertEquals(listOf(correction),coverageIndex(listOf(rows[1],updated,correction),latest).getValue("incident").updates)
+        }
+    }
     @Test fun repetitionDoesNotReopenAnEvent() {
         val group = coverageIndex(listOf(first,copy),read).getValue("incident")
         assertTrue(group.caughtUp)

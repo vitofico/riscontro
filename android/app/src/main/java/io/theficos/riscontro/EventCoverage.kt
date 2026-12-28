@@ -20,7 +20,9 @@ internal fun coverageIndex(stories: List<Story>, profile: Profile): Map<String,C
     return stories.filter { it.episode != null }.groupBy { it.episode!!.key }.filterValues { it.size > 1 }.mapValues { (_, rows) ->
         val times = rows.associate { it.id to it.publicationMillis() }
         val ordered = rows.sortedByDescending { times[it.id] }
-        val cursor = rows.mapNotNull { it.lastCursor(profile) }.minOfOrNull { it.at }
+        val cursor = rows.mapNotNull { it.lastCursor(profile) }.maxOfOrNull { it.at }
+        val known = ordered.filter { cursor != null && times.getValue(it.id) <= cursor }
+            .map { it.episode!!.step }.toSet()
         val updates = mutableListOf<Story>()
         val steps = ordered.groupBy { it.episode!!.step }.values.mapNotNull { reports ->
             val revised = reports.firstOrNull { s -> s.lastCursor(profile)?.let { it.version != s.readingVersion } == true }
@@ -32,7 +34,10 @@ internal fun coverageIndex(stories: List<Story>, profile: Profile): Map<String,C
                     row.sources.filterNot { it.social }.distinctBy { it.outlet.lowercase() }.size
                 } ?: first
             } else first
-            if (revised != null || (cursor != null && !read && times.getValue(reports.last().id) > cursor)) updates.add(representative)
+            val step = first.episode.step
+            val superseded = (step == "forecast" && "result" in known) ||
+                ((step == "death-" || step == "toll-") && known.any { it != step && it.startsWith(step) })
+            if (revised != null || (cursor != null && !read && !superseded && times.getValue(reports.last().id) > cursor)) updates.add(representative)
             representative
         }
         val lead = steps.maxByOrNull { it.episode!!.rank } ?: ordered.first()
@@ -69,9 +74,9 @@ internal fun CoverageLabel(group: Coverage, language: String) {
 internal fun EventCoverage(story: Story, group: Coverage, language: String, open: (String) -> Unit) {
     val labels = EditionLabels(language)
     val key = story.id
-    var view by rememberSaveable(key) { mutableStateOf("") }
-    var limit by rememberSaveable(key) { mutableIntStateOf(8) }
     val updates = group.updates.filterNot { it.id == key }
+    var view by rememberSaveable(key) { mutableStateOf(if (updates.isEmpty()) "" else "onlyUpdates") }
+    var limit by rememberSaveable(key) { mutableIntStateOf(3) }
     val tabs = mapOf("onlyUpdates" to updates, "developments" to group.developments.takeIf { it.size > 1 }.orEmpty(), "allCoverage" to group.members)
     Column(Modifier.fillMaxWidth()) {
         HorizontalDivider()

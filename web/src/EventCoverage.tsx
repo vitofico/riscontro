@@ -35,7 +35,8 @@ export function coverageIndex(rows: Story[], profile: Profile) {
     if (members.length < 2) continue;
     const stamp = new Map(members.map(s => [s, published(s)]));
     members.sort((a,b) => stamp.get(b)! - stamp.get(a)!);
-    const cursor = Math.min(...members.map(s => lastRead(profile,s)?.at ?? Infinity));
+    const cursor = Math.max(...members.map(s => lastRead(profile,s)?.at ?? -Infinity));
+    const known = new Set(members.filter(s => stamp.get(s)! <= cursor).map(s => s.episode!.step));
     const developments: Story[] = [], updates: Story[] = [];
     for (const reports of buckets(members, "step").values()) {
       const revised = reports.find(s => {
@@ -51,7 +52,10 @@ export function coverageIndex(rows: Story[], profile: Profile) {
       const main = first.episode!.rank === 2 ? reports.reduce((best,s) =>
         s.date === first.date && support(s) > support(best) ? s : best) : first;
       developments.push(revised ?? main);
-      if (revised || (Number.isFinite(cursor) && !read && stamp.get(reports[reports.length-1])! > cursor))
+      const step = first.episode!.step;
+      const superseded = (step === "forecast" && known.has("result")) ||
+        ((step === "death-" || step === "toll-") && [...known].some(k => k !== step && k.startsWith(step)));
+      if (revised || (Number.isFinite(cursor) && !read && !superseded && stamp.get(reports[reports.length-1])! > cursor))
         updates.push(revised ?? main);
     }
     const lead = developments.find(s => s.episode!.rank === 2) ?? developments[0] ?? members[0];
@@ -96,15 +100,19 @@ export function EventCoverage({group,lang,current,open}:{
   group:Coverage;lang:Language;current:Story;open:(id:string)=>void;
 }) {
   const t=editionCopy(lang);
-  const updates = group.updates.filter(s => s.id !== current.id);
-  const [tab,setTab]=useState("");
-  const [limit,setLimit]=useState(8);
+  // Reading this report advances the cursor. Keep this visit's recap open
+  // while resolving headlines only from the currently visible edition.
+  const [atOpen] = useState(() => new Set(group.updates.map(s => s.id)));
+  const recap = group.members.filter(s => atOpen.has(s.id));
+  const updates = recap.filter(s => s.id !== current.id);
+  const [tab,setTab]=useState(updates.length ? "onlyUpdates" : "");
+  const [limit,setLimit]=useState(3);
   const tabs = { onlyUpdates: updates,
     developments: group.developments.length > 1 ? group.developments : [],
     allCoverage: group.members };
   const rows=tabs[tab as keyof typeof tabs] ?? [];
   return <section className="event-coverage" aria-label={t("allCoverage")}>
-    <CoverageLabel group={group} lang={lang}/>
+    <CoverageLabel group={{...group,updates:recap}} lang={lang}/>
     <div>{(Object.keys(tabs) as (keyof typeof tabs)[]).filter(k=>tabs[k].length>0).map(k=>
       <button key={k} aria-expanded={tab===k} onClick={()=>{setTab(tab===k?"":k);setLimit(8)}}>
         {t(k)} · {tabs[k].length}
