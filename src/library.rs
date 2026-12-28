@@ -118,8 +118,9 @@ pub async fn with_snapshots(
             .filter(|(id, v)| old["read"][id.as_str()] != **v && recent(v, days, now))
             .collect();
         if !changed.is_empty() {
+            let ids: Vec<_> = changed.iter().map(|(id, _)| id.as_str()).collect();
             let events = db
-                .for_reader(owner, next["language"].as_str().unwrap_or("it"))
+                .stories(owner, next["language"].as_str().unwrap_or("it"), &ids)
                 .await?;
             for (id, cursor) in changed {
                 if let Some(event) = events.iter().find(|e| e.id == *id)
@@ -243,7 +244,7 @@ pub async fn saved(
     let Some(entry) = found else {
         return Ok(Json(Value::Null));
     };
-    let events = app.db.for_reader(&owner, &q.lang).await?;
+    let events = app.db.stories(&owner, &q.lang, &[&id]).await?;
     let Some(story) = events.iter().find(|e| e.id == id && e.version == q.version) else {
         return Ok(Json(Value::Null));
     };

@@ -154,20 +154,37 @@ impl Database {
         reader: &str,
         lang: &str,
     ) -> Result<(Vec<Event>, Option<Selection>)> {
-        let mut events = self.events(lang).await?;
+        let (mut events, selection) = self.visible(reader, lang, None).await?;
+        if selection.is_some() {
+            crate::episodes::annotate(&mut events);
+        }
+        Ok((events, selection))
+    }
+
+    async fn visible(
+        &self,
+        reader: &str,
+        lang: &str,
+        ids: Option<&[&str]>,
+    ) -> Result<(Vec<Event>, Option<Selection>)> {
+        let db = self.connect().await?;
+        let mut events = self.reports(&db, lang, ids).await?;
         if !self.live {
             return Ok((events, None));
         }
-        let row = self
-            .connect()
-            .await?
+        let row = db
             .query_opt("SELECT muted FROM readers WHERE id=$1", &[&reader])
             .await?;
         let muted = row.map(|r| r.get::<_, Vec<String>>(0)).unwrap_or_default();
         let selection = Selection::new(muted.into_iter().collect())?;
         selection.filter(&mut events, lang);
-        crate::episodes::annotate(&mut events);
         Ok((events, Some(selection)))
+    }
+
+    /// Named stories with this reader's sources. Links to stories outside
+    /// `ids` and episodes are left out.
+    pub async fn stories(&self, reader: &str, lang: &str, ids: &[&str]) -> Result<Vec<Event>> {
+        Ok(self.visible(reader, lang, Some(ids)).await?.0)
     }
 
     pub async fn for_reader(&self, reader: &str, lang: &str) -> Result<Vec<Event>> {

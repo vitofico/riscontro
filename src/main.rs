@@ -206,7 +206,6 @@ struct EditionResponse {
     live: bool,
     managed: bool,
     social: Vec<Value>,
-    social_unavailable: bool,
     social_next: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     skipped: Vec<Value>,
@@ -227,7 +226,6 @@ impl App {
         );
         let social = social.ok().and_then(Result::ok);
         let budget = budget?;
-        let unavailable = social.is_none();
         let (mut leads, social_next) = social.unwrap_or_default();
         if self.db.live {
             tokio::join!(
@@ -247,7 +245,6 @@ impl App {
             route: self.connection.as_ref().map(|c| c.1.clone()),
             live: self.db.live,
             managed: self.managed.is_some(),
-            social_unavailable: unavailable,
             social: leads,
             social_next,
             skipped: Vec::new(),
@@ -904,7 +901,6 @@ fn managed_token() -> std::result::Result<Option<Arc<String>>, &'static str> {
     if token.is_empty() || token.chars().any(char::is_control) {
         return Err("Invalid SVINCOLO_TOKEN_FILE contents");
     }
-    eprintln!("Managed credential loaded from file. Restart after rotation");
     Ok(Some(Arc::new(token.to_owned())))
 }
 
@@ -963,6 +959,9 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .parse()?;
 
     let managed = managed_token()?;
+    if env::var_os("SVINCOLO_TOKEN_FILE").is_some() {
+        eprintln!("Managed credential loaded from file. Restart after rotation");
+    }
     let schedule_enabled = access::flag("SCHEDULE_ENABLED", true)?;
     let _ = briefing::defaults();
     let auto_migrate = access::flag("RISCONTRO_AUTO_MIGRATE", true)?;

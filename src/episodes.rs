@@ -43,17 +43,29 @@ fn fold(s: &str) -> String {
         .join(" ")
 }
 fn has(text: &str, choices: &str) -> bool {
-    choices.split('|').any(|p| {
-        text.match_indices(p).any(|(i, _)| {
-            (i == 0 || text.as_bytes()[i - 1] == b' ')
-                && (i + p.len() == text.len() || text.as_bytes()[i + p.len()] == b' ')
-        })
-    })
+    scan(text, choices, b'|', true)
 }
 fn stem(text: &str, stems: &str) -> bool {
-    stems.split_whitespace().any(|prefix| {
-        text.match_indices(prefix)
-            .any(|(i, _)| i == 0 || text.as_bytes()[i - 1] == b' ')
+    scan(text, stems, b' ', false)
+}
+// Most patterns share no first byte with any word of a headline. Skip those
+// before searching, since every edition checks hundreds of them per story.
+fn scan(text: &str, choices: &str, by: u8, whole: bool) -> bool {
+    let t = text.as_bytes();
+    let mut initials = [false; 256];
+    let mut start = true;
+    for &b in t {
+        initials[b as usize] |= start;
+        start = b == b' ';
+    }
+    choices.as_bytes().split(|b| *b == by).any(|p| {
+        p.first().is_some_and(|&first| initials[first as usize])
+            && (0..t.len()).any(|i| {
+                t[i] == p[0]
+                    && (i == 0 || t[i - 1] == b' ')
+                    && t[i..].starts_with(p)
+                    && (!whole || t.get(i + p.len()).is_none_or(|b| *b == b' '))
+            })
     })
 }
 const US: &str = "usa|us|eeuu|ee uu|trump|washington|estados unidos|etats unis|stati uniti|united states|american|americani|estadounidense";
@@ -664,6 +676,15 @@ pub fn context(event: &Event, events: &[Event]) -> Vec<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn patterns_match_whole_words_or_prefixes() {
+        assert!(has("us strikes iran", "eeuu|us"));
+        assert!(has("strikes on ee uu", "ee uu|us"));
+        assert!(!has("russia strikes", "us|strike"));
+        assert!(stem("russia strikes", "attack strike"));
+        assert!(!stem("counterstrike", "strike"));
+        assert!(!has("", "us") && !stem("", "us"));
+    }
     fn event(id: &str, title: &str) -> Event {
         Event {
             id: id.into(),

@@ -190,7 +190,7 @@ pub fn reclassify(card: &mut Event, lang: &str) {
     } else {
         String::new()
     };
-    let mut tokens = std::collections::BTreeSet::new();
+    let mut tokens = std::collections::HashSet::new();
     let mut headlines = Vec::new();
     for s in &card.sources {
         tokens.extend(terms(&s.title));
@@ -235,12 +235,8 @@ pub fn reclassify(card: &mut Event, lang: &str) {
     let explicit = !places.is_empty();
     // Use secondary geography only with reinforcing contextual clues from a
     // permitted excerpt. A single mention is insufficient.
-    let excerpt = |a: &str, b: &str| {
-        card.sources.iter().any(|s| {
-            let text = normalize(&s.text);
-            text.contains(a) && text.contains(b)
-        })
-    };
+    let excerpts: Vec<_> = card.sources.iter().map(|s| normalize(&s.text)).collect();
+    let excerpt = |a: &str, b: &str| excerpts.iter().any(|t| t.contains(a) && t.contains(b));
     if has("cuba") && excerpt("bologna", "emilia") && !places.contains(&"IT") {
         places.push("IT");
     }

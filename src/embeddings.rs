@@ -28,7 +28,7 @@ impl Endpoint {
         Self::new(
             &env::var("SVINCOLO_BASE").ok()?,
             env::var("SVINCOLO_EMBEDDINGS").ok()?,
-            env::var("SVINCOLO_TOKEN").ok()?,
+            crate::managed_token().ok()??.to_string(),
             env::var("SVINCOLO_TRUSTED_ORIGIN").ok().as_deref(),
         )
     }

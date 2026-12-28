@@ -133,11 +133,7 @@ fn reconcile_ids(rows: &mut [Source], existing: Vec<(String, String, String)>) {
         {
             row.id.clone_from(id);
         } else if !reserved.insert(row.id.clone()) {
-            use sha2::{Digest, Sha256};
-            row.id = Sha256::digest(format!("reused:{}", row.url))[..12]
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
+            row.id = crate::live::digest(format!("reused:{}", row.url));
         }
     }
 }
