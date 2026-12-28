@@ -59,4 +59,32 @@ class EventCoverageTest {
         assertNull(coverageIndex(rows,late).getValue("incident").highlight)
         assertEquals(copy,coverageIndex(listOf(copy,updated),Profile()).getValue("incident").lead)
     }
+    @Test fun firstAppearanceOrdersStepsEvenWhenSourcesArriveLate() {
+        val early=report("e","response","11")
+        val latest=report("f","decision","13")
+        val repeat=report("g","response","15")
+        val padded=first.copy(sources=first.sources+report("new","strike","16").sources)
+        val rows=listOf(padded,early,latest,repeat)
+        val index=coverageIndex(rows,read)
+        val group=index.getValue("incident")
+        assertEquals(latest,group.highlight)
+        assertEquals(listOf(latest,repeat),group.updates)
+        assertEquals(listOf(padded,repeat,latest,early),group.members)
+        assertEquals(listOf(latest),groupStories(rows,index))
+        val earlier=report("z","background","08",0)
+        val previous=read.copy(read=mapOf("z" to read.read.getValue("a").copy(ids=listOf("z"))))
+        assertEquals(listOf(latest,repeat),coverageIndex(rows+earlier,previous).getValue("incident").updates)
+    }
+
+    @Test fun conciseLeadAndNoForecastAfterResult() {
+        val votes=listOf(report("a","result","11",2),report("longer","result","12",2)).map {
+            it.copy(sources=it.sources+it.sources.first().copy(id="extra",outlet="Second"))
+        }
+        val rows=votes+listOf(report("p","projection","13"),report("q","forecast","14"))
+        val group=coverageIndex(rows,Profile()).getValue("incident")
+        assertEquals(votes.first(),group.lead)
+        assertEquals(listOf(votes.first()),group.developments)
+        assertEquals(4,group.members.size)
+        assertNull(group.highlight)
+    }
 }
