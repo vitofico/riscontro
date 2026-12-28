@@ -187,10 +187,25 @@ internal class Api(
     fun sources(muted: List<String>) {
         send("/api/v1/me/sources", json.encodeToString(mapOf("muted" to muted)), true)
     }
-    fun askAcross(language: String, question: String, token: String): Across {
+    fun saved(story: Story, language: String): Synthesis? {
+        require(language in languages && Regex("[a-zA-Z0-9_-]+").matches(story.id))
+        return json.decodeFromString<Synthesis?>(send("/api/v1/events/${story.id}/saved?lang=$language&version=${story.version}").first)
+    }
+    fun changes(story: Story, language: String, earlier: Cursor, token: String): Synthesis {
+        require(language in languages && Regex("[a-zA-Z0-9_-]+").matches(story.id))
+        val body = buildJsonObject {
+            put("version", story.version)
+            put("lang", language)
+            put("ids", json.encodeToJsonElement(earlier.ids))
+            if (token.isNotBlank()) put("token", token)
+        }
+        return json.decodeFromString(send("/api/v1/events/${story.id}/changes", body.toString(), inference = true).first)
+    }
+    fun askAcross(language: String, question: String, token: String, days: Int = 0): Across {
         require(language in languages && validQuestion(question))
         val payload = buildJsonObject {
             put("question", question)
+            if (days > 0) put("history_days", days)
             put("lang", language)
             if (token.isNotBlank()) put("token", token)
         }

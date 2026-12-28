@@ -61,12 +61,13 @@ const model = createServer(async (req, res) => {
       }] }));
       return;
     }
-    assert.equal(input.question, question);
+    const comparing=input.question.startsWith("Compare two sets of reporting");
+    if(!comparing)assert.equal(input.question, question);
     assert.deepEqual(
       new Set(input.reports.map((r) => r.event)),
       new Set(["E1", "E2"]),
     );
-    const claims = replies.map(([quote, text]) => ({
+    const claims = (comparing?replies.slice(1):replies).map(([quote, text]) => ({
       kind: "emphasis",
       text,
       evidence: [
@@ -119,7 +120,7 @@ child.once("error", (error) => {
 });
 async function send(path, headers, body, expected) {
   const response = await fetch(origin + path, {
-    method: path === "/api/v1/me/budget" ? "PUT" : "POST",
+    method: body===undefined ? "GET" : path.startsWith("/api/v1/me/") ? "PUT" : "POST",
     headers: { Origin: origin, "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
     redirect: "manual",
@@ -250,6 +251,53 @@ try {
   await new Promise(resolve => setTimeout(resolve, 1050));
   assert.deepEqual(await (await send(path,d,article,200)).json(),bundle);
   assert.equal(calls,3);
+  const profile="/api/v1/me/profile";
+  const get=async (path,client)=> (await send(path,client,undefined,200)).json();
+  const saved=path.replace(/ask$/, "saved?lang=en&version="+story.version);
+  assert.ok(bundle.receipt);
+  assert.deepEqual(await get(saved,d),bundle);
+  assert.equal(await get(saved,c),null);
+  assert.equal(await get(saved.replace("lang=en","lang=it"),d),null);
+  assert.equal(await get(saved.replace(/version=.*/,"version=99999"),d),null);
+  const old=await get(profile,d);
+  assert.equal(old.profile?._library,undefined);
+  const now=Date.now();
+  const put=async (rev,p)=> (await send(profile,d,{revision:rev.revision,profile:p},200)).json();
+  const prefs={language:"en",retention:7,places:{[story.id]:{at:now,version:story.version,paragraph:2,receipt:bundle.receipt}}};
+  const started=await put(old,prefs);
+  assert.deepEqual((await get(profile,d)).profile,prefs);
+  assert.deepEqual(await get(saved,d),bundle);
+  const read=Object.fromEntries(answer.events.map(event=>[event.id,{at:now,version:event.read_version??event.version,date:event.date,ids:event.sources.map(s=>s.id)}]));
+  const done=await put(started,{language:"en",retention:7,read});
+  assert.deepEqual(await get(profile,d),done);
+  await ask(d,{history_days:7},400);
+  const history={ids:undefined,history_days:7,token};
+  await ask(d,{...history,history_days:2},400);
+  assert.deepEqual((await ask(c,history)).events,[]);
+  await send("/api/v1/me/budget",d,{limit:2,automatic:0},200);
+  const response=await ask(d,history);
+  assert.equal(response.claims.length,2);
+  assert.equal(response.events.length,2);
+  assert.ok(response.events.every(e=>e.date&&read[e.id]));
+  const paused=await put(done,{...done.profile,paused:true});
+  assert.equal(await get(saved,d),null);
+  assert.deepEqual((await ask(d,history)).events,[]);
+  await put(paused,{read:{},clearAt:Date.now()});
+  assert.equal(await get(saved,d),null);
+  assert.deepEqual((await ask(d,history)).events,[]);
+  assert.equal(calls,4);
+  const vote=answer.events[1];
+  const changes="/api/v1/events/"+vote.id+"/changes";
+  const delta=async (ids,status=200)=> (await send(changes,d,{lang:"en",version:vote.version,ids,token},status)).json();
+  assert.deepEqual((await delta(vote.sources.map(s=>s.id))).claims,[]);
+  assert.equal(calls,4);
+  await send("/api/v1/me/budget",d,{limit:3,automatic:0},200);
+  const update=await delta(["it1"]);
+  assert.deepEqual(update.claims.map(c=>c.sources),[["es1"]]);
+  assert.equal(update.budget.spent,3);
+  assert.deepEqual(await delta(["it1"]),update);
+  assert.equal(calls,5);
+  console.log("Scoped history, account-bound resume, pause, clearing and exact replay passed");
   console.log("Insufficient preview free, article + validated sections served from one cached call");
   console.log(
     "Cross-story citations, reader isolation, budget and cache passed",

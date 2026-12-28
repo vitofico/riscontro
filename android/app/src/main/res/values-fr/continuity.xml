@@ -1,0 +1,15 @@
+<resources>
+    <string name="only_changes">Les nouveautés · 1 requête IA</string>
+    <string name="no_changes">Aucun fait nouveau confirmé.</string>
+    <string name="keep_reading">Conserver articles, sources lues et position entre appareils</string>
+    <string name="my_readings">Mes lectures</string>
+    <string name="current_news">Édition actuelle</string>
+    <string name="retention_off">Désactivé</string>
+    <string name="reopen_saved">Rouvrir l’article · sans IA</string>
+    <string name="day_one">1 jour</string>
+    <string name="day_seven">7 jours</string>
+    <string name="day_month">30 jours</string>
+    <string name="new_stories">Nouveaux</string>
+    <string name="also_covered">Articles similaires</string>
+    <string name="clear_reading">Effacer l’historique de lecture</string>
+</resources>

@@ -23,8 +23,8 @@ class Riscontro : Application() {
 internal class Answer(val id: String, val version: Int, val language: String, val question: String, val claims: List<Claim>,
     val previous: List<Turn> = emptyList(), val background: List<Source>? = null, val fallback: Boolean = false,
     val reading: List<ReadingItem> = emptyList(), val article: Boolean = false,
-    val sections: List<ReadingSection> = emptyList(), val coverage: String = "", val insufficient: Boolean = false) {
-    val readingId = java.util.UUID.randomUUID().toString()
+    val sections: List<ReadingSection> = emptyList(), val coverage: String = "", val insufficient: Boolean = false, val receipt: String? = null) {
+    val readingId = receipt ?: java.util.UUID.randomUUID().toString()
     fun turns() = previous + Turn(question, claims, background, fallback, reading, article, sections, coverage, insufficient)
     fun matches(story: Story, currentLanguage: String) =
         id == story.id && version == story.version && language == currentLanguage
@@ -171,8 +171,13 @@ internal class Reader(private val app: Application) {
     private fun persist(value: Snapshot) {
         check(!ui.value.archiveDeferred)
         val old = data
-        vault.write(value)
-        ui.update { it.copy(snapshot = value,
+        val cleared = old.profile.clearAt != value.profile.clearAt
+        val current = if (cleared) value.copy(checkpoints = value.checkpoints.filterValues { it.at > (value.profile.clearAt ?: 0L) },
+            interest = emptyMap()) else value
+        vault.write(current)
+        if (cleared || old.profile.retention != current.profile.retention || old.profile.paused != current.profile.paused)
+            ui.update { it.copy(answer = null, preview = null, previewId = null, across = null) }
+        ui.update { it.copy(snapshot = current,
             retryEdits = if (old.session?.id == value.session?.id) it.retryEdits else emptyList()) }
         if (value.notifications && old.announced.isNotEmpty() &&
             (value.profile != old.profile || value.edition !== old.edition)) {
@@ -381,7 +386,15 @@ internal class Reader(private val app: Application) {
     fun saveCheckpoint(session: String, story: Story, point: Checkpoint) = action(foreground = false) {
         if (data.session?.id != session) return@action
         val updated = data.checkpoint(story, point)
-        if (updated !== data) persist(updated)
+        if (updated === data) return@action
+        if (updated.profile.retention == 0 || point.article != null && point.receipt == null) {
+            persist(updated)
+            return@action
+        }
+        val place = Place(point.at, point.version, point.paragraph, point.receipt)
+        persist(updated.edit(Edit("place", story.id, place = place)))
+        enqueueSync()
+        scheduleEdits()
     }
 
     fun skipped(session: String?, ids: Set<String>) = action(foreground = false) {
@@ -492,7 +505,32 @@ internal class Reader(private val app: Application) {
         }
         synchronize()
     }
-    fun askAcross(question: String, token: String): Job {
+    suspend fun saved(story: Story, snapshot: Snapshot): Answer? {
+        val session = snapshot.session ?: return null
+        val language = snapshot.editionLanguage
+        val result = withContext(Dispatchers.IO) {
+            runCatching { Api(session.origin, session).saved(story, language) }.getOrNull()
+        } ?: return null
+        if (result.version != story.version || result.receipt == null || !data.canDispatch(snapshot) ||
+            data.profile.paused || data.profile.retention == 0 || snapshot.profile.clearAt != data.profile.clearAt) return null
+        return Answer(story.id, story.version, language, "", result.claims, background = result.background,
+            article = true, sections = result.sections, coverage = result.coverage, receipt = result.receipt)
+    }
+    fun reopen(answer: Answer) = ui.update {
+        if (it.busy || it.snapshot.profile.paused || it.snapshot.profile.retention == 0) it else it.finishReading(answer)
+    }
+    fun changes(story: Story, earlier: Cursor, token: String, show: (List<Claim>) -> Unit): Job {
+        val requested = data
+        return action {
+            require(data.canDispatch(requested))
+            val session = data.session ?: return@action
+            val edition = data.edition ?: return@action
+            val result = Api(session.origin, session).changes(story, data.editionLanguage, earlier, token)
+            persist(data.withLocalEdition(edition.copy(budget = result.budget)))
+            scope.launch(Dispatchers.Main) { show(result.claims) }
+        }
+    }
+    fun askAcross(question: String, token: String, days: Int = 0): Job {
         require(validQuestion(question))
         val requested = data
         return action {
@@ -500,7 +538,7 @@ internal class Reader(private val app: Application) {
             val session = data.session ?: return@action
             val edition = data.edition ?: return@action
             ui.update { it.copy(across = null) }
-            val result = Api(session.origin, session).askAcross(data.editionLanguage, question.trim(), token)
+            val result = Api(session.origin, session).askAcross(data.editionLanguage, question.trim(), token, days)
             // Keep answers in memory only. Do not retain free-text queries or router credentials.
             persist(data.withLocalEdition(edition.copy(budget = result.budget)))
             ui.update { it.copy(across = result) }
@@ -568,7 +606,7 @@ internal class Reader(private val app: Application) {
                     persist(if (!temporary && !result.insufficient && article != null && result.claims.isNotEmpty()) next.learnStyle(story, article) else next)
                     ui.update { if (question == null) it else it.finishReading(Answer(story.id, story.version, language, question, result.claims, previous, result.background.takeIf { web && !(temporary && article != null && it.isEmpty()) },
                         result.reading_fallback, result.source_reading, article = article != null,
-                        sections = result.sections, coverage = result.coverage, insufficient = result.insufficient)) }
+                        sections = result.sections, coverage = result.coverage, insufficient = result.insufficient, receipt = result.receipt)) }
                 } finally {
                     poll?.cancel()
                     if (id != null) ui.update { if (it.previewId == id) it.copy(previewId = null, preview = null) else it }

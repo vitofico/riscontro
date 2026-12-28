@@ -88,6 +88,28 @@ class ReaderContinuityTest {
         assertEquals("Explain «Short»", quotePrompt("Explain", "Short"))
     }
 
+    @Test fun restoreOnlyTheRightRevisionAndDiscardStalePositions() {
+        val now = System.currentTimeMillis()
+        val point = Place(now, story.version, 7, java.util.UUID.randomUUID().toString())
+        val edit = Edit("place", story.id, place = point)
+        val current = Snapshot(edition = edition, profile = profile).edit(edit)
+        assertEquals(7, current.unfinished(story)?.paragraph)
+        assertEquals(point.receipt, current.unfinished(story)?.article)
+        assertNull(current.unfinished(story.copy(version = 3)))
+        assertNull(current.edit(Edit("paused", enabled = true)).unfinished(story))
+        assertNull(current.edit(Edit("retention", "0")).unfinished(story))
+        assertNull(current.edit(Edit("read", story.id, cursor = cursor.copy(at = now+1))).edit(edit).unfinished(story))
+        assertTrue(current.edit(Edit("clearReading", (now + 1).toString())).edit(edit).profile.places.isEmpty())
+    }
+
+    @Test fun priorityLeavesExplicitChronologyUntouched() {
+        val otherStory = story.copy(id = "fresh", aliases = emptyList())
+        val current = Snapshot(edition = edition.copy(events = listOf(story, otherStory)),
+            profile = profile.copy(read = mapOf(story.id to cursor)))
+        assertEquals(otherStory, current.ranked(100).first())
+        assertEquals(story, current.edit(Edit("chronological", enabled = true)).ranked(100).first())
+    }
+
     @Test fun activeTimeAndEndAreBothRequired() {
         val time = ActiveReading(10)
         repeat(5) { assertFalse(time.sample(500, true)) }

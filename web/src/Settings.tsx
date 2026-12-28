@@ -1,3 +1,4 @@
+import { editionCopy } from "./editionCopy";
 import { useEffect, useRef, useState } from "react";
 import { X, BookOpen, ShieldCheck, Sparkles, ArrowUpRight } from "lucide-react";
 import { Usage } from "./BriefingTools";
@@ -513,10 +514,20 @@ export function Settings({
                     />
                     {t("pause")}
                   </label>
+                  {account && <label>{editionCopy(lang)("keep_reading")}
+                    <select value={profile.retention??7} onChange={e=>{
+                      const retention=Number(e.target.value);
+                      patch({retention,places:retention?profile.places:{}});
+                    }}>
+                    {([0,1,7,30] as const).map(days=><option key={days} value={days}>
+                      {editionCopy(lang)(({0:"retention_off",1:"day_one",7:"day_seven",30:"day_month"} as const)[days])}
+                    </option>)}
+                    </select>
+                  </label>}
                   <button
                     className="erase"
                     disabled={
-                      ![
+                      !account && ![
                         profile.corrections ?? {},
                         profile.read,
                         profile.positions ?? {},

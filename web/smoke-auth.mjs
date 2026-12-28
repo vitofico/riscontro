@@ -47,6 +47,12 @@ try {
     }));
     let snapshot = { revision: 0, profile: null };
     const stale = [];
+    let generated=0;
+    const receipt="00000000-0000-4000-8000-000000000001";
+    const day=new Date().toISOString().slice(0,10);
+    const story={id:"park",version:1,date:day,title:"Parco",country:"IT",topic:"Natura",
+      timeline:[],summary:"Il parco riapre.",claims:[],sources:[{id:"s1",outlet:"Rai",origin:"Rai",
+        lang:"it",date:day,title:"Parco",text:"Il parco riapre.",url:"https://example.org/park"}]};
     const edition = {
       live: true,
       managed: false,
@@ -90,6 +96,17 @@ try {
         }
         return json(snapshot);
       }
+      if (path === "/api/v1/events/park/saved"){
+        assert.equal(request.method(),"GET");
+        return json({version:1,receipt,budget:edition.budget,claims:Array.from({length:15},(_,i)=>({
+          text:"Tappa "+i+". "+"Il parco riapre al pubblico. ".repeat(6),kind:"overview",sources:["s1"]}))});
+      }
+      if(path==="/api/v1/ask"){
+        assert.equal(request.postDataJSON().history_days,7);
+        assert.equal(request.postDataJSON().ids,undefined);
+        return json({events:[{...story,id:"archived"}],claims:[{text:"Risposta dal parco",kind:"emphasis",sources:["s1"]}],budget:edition.budget});
+      }
+      if(path.endsWith("/ask"))generated++;
       if (path === "/api/v1/edition") return json(edition);
       if (path === "/auth/sessions") return json({ sessions: devices });
       if (path === "/auth/revoke") {
@@ -144,6 +161,27 @@ try {
     await page.locator(".account-sheet .exit").click();
     await page.locator(".signin [name=username]").waitFor();
     assert.equal(await page.locator(".account-open").count(), 0);
+    options.user={...user,owner:false};
+    edition.route="fixture";
+    edition.managed=true;
+    edition.budget.limit=10;
+    edition.events=[story];
+    snapshot={revision:3,profile:{language:lang,initialized:true,places:{
+      park:{at:Date.now(),version:1,paragraph:7,receipt}
+    }}};
+    await page.reload();
+    await page.locator(".card[data-story='park']").click();
+    await page.locator("#answer-ref-text-7:focus").waitFor();
+    assert.equal(generated,0);
+    await fits();
+    await page.locator(".back").click();
+    await page.locator(".open-more").click();
+    await page.locator(".edition-question summary").click();
+    await page.locator(".edition-question select").selectOption("7");
+    await page.locator(".edition-entry input").fill("Parco?");
+    await page.locator(".edition-question .primary").click();
+    await page.locator(".edition-answer").getByText("Risposta dal parco",{exact:false}).first().waitFor();
+    await fits();
     assert.deepEqual(stale, []);
     assert.deepEqual(errors, []);
     console.log("passed account flow", width, lang);

@@ -102,7 +102,11 @@ Opening a story for a quick look leaves it unread. After a few seconds of active
 
 When a story changes, **Since you last read** links to newly available reporting or a sourced correction. A new report may repeat facts you know. The full **Approfondisci** reading, its citations and follow-up questions work as before. Progress never starts a generation.
 
-Finished versions sync for signed-in accounts. Unfinished positions stay on the device. A generated article can resume while the same answer is still in memory. If it has expired, open the story from the beginning and choose whether to request a fresh reading. See the [reading plan](docs/automatic-reading.md).
+A check beside **Read** marks a completed version. The personalized feed gives priority to corrections, updates and interrupted articles. Chronological order remains available. Catch-up includes unread stories from today, later reporting and unfinished readings. **Only what changed** is a separate, optional AI request when both sets of reports can be compared.
+
+For signed-in readers, Riscontro saves article positions, eligible generated articles and excerpts of read sources for seven days by default. Change the period to one or 30 days, or turn it off in Settings. The separate completion history continues to sync. Pause history to suspend tracking or clear it to remove stored readings. An exact article can reopen without a new AI request. If the language, version or evidence changes, you can start again from the preview.
+
+In the edition question panel, choose **My reading history** to search recent readings. Only selected public reporting and your question go to the configured AI provider. Check the original dates and citations. See the [reading plan](docs/reader-continuity.md).
 
 ## Reading preferences
 

@@ -1,5 +1,5 @@
 import { nextStep, positions, unfinished } from "./progress";
-import { preferences } from "./sync";
+import { merge, preferences } from "./sync";
 import { returnReports } from "./ReturnNews";
 import { refineEdition, initialRefinements } from "./editionFilter";
 
@@ -165,4 +165,25 @@ it("links corrections only to visible evidence and handles a truncated source li
   expect(returnReports(item,["fresh"]).correction).toBeUndefined();
   expect(returnReports(item,Array(32).fill("unknown")).fresh).toEqual([]);
   expect(returnReports({...item,sources:[]},["old"]).correction).toBeUndefined();
+});
+
+it("resumes a matching shared article without replaying older sync edits after clearing",()=>{
+  const at=Date.now(), item=fixtures[0], receipt="00000000-0000-4000-8000-000000000001";
+  const place={version:item.version,at,receipt,paragraph:7};
+  const base=preferences(empty,"it");
+  const remote=preferences({...base,places:{[item.id]:{...place,text:"private"}}},"it");
+  expect(remote.places?.[item.id]).toEqual(place);
+  expect(unfinished({...empty,...remote},item)?.article).toBe(true);
+  expect(unfinished({...empty,...remote},{...item,version:2})).toBeUndefined();
+  expect(merge(base,remote,{...base,clearAt:at+1}).places).toEqual({});
+  expect(preferences({...remote,retention:0},"it").places).toEqual({});
+  expect(merge(base,remote,{...base,read:record(empty,item,at+1).read}).places).toEqual({});
+});
+
+it("keeps revisions and interrupted stories ahead of finished ones with chronological order available",()=>{
+  const [done,unread,partial,newer]=fixtures.map(item=>({...item,date:fixtures[0].date}));
+  const p={...record(record(empty,done),newer),positions:{[partial.id]:{version:1,at:Date.now(),paragraph:0,article:false}}};
+  const stories=[done,unread,partial,{...newer,version:2}];
+  expect(rank(stories,p).ordered.map(s=>s.id)).toEqual(["3","2","1","0"]);
+  expect(rank(stories,{...p,chronological:true}).ordered).toEqual(stories);
 });

@@ -1,5 +1,8 @@
 package io.theficos.riscontro
 
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.foundation.gestures.scrollBy
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
@@ -91,8 +94,21 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     val needsToken = edition.route != null && !edition.managed
     val answers = screen.visibleAnswer?.takeIf { !archived && it.matches(story, snapshot.editionLanguage) &&
         snapshot.editionLanguage == profile.language }
-    val previous = remember(story.id, story.version, profile.paused) { story.lastCursor(profile) }
-    val resume = remember { snapshot.unfinished(story)?.takeIf { it.article == answers?.readingId } }
+    val previous = remember(story.id, story.version, profile.paused, profile.clearAt) { story.lastCursor(profile) }
+    val start = remember(story.id, story.version) { snapshot.unfinished(story) }
+    val resume = remember { start?.takeIf { it.article == answers?.readingId } }
+    var saved by remember(story.id, story.version, profile.retention, profile.paused, profile.clearAt) { mutableStateOf<Answer?>(null) }
+    var restoring by remember { mutableStateOf(false) }
+    var changes by remember(story.id, story.version, profile.paused, profile.clearAt) { mutableStateOf<List<Claim>?>(null) }
+    LaunchedEffect(story.id, story.version, profile.retention, profile.paused, profile.clearAt) {
+        if (!archived && !profile.paused && profile.retention > 0 && answers == null && !screen.busy) {
+            restoring = start?.receipt != null
+            try {
+                val cached = reader.saved(story, snapshot) ?: return@LaunchedEffect
+                if (cached.receipt == start?.receipt) reader.reopen(cached) else saved = cached
+            } finally { restoring = false }
+        }
+    }
     val sources = remember(story.sources) { story.sources.distinctBy { it.id } }
     val reports = remember(sources) { sources.filterNot { it.social } }
     val list = rememberLazyListState(resume?.item ?: 0, resume?.offset ?: 0)
@@ -142,13 +158,28 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     } else null
     val lookup = research.requested && research.result != null
     val area = remember(story.id, story.version, answers) { ReadingArea() }
+    var viewport by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    LaunchedEffect(area) {
+        if (start?.receipt == null || answers?.readingId != start.receipt || resume != null && snapshot.checkpoints[story.id]?.at == start.at) return@LaunchedEffect
+        list.scrollToItem(1)
+        repeat(10) {
+            withFrameNanos { }
+            val paragraph = area.paragraphs[start.paragraph]?.takeIf { it.isAttached }
+            if (paragraph != null) {
+                val top = viewport?.takeIf { it.isAttached } ?: return@LaunchedEffect
+                val distance = top.localPositionOf(paragraph, Offset.Zero).y - list.layoutInfo.beforeContentPadding
+                list.scrollBy(distance.coerceAtLeast(0f))
+                return@LaunchedEffect
+            }
+        }
+    }
     val chars = remember(story, answers, display) {
         answers?.claims?.sumOf { it.text.length } ?: story.summary.ifBlank {
             story.originalExcerpt()?.takeIf { display != "it" || it.lang == display }?.text.orEmpty()
         }.ifBlank { story.title }.length
     }
     ObserveReading(reader, snapshot, story, answers, list, area,
-        covered || lookup || screen.busy || research.loading || (answers != null &&
+        covered || restoring || lookup || screen.busy || research.loading || (answers != null &&
             (!answers.article || answers.fallback || answers.insufficient || answers.claims.isEmpty())), chars)
     val extras: SourceExtras = { dismiss ->
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -187,7 +218,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         }
     }
     val measure = if (LocalAppearance.current.narrow) 510.dp else 710.dp
-    LazyColumn(Modifier.widthIn(max = measure).fillMaxWidth().semantics {
+    LazyColumn(Modifier.widthIn(max = measure).fillMaxWidth().onGloballyPositioned { viewport = it }.semantics {
         paneTitle = story.title
         isTraversalGroup = true
     }, state = list, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -195,6 +226,9 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             if (archived) Text(tr(R.string.archive), fontWeight = FontWeight.Bold)
             Column(if (answers == null) area.modifier else Modifier) {
                 StoryDateline(story)
+                if (story.lastCursor(profile)?.version == story.readingVersion && snapshot.unfinished(story) == null)
+                    Text("✓ " + tr(R.string.refine_read), color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge)
                 ReadingText(passage(story.title, display), actions?.takeUnless { lookup || answers?.insufficient == true },
                     Modifier.padding(top = 8.dp, bottom = 4.dp).semantics { heading() }, MaterialTheme.typography.headlineLarge,
                     original = reports.any { it.title == story.title })
@@ -202,7 +236,10 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 if (!lookup && (answers == null || answers.claims.isEmpty() && answers.reading.isEmpty()))
                     StoryExtract(story, display, Int.MAX_VALUE, actions?.takeUnless { answers?.insufficient == true })
                 if (!profile.paused && previous != null && previous.version != story.readingVersion)
-                    ReturnNews(story, previous)
+                    ReturnNews(story, previous, enabled, changes) {
+                        reader.changes(story, previous, token) { changes = it }
+                        token = ""
+                    }
             }
             if (edition.live && story.signal() in listOf(R.string.signal_correction,
                     R.string.signal_conflict, R.string.signal_uncertain)) EvidenceSignal(story)
@@ -213,6 +250,10 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     AiNotice(snapshot, true)
                     Secret(token, { token = it }, R.string.token)
                 }
+                if (answers == null && saved != null) TextButton({
+                    saved?.let(reader::reopen)
+                    saved = null
+                }, enabled = !screen.busy) { Text(tr(R.string.reopen_saved)) }
                 Exploration(story, answers, evidence, enabled, screen.busy, question, { question = it }, reader::clearConversation,
                     snapshot.learnedStyle(story), { reader.forgetStyle(story) },
                     managed = edition.live && edition.managed, preview = answers != null && answers === screen.preview,

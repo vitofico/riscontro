@@ -57,6 +57,16 @@ export function followRules(following: string[], value: Profile["rules"]) {
 }
 // Whitelist all fields. A profile loaded from another device cannot opt into
 // uploading local behavioural signals, passwords or connection credentials.
+function validPlaces(p:Partial<Profile>){
+  const cutoff=Math.max(p.clearAt??0,Date.now()-(p.retention??7)*86400000);
+  if(p.retention===0)return {};
+  return Object.fromEntries(Object.entries(p.places??{})
+    .filter(([id,v])=>/^[\w-]{1,128}$/.test(id)&&!Object.hasOwn(Object.prototype,id)&&v&&Number.isSafeInteger(v.at)&&v.at>cutoff&&
+      Number.isInteger(v.version)&&v.version>=0&&Number.isInteger(v.paragraph)&&v.paragraph>=0&&v.paragraph<=512&&
+      (v.receipt===undefined||typeof v.receipt==="string"&&/^[a-f0-9-]{36}$/i.test(v.receipt))&&!(p.read?.[id]?.at!>=v.at))
+    .sort((a,b)=>b[1].at-a[1].at).slice(0,100)
+    .map(([id,{at,version,paragraph,receipt}])=>[id,{at,version,paragraph,receipt}]));
+}
 export function preferences(value: unknown, language: Language): Preferences {
   const p = (value ?? {}) as Partial<Profile>;
   const read: Profile["read"] = {};
@@ -86,6 +96,9 @@ export function preferences(value: unknown, language: Language): Preferences {
       ? p.pins.filter((c) => ["IT", "ES", "EU", "WORLD"].includes(c))
       : [],
     paused: !!p.paused,
+    retention: [0,1,7,30].includes(p.retention!) ? p.retention : undefined,
+    clearAt: Number.isSafeInteger(p.clearAt)?p.clearAt:undefined,
+    places:validPlaces(p),
     chronological: !!p.chronological,
     read,
   };
@@ -172,6 +185,13 @@ export function merge(
     if (!same(value, before.read[id]) && (!read[id] || time(read[id].at) <= time(value.at)))
       read[id] = value;
   }
+  const clearAt=Math.max(mine.clearAt??0,remote.clearAt??0)||undefined;
+  const retention=mine.retention!==before.retention?mine.retention:remote.retention;
+  const places={...remote.places};
+  for(const [id,value] of Object.entries(mine.places??{})){
+    if(!same(value,before.places?.[id])&&(!places[id]||time(places[id].at)<time(value.at)))places[id]=value;
+  }
+  if(clearAt)for(const id in read)if(read[id].at<=clearAt)delete read[id];
   const following = edits(before.following, mine.following, remote.following);
   const merged: Record<string, FollowRule> = {};
   for (const id of following) {
@@ -195,7 +215,7 @@ export function merge(
     watch,
     watchRules:cleanWatches(watch,Object.fromEntries(watch.map(name=>[name,same(mine.watchRules?.[name],before.watchRules?.[name])?remote.watchRules?.[name]:mine.watchRules?.[name]]))),
     pins: same(mine.pins,before.pins)?remote.pins:edits(before.pins,remote.pins,mine.pins),
-    read,
+    read, clearAt,retention,places:validPlaces({places,read,clearAt,retention}),
     initialized:
       mine.initialized !== before.initialized
         ? mine.initialized
@@ -288,7 +308,7 @@ export function useSync(
           });
           if (!Number.isSafeInteger(next.revision)) throw new Error("invalid");
           base.current = sent;
-          accept({ revision: next.revision, profile: payload });
+          accept({ revision: next.revision, profile: preferences(next.profile??payload,lang) });
           retries = 0;
         } catch (error) {
           if (

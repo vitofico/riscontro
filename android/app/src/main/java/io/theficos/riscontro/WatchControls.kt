@@ -104,7 +104,12 @@ internal fun AcrossSearch(reader: Reader, screen: Screen, question: String, edit
     LifecycleResumeEffect(Unit) { onPauseOrDispose { token = "" } }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (edition?.route == null) Text(tr(R.string.no_route)) else {
-            Text(tr(R.string.ask_all_help))
+            val profile = screen.snapshot.profile
+            var days by remember(profile.retention, profile.paused) { mutableIntStateOf(0) }
+            if (!profile.paused && profile.retention > 0)
+                StudioMenu(tr(R.string.my_readings), periods(R.string.current_news).filterKeys { it.toInt() <= profile.retention },
+                    days.toString(), !screen.busy) { days = it.toInt(); reader.clearAcross() }
+            if (days == 0) Text(tr(R.string.ask_all_help))
             val current = screen.snapshot.canDispatch(screen.snapshot)
             if (!current) Text(tr(R.string.refresh_language))
             AiNotice(screen.snapshot, needsToken)
@@ -114,7 +119,7 @@ internal fun AcrossSearch(reader: Reader, screen: Screen, question: String, edit
                 label = { Text(tr(R.string.ask_all)) })
             Button({
                 focus.clearFocus()
-                reader.askAcross(question, token)
+                reader.askAcross(question, token, days)
                 token = ""
             }, enabled = current && !screen.busy && validQuestion(question) && (!needsToken || token.isNotBlank())) {
                 Text(tr(R.string.send))

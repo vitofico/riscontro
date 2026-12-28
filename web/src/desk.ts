@@ -5,6 +5,7 @@ import {
   originCount,
   type Story,
 } from "./data";
+import { unfinished } from "./progress";
 import { lastRead, type Profile } from "./profile";
 
 export type Window = "changes" | "today" | "catchUp" | "week" | "blind";
@@ -37,12 +38,12 @@ export function selectWindow(
   if (mode === "catchUp") {
     const last = Math.max(0, ...read.map((c) => c.at));
     if (!Number.isFinite(last) || last <= 0) return [];
-    const lower = calendarDay(Math.min(last, now));
+    const lower = Math.min(last,now);
     return events.filter((s) => {
       const cursor = lastRead(profile, s);
       return (
         published(s) <= now &&
-        (cursor ? cursor.version !== (s.read_version ?? s.version) : storyDay(s) >= lower)
+        (!!unfinished(profile,s) || (cursor ? cursor.version !== (s.read_version ?? s.version) : storyDay(s)===upper || published(s)>=lower))
       );
     });
   }

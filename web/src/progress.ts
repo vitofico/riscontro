@@ -2,9 +2,9 @@ import { useEffect, useRef } from "react";
 import type { Story } from "./data";
 import type { Profile } from "./profile";
 
-// Never persist prose or a model response. Only resume a paragraph in the
-// very same in-memory article (a new generation can use different sources).
-export type Checkpoint = { at: number; version: number; paragraph: number; article: boolean };
+// A receipt identifies the exact generated article. Never sync its prose.
+export type Checkpoint = { at: number; version: number; paragraph: number; article: boolean; receipt?:string };
+export type Places = Record<string,Omit<Checkpoint,"article">>;
 export type Positions = Record<string, Checkpoint>;
 export function positions(raw: unknown): Positions {
   return Object.fromEntries(Object.entries((raw ?? {}) as Positions)
@@ -14,7 +14,10 @@ export function positions(raw: unknown): Positions {
     .sort((a,b)=>b[1].at-a[1].at).slice(0,100));
 }
 export function unfinished(profile: Profile, story: Story) {
-  const pos = profile.positions?.[story.id];
+  const local = profile.positions?.[story.id], remote=profile.places?.[story.id];
+  const pos = remote && remote.version===story.version && (!local || local.version!==story.version || local.at<remote.at)
+    ? {...remote,article:!!remote.receipt} : local;
+  if(pos && pos.at<=(profile.clearAt??-1)) return;
   if (!profile.paused && pos?.version === story.version &&
     ![story.id,...(story.aliases ?? [])].some(id=>profile.read[id]?.at >= pos.at)) return pos;
 }
@@ -33,6 +36,7 @@ export function useProgress(story: Story|undefined, blocked: boolean,
     if (!story) return;
     const target = story;
     let active = performance.now(), last = active, elapsed = 0, paragraph = -1;
+    let endSince = 0;
     let first: Element | undefined, finished = false, previousVisible = false;
     function touch() { active = performance.now(); }
     function reset() { last = performance.now(); previousVisible = false; }
@@ -71,11 +75,13 @@ export function useProgress(story: Story|undefined, blocked: boolean,
       const rects = body.map(el=>el.getBoundingClientRect());
       const visible = rects.findIndex(r=>Math.min(bottom,r.bottom)-Math.max(top,r.top)>=12);
       if (visible<0) { previousVisible=false; return; }
-      if (previousVisible) elapsed+=delta;
+      if (previousVisible) elapsed+=delta; else endSince=0;
       previousVisible=true;
       const end=rects[rects.length-1];
+      const atEnd=end.bottom<=bottom+1 && end.bottom>top;
+      endSince=atEnd ? endSince||now : 0;
       const step=nextStep(elapsed,body.reduce((sum,node)=>sum+(node.textContent?.length??0),0),
-        end.bottom<=bottom+1 && end.bottom>top);
+        atEnd && now-endSince>=900);
       if(step==="finished") {
         finished=true;
         latest.current.report(target,null);

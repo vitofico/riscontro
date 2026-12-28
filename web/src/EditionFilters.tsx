@@ -118,11 +118,12 @@ export function CardStatus({ lang, story, profile }: {
 }) {
   const t = editionCopy(lang);
   const read = lastRead(profile, story);
+  const done=!unfinished(profile,story)&&read?.version===(story.read_version??story.version);
   const flags = [
     bookmarked(profile, story) && t("saved"),
     followsThread(profile, story) && t("followed"),
-    unfinished(profile,story) ? t("resume") : read && t(read.version === (story.read_version ?? story.version) ? "read" : "updated"),
+    unfinished(profile,story) ? t("resume") : read && !done && t("updated"),
   ].filter(Boolean);
 
-  return flags.length ? <span className="card-status">{flags.join(" · ")}</span> : null;
+  return flags.length||done ? <span className="card-status">{done&&<span className="read-check"><span aria-hidden="true">✓</span> {t("read")}</span>}{done&&flags.length>0&&" · "}{flags.join(" · ")}</span> : null;
 }

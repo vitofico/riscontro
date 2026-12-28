@@ -1,3 +1,5 @@
+import { editionCopy } from "./editionCopy";
+import { useEffect } from "react";
 import { quoteContext } from "./quoteContext";
 import {Verification} from "./Verification";
 import { readingLabels } from "./readingLabels";
@@ -553,6 +555,7 @@ type AskProps = References & {
   run: (action: () => Promise<void>) => void;
   onBudget: (b: Budget) => void;
   onClearAnswer?: () => void;
+  restore?: import("./progress").Checkpoint | true;
   conversations?: Map<string, ReadingTurn[]>;
   learnKey?: string;
 };
@@ -565,7 +568,7 @@ export function Ask({
   busy,
   run,
   onBudget,
-  conversations,
+  conversations, restore,
   onClearAnswer,
   learnKey,
   prefix = "",
@@ -601,6 +604,28 @@ export function Ask({
     }
     setAnswers(turns);
   }
+  const [saved,saveArticle]=useState<ReadingTurn>();
+  const [loadingSaved,setLoadingSaved]=useState(false);
+  const started=useRef(false);
+  const resumeParagraph=useRef<number|undefined>(undefined);
+  useEffect(()=>{
+    if(!restore||answers.length||busy||started.current){
+      setLoadingSaved(false);
+      return;
+    }
+    let active=true;
+    const point=restore===true?undefined:restore;
+    if(point?.receipt)setLoadingSaved(true);
+    api<import("./reading").ReadingReply|null>("events/"+encodeURIComponent(event.id)+"/saved?lang="+lang+"&version="+event.version)
+      .then(reply=>{
+        if(!active||!reply?.receipt||reply.version!==event.version||conversations?.has(key))return;
+        const restored={...reply,article:true,question:readingCopy[lang].explore};
+        if(reply.receipt!==point?.receipt){saveArticle(restored);return;}
+        resumeParagraph.current=point.paragraph;
+        store([restored]);
+      }).catch(()=>{}).finally(()=>{if(active)setLoadingSaved(false)});
+    return ()=>{active=false;};
+  },[key,lang,!!restore,busy,answers.length]);
   const topic = event.topic_key || event.topic;
   const [learned, setLearned] = useState(() => learnKey ? learnedChoice(learnKey,topic) : undefined);
   const [early, setEarly] = useState<ReadingTurn>();
@@ -631,6 +656,13 @@ export function Ask({
   // this answer mounts, and respect readers who moved to another control.
   const pendingFocus = useRef<Element | null | undefined>(undefined);
   useLayoutEffect(() => {
+    if(resumeParagraph.current!==undefined && answer?.receipt){
+      const node=document.querySelectorAll<HTMLElement>('p[id^="answer-ref-text-"]')[resumeParagraph.current];
+      resumeParagraph.current=undefined;
+      node?.focus({preventScroll:true});
+      node?.scrollIntoView({block:"center"});
+      return;
+    }
     const trigger = pendingFocus.current;
     pendingFocus.current = undefined;
     const heading = answerHeading.current;
@@ -719,7 +751,7 @@ export function Ask({
           closeSources();
         }
         store([...previous, {
-          article, claims: reply.claims, reading_fallback: reply.reading_fallback, question: prompt,
+          article, receipt:reply.receipt, claims: reply.claims, reading_fallback: reply.reading_fallback, question: prompt,
           insufficient: reply.insufficient, coverage: reply.coverage, sections: reply.sections,
           source_reading: reply.source_reading,
           background: web && !(article && found && !reply.background?.length) ? reply.background ?? [] : undefined,
@@ -737,7 +769,7 @@ export function Ask({
   const reset = (
     <button type="button" className="prep clear-conversation" disabled={busy} onClick={() => {
       if (!window.confirm(r("replaceThread"))) return;
-      onClearAnswer?.();
+      started.current=true; saveArticle(undefined);onClearAnswer?.();
       store([]); showCitation(undefined); select(undefined); setDraft(""); locate(undefined); edit("");
       if (!composer.current) document.getElementById("story-title")?.focus();
       if (composer.current) {
@@ -766,6 +798,8 @@ export function Ask({
         <PassageActions key={selected} lang={lang} suggest={suggest}/>}
       {found && !answer && <small>{ui.found} · {event.sources.length}</small>}
       {!answer && (digest || preview)}
+      {!answer&&loadingSaved&&<progress className="studio-info"/>}
+      {!answer&&restore&&saved&&<button className="prep" disabled={busy} onClick={()=>{store([saved]);saveArticle(undefined);}}>{editionCopy(lang)("reopen_saved")}</button>}
       {!answer && canAsk && <div className="one-reading">
         {found ? <small>{ui.cost}</small> : consent}
         <button type="button" className="read-article" disabled={busy || !eligible.length}
@@ -975,7 +1009,7 @@ export function Ask({
 
 import { discovery } from "./discovery";
 
-type PrimaryStory = Pick<AskProps, "event" | "sources" | "jump" | "learnKey" | "conversations" | "onClearAnswer">;
+type PrimaryStory = Pick<AskProps, "event" | "sources" | "jump" | "restore" | "learnKey" | "conversations" | "onClearAnswer">;
 
 export function Discovery({post, available, fallback, privateOnly, primary, children, ...props}: Omit<AskProps, keyof PrimaryStory> & {
   post?: Article;
