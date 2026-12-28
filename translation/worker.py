@@ -93,6 +93,13 @@ def engine(pair):
 
 
 def faithful(source, target):
+    # Each supported language uses Latin script. Preserve other alphabets in
+    # source names and quotes, but reject letters introduced by either model.
+    if "<unk>" in target or any(
+        c not in source and (c in "⁇�" or (c.isalpha() and not unicodedata.name(c, "").startswith("LATIN ")))
+        for c in set(target) if not c.isascii()
+    ):
+        return False
     if re.search(r"\bhousing bill\b",source,re.I) and re.search(r"\b(fatturato|conto|fattura)\b",target,re.I):
         return False
     if re.search(r"\bbus routes\b",source,re.I) and re.search(r"\bautobus\b",target,re.I) and not re.search(r"\b(linee|percorsi|tratte|rutas|trayectos|lignes|itinéraires)\b",target,re.I):
@@ -151,8 +158,28 @@ def uncertain(pair, source, target):
 
 
 def translate(pair, texts, beam=1):
+    # Some models turn a spaced headline divider into unrelated words.
+    # Translate its parts in the same batch, keeping the resulting headline
+    # together for the next language. Bound expansion for punctuation-heavy text.
+    if not any("|" in text for text in texts):
+        return translate_parts(pair, texts, beam)
+    groups = [re.split(r"(?<=\S)\s+\|\s+(?=\S)", text) if text.count("|") <= 3 else [text]
+              for text in texts]
+    output = iter(translate_parts(pair, [part for group in groups for part in group], beam))
+    result = []
+    for group in groups:
+        parts = [next(output) for _ in group]
+        result.append(" — ".join(parts) if all(parts) else "")
+    return result
+
+
+def translate_parts(pair, texts, beam):
     processor, translator = engine(pair)
-    tokens = [processor.encode(prepare(pair, text), out_type=str) for text in texts]
+    # Keep a standalone leading pictogram out of SentencePiece's unknown token.
+    prefixes = [m[0] if (m := re.match(r"[\U0001F300-\U0001FAFF]\ufe0f?\s+(?=\S)", text)) else ""
+                for text in texts]
+    tokens = [processor.encode(prepare(pair, text[len(prefix):]), out_type=str)
+              for text, prefix in zip(texts, prefixes, strict=True)]
     order = sorted(range(len(tokens)), key=lambda i: len(tokens[i]))
     predictions = translator.translate_batch([tokens[i] for i in order], beam_size=beam, max_batch_size=16,
                                              max_decoding_length=200, repetition_penalty=1.1)
@@ -167,9 +194,9 @@ def translate(pair, texts, beam=1):
             if pair == "es_en" and beam == 1 and len(retry) < 2:
                 retry.append(index)
         elif faithful(texts[index], value):
-            restored[index] = value
+            restored[index] = prefixes[index] + value if value else ""
     if retry:
-        alternatives = translate(pair, [texts[i] for i in retry], beam=5)
+        alternatives = translate_parts(pair, [texts[i] for i in retry], beam=5)
         for index, value in zip(retry, alternatives, strict=True):
             restored[index] = value
     return restored

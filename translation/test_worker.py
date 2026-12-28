@@ -36,6 +36,33 @@ class WorkerTest(unittest.TestCase):
                              ["Asks those who will not go to vote","",""])
         self.assertEqual(attempts,[(1,3),(5,2)])
 
+    def test_only_source_can_introduce_other_alphabets(self):
+        for fragment in ("日本語", "Δ", "Ж", "�", "⁇", "<unk>"):
+            self.assertFalse(worker.faithful("News | City", f"News {fragment} City"))
+        self.assertTrue(worker.faithful("A guide to 日本語", "Una guida a 日本語"))
+        self.assertTrue(worker.faithful("Paris and Berlin", "París y Berlín"))
+        self.assertFalse(worker.faithful("A guide to 日本語", "Una guida a 日本語 Δ"))
+
+    @patch("worker.engine")
+    def test_headline_dividers_preserve_batch_and_pivot_order(self, engine):
+        processor, translator = unittest.mock.Mock(), unittest.mock.Mock()
+        processor.encode.side_effect = lambda text, out_type: [text]
+        processor.decode.side_effect = lambda tokens: tokens[0]
+        engine.return_value = processor, translator
+        def predict(batch, **options):
+            return [unittest.mock.Mock(hypotheses=[["日本語" if part == "bad" else part]])
+                    for (part,) in batch]
+        translator.translate_batch.side_effect = predict
+        result = worker.via_english("es", "it", [
+            "First", "🎙️ Live | Council | Vote", "Live | bad", "A|B", "Last"])
+        self.assertEqual(result, ["First", "🎙️ Live — Council — Vote", "", "A|B", "Last"])
+        self.assertEqual(translator.translate_batch.call_count, 2)
+        first, second = [call.args[0] for call in translator.translate_batch.call_args_list]
+        self.assertIn(["Live"], first)
+        self.assertNotIn(["🎙️ Live"], first)
+        self.assertIn(["Live — Council — Vote"], second)
+        self.assertNotIn(["bad"], second)
+
     def test_denial_and_intent_on_each_leg(self):
         for phrase in ("Nexa Biotech smentito", "Nexa Biotech desmintió", "Nexa Biotech geplant",
                        "Nexa Biotech prévoit", "Nexa Biotech planned"):
