@@ -144,6 +144,8 @@ pub struct Claim {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Event {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub episode: Option<crate::episodes::Episode>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub series_id: String,
     // Presentation only. Original evidence and revision identifiers stay intact.
@@ -326,9 +328,6 @@ pub fn reading_revision(old: &Event, new: &Event) -> Option<i32> {
     if old.version == new.version {
         return old.read_version;
     }
-    if old.sources.len() != new.sources.len() {
-        return None;
-    }
     fn clean(s: &str) -> String {
         s.split_whitespace()
             .collect::<Vec<_>>()
@@ -339,8 +338,30 @@ pub fn reading_revision(old: &Event, new: &Event) -> Option<i32> {
             .to_string()
     }
     let mut previous: Vec<_> = old.sources.iter().collect();
-    previous.sort_by_key(|s| &s.id);
     let mut current: Vec<_> = new.sources.iter().collect();
+    // Keep a cursor when syndication only adds exact copies. Evidence,
+    // attribution, citations and AI cache identities still use every source.
+    if current.len() > previous.len() && !previous.is_empty() {
+        current.retain(|added| {
+            previous.iter().any(|s| s.id == added.id)
+                || !previous.iter().any(|s| {
+                    !added.primary
+                        && !added.social
+                        && !added.local_only()
+                        && !s.local_only()
+                        && !s.social
+                        && !s.title.trim().is_empty()
+                        && s.lang == added.lang
+                        && s.date == added.date
+                        && clean(&s.title) == clean(&added.title)
+                        && clean(&s.text) == clean(&added.text)
+                })
+        });
+    }
+    if current.len() != previous.len() {
+        return None;
+    }
+    previous.sort_by_key(|s| &s.id);
     current.sort_by_key(|s| &s.id);
     for (a, b) in previous.into_iter().zip(current) {
         if clean(&a.title) != clean(&b.title) || clean(&a.text) != clean(&b.text) {
@@ -375,5 +396,28 @@ fn punctuation_preserves_read_without_reusing_evidence() {
         evidence_version(&new.sources)
     );
     new.sources[0].title = "Price 105".into();
+    assert_eq!(reading_revision(&old, &new), None);
+}
+
+#[test]
+fn precise_syndication_preserves_read_without_hiding_details() {
+    let old = Event {
+        version: 1,
+        sources: vec![Source {
+            id: "a".into(),
+            title: "Train service resumes".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut new = old.clone();
+    new.version = 2;
+    new.sources.push(Source {
+        id: "b".into(),
+        outlet: "Second".into(),
+        ..old.sources[0].clone()
+    });
+    assert_eq!(reading_revision(&old, &new), Some(1));
+    new.sources[1].text = "One line is still closed.".into();
     assert_eq!(reading_revision(&old, &new), None);
 }

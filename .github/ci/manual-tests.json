@@ -2,6 +2,7 @@
   "answers::article::public_article_trial": "requires an explicit public source fixture and configured test endpoint",
   "answers::package::public_retrieval_benchmark": "requires an explicit set of public feeds and network access",
   "answers::tests::routed_answers": "requires explicit Svincolo configuration",
+  "episodes::tests::replay": "requires an offline catalogue and a new private output path",
   "live::finance_intake::market_samples": "requires local public feed samples indexed by catalogue URL",
   "live::pairing::tests::replay_catalogue": "requires a local source snapshot, writes only to a new file",
   "live::tests::live_probe": "contacts the public feed catalogue",

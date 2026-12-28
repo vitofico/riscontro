@@ -1,6 +1,13 @@
 import type { Language } from "./data";
 
 const labels = {
+  developments: ["Developments","Sviluppi","Novedades","Évolution","Entwicklungen"],
+  episodeChanges: ["Since you read","Dall’ultima lettura","Desde tu lectura","Depuis votre lecture","Seit dem Lesen"],
+  allCoverage: ["All coverage","Tutta la copertura","Toda la cobertura","Toute la couverture","Alle Berichte"],
+  episodeOutlets: ["Outlets","Testate","Medios","Médias","Medien"],
+  episodeReports: ["Reports","Articoli","Artículos","Articles","Artikel"],
+  moreReports: ["Show more reports","Mostra altri articoli","Más artículos","Plus d’articles","Mehr Artikel"],
+  onlyUpdates: ["Only updates","Solo le novità","Solo novedades","Nouveautés","Nur Änderungen"],
   only_changes: ["Only what changed · 1 AI request", "Solo le novità · 1 richiesta IA", "Solo novedades · 1 solicitud de IA", "Les nouveautés · 1 requête IA", "Nur Änderungen · 1 KI-Anfrage"],
   no_changes: ["No new facts confirmed.", "Nessuna novità confermata.", "Sin novedades confirmadas.", "Aucun fait nouveau confirmé.", "Keine neuen Fakten bestätigt."],
   keep_reading: ["Keep articles, reading sources and positions across devices", "Conserva articoli, fonti lette e posizione tra dispositivi", "Guardar artículos, fuentes leídas y posición entre dispositivos", "Conserver articles, sources lues et position entre appareils", "Artikel, gelesene Quellen und Leseposition geräteübergreifend speichern"],

@@ -48,6 +48,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val tag_keys: List<String> = emptyList(), val display_lang: String? = null, val summary_kind: String = "",
     val source_reading: List<ReadingItem> = emptyList(), val insufficient: Boolean = false, val coverage: String = "",
     val read_version: Int? = null,
+    val episode: Episode? = null,
     @kotlinx.serialization.Transient val researchChecked: Boolean = false
 ) {
     // Keep this conservative count aligned with web/src/data.ts. Multiple

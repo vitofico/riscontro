@@ -833,3 +833,12 @@ section[data-claim="disputed"] {
 .refine-reading > p > * { display: block; margin-block: .35rem; }
 .refine-reading > form { display: flex; gap: .5rem; flex-wrap: wrap; }
 .refine-reading > form input { min-width: 0; width: 100%; flex: 1 1 13rem; }
+
+.episode-label { color:var(--fade); font-size:.88rem; font-weight:600 }
+.episode-label b { color:var(--green) }
+.event-coverage { padding:1rem 0; border-block:1px solid var(--rule); margin-block:1.2rem }
+.event-coverage > div { display:flex; flex-wrap:wrap; gap:.4rem; margin-block:.6rem }
+.event-coverage button { text-align:start; min-height:44px; padding:.55rem .8rem; color:var(--green); border:1px solid var(--rule); border-radius:1.5rem; background:transparent }
+.event-coverage [aria-expanded=true] { background:var(--mint) }
+.event-coverage .event-report { display:grid; border:0; border-top:1px solid var(--rule); border-radius:0; width:100%; padding:.8rem 0; color:var(--ink); gap:.25rem; overflow-wrap:anywhere; font-size:1rem }
+.event-report small { color:var(--fade) }

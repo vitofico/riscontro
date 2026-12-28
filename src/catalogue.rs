@@ -165,6 +165,7 @@ impl Database {
         let muted = row.map(|r| r.get::<_, Vec<String>>(0)).unwrap_or_default();
         let selection = Selection::new(muted.into_iter().collect())?;
         selection.filter(&mut events, lang);
+        crate::episodes::annotate(&mut events);
         Ok((events, Some(selection)))
     }
 

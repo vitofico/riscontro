@@ -78,6 +78,7 @@ export type Story = ReadingDetails & {
   id: string;
   version: number;
   read_version?: number;
+  episode?: { key: string; step: string; rank: number };
   date: string;
   country: "IT" | "ES" | "EU" | "WORLD";
   topic: string;

@@ -142,3 +142,34 @@ During a second provider attempt, `retrying` is true. If the first response pass
 ### Preparing a reading
 
 The web client offers the first eligible ranked story in edition tools. Preparation requires an explicit click, two reporting origins, a current edition story and a standard managed web reading with style `news`, depth `short` and no custom options. Use the same localized question label as for a manual reading. Both operations share the same per-reader cache key. Preparation consumes the automatic share of the daily budget and respects installation limits. A cache hit needs no new reservation. Preparation does not change scheduled comparisons.
+
+## Event coverage in the live edition
+
+After applying the reader's source choices, the server can attach an optional
+`episode` to an existing report card. Its `key` groups cards within this edition.
+Its `step` groups reports of one development. Rank 2 selects the central event,
+rank 1 identifies an update and rank 0 keeps additional coverage accessible.
+These fields are hints for navigation. Keep the original IDs, versions, attribution,
+links, saved items and evidence boundaries. Clients may ignore the fields.
+
+The daily feed groups matching cards after applying topic and source filters.
+The full list and the individual reports remain accessible from the article.
+The event badge compares the first publication of each recognized development
+with the reader's activity on the event. An edited report that has already
+been read can surface again. Exact syndicated copies preserve the read cursor
+while evidence revisions still invalidate generated comparisons.
+
+Grouping uses a maximum three-calendar-day window and requires corroborating
+outlets. It recognizes selected families of incidents, elections, market
+transactions and military actions. The existing semantic and lexical article
+matcher runs first. Unrecognized or low-confidence stories stay individually
+accessible. Event keys can change when coverage ages out. Do not persist them
+as permanent story or reader identities.
+
+For grouped articles, the reading endpoint selects up to eight additional
+cards from different developments, preferring varied origins. Native web
+readings use public headline leads for verification. The local evidence path
+uses eligible reports with attributable passages. The same selection is checked
+again at delivery and contributes to cache identity. Explicit source selections
+remain limited to those sources. The comparison endpoint continues to use the
+original card's evidence.
