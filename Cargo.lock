@@ -2172,6 +2172,7 @@ dependencies = [
  "chrono",
  "feed-rs",
  "futures",
+ "jiff 1.1.1",
  "openidconnect",
  "psl",
  "quick-xml 0.41.0",

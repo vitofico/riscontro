@@ -1167,6 +1167,8 @@ fn news(bytes: &[u8], lang: &str, words: &[String], date: Option<&str>) -> Optio
                     .next()?;
                 let published = entry
                     .published
+                    .as_ref()
+                    .and_then(live::feed_time)
                     .map(|d| d.date_naive().to_string())
                     .unwrap_or_default();
                 let lower = title.to_lowercase();
