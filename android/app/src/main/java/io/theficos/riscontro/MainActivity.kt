@@ -130,6 +130,10 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    override fun onStop() {
+        if (!isChangingConfigurations) reader.leave()
+        super.onStop()
+    }
     override fun onDestroy() {
         if (isFinishing && !isChangingConfigurations && reader.state.value.foreground) reader.stopDownload()
         super.onDestroy()
@@ -265,7 +269,8 @@ internal enum class Section(val label: Int) {
 }
 
 @Composable
-internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: () -> Unit) {
+internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: () -> Unit) {
+    val screen = remember(latest) { latest.displayed() }
     var account by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var tabIndex by rememberSaveable { mutableIntStateOf(Section.TODAY.ordinal) }
@@ -315,6 +320,8 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
     val compact = LocalAppearance.current.compact
     val byId = remember(snapshot.edition) { snapshot.edition?.events.orEmpty().associateBy { it.id } }
     val current = selected?.let { id -> snapshot.resolveStory(byId, id) }
+    SideEffect { reader.reading = selected != null }
+    DisposableEffect(reader) { onDispose { reader.reading = false } }
     val lists = mutableListOf<LazyListState>()
     repeat(Section.entries.size) { lists.add(rememberLazyListState()) }
     val list = lists[tabIndex]
@@ -466,6 +473,16 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                     SectionBar(tab, ::navigate, screen.busy,
                         leads = { leads = true }.takeIf { social.isNotEmpty() }) { reader.refresh() }
                     HorizontalDivider()
+                    if (tab == Section.TODAY && current == null && latest.held != null) {
+                        val count = remember(latest.held, latest.snapshot.edition) { latest.newStories() }
+                        FilledTonalButton({
+                            reader.showUpdates()
+                            scope.launch { list.scrollToItem(0) }
+                        }, Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)) {
+                            Text(if (count == 0) tr(R.string.updated_edition) else
+                                LocalReaderResources.current.getQuantityString(R.plurals.new_stories, count, count))
+                        }
+                    }
                     val acrossSources = remember(screen.across) {
                         screen.across?.events.orEmpty().flatMap { it.sources }.distinctBy { it.id }.associateBy { it.id }
                     }

@@ -12,4 +12,9 @@
     <string name="new_stories">Nuevas</string>
     <string name="also_covered">Cobertura similar</string>
     <string name="clear_reading">Borrar historial de lectura</string>
+    <string name="updated_edition">↑ Ver edición actualizada</string>
+    <plurals name="new_stories">
+        <item quantity="one">↑ %1$d noticia nueva</item>
+        <item quantity="other">↑ %1$d noticias nuevas</item>
+    </plurals>
 </resources>

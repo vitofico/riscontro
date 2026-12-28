@@ -19,6 +19,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
+import okhttp3.ResponseBody.Companion.toResponseBody
 
 class ComparisonReaderTest {
 
@@ -504,6 +506,76 @@ class ComparisonReaderTest {
             title.getBoundsInScreen(bounds)
             assertTrue("Read badge precedes the headline", bottom <= bounds.top)
             capture("completed")
+        }
+    }
+
+    @Test fun offlineOpenThenQuietUpdateDuringReading() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Riscontro
+        val vault = Vault(app, "quiet.db", "riscontro.test.quiet")
+        val today = java.time.LocalDate.now().toString()
+        val lead = park.copy(date = today)
+        val added = park.copy(id = "ferry", date = today, title = "A new ferry starts service",
+            sources = listOf(source.copy(id = "new", title = "The new ferry", origin = "ferry")))
+        val initial = sample(lead).snapshot.copy(lastRefresh = 1, editionTag = "old", followSystem = false)
+        val profile = initial.profile.copy(initialized = true)
+        val patch = initial.edition!!.copy(events = listOf(added), delta = EditionDelta("old", 1, listOf(-1, 0)))
+        val online = java.util.concurrent.atomic.AtomicBoolean(false)
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            requests.incrementAndGet()
+            if (!online.get()) throw java.io.IOException("offline")
+            val request = chain.request()
+            val body = if (request.url.encodedPath.endsWith("/profile"))
+                json.encodeToString(Revision.serializer(),payload(Revision(1), profile))
+            else {
+                check(request.header("If-None-Match") == "old")
+                json.encodeToString(Edition.serializer(),patch)
+            }
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("OK").header("ETag","next").body(body.toResponseBody()).build()
+        }.build()
+        try {
+            vault.write(initial.copy(profile = profile))
+            val reader = Reader(app, { vault }) { Api(it.origin, it, http) }
+            runBlocking { reader.resume().join() }
+            assertEquals(1, requests.get())
+            assertNull(reader.state.value.problem)
+            assertFalse(reader.state.value.busy)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        val screen by reader.state.collectAsState()
+                        ReaderLanguage("en") {
+                            activity.ReaderTheme {
+                                Surface(Modifier.fillMaxSize()) {
+                                    Column(Modifier.safeDrawingPadding()) { Newspaper(reader, screen, 0) {} }
+                                }
+                            }
+                        }
+                    }
+                }
+                tap(lead.title)
+                awaitText("← Today")
+                online.set(true)
+                assertTrue(runBlocking { reader.warm() })
+                assertNull(reader.state.value.progress)
+                assertEquals("next",vault.read().editionTag)
+                assertEquals(added.id,vault.read().edition!!.events.first().id)
+                awaitText("← Today")
+                tap("← Today")
+                awaitText("↑ 1 new story")
+                awaitGone(added.title)
+                capture("updates")
+                tap("↑ 1 new story")
+                awaitText(added.title)
+                awaitGone("↑ 1 new story")
+                reader.leave()
+                val count = requests.get()
+                runBlocking { reader.resume().join() }
+                assertEquals(count, requests.get())
+            }
+        } finally {
+            vault.erase()
         }
     }
 

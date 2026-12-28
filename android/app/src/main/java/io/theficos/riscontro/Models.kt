@@ -110,8 +110,10 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val events: List<Story>, val budget: Budget, val defaultCountries: List<String> = emptyList(),
     val sources: Selection? = null, val usage: Usage? = null,
     val route: String? = null, val live: Boolean = false, val managed: Boolean = false,
-    val social: List<Source> = emptyList()
+    val social: List<Source> = emptyList(),
+    val delta: EditionDelta? = null
 )
+@Serializable data class EditionDelta(val base: String, val previous: Int, val order: List<Int>)
 @Serializable data class Across(val events: List<Story>, val claims: List<Claim>, val budget: Budget)
 @Serializable internal data class ReadingProgress(val retrying: Boolean, val article: Synthesis? = null)
 @Serializable data class Synthesis(val claims: List<Claim>, val budget: Budget, val background: List<Source> = emptyList(),
