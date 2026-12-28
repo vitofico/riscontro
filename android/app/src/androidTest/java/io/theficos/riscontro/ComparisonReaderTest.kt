@@ -496,7 +496,13 @@ class ComparisonReaderTest {
             awaitGone("✓ Letta")
             capture("resume")
             scenario.onActivity { done.value = true }
-            awaitText("✓ Letta")
+            val badge = awaitText("✓ Letta")
+            val title = awaitText(story.title)
+            val bounds = android.graphics.Rect()
+            badge.getBoundsInScreen(bounds)
+            val bottom = bounds.bottom
+            title.getBoundsInScreen(bounds)
+            assertTrue("Read badge precedes the headline", bottom <= bounds.top)
             capture("completed")
         }
     }

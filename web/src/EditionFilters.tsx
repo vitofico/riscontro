@@ -113,17 +113,38 @@ export function EditionFilters({ open, close, lang, stories, topics, count, valu
   );
 }
 
-export function CardStatus({ lang, story, profile }: {
+export function readingState(profile: Profile, story: Story) {
+  if (unfinished(profile, story)) return "resume";
+  const cursor = lastRead(profile, story);
+  if (!cursor) return;
+  return cursor.version === (story.read_version ?? story.version) ? "read" : "updated";
+}
+
+export function ReadCheck({ lang }: { lang: Language }) {
+  return (
+    <span className="read-check">
+      <span aria-hidden="true">✓</span> {editionCopy(lang)("read")}
+    </span>
+  );
+}
+
+export function CardStatus({ lang, story, profile, state, reader }: {
   lang: Language; story: Story; profile: Profile;
+  state: ReturnType<typeof readingState>; reader?: boolean;
 }) {
   const t = editionCopy(lang);
-  const read = lastRead(profile, story);
-  const done=!unfinished(profile,story)&&read?.version===(story.read_version??story.version);
   const flags = [
     bookmarked(profile, story) && t("saved"),
     followsThread(profile, story) && t("followed"),
-    unfinished(profile,story) ? t("resume") : read && !done && t("updated"),
+    state && state !== "read" && t(state),
   ].filter(Boolean);
-
-  return flags.length||done ? <span className="card-status">{done&&<span className="read-check"><span aria-hidden="true">✓</span> {t("read")}</span>}{done&&flags.length>0&&" · "}{flags.join(" · ")}</span> : null;
+  const showCheck = reader && state === "read";
+  if (!showCheck && !flags.length) return null;
+  return (
+    <span className="card-status">
+      {showCheck && <ReadCheck lang={lang} />}
+      {showCheck && flags.length > 0 && " · "}
+      {flags.join(" · ")}
+    </span>
+  );
 }

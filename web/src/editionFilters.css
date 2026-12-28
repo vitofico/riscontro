@@ -73,7 +73,7 @@
 .return-news button:hover span { text-decoration:underline; }
 .return-news time { font-weight:500; }
 
-.card-status .read-check {
+.read-check {
   display:inline-flex;
   align-items:center;
   gap:.28em;
@@ -81,9 +81,22 @@
   white-space:nowrap;
   font-weight:700;
 }
+.card .read-check, .front-grid .read-check {
+  background: var(--green);
+  color: var(--on-accent);
+  padding: .23em .65em;
+  border-radius: 999px;
+  font-size: .78rem;
+  letter-spacing: normal;
+  text-transform: none;
+  line-height: 1.25;
+}
+.front-grid .read-check { margin-inline-end: .5em; }
 .read-check > span {
   display:inline-grid;
   place-items:center;
+}
+.read-state .read-check > span {
   border:1.5px solid currentColor;
   border-radius:50%;
   font-size:.93em;

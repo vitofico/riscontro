@@ -898,7 +898,16 @@ try {
     await page.locator(".card").first().waitFor();
     // An answer finishing on another story stays available without spending again.
     await page.reload();
-    await page.locator(".card[data-story='6'] .read-check").waitFor();
+    const finishedCard = page.locator(".card[data-story='6']");
+    await finishedCard.locator(".kicker .read-check").waitFor();
+    assert.equal(await finishedCard.locator(".read-check").count(), 1);
+    assert.equal(await page.locator(".card[data-finished=false] .read-check").count(), 0);
+    assert.ok(await finishedCard.evaluate(card => {
+      const badge=card.querySelector(".read-check");
+      const heading=card.querySelector("strong");
+      return card.getAttribute("aria-describedby").split(" ").includes(badge.parentElement.id) &&
+        badge.getBoundingClientRect().bottom <= heading.getBoundingClientRect().top;
+    }));
     await page.locator(".card[data-story='6']").scrollIntoViewIfNeeded();
     await capture("feed");
     await page.locator(".card").first().click();
@@ -1059,6 +1068,7 @@ try {
     await page.reload();
     await page.locator(".card").first().click();
     await page.locator(".return-news button").first().waitFor();
+    assert.equal(await page.locator(".card[data-story='6'] .read-check").count(),0);
     assert.equal(await page.locator(".read-state .read-check").count(),0);
     await capture("revised");
     assert.match(await page.locator(".return-news").innerText(),/Il Quotidiano/);

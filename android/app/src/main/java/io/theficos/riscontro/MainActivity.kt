@@ -26,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
 import java.time.LocalDate
@@ -572,13 +573,21 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                             }.padding(horizontal = 20.dp, vertical = if (compact) 10.dp else 20.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (story.id !in byId) Text(tr(R.string.archive), style = MaterialTheme.typography.labelLarge)
-                                StoryDateline(story)
+                                val partial = snapshot.unfinished(story) != null
+                                val finished = !partial && story.lastCursor(snapshot.profile)?.version == story.readingVersion
+                                if (finished) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.primary) {
+                                            Text("✓ " + tr(R.string.refine_read), Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                        }
+                                        StoryDateline(story)
+                                    }
+                                } else StoryDateline(story)
                                 if (tab == Section.WATCH || tab == Section.UPDATES) story.match(snapshot.profile)?.let {
                                     Text(tr(R.string.matches_watch, it), style = MaterialTheme.typography.labelMedium)
                                 }
                                 val display = story.readingLanguage(snapshot.editionLanguage, snapshot.edition.live)
-                                val partial = snapshot.unfinished(story) != null
-                                val finished = !partial && story.lastCursor(snapshot.profile)?.version == story.readingVersion
                                 Text(passage(story.title, display), Modifier.semantics { heading() },
                                     color = if (finished) colors.onSurfaceVariant else colors.onSurface,
                                     style = when {

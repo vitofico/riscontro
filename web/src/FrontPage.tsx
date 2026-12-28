@@ -1,4 +1,4 @@
-import { CardStatus } from "./EditionFilters";
+import { CardStatus, ReadCheck, readingState } from "./EditionFilters";
 import {lastRead,type Profile} from "./profile";
 import {unfinished} from "./progress";
 import { editionCopy } from "./editionCopy";
@@ -117,11 +117,13 @@ export function FrontPage({
       {stories.length > 0 && (
         <div className="front-grid">
           {stories.map((e, i) => {
+            const state = readingState(profile, e);
             const subdued = soften && sensitive(e);
             const overview = hasCited(e, "overview");
             return (
               <button data-story={e.id} key={e.id} onClick={() => choose(e.id)}>
                 <small>
+                  {state === "read" && <ReadCheck lang={lang} />}
                   ≈ {Math.ceil(estimatedSeconds(e) / 60)} min · {countryName(e, lang)} · {e.topic} · {reportingDate(e, lang)}
                 </small>
                 <strong lang={subdued ? lang : e.display_lang || e.sources[0]?.lang}>
@@ -140,7 +142,7 @@ export function FrontPage({
                     )
                   ))}
                 <small>
-                  <CardFacts story={e} lang={lang} /><CardStatus story={e} profile={profile} lang={lang}/>
+                  <CardFacts story={e} lang={lang} /><CardStatus story={e} profile={profile} lang={lang} state={state}/>
                 </small>
               </button>
             );

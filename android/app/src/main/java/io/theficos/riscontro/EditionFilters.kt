@@ -197,7 +197,11 @@ internal fun CardStatus(story: Story, profile: Profile, unfinished: Boolean = fa
     val status = listOfNotNull(
         if (story.saved(profile)) tr(R.string.refine_saved) else null,
         if (story.threadFollowed(profile)) tr(R.string.refine_followed) else null,
-        if (unfinished) tr(R.string.resume_story) else if (read == null) null else if (read.version == story.readingVersion) "✓ " + tr(R.string.refine_read) else tr(R.string.refine_updated)
+        when {
+            unfinished -> tr(R.string.resume_story)
+            read != null && read.version != story.readingVersion -> tr(R.string.refine_updated)
+            else -> null
+        }
     )
     Text(buildAnnotatedString {
         story.sources.firstOrNull()?.outlet?.takeIf(String::isNotBlank)?.let {
