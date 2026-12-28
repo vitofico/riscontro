@@ -93,30 +93,22 @@ private fun EditionPicker(label: String, choices: List<String>, current: String,
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
+internal fun EditionFilters(base: List<Story>, page: FrontPage, filters: Refinements,
     status: @Composable (Boolean) -> Unit = {}, change: (Refinements) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
-    val active = filters.count
+    val active = filters.copy(unread = false).count
     val topics = remember(base) { topicLabels(base) }
     fun label(key: String) = topics[key] ?: key
     status(open)
-    TextButton({ open = !open }, Modifier.expandedState(open).fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 4.dp)) {
-        Text(tr(R.string.refine_edition), Modifier.weight(1f))
-        val result = tr(R.string.refine_results) + " · " + count
-        val spoken = if (count == 0 && base.isNotEmpty() && active > 0)
-            tr(if (filters.multiple && base.none { it.originCount >= 2 }) R.string.multi_none else R.string.refine_empty)
-            else result
-        Text(result, Modifier.semantics { liveRegion = LiveRegionMode.Polite; contentDescription = spoken },
-            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-        Spacer(Modifier.width(6.dp))
-        DisclosureMark(open)
-    }
+    FeedControls(page, filters, open, { open = !open }, change)
+    val caughtUp = filters.unread && page.unread == 0 && page.total > 0
+    if (caughtUp) Text(tr(R.string.caught_up),
+        Modifier.padding(bottom = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.bodyMedium)
     if (active > 0) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val summary = if (open) active.toString() else listOfNotNull(
                 tr(R.string.multi_only).takeIf { filters.multiple },
-                tr(R.string.refine_unread).takeIf { filters.unread },
                 tr(R.string.refine_saved).takeIf { filters.saved },
                 tr(R.string.refine_followed).takeIf { filters.followed },
                 label(filters.topic).takeIf { it.isNotBlank() },
@@ -128,8 +120,9 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
                 Text(tr(if (active == 1 && filters.multiple) R.string.all_stories else R.string.refine_reset))
             }
         }
-        if (count == 0 && base.isNotEmpty()) {
-            Text(tr(if (filters.multiple && base.none { it.originCount >= 2 }) R.string.multi_none else R.string.refine_empty))
+        if (page.total == 0 && base.isNotEmpty()) {
+            Text(tr(if (filters.multiple && base.none { it.originCount >= 2 }) R.string.multi_none else R.string.refine_empty),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
     }
     if (!open) return
@@ -140,8 +133,6 @@ internal fun EditionFilters(base: List<Story>, count: Int, filters: Refinements,
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(filters.multiple, { change(filters.copy(multiple = !filters.multiple)) },
             { Text(tr(R.string.multi_only)) })
-        FilterChip(filters.unread, { change(filters.copy(unread = !filters.unread)) },
-            { Text(tr(R.string.refine_unread)) })
         FilterChip(filters.saved, { change(filters.copy(saved = !filters.saved)) },
             { Text(tr(R.string.refine_saved)) })
         FilterChip(filters.followed, { change(filters.copy(followed = !filters.followed)) },
@@ -185,8 +176,7 @@ internal fun StoryDateline(story: Story) {
 }
 
 @Composable
-internal fun CardStatus(story: Story, profile: Profile, unfinished: Boolean = false) {
-    val read = story.lastCursor(profile)
+internal fun CardStatus(story: Story, profile: Profile, finished: Boolean) {
     val minutes = remember(story) { (story.cardSeconds() + 59) / 60 }
     val signal = remember(story) { story.signal() }
     val colors = MaterialTheme.colorScheme
@@ -196,12 +186,7 @@ internal fun CardStatus(story: Story, profile: Profile, unfinished: Boolean = fa
         else tr(R.string.read_estimate, minutes)
     val status = listOfNotNull(
         if (story.saved(profile)) tr(R.string.refine_saved) else null,
-        if (story.threadFollowed(profile)) tr(R.string.refine_followed) else null,
-        when {
-            unfinished -> tr(R.string.resume_story)
-            read != null && read.version != story.readingVersion -> tr(R.string.refine_updated)
-            else -> null
-        }
+        if (story.threadFollowed(profile)) tr(R.string.refine_followed) else null
     )
     Text(buildAnnotatedString {
         story.sources.firstOrNull()?.outlet?.takeIf(String::isNotBlank)?.let {
@@ -209,7 +194,7 @@ internal fun CardStatus(story: Story, profile: Profile, unfinished: Boolean = fa
             append(" · ")
         }
         withStyle(SpanStyle(color = if (warning) colors.error else colors.onSurfaceVariant)) { append(evidence) }
-        append(" · $estimate")
+        if (!finished) append(" · $estimate")
         if (status.isNotEmpty()) {
             withStyle(SpanStyle(color = colors.primary)) { append(" · " + status.joinToString(" · ")) }
         }

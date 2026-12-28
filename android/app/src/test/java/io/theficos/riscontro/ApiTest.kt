@@ -7,6 +7,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ApiTest {
+    @Test fun welcomeAcceptsHostsAndKeepsOriginValidation() {
+        assertEquals("https://news.example.org",serverAddress(" news.example.org "))
+        assertEquals("https://news.example.org:8443", serverAddress("https://news.example.org:8443/"))
+        listOf("", "http://news.example.org", "user@example.org", "//example.org", "example.org/path",
+            "example.org?a", "example.org#fragment", "https://reader:password@example.org").forEach {
+            assertNull(serverAddress(it))
+        }
+    }
+
     @Test fun disjointClientChanges() {
         val content = javaClass.getResourceAsStream("/profile-merge.json")!!.bufferedReader().use { it.readText() }
         val cases = json.decodeFromString<Map<String,Profile>>(content)

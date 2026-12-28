@@ -1,4 +1,8 @@
 <resources>
+    <string name="feed_in_progress">In progress</string>
+    <string name="feed_all">All</string>
+    <string name="feed_filters">Filters</string>
+    <string name="caught_up">You’re all caught up. Choose All to revisit a story.</string>
     <string name="refine_edition">Refine edition</string>
     <string name="refine_results">Stories</string>
     <string name="refine_active">Active filters</string>

@@ -5,6 +5,21 @@ import kotlinx.serialization.json.jsonPrimitive
 
 internal data class SyncedProfile(val profile: Profile, val initialEdition: Pair<Edition, String?>?, val conflicted: Boolean, val followSystem: Boolean)
 
+// The common case needs only two GETs. It must never initialize or write a
+// profile while local actions are free to run in parallel.
+internal fun Revision.existingPreferences(snapshot: Snapshot, fallback: String): SyncedProfile? {
+    if (profile == null || snapshot.edits.isNotEmpty()) return null
+    val current = merge(this, emptyList(), fallback)
+    if (!current.initialized) return null
+    val system = followsSystem(snapshot)
+    return SyncedProfile(if (system) current.copy(language = fallback) else current, null, false, system)
+}
+
+private val Revision.remoteLanguage get() = profile?.get("language")?.jsonPrimitive?.content.orEmpty()
+
+private fun Revision.followsSystem(snapshot: Snapshot) = snapshot.followSystem ?:
+    (remoteLanguage !in languages && snapshot.edits.none { it.field == "language" })
+
 // Saving edits must not depend on edition availability. Only the first profile
 // needs an edition to supply default countries. Rebase against a fresh revision
 // after conflicts, and skip the PUT if a lost acknowledgement already committed.
@@ -14,9 +29,7 @@ internal fun Api.syncProfile(snapshot: Snapshot, fallback: String): SyncedProfil
         val merged = merge(remote, snapshot.edits, fallback)
         // The device preference stays in the encrypted snapshot. Never send a
         // synthetic "system" value or replace another device’s explicit language.
-        val remoteLanguage = remote.profile?.get("language")?.jsonPrimitive?.content.orEmpty()
-        val followSystem = snapshot.followSystem ?: (remoteLanguage !in languages &&
-            snapshot.edits.none { it.field == "language" })
+        val followSystem = remote.followsSystem(snapshot)
         val requestedLanguage = if (followSystem) fallback else merged.language
         // A conflict may also mean source visibility changed on another
         // device. Never return an edition from a previous revision.
@@ -28,7 +41,7 @@ internal fun Api.syncProfile(snapshot: Snapshot, fallback: String): SyncedProfil
             else {
                 val full = payload(remote, preferences)
                 // Leave an unset account language unset when saving unrelated preferences.
-                val proposed = if (followSystem && remoteLanguage !in languages)
+                val proposed = if (followSystem && remote.remoteLanguage !in languages)
                     full.copy(profile = JsonObject(checkNotNull(full.profile) - "language")) else full
                 if (proposed.profile == remote.profile) remote else save(proposed)
             }

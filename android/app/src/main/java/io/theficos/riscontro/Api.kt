@@ -23,6 +23,15 @@ internal fun decodeResearch(body: String): Story? {
         researchChecked = result.jsonObject["insufficient"] == JsonPrimitive(false))
 }
 
+// Accept a pasted hostname in the welcome form. All network calls still
+// require an explicit, validated HTTPS origin.
+internal fun serverAddress(input: String): String? {
+    val value = input.trim()
+    if (value.isEmpty() || value.startsWith("/") || value.contains('\\')) return null
+    val address = if ("://" in value) value else "https://$value"
+    return runCatching { origin(address) }.getOrNull()
+}
+
 internal fun origin(input: String): String {
     val raw = input.trim()
     val uri = URI(raw)

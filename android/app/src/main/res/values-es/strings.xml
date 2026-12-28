@@ -9,8 +9,8 @@
     <string name="local_only">Sesión cerrada aquí. Revócala desde otro dispositivo.</string>
     <string name="updates">Novedades</string>
     <string name="tagline">Una noticia, muchas perspectivas.</string>
-    <string name="server">Servidor (HTTPS)</string>
-    <string name="use_authentik">Usar Authentik</string>
+    <string name="server">Dirección de Riscontro</string>
+    <string name="welcome_reader">Lee las noticias de hoy, compara las fuentes y continúa donde lo dejaste.</string>
     <string name="oidc">Continuar con Authentik</string>
     <string name="link_hint">¿Ya tienes una cuenta local? Vincula primero Authentik en la web para conservar tu perfil.</string>
     <string name="username">Usuario</string>

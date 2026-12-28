@@ -1,5 +1,5 @@
 <resources>
-    <string name="server_help">Chiedi a chi gestisce Riscontro l’indirizzo HTTPS dell’installazione e un account.</string>
+    <string name="server_help">Usa l’indirizzo che hai ricevuto con il tuo account.</string>
     <string name="server_invalid">Inserisci solo l’indirizzo HTTPS del server, senza credenziali, percorso, query o frammento.</string>
     <string name="signing_into">Accedi a %1$s</string>
     <string name="pending_logout">Uscendo perderai le modifiche non sincronizzate su questo dispositivo.</string>

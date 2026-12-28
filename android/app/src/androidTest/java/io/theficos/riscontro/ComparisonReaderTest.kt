@@ -159,7 +159,7 @@ class ComparisonReaderTest {
                     }
                 }
             }
-            repeat(10) { if(find("Hide for now")==null) swipe(true) }
+            tap("⋯")
             tap("Hide for now")
             awaitGone("Hide for now")
             val exposure=Exposure()
@@ -355,7 +355,7 @@ class ComparisonReaderTest {
                     }
                 }
             }
-            awaitText("Affina edizione")
+            awaitText("Filtri")
             awaitText(lead.title)
             assertNull(find("Solo con almeno 2 fonti"))
             awaitText("Ultimo aggiornamento")
@@ -363,9 +363,9 @@ class ComparisonReaderTest {
             scenario.onActivity { screen.value = Screen(fresh, ready = true) }
             awaitGone("Ultimo aggiornamento")
             capture("feed")
-            tap("Affina edizione")
+            tap("Filtri")
             awaitText("Ultimo aggiornamento")
-            tap("Affina edizione")
+            tap("Filtri")
             awaitGone("Ultimo aggiornamento")
             scenario.onActivity { screen.value = screen.value.copy(problem = R.string.offline) }
             awaitText("Ultimo aggiornamento")
@@ -506,6 +506,114 @@ class ComparisonReaderTest {
             title.getBoundsInScreen(bounds)
             assertTrue("Read badge precedes the headline", bottom <= bounds.top)
             capture("completed")
+        }
+    }
+
+    @Test fun welcomeAndReadingShortcuts() {
+        val today = java.time.LocalDate.now().toString()
+        val news = listOf("Il primo treno della notte attraversa le Alpi", "Una biblioteca tra gli alberi",
+            "Il parco riapre dopo sei mesi di lavori", "Torna il tram sul lungomare").mapIndexed { i, title ->
+            val item = source.copy(id = "s$i", lang = "it", outlet = "Il Diario", title = title, date = today)
+            park.copy(id = "id$i", title = title, date = today, topic = listOf("Trasporti","Cultura","Ambiente","Città")[i],
+                summary = listOf("Il collegamento tra Milano e Parigi sarà attivo ogni sera. La prima partenza è prevista per venerdì.",
+                    "La sala di lettura sarà aperta anche nei fine settimana.",
+                    "Riaprono le piste ciclabili lungo il fiume. Per il ponte servirà ancora un mese.",
+                    "Corse ogni dieci minuti dal centro alla spiaggia.")[i],
+                sources = if (i == 0) listOf(item, item.copy(id = "second", origin = "b", outlet = "La Voce")) else listOf(item))
+        }
+        val screen = sample(*news.toTypedArray())
+        val edition = screen.copy(snapshot = screen.snapshot.copy(session = null, editionLanguage = "it",
+            profile = Profile(language = "it", chronological = true, read = mapOf(news[1].id to news[1].cursor())),
+            checkpoints = mapOf(news[2].id to Checkpoint(System.currentTimeMillis(), 1, 0, 0))))
+        val welcome = mutableStateOf(true)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        activity.ReaderTheme {
+                            Surface(Modifier.fillMaxSize()) {
+                                Column(Modifier.safeDrawingPadding()) {
+                                    if (welcome.value) SignIn(reader, Screen(ready = true)) else Newspaper(reader, edition, 0) {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            awaitText("Continua con Authentik")
+            capture("welcome")
+            tap("Password")
+            awaitText("Accedi con password")
+            scenario.onActivity { welcome.value = false }
+            awaitText("Da leggere  3")
+            awaitText("✓ Letta")
+            capture("today")
+            tap("Da leggere  3")
+            awaitGone("✓ Letta")
+            tap("Tutte  4")
+            awaitText("✓ Letta")
+            tap("Riprendi la lettura")
+            awaitText("← Oggi")
+            awaitText(news[2].title)
+            capture("continued")
+            tap("← Oggi")
+            awaitText("Da leggere  3")
+        }
+    }
+
+    @Test fun slowPassiveRefreshDoesNotBlockPreferencesOrMoveAnActiveFeed() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Riscontro
+        val vault = Vault(app, "slow.db", "riscontro.test.slow")
+        val initial = sample(park).snapshot
+        val profile = initial.profile.copy(initialized = true)
+        val newer = initial.edition!!.copy(events = listOf(park.copy(id = "new"), park))
+        val downloading = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = if (request.url.encodedPath.endsWith("/profile"))
+                json.encodeToString(Revision.serializer(), payload(Revision(1), profile))
+            else {
+                downloading.countDown()
+                check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                json.encodeToString(Edition.serializer(), newer)
+            }
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("OK").header("ETag", "next").body(body.toResponseBody()).build()
+        }.build()
+        try {
+            vault.write(initial.copy(profile = profile, lastRefresh = 1, followSystem = false))
+            val reader = Reader(app, { vault }) { Api(it.origin, it, http) }
+            val request = reader.resume()
+            try {
+                assertTrue(downloading.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                reader.interacted()
+                runBlocking { kotlinx.coroutines.withTimeout(3000) { reader.preferMultiple(!initial.multipleFirst).join() } }
+                assertEquals(!initial.multipleFirst, vault.read().multipleFirst)
+                assertFalse(reader.state.value.busy)
+                assertNull(reader.state.value.progress)
+            } finally {
+                release.countDown()
+                runBlocking { request.join() }
+            }
+            assertEquals(1, reader.state.value.newStories())
+            assertEquals(!initial.multipleFirst, vault.read().multipleFirst)
+            assertEquals("next", vault.read().editionTag)
+            assertEquals(1, reader.state.value.displayed().snapshot.edition!!.events.size)
+            reader.leave()
+            assertNull(reader.state.value.held)
+            // A fresh launch with no input should reveal a fast result automatically.
+            vault.write(initial.copy(profile = profile, lastRefresh = 1, followSystem = false))
+            val fresh = Reader(app, { vault }) { Api(it.origin, it, http) }
+            runBlocking { fresh.loadArchive().join() }
+            runBlocking { fresh.resume().join() }
+            assertEquals("next",fresh.state.value.snapshot.editionTag)
+            assertNull(fresh.state.value.held)
+            assertEquals("new",fresh.state.value.displayed().snapshot.edition!!.events.first().id)
+            fresh.leave()
+        } finally {
+            vault.erase()
         }
     }
 
@@ -712,13 +820,13 @@ class ComparisonReaderTest {
                         Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
                             var filters by remember { mutableStateOf(Refinements()) }
                             val visible = refineEdition(stories, Profile(), filters)
-                            EditionFilters(stories, visible.size, filters) { filters = it }
+                            EditionFilters(stories, Snapshot().frontPage(stories, filters, emptySet()), filters) { filters = it }
                             androidx.compose.material3.Text("Showing " + visible.joinToString { it.id })
                         }
                     }
                 }
             }
-            tap("Refine edition")
+            tap("Filters")
             awaitGone("Markets · All")
             tap("Topic · All")
             tap("Markets")
@@ -744,19 +852,19 @@ class ComparisonReaderTest {
                             var filters by remember { mutableStateOf(Refinements()) }
                             val stories = listOf(story)
                             val visible = refineEdition(stories, Profile(), filters)
-                            EditionFilters(stories, visible.size, filters) { filters = it }
+                            EditionFilters(stories, Snapshot().frontPage(stories, filters, emptySet()), filters) { filters = it }
                             Listen(visible, "en", true)
                         }
                     }
                 }
             }
-            tap("Refine edition")
+            tap("Filters")
             tap("Only 2+ reporting sources")
             awaitText("No stories have two distinct")
             tap("Saved")
             awaitText("Active filters · 2")
             tap("Reset filters")
-            tap("Refine edition")
+            tap("Filters")
             tap("Queue and transcript")
             awaitText("Offline voices only")
             tap("Park reopens")

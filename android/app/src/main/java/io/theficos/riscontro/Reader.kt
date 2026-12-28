@@ -185,7 +185,8 @@ internal class Reader(
         if (cleared || old.profile.retention != current.profile.retention || old.profile.paused != current.profile.paused)
             ui.update { it.copy(answer = null, preview = null, previewId = null, across = null) }
         ui.update { screen ->
-            screen.commitEdition(current, refreshed, quiet && (visible || reading))
+            val browsing = visible && (screen.held != null || android.os.SystemClock.elapsedRealtime() > openingUntil)
+            screen.commitEdition(current, refreshed, quiet && (browsing || reading))
         }
         if (value.notifications && old.announced.isNotEmpty() &&
             (value.profile != old.profile || value.edition !== old.edition)) {
@@ -307,6 +308,11 @@ internal class Reader(
     }
     @Volatile private var visible = false
     @Volatile var reading = false
+    @Volatile private var openingUntil = 0L
+
+    // A quick result can replace the cached front page only before the reader
+    // starts interacting. Scrolling, opening a story or using a filter ends that window.
+    fun interacted() { openingUntil = 0L }
 
     fun showUpdates() = ui.update { it.revealEdition() }
 
@@ -316,27 +322,59 @@ internal class Reader(
     }
 
     fun resume(): Job {
+        if (!visible && !reading) openingUntil = android.os.SystemClock.elapsedRealtime() + 1500L
         visible = true
-        return refreshOnOpen()
+        return scope.launch { refreshIfDue(opening = true) }
     }
 
-    private fun refreshOnOpen() = scope.launch {
+    // Only the passive, read-only path runs outside the reader lock. Account
+    // mutations and conflict resolution stay serialized. An obsolete reply
+    // cannot reinstate old settings, sources, credentials or reading progress.
+    private val passive = Mutex()
+    private suspend fun refreshIfDue(opening: Boolean): Boolean = passive.withLock {
         ready.await()
         val cached = data.edition != null
-        guarded(foreground = !cached, hydrateFirst = false, quietOffline = cached) {
+        var candidate: Snapshot? = null
+        val prepared = guarded(foreground = opening && !cached, hydrateFirst = false, quietOffline = cached) {
             val now = System.currentTimeMillis()
             if (data.pending?.validAt(now) == false) clear(R.string.login_expired)
-            else if (data.session != null && data.followSystem == true && data.profile.language != defaultLanguage) {
+            else if (opening && data.session != null && data.followSystem == true && data.profile.language != defaultLanguage) {
                 hydrate()
                 persist(data.withSystemLanguage(defaultLanguage))
                 ui.update { it.copy(answer = null, preview = null, previewId = null, across = null) }
                 synchronize(quiet = cached)
             } else if (data.needsRefresh(now) || data.missingEdition()) {
                 hydrate()
-                synchronize(editsOnly = true, quiet = cached)
+                if (data.edits.isEmpty() && !data.missingEdition()) candidate = data
+                else synchronize(editsOnly = true, quiet = !opening || cached)
+            }
+        }
+        val base = candidate ?: return@withLock prepared
+        val session = requireNotNull(base.session)
+        val reply = runCatching {
+            val api = quietApi(session)
+            val preferences = api.profile().existingPreferences(base, defaultLanguage)
+            currentCoroutineContext().ensureActive()
+            preferences?.takeIf { data.session == session }?.let { it to api.edition(it.profile.language, base) }
+        }
+        currentCoroutineContext().ensureActive()
+        guarded(foreground = false, hydrateFirst = false, quietOffline = true) {
+            if (data.session != session) return@guarded
+            val failure = reply.exceptionOrNull()
+            if (failure is Failure && failure.invalidatesSession()) throw failure
+            if (!data.acceptsRefresh(base)) return@guarded
+            val result = reply.getOrThrow()
+            if (result == null) {
+                // A reset or uninitialized remote profile requires the normal write path.
+                synchronize(quiet = true)
+            } else {
+                val (preferences, transfer) = result
+                val (edition, tag) = transfer
+                acceptEdition(preferences.profile, preferences.followSystem, edition, tag, quiet = true)
             }
         }
     }
+
     fun preferMultiple(enabled: Boolean) = action {
         if (data.session != null && enabled != data.multipleFirst) persist(data.copy(multipleFirst = enabled))
     }
@@ -494,6 +532,10 @@ internal class Reader(
             }
             throw e
         }
+        acceptEdition(merged, system, edition, tag, quiet)
+    }
+
+    private fun acceptEdition(merged: Profile, system: Boolean, edition: Edition, tag: String?, quiet: Boolean) {
         if (edition === data.edition && tag == data.editionTag && merged == data.profile && system == data.followSystem &&
             data.edits.isEmpty() && data.editionLanguage == merged.language) {
             persist(data.copy(lastRefresh = System.currentTimeMillis()), refreshed = true, quiet = quiet)
@@ -678,12 +720,7 @@ internal class Reader(
         work.enqueueUniquePeriodicWork("edition-refresh", ExistingPeriodicWorkPolicy.KEEP, periodic)
     }
 
-    suspend fun warm() = guarded(foreground = false, hydrateFirst = false, quietOffline = true) {
-        if (data.needsRefresh(System.currentTimeMillis()) || data.missingEdition()) {
-            hydrate()
-            synchronize(editsOnly = true)
-        }
-    }
+    suspend fun warm() = refreshIfDue(opening = false)
 
     private fun scheduleDigest() {
         digestContext()
