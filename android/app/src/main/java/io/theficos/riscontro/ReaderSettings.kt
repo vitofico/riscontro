@@ -30,7 +30,6 @@ internal fun languageName(tag: String): String {
     return locale.getDisplayLanguage(locale).replaceFirstChar { it.titlecase(locale) }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReaderSettings(
     reader: Reader, screen: Screen, visible: Boolean, close: () -> Unit,
@@ -265,7 +264,6 @@ internal fun ReaderSettings(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReadingPreferences(reader: Reader, snapshot: Snapshot, enabled: Boolean) {
     val profile = snapshot.profile
@@ -314,7 +312,6 @@ private fun NumberSetting(label: Int, value: String, max: Int, enabled: Boolean,
         }, label = { Text(tr(label)) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SaveSettings(dirty: Boolean, valid: Boolean, discard: () -> Unit, save: () -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -70,7 +70,6 @@ internal fun StoryMenu(reader: Reader, snapshot: Snapshot, story: Story, removin
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boolean, next: Story?,
     showNavigation: (Boolean) -> Unit, advance: (String) -> Unit,
@@ -437,12 +436,6 @@ internal fun Report(source: Source, compact: Boolean = false, number: Int? = nul
     }
 }
 
-@Composable
-private fun Heading(label: Int) {
-    HorizontalDivider()
-    Text(tr(label), Modifier.padding(top = 14.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-}
-
 internal data class ComparisonSection(val kind: String, val claims: List<Claim>, val folded: Boolean = false)
 
 internal fun comparisonSections(claims: List<Claim>): List<ComparisonSection> {
@@ -511,8 +504,7 @@ internal fun ComparisonCard(section: ComparisonSection, sources: Map<String, Sou
 }
 
 @Composable
-internal fun ClaimPassage(claim: Claim, sources: Map<String, Source>,
-    body: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyLarge, actions: PassageActions? = null) {
+internal fun ClaimPassage(claim: Claim, sources: Map<String, Source>, actions: PassageActions? = null) {
     var expanded by rememberSaveable(claim) { mutableStateOf(false) }
     val ids = claim.sources.distinct()
     val evidence = ids.mapNotNull { sources[it] }
@@ -521,7 +513,7 @@ internal fun ClaimPassage(claim: Claim, sources: Map<String, Source>,
         return
     }
     val quotation = actions?.takeIf { evidence.all { it.aiEligible } }
-    ReadingText(AnnotatedString(claim.text), quotation, style = body)
+    ReadingText(AnnotatedString(claim.text), quotation, style = MaterialTheme.typography.bodyLarge)
     val institution = tr(R.string.institution)
     val description = tr(if (expanded) R.string.expanded else R.string.collapsed)
     val names = evidence.map { if (it.primary) "${it.outlet} ($institution)" else it.outlet }.distinct()
@@ -610,7 +602,6 @@ internal fun newspaperHomes(language: String): List<Pair<String, String>> = when
     else -> listOf("The Guardian" to "https://www.theguardian.com/", "The Independent" to "https://www.independent.co.uk/")
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OtherNewspapers(headline: String) {
     val context = LocalContext.current

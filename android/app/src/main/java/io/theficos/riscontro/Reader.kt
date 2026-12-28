@@ -119,7 +119,7 @@ internal class Reader(
                 (snapshot.session?.expires ?: Long.MAX_VALUE) <= now -> clear(R.string.expired)
                 snapshot.pending?.validAt(now) == false -> clear(R.string.login_expired)
                 else -> {
-                    ui.update { it.copy(snapshot = snapshot, archiveDeferred = projection != null, ready = true, problem = null) }
+                    ui.update { it.copy(snapshot = snapshot.warmTopics(), archiveDeferred = projection != null, ready = true, problem = null) }
                     if (snapshot.session != null) scheduleEdition()
                     if (snapshot.notifications && snapshot.session != null) scheduleDigest()
                     if (snapshot.edits.isNotEmpty() && snapshot.session != null) scheduleEdits(ExistingWorkPolicy.KEEP)
@@ -182,6 +182,7 @@ internal class Reader(
         val current = if (cleared) value.copy(checkpoints = value.checkpoints.filterValues { it.at > (value.profile.clearAt ?: 0L) },
             interest = emptyMap()) else value
         vault.write(current)
+        current.warmTopics()
         if (cleared || old.profile.retention != current.profile.retention || old.profile.paused != current.profile.paused)
             ui.update { it.copy(answer = null, preview = null, previewId = null, across = null) }
         ui.update { screen ->
@@ -206,7 +207,7 @@ internal class Reader(
         val full = vault.read().withItalianCards()
         check(full.session == data.session)
         val restored = full.edition?.let { full.copy(archived = full.archivedFor(it, full.profile)) } ?: full
-        ui.update { it.copy(snapshot = restored, archiveDeferred = false) }
+        ui.update { it.copy(snapshot = restored.warmTopics(), archiveDeferred = false) }
     }
 
     private suspend fun guarded(foreground: Boolean = true, hydrateFirst: Boolean = true,

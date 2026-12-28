@@ -89,7 +89,6 @@ private val styles = mapOf("news" to R.string.deep_news, "plain" to R.string.dee
 // Keep the request and previous question history compatible with existing servers.
 private val depths = mapOf("flash" to "30 s", "short" to "2 min", "medium" to "5 min", "long" to "10 min")
 
-@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun Exploration(
     story: Story, answer: Answer?, evidence: Map<String, Source>, enabled: Boolean, busy: Boolean,

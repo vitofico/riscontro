@@ -37,6 +37,7 @@ internal fun Story.match(profile: Profile): String? {
         if (rule.country.isNotEmpty() && rule.country != country && rule.country !in places) return@firstOrNull false
         if (rule.resume.isNotEmpty() && rule.resume > LocalDate.now(java.time.ZoneOffset.UTC).toString()) return@firstOrNull false
         val terms = (rule.aliases + name).map { " " + rule.literal(it) + " " }
+        if (!rule.accents && !rule.titles) return@firstOrNull passages.any { field -> terms.any { it in field } }
         val fields = sequenceOf(title) + sources.asSequence().filterNot { it.social }.map { it.title }
         val full = if (rule.titles) fields else fields + sequenceOf(summary,topic,genre) + tags + tag_keys + regions + places +
             sources.asSequence().filterNot { it.social }.map { it.text }
@@ -45,6 +46,11 @@ internal fun Story.match(profile: Profile): String? {
             terms.any { it in literal }
         }
     }?.first
+}
+
+// Normalize story text off the main thread, before the edition reaches the UI.
+internal fun Snapshot.warmTopics() = apply {
+    if (profile.watch.isNotEmpty()) edition?.events?.forEach { it.passages }
 }
 
 internal fun Snapshot.week(today: LocalDate): List<Story> {

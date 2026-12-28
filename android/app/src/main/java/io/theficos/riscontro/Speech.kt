@@ -30,6 +30,10 @@ internal data class Segment(val language: String, val text: String, val story: I
 
 internal fun spokenChunks(text: String, language: String, limit: Int = 3500): List<String> = buildList {
     require(limit >= 2)
+    if (text.length <= limit) {
+        if (text.isNotEmpty()) add(text)
+        return@buildList
+    }
     val sentences = BreakIterator.getSentenceInstance(Locale.forLanguageTag(language)).apply { setText(text) }
     var start = 0
     while (start < text.length) {
@@ -271,8 +275,10 @@ private class Speaker(
     }
 }
 
+private val sentenceEnd = Regex("(?<=[.!?…])\\s+")
+
 internal fun listeningPassages(segments: List<Segment>, limit: Int = 180): List<Segment> = segments.flatMap { segment ->
-    segment.text.split(Regex("(?<=[.!?…])\\s+")).filter(String::isNotBlank).flatMap { sentence ->
+    segment.text.split(sentenceEnd).filter(String::isNotBlank).flatMap { sentence ->
         spokenChunks(sentence, segment.language, limit).filter(String::isNotBlank).map { segment.copy(text = it) }
     }
 }
@@ -290,7 +296,6 @@ internal fun playbackQueue(items: List<Segment>, start: Int, stopAfter: Boolean)
     return items.subList(0, end)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
     val context = LocalContext.current

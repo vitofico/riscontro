@@ -158,7 +158,6 @@ internal fun ComponentActivity.ReaderTheme(content: @Composable () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AppearanceButton() {
     var open by remember { mutableStateOf(false) }
@@ -257,7 +256,6 @@ private fun Appearance.description(): String {
     return tr(palette) + " · " + tr(resolved.label)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReadingSample(appearance: Appearance, start: Appearance) {
     val system = isSystemInDarkTheme()
@@ -287,7 +285,6 @@ private fun ReadingSample(appearance: Appearance, start: Appearance) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AppearanceControls() {
     val appearance = LocalAppearance.current

@@ -38,7 +38,6 @@ internal data class ReportFilter(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReportTools(
     reports: List<Source>, matched: Int, filter: ReportFilter, update: (ReportFilter) -> Unit
