@@ -130,9 +130,25 @@ The first run downloads eight Argos language packages over HTTPS, verifies their
 
 Only public headlines and permitted excerpts are translated. Non-English pairs go through English. The worker uses a bounded in-memory cache. While models or translations load, readers can see original text. Refresh the edition to pick up completed translations. An unavailable worker never triggers a paid request. Comparisons and personal questions use the separate allowance described above.
 
+### Offline event grouping check
+
+Set `RISCONTRO_EVENT_INPUT` to a JSON array of public cards and
+`RISCONTRO_EVENT_OUTPUT` to a new file. Run
+`cargo test --locked episodes::tests::replay -- --ignored --exact` once
+without vectors, then again with a fresh output and `RISCONTRO_EVENT_VECTORS`
+pointing to the matching normalized headline vectors keyed by source ID.
+Use only vectors from the exact headline revision and configured model.
+Compare membership, steps and ranks and inspect new matches for changed
+figures, actors, actions and unrelated incidents. Keep inputs outside the repository.
+The replay makes no network requests.
+
 ### Native web readings
 
 Managed live web articles use Svincolo routes `gpt-6-luna` (Responses) and `claude-haiku-5-5` (Messages). Allow both routes. Each attempt has a 30 second deadline, up to three searches and 5,000 output tokens. One reader reservation covers both attempts. Provider charges can apply to both. Authentication and configuration failures stop immediately. Personal credentials, explicit source selections, comparisons, offline readings and follow-up questions retain their configured route. Native citations establish provenance at paragraph level. They do not prove entailment or independent corroboration.
+
+For event readings the first headline anchors the request. The additional eight slots favor corrections and developments before commentary, then diversify outlets within each priority. Dates on headlines describe publication. They do not establish when the event occurred.
+
+Both routes receive the requested language by name. Before a preview or a final answer, a conservative check rejects clear language mismatches using distinct common words in the five supported languages. A rejected reply follows the existing invalid-response path within the same request limits. Short or mixed-language text can remain ambiguous.
 
 Progress is held in the serving process only until the second attempt ends. In a multi-replica deployment a poll may reach another process and miss the preview. The final POST works independently. Deploy the server before enabling the new client options. Quick flash readings allow one Luna web tool call and no Haiku attempt. Standard preparation can use both providers and is initiated by the reader.
 

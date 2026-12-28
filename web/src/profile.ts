@@ -18,7 +18,6 @@ import {
   originCount,
   headlineOnly,
   type Story,
-  type Language,
 } from "./data";
 
 export type Scope =

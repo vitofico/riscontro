@@ -125,17 +125,52 @@ def faithful(source, target):
     return flags(source) == flags(target) and re.findall(r"\d+", source) == re.findall(r"\d+", target)
 
 
+def prepare(pair, text):
+    if pair != "en_it":
+        return text
+    text = re.sub(r"\bstudent-backed (professor|candidate)\b", r"\1 supported by students", text, flags=re.I)
+    text = re.sub(r"""(\b['"‘“]?precision['"’”]?) strike against\b""", r"\1 attack against", text, flags=re.I)
+    return re.sub(r"\blandslide win\b", "decisive victory", text, flags=re.I)
+
+
+def uncertain(pair, source, target):
+    if pair == "es_en":
+        return bool(re.search(r"\bque no (?:irán|asistirán|acudirán|participarán)\b", source, re.I)
+                    and re.search(r"\bnot to\b", target, re.I))
+    if pair == "en_it":
+        if re.search(r"\bstudent-backed\b", source, re.I) and not re.search(
+                r"\b(?:sostenut|appoggiat)\w* (?:dagli|da|dai) studenti\b", target, re.I):
+            return True
+        if re.search(r"\bstrikes?\b", source, re.I) and re.search(
+                r"\b(?:missiles?|bombs?|explosions?|military|warships?|drones?|precision|airspace|unprovoked|attacks?|strikes? (?:on|against)|defend itself)\b", source, re.I):
+            if re.search(r"\bprecision\b.{0,2} strike against\b", source, re.I) and not re.search(
+                    r"\b(?:attacc|colp|raid|bombard)\w*", target, re.I):
+                return True
+            return bool(re.search(r"\bscioper\w*", target, re.I))
+    return False
+
+
 def translate(pair, texts, beam=1):
     processor, translator = engine(pair)
-    tokens = [processor.encode(text, out_type=str) for text in texts]
+    tokens = [processor.encode(prepare(pair, text), out_type=str) for text in texts]
     order = sorted(range(len(tokens)), key=lambda i: len(tokens[i]))
     predictions = translator.translate_batch([tokens[i] for i in order], beam_size=beam, max_batch_size=16,
                                              max_decoding_length=200, repetition_penalty=1.1)
     decoded = [processor.decode(pred.hypotheses[0]).replace("▁", " ").strip()
             if len(pred.hypotheses[0]) < 200 else "" for pred in predictions]
     restored = [""] * len(texts)
+    retry = []
     for index, value in zip(order, decoded, strict=True):
-        if faithful(texts[index], value):
+        if uncertain(pair, texts[index], value):
+            # One bounded second pass for ambiguous negation. A failed
+            # retry leaves the original visible, including on the next leg.
+            if pair == "es_en" and beam == 1 and len(retry) < 2:
+                retry.append(index)
+        elif faithful(texts[index], value):
+            restored[index] = value
+    if retry:
+        alternatives = translate(pair, [texts[i] for i in retry], beam=5)
+        for index, value in zip(retry, alternatives, strict=True):
             restored[index] = value
     return restored
 

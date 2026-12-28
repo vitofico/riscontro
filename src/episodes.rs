@@ -11,6 +11,29 @@ pub struct Episode {
     pub rank: u8,
 }
 
+impl Episode {
+    pub(crate) fn same_report(&self) -> bool {
+        self.key.starts_with("semantic-")
+    }
+}
+
+// Recompute keys from visible reports only. A single surviving report
+// never exposes a hidden connection to another publisher.
+pub(crate) fn mark_repeats(events: &mut [Event], members: &[usize]) {
+    if members.len() < 2 {
+        return;
+    }
+    let anchor = members.iter().map(|&i| &events[i].id).min().unwrap();
+    let key = format!("semantic-{}", crate::live::digest(anchor));
+    for &i in members {
+        events[i].episode = Some(Episode {
+            key: key.clone(),
+            step: "report".into(),
+            rank: 2,
+        });
+    }
+}
+
 fn fold(s: &str) -> String {
     crate::live::normalized_title(s)
         .split(|c: char| !c.is_alphanumeric())
@@ -42,7 +65,10 @@ const PLACE: &[(&str, &str)] = &[
         "cuba",
         "cuba|kubas|kuba|habana|havana|havanna|havane|avana|cubano|cubani|cubana|cuban|cubans|cubanos|kubanischen",
     ),
-    ("serbia", "serbia|serbien|serbie|serba|serbian|serbo"),
+    (
+        "serbia",
+        "serbia|serbien|serbiens|serbie|serba|serbian|serbo|serbischer|serbischen",
+    ),
     ("cameroon", "cameroon|cameroun|kamerun|camerun|yaounde"),
     ("nigeria", "nigeria|nigerien|nigerian|nigeriana"),
     ("lebanon", "libano|lebanon|liban|libanon|beirut|beyrouth"),
@@ -131,6 +157,10 @@ fn casualty_count(h: &str) -> Option<String> {
         else{None}
     })
 }
+pub(crate) fn mentions_toll(title: &str) -> bool {
+    casualty_count(&fold(title)).is_some()
+}
+
 fn classify(s: &Source) -> Option<Match> {
     if !crate::research::searchable(s) || s.retrospective || s.clipped_title {
         return None;
@@ -185,8 +215,9 @@ fn classify(s: &Source) -> Option<Match> {
     if (handover
         || (stem(&both, "presiden prasiden")
             && (any(
-                "wahl prasidentenwahl vote presidencial presidential presidenzial presidentiell elected eletto elezion election eleccion sieg vince gana gratul vot gewinn favor wahlsieg",
-            ) || stem(&b, "election elezioni wahl urne voto scrutin"))))
+                "wahl prasidentenwahl vote presidencial presidential presidenzial presidentiell elected elects eletto trionf elezion election eleccion sieg vince gana gratul vot gewinn favor wahlsieg",
+            ) || hit("elu president|elue presidente|nouveau president|neuer prasident")
+                || stem(&b, "election elezioni wahl urne voto scrutin"))))
         && !any("parliamentary parlamentari legislative")
         && !any(FORCE)
         && let Some(country) = place(&h, &b)
@@ -204,7 +235,7 @@ fn classify(s: &Source) -> Option<Match> {
         ) {
             ("projection", 1)
         } else if any(
-            "gewinn wins elected eletto elu trionf gana sieg vince arrasa wahlsieg landslide",
+            "gewinn wins elected elects eletto elu trionf gana sieg vince arrasa wahlsieg landslide",
         ) {
             ("result", 2)
         } else if hit("seggi aperti|polls open|ha iniziato|hat begonnen|vota") {
@@ -249,7 +280,13 @@ fn classify(s: &Source) -> Option<Match> {
             && any("reopen resume riprend riapr reanuda reabre reprend rouvr wiederaufnahme");
         let truce = any("ceasefire tregua waffenruhe")
             || hit("cessate il fuoco|cessez le feu|alto el fuego");
-        let ancillary = protection
+        let diplomatic_break = hit(actor)
+            && !hit("not|no|non|ne|nicht|if|se|si|wenn|could|may|podria|potrebbe")
+            && hit(
+                "rompe relaciones|rompe sus relaciones|rompe le relazioni|rompiamo le relazioni|rompiamo relazioni|rompe i rapporti|rompe relazioni|cuts ties|severs ties|cuts diplomatic ties|severs diplomatic ties|rompt ses relations|bricht diplomatische beziehungen",
+            );
+        let ancillary = diplomatic_break
+            || protection
             || truce
             || any(
                 "solidar tension crisi amenaza minacc droht eskalation contrattacco ultimatum aggressore guerra",
@@ -266,7 +303,9 @@ fn classify(s: &Source) -> Option<Match> {
         if !(core || travel || celebration || warning || ancillary || stem(&b, FORCE)) {
             return None;
         }
-        let (step, rank) = if protection {
+        let (step, rank) = if diplomatic_break {
+            ("diplomatic-break", 1)
+        } else if protection {
             ("shelter", 1)
         } else if truce {
             if any("violat broken rompe bricht rotto") {
@@ -288,7 +327,7 @@ fn classify(s: &Source) -> Option<Match> {
             ("opposition", 1)
         } else if any("factcheck bufala fake") || hit("non mostra|not from|no corresponde") {
             ("verification", 1)
-        } else if hit("if|wenn|se|si responde|si hay")
+        } else if (hit("if|wenn|se|si responde|si hay") && !hit("as if|come se|als wenn"))
             || about("si hay respuesta|se reagiranno|if they retaliate")
         {
             ("conditional", 1)
@@ -386,7 +425,7 @@ fn other(
         let name = fold(token);
         if stem(
             &name,
-            "crash shooting helicopter toter suche mehrfamilienhaus nach angriff morte morto tempo nuova accidente germania allemagne building person injured wounded killed police manhunt death fire mehrere house haus menschen three four five seven boat arrested unfall corte",
+            "crash shooting helicopter toter anwohner einsturz suche mehrfamilienhaus nach angriff morte morto tempo nuova accidente germania allemagne building person injured wounded killed police manhunt death fire mehrere house haus menschen three four five seven boat arrested unfall corte",
         ) {
             continue;
         }
@@ -421,6 +460,12 @@ fn other(
     let count = number(h).unwrap_or_default();
     let step = if arrest {
         "arrest".into()
+    } else if kind == "collapse"
+        && stem(h, "anwohner testimoni witness temoins")
+        && !death
+        && !injury
+    {
+        "witness".into()
     } else if death || injury {
         format!("{}-{count}", if death { "death" } else { "injury" })
     } else if stem(h, "suche search ricerca busqueda recherches") {
@@ -430,16 +475,32 @@ fn other(
     };
     Some(Match {
         family: format!("{kind}-{anchor}"),
+        rank: if step == "witness" {
+            0
+        } else if arrest {
+            1
+        } else {
+            2
+        },
         step,
-        rank: if arrest { 1 } else { 2 },
         strong: true,
     })
 }
 
 pub fn annotate(events: &mut [Event]) {
+    // Restore only intact, visible hints after reader filtering. Explicit
+    // incident and correction rules below take precedence.
+    let mut hints = BTreeMap::<String, Vec<usize>>::new();
+    for (i, event) in events.iter_mut().enumerate() {
+        if let Some(hint) = event.episode.take()
+            && hint.same_report()
+            && matches!(event.sources.as_slice(), [s] if crate::research::searchable(s))
+        {
+            hints.entry(hint.key).or_default().push(i);
+        }
+    }
     let mut groups = BTreeMap::<String, Vec<_>>::new();
     for (i, e) in events.iter_mut().enumerate() {
-        e.episode = None;
         let Some(day) = chrono::NaiveDate::parse_from_str(&e.date, "%Y-%m-%d").ok() else {
             continue;
         };
@@ -492,6 +553,10 @@ pub fn annotate(events: &mut [Event]) {
             }
         }
     }
+    for mut members in hints.into_values() {
+        members.retain(|&i| events[i].episode.is_none());
+        mark_repeats(events, &members);
+    }
 }
 
 pub fn context(event: &Event, events: &[Event]) -> Vec<Event> {
@@ -515,7 +580,6 @@ pub fn context(event: &Event, events: &[Event]) -> Vec<Event> {
     candidates.sort_by_key(|e| {
         let s = &e.sources[0];
         (
-            std::cmp::Reverse(e.episode.as_ref().unwrap().rank),
             !e.episode.as_ref().unwrap().step.starts_with("correction"),
             s.text.is_empty(),
             std::cmp::Reverse(&e.date),
@@ -523,6 +587,10 @@ pub fn context(event: &Event, events: &[Event]) -> Vec<Event> {
             &e.id,
         )
     });
+    // A repeat supplies one alternative account for verification.
+    if episode.same_report() {
+        return candidates.into_iter().take(1).cloned().collect();
+    }
     let mut seen = BTreeSet::from([episode.step.as_str()]);
     let origin = |s: &Source| {
         if s.origin.is_empty() || s.origin == "unknown" {
@@ -538,17 +606,24 @@ pub fn context(event: &Event, events: &[Event]) -> Vec<Event> {
         .map(|s| s.outlet.to_lowercase())
         .collect::<BTreeSet<_>>();
     let mut selected = Vec::new();
-    for diverse in [true, false] {
-        for e in &candidates {
-            let outlet = e.sources[0].outlet.to_lowercase();
-            let source = origin(&e.sources[0]);
-            if diverse
-                && (outlets.contains(&outlet) || origins.contains(&source))
-                && !e.episode.as_ref().unwrap().step.starts_with("correction")
-            {
-                continue;
-            }
-            if seen.insert(&e.episode.as_ref().unwrap().step) {
+    // Diversify within each priority. An unused outlet's commentary must
+    // never displace a correction or a concrete update from a familiar desk.
+    for rank in [2, 1, 0] {
+        for diverse in [true, false] {
+            for e in &candidates {
+                let item = e.episode.as_ref().unwrap();
+                if item.rank != rank || seen.contains(item.step.as_str()) {
+                    continue;
+                }
+                let outlet = e.sources[0].outlet.to_lowercase();
+                let source = origin(&e.sources[0]);
+                if diverse
+                    && (outlets.contains(&outlet) || origins.contains(&source))
+                    && !item.step.starts_with("correction")
+                {
+                    continue;
+                }
+                seen.insert(&item.step);
                 outlets.insert(outlet);
                 origins.insert(source);
                 selected.push((*e).clone());
@@ -577,6 +652,23 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+    #[test]
+    fn election_results_in_inflected_languages() {
+        let mut rows = [
+            event("a", "Klarer Sieg bei serbischer Präsidentenwahl"),
+            event("b", "Serbia elects a new president"),
+            event("c", "En Serbie, le candidat élu président"),
+            event("d", "Serbia, trionfa il candidato, nuovo presidente"),
+            event("e", "Serbia elects a parliamentary majority"),
+        ];
+        annotate(&mut rows);
+        assert!(
+            rows[..4]
+                .iter()
+                .all(|e| e.episode.as_ref().is_some_and(|x| x.step == "result"))
+        );
+        assert!(rows[4].episode.is_none());
     }
     #[test]
     fn changing_outcome_and_repetition() {
@@ -659,13 +751,72 @@ mod tests {
         assert_eq!(leads.as_array().unwrap().len(), 9);
         assert!(!leads.to_string().contains("Excluded preview"));
         let key = |items: &[Event]| {
-            crate::answers::question_key("native-event-v1", "it", "", items).unwrap()
+            crate::answers::question_key("native-event-v2", "it", "", items).unwrap()
         };
         let original = key(&related);
         let mut changed = related;
         changed[0].version += 1;
         assert_ne!(original, key(&changed));
     }
+    #[test]
+    fn developments_take_priority_over_additional_commentary() {
+        let mut rows: Vec<_> = (0..11)
+            .map(|i| {
+                let mut row = event(&i.to_string(), "Public report on the incident");
+                row.episode = Some(Episode {
+                    key: "one".into(),
+                    step: i.to_string(),
+                    rank: 0,
+                });
+                row
+            })
+            .collect();
+        for i in [9, 10] {
+            rows[i].episode.as_mut().unwrap().rank = 1;
+            rows[i].sources[0].outlet = rows[0].sources[0].outlet.clone();
+        }
+        let selected = context(&rows[0], &rows);
+        assert_eq!(selected.len(), 8);
+        assert!(
+            selected[..2]
+                .iter()
+                .all(|e| e.episode.as_ref().unwrap().rank == 1)
+        );
+    }
+
+    #[test]
+    fn distinguish_diplomatic_breaks_and_hypotheticals() {
+        let step = |title| {
+            classify(&event("a", title).sources[0])
+                .map(|m| m.step)
+                .unwrap_or_default()
+        };
+        for h in [
+            "Cuba cuts diplomatic ties with US",
+            "Cuba rompe relaciones con Estados Unidos",
+            "Kuba bricht diplomatische Beziehungen zu USA ab",
+            "Cuba rompe le relazioni con gli Stati Uniti",
+            "Cuba rompt ses relations avec Washington",
+        ] {
+            assert_eq!(step(h), "diplomatic-break", "{h}");
+        }
+        for h in [
+            "Cuba cuts ties with private sponsor",
+            "Cuba non rompe le relazioni con gli Stati Uniti",
+            "If Cuba cuts ties with US, trade could suffer",
+        ] {
+            assert_ne!(step(h), "diplomatic-break", "{h}");
+        }
+        assert_ne!(
+            step("Cuba crisis as if the US attack happened yesterday"),
+            "conditional"
+        );
+        assert_eq!(
+            step("US warns of another attack if Cuba retaliates"),
+            "conditional"
+        );
+    }
+
     #[test]
     fn public_advice_and_changed_conditions_count_once_each() {
         let step = |title| classify(&event("a", title).sources[0]).unwrap().step;
@@ -687,6 +838,10 @@ mod tests {
     fn replay() {
         let input = std::env::var("RISCONTRO_EVENT_INPUT").unwrap();
         let mut rows: Vec<Event> = serde_json::from_slice(&std::fs::read(input).unwrap()).unwrap();
+        if let Ok(path) = std::env::var("RISCONTRO_EVENT_VECTORS") {
+            let vectors = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            crate::live::suggest_episodes(&mut rows, &vectors);
+        }
         annotate(&mut rows);
         let out = rows
             .iter()

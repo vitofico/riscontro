@@ -4,11 +4,12 @@ import { lastRead, type Profile } from "./profile";
 import { editionCopy } from "./editionCopy";
 import { unfinished } from "./progress";
 
-export type Coverage = {
+type Coverage = {
   lead: Story;
   members: Story[];
   developments: Story[];
   updates: Story[];
+  highlight?: Story;
   outlets: number;
   articles: number;
   caughtUp: boolean;
@@ -34,7 +35,8 @@ export function coverageIndex(rows: Story[], profile: Profile) {
     if (members.length < 2) continue;
     const stamp = new Map(members.map(s => [s, published(s)]));
     members.sort((a,b) => stamp.get(b)! - stamp.get(a)!);
-    const cursor = Math.min(...members.map(s => lastRead(profile,s)?.at ?? Infinity));
+    const cursor = Math.max(...members.map(s => lastRead(profile,s)?.at ?? -Infinity));
+    const known = new Set(members.filter(s => stamp.get(s)! <= cursor).map(s => s.episode!.step));
     const developments: Story[] = [], updates: Story[] = [];
     for (const reports of buckets(members, "step").values()) {
       const revised = reports.find(s => {
@@ -44,13 +46,23 @@ export function coverageIndex(rows: Story[], profile: Profile) {
       const read = reports.some(s => lastRead(profile,s)?.version === (s.read_version ?? s.version));
       const first = reports[0];
       if (!first.episode!.rank && !revised) continue;
-      developments.push(revised ?? first);
-      if (revised || (Number.isFinite(cursor) && !read && stamp.get(reports[reports.length-1])! > cursor))
-        updates.push(revised ?? first);
+      // Keep the best-covered account of the core fact on its latest day.
+      // A revision always wins. On equal coverage retain the newer account.
+      const support = (s: Story) => new Set(s.sources.filter(r => !r.social).map(r => r.outlet.toLowerCase())).size;
+      const main = first.episode!.rank === 2 ? reports.reduce((best,s) =>
+        s.date === first.date && support(s) > support(best) ? s : best) : first;
+      developments.push(revised ?? main);
+      const step = first.episode!.step;
+      const superseded = (step === "forecast" && known.has("result")) ||
+        ((step === "death-" || step === "toll-") && [...known].some(k => k !== step && k.startsWith(step)));
+      if (revised || (Number.isFinite(cursor) && !read && !superseded && stamp.get(reports[reports.length-1])! > cursor))
+        updates.push(revised ?? main);
     }
     const lead = developments.find(s => s.episode!.rank === 2) ?? developments[0] ?? members[0];
     const sources = members.flatMap(s => s.sources).filter(s => !s.social);
-    result.set(key, {lead,members,developments,updates,
+    const highlight = (Number.isFinite(cursor) ? updates : developments).find(s =>
+      s.episode!.rank === 1 && s.id !== lead.id && s.title.trim() !== lead.title.trim());
+    result.set(key, {lead,members,developments,updates,highlight,
       outlets: new Set(sources.map(s => s.outlet.toLowerCase())).size,
       articles: new Set(sources.map(s => s.id)).size, caughtUp: Number.isFinite(cursor) && !updates.length});
   }
@@ -88,13 +100,19 @@ export function EventCoverage({group,lang,current,open}:{
   group:Coverage;lang:Language;current:Story;open:(id:string)=>void;
 }) {
   const t=editionCopy(lang);
-  const [updates]=useState(group.updates);
-  const [tab,setTab]=useState("");
-  const [limit,setLimit]=useState(8);
-  const tabs={onlyUpdates:updates, developments:group.developments, allCoverage:group.members};
+  // Reading this report advances the cursor. Keep this visit's recap open
+  // while resolving headlines only from the currently visible edition.
+  const [atOpen] = useState(() => new Set(group.updates.map(s => s.id)));
+  const recap = group.members.filter(s => atOpen.has(s.id));
+  const updates = recap.filter(s => s.id !== current.id);
+  const [tab,setTab]=useState(updates.length ? "onlyUpdates" : "");
+  const [limit,setLimit]=useState(3);
+  const tabs = { onlyUpdates: updates,
+    developments: group.developments.length > 1 ? group.developments : [],
+    allCoverage: group.members };
   const rows=tabs[tab as keyof typeof tabs] ?? [];
   return <section className="event-coverage" aria-label={t("allCoverage")}>
-    <CoverageLabel group={group} lang={lang}/>
+    <CoverageLabel group={{...group,updates:recap}} lang={lang}/>
     <div>{(Object.keys(tabs) as (keyof typeof tabs)[]).filter(k=>tabs[k].length>0).map(k=>
       <button key={k} aria-expanded={tab===k} onClick={()=>{setTab(tab===k?"":k);setLimit(8)}}>
         {t(k)} · {tabs[k].length}

@@ -243,17 +243,8 @@ export function narrationSeconds(items: { text: string }[], rate: number) {
   );
 }
 
-export function remainingSeconds(
-  items: { text: string; chunks: string[] }[],
-  index: number,
-  part: number,
-  rate: number,
-  stopAfter: boolean,
-) {
-  // Pause resumes at the start of the active passage.
-  const text = items[index].chunks.slice(part).join(" ");
-  const rest = stopAfter ? [] : items.slice(index + 1);
-  return narrationSeconds([{ text }, ...rest], rate);
+export function remainingPassage(chunks: string[], part: number, offset: number) {
+  return { text: [chunks[part]?.slice(offset), ...chunks.slice(part + 1)].join(" ").trim() };
 }
 
 export function duration(seconds: number) {

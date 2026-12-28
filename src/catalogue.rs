@@ -125,6 +125,7 @@ impl Selection {
                 evidence.sort_by(|a, b| a.id.cmp(&b.id));
                 event.version = crate::types::evidence_version(&evidence);
                 event.read_version = None;
+                event.episode = None;
             }
             true
         });

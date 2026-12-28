@@ -66,7 +66,7 @@ pub(super) fn add_source(group: &mut Vec<Source>, mut item: Source) {
     }
     group.push(item);
 }
-mod coverage;
+pub(super) mod coverage;
 mod lexicon;
 
 pub(super) fn headline(title: &str) -> Terms {

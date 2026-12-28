@@ -94,6 +94,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     val needsToken = edition.route != null && !edition.managed
     val answers = screen.visibleAnswer?.takeIf { !archived && it.matches(story, snapshot.editionLanguage) &&
         snapshot.editionLanguage == profile.language }
+    // Capture before the lazy coverage panel mounts and reading advances the cursor.
+    val readAtOpen = remember(story.id, profile.paused, profile.clearAt, profile.retention) { profile.read }
     val previous = remember(story.id, story.version, profile.paused, profile.clearAt) { story.lastCursor(profile) }
     val start = remember(story.id, story.version) { snapshot.unfinished(story) }
     val resume = remember { start?.takeIf { it.article == answers?.readingId } }
@@ -269,8 +271,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             if (!lookup && (edition.route == null || !available && answers == null)) ReadingSources(sources, actions, extras)
         }
         if (!archived && story.episode != null) item(key = "event:" + story.id) {
-            val group = remember(edition.events, story.id) {
-                coverageIndex(edition.events.filter { it.episode?.key == story.episode.key }, profile)[story.episode.key]
+            val group = remember(edition.events, story.id, readAtOpen) {
+                coverageIndex(edition.events.filter { it.episode?.key == story.episode.key }, profile.copy(read = readAtOpen))[story.episode.key]
             }
             if (group != null) EventCoverage(story,group,snapshot.editionLanguage,open)
         }

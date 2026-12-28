@@ -1280,6 +1280,7 @@ pub(crate) fn terms(s: &str) -> Terms {
 mod continuity;
 mod matching;
 mod pairing;
+pub(crate) use pairing::coverage::semantic::suggest as suggest_episodes;
 #[cfg(test)]
 mod replay;
 mod threads;
@@ -1688,6 +1689,7 @@ fn connect(
             .and_then(|old| crate::types::reading_revision(old, card));
     }
     threads::connect(&mut cards, &known, vectors);
+    suggest_episodes(&mut cards, vectors);
     Catalogue { cards }
 }
 

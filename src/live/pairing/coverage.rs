@@ -5,6 +5,8 @@ use crate::live::Index;
 use chrono::{DateTime, NaiveDate};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
+pub(in crate::live) mod semantic;
+
 struct Signature {
     terms: Terms,
     english: Terms,
@@ -173,6 +175,23 @@ impl Signature {
     fn any(&self, options: &[&str]) -> bool {
         options.iter().any(|w| self.words.contains(*w))
     }
+    fn conflicting_actions(&self, b: &Self) -> bool {
+        [
+            ("arrested", "released"),
+            ("acquitted", "sentenced"),
+            ("banned", "allows"),
+            ("rescued", "missing"),
+            ("cancelled", "delayed"),
+            ("closed", "reopened"),
+            ("accepts", "rejects"),
+            ("defeats", "loses"),
+        ]
+        .iter()
+        .any(|&(x, y)| {
+            (self.terms.contains(x) && b.terms.contains(y))
+                || (self.terms.contains(y) && b.terms.contains(x))
+        })
+    }
     fn agrees(&self, b: &Self, rare: &Terms) -> Option<usize> {
         let days = (self.day - b.day).num_days().abs();
         if days > 1
@@ -210,21 +229,7 @@ impl Signature {
         if both(death) && !same_name {
             return None;
         }
-        if [
-            ("arrested", "released"),
-            ("acquitted", "sentenced"),
-            ("banned", "allows"),
-            ("rescued", "missing"),
-            ("cancelled", "delayed"),
-            ("closed", "reopened"),
-            ("accepts", "rejects"),
-            ("defeats", "loses"),
-        ]
-        .iter()
-        .any(|&(x, y)| {
-            (self.terms.contains(x) && b.terms.contains(y))
-                || (self.terms.contains(y) && b.terms.contains(x))
-        }) {
+        if self.conflicting_actions(b) {
             return None;
         }
 

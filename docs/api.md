@@ -153,6 +153,9 @@ These fields are hints for navigation. Keep the original IDs, versions, attribut
 links, saved items and evidence boundaries. Clients may ignore the fields.
 
 The daily feed groups matching cards after applying topic and source filters.
+For repeated accounts of the same central fact on the latest day, a card with
+more distinct visible outlets can supply the headline. A revision takes priority.
+A separate line can show a development that the reader has not caught up on.
 The full list and the individual reports remain accessible from the article.
 The event badge compares the first publication of each recognized development
 with the reader's activity on the event. An edited report that has already
@@ -162,12 +165,19 @@ while evidence revisions still invalidate generated comparisons.
 Grouping uses a maximum three-calendar-day window and requires corroborating
 outlets. It recognizes selected families of incidents, elections, market
 transactions and military actions. The existing semantic and lexical article
-matcher runs first. Unrecognized or low-confidence stories stay individually
+matcher runs first. When headline vectors are available, the collector can
+also suggest groups of single-report cards from different outlets within
+12 hours. Every pair must pass checks for shared names, details, timing,
+compatible actions and figures, and semantic similarity. The server discards
+a suggestion if fewer than two eligible cards remain after source selection
+or explicit event grouping. The feed makes no additional AI requests.
+Unrecognized or low-confidence stories stay individually
 accessible. Event keys can change when coverage ages out. Do not persist them
 as permanent story or reader identities.
 
 For grouped articles, the reading endpoint selects up to eight additional
-cards from different developments, preferring varied origins. Native web
+cards from different developments, preferring varied origins. For a group
+of repeated accounts it selects one alternate report for verification. Native web
 readings use public headline leads for verification. The local evidence path
 uses eligible reports with attributable passages. The same selection is checked
 again at delivery and contributes to cache identity. Explicit source selections

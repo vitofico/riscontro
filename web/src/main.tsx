@@ -13,7 +13,7 @@ import {styleKey, readingCopy, durations, speedCopy, type ReadingReply, type Rea
 import { Newspapers } from "./Newspapers";
 import { Settings, languages } from "./Settings";
 import { settingsText } from "./settingsCopy";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   X,
@@ -66,7 +66,6 @@ import {
   useProfile,
   rank,
   search,
-  toggle,
   updated,
   followsThread,
   threadIds,
@@ -602,6 +601,11 @@ function App({ access }: { access: Access }) {
     if (drawer instanceof HTMLDetailsElement) drawer.open = true;
     report?.focus();
   }
+  // React can commit the sources tab after the next animation frame.
+  // Wait for the selected report to mount before opening its drawer.
+  useLayoutEffect(() => {
+    if (tab === "sources" && citation) showEvidence();
+  }, [tab, citation, story?.id]);
   const lastReport=useRef<{story:string;scroll:number;pane:number;target:HTMLElement|null}|undefined>(undefined);
   function jump(id: string, from = "", claim?: Claim) {
     lastReport.current=tab==="sources"&&story?{story:story.id,scroll:window.scrollY,pane:pane.current?.scrollTop??0,target:document.activeElement as HTMLElement}:undefined;
@@ -613,7 +617,7 @@ function App({ access }: { access: Access }) {
     cite(id);
     setTab("sources");
     if (story) engage(story, 0.25);
-    requestAnimationFrame(showEvidence);
+    if (tab === "sources" && citation === id) showEvidence();
   }
   useEffect(() => {
     function back() {
@@ -1423,6 +1427,8 @@ function App({ access }: { access: Access }) {
                 {cards.map((e, index) => {
                   const group = e.episode && grouped.get(e.episode.key);
                   const headline = group?.lead ?? e;
+                  const extra = headline !== e ? e : group?.highlight;
+                  const showExtra = extra && !(live && profile.soften && sensitive(extra));
                   const hideHeadline = live && profile.soften && (sensitive(headline) || sensitive(e));
                   const state = !group || unfinished(profile,e) ? readingState(profile,e)
                     : group.caughtUp ? "read" : group.updates.length ? "updated" : undefined;
@@ -1434,7 +1440,8 @@ function App({ access }: { access: Access }) {
                       data-story={e.id}
                       data-finished={state === "read"}
                       aria-labelledby={"card-title-" + index}
-                      aria-describedby={"card-info-" + index + " card-meta-" + index}
+                      aria-describedby={"card-info-" + index + " card-meta-" + index +
+                        (showExtra && !hideHeadline ? " card-extra-" + index : "")}
                       aria-current={e.id === story?.id}
                       onClick={() => choose(e.id)}
                     >
@@ -1475,9 +1482,12 @@ function App({ access }: { access: Access }) {
                         >
                           {hideHeadline ? t("clipWatch") : headline.title}
                         </strong>
-                        {headline !== e && !hideHeadline &&
-                          <span className="card-excerpt" lang={e.display_lang || e.sources[0]?.lang}>{e.title}</span>}
-                        {live && headline === e &&
+                        {showExtra && !hideHeadline &&
+                          <span className="card-excerpt" id={"card-extra-" + index}>
+                            {extra.episode?.rank === 1 && <span className="episode-step">{ux("developments")} · </span>}
+                            <span lang={extra.display_lang || extra.sources[0]?.lang}>{extra.title}</span>
+                          </span>}
+                        {live && !showExtra && headline === e &&
                           e.summary_kind !== "related" && e.summary && e.summary.trim() !== e.title.trim() &&
                           !(profile.soften && sensitive(e)) && (
                             <span
@@ -1584,7 +1594,7 @@ function App({ access }: { access: Access }) {
                   </p>
                 )}
                 {activeGroup && !(profile.soften && activeGroup.members.some(sensitive)) &&
-                  <EventCoverage key={story.id} group={activeGroup} current={story} lang={lang} open={choose}/>}
+                  <EventCoverage key={JSON.stringify([story.id,profile.clearAt,profile.paused,profile.retention])} group={activeGroup} current={story} lang={lang} open={choose}/>}
                 {detail && !profile.paused && earlier && earlier.version !== (story.read_version ?? story.version) &&
                   <ReturnNews key={JSON.stringify([story.id,story.version,lang])} ask={edition.route&&!localOnly?{api,allowed,busy,run,token:needsToken?token:"",
                   onBudget:budget=>setEdition(old=>old&&{...old,budget})}:undefined} story={story} earlier={earlier} lang={lang} jump={jump}/>}
