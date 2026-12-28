@@ -1,4 +1,8 @@
 <resources>
+    <string name="feed_in_progress">En cours</string>
+    <string name="feed_all">Tous</string>
+    <string name="feed_filters">Filtres</string>
+    <string name="caught_up">Vous avez tout lu. Touchez Tous pour relire un article.</string>
     <string name="refine_edition">Affiner l’édition</string>
     <string name="refine_results">Articles</string>
     <string name="refine_active">Filtres actifs</string>

@@ -2,10 +2,17 @@ package io.theficos.riscontro
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.res.painterResource
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.Instant
@@ -50,5 +57,148 @@ internal fun EditionHeading(day: LocalDate, since: LocalDate?, minutes: Int, onM
             }
         }
         HorizontalDivider()
+    }
+}
+
+internal enum class ReadingState { NEW, READ, IN_PROGRESS, UPDATED }
+
+internal fun Snapshot.readingState(story: Story): ReadingState {
+    val cursor = story.lastCursor(profile)
+    return when {
+        unfinished(story) != null -> ReadingState.IN_PROGRESS
+        cursor == null -> ReadingState.NEW
+        cursor.version == story.readingVersion -> ReadingState.READ
+        else -> ReadingState.UPDATED
+    }
+}
+
+internal data class FrontPage(val stories: List<Story>, val total: Int, val unread: Int, val resume: Story?)
+
+internal fun Snapshot.frontPage(base: List<Story>, filters: Refinements, dismissed: Set<String>): FrontPage {
+    val all = refineEdition(base, profile, filters.copy(unread = false)).filterNot { it.id in dismissed }
+    var recent: Story? = null
+    var latest = Long.MIN_VALUE
+    val remaining = all.filter { story ->
+        val point = unfinished(story)
+        if (point != null && point.at > latest) {
+            recent = story
+            latest = point.at
+        }
+        point != null || story.lastCursor(profile)?.version != story.readingVersion
+    }
+    val shown = if (filters.unread) remaining else all
+    return FrontPage(shown, all.size, remaining.size, recent?.takeUnless { it.id == shown.firstOrNull()?.id })
+}
+
+@Composable
+internal fun UpdateMasthead(screen: Screen, filters: Refinements, dismissed: Set<String>, show: () -> Unit) {
+    val count = remember(screen.held, screen.snapshot.edition, screen.snapshot.profile, screen.snapshot.checkpoints, filters, dismissed) {
+        screen.newStories(filters, dismissed)
+    }
+    val message = if (count == 0) tr(R.string.updated_edition) else
+        LocalReaderResources.current.getQuantityString(R.plurals.new_stories, count, count)
+    // Use the existing masthead slot so arriving news never inserts a row above the list.
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Image(painterResource(R.drawable.mark), null, Modifier.size(32.dp))
+        FilledTonalButton(show, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
+            Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun FeedControls(page: FrontPage, filters: Refinements, open: Boolean, toggle: () -> Unit, change: (Refinements) -> Unit) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        if (page.total == page.unread && !filters.unread) {
+            // On a first visit there is no reason to choose between two identical lists.
+            val locale = LocalReaderResources.current.configuration.locales[0]
+            val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, "EEEEMMMMd")
+            Text(LocalDate.now().format(DateTimeFormatter.ofPattern(pattern, locale)),
+                Modifier.align(Alignment.CenterVertically).padding(horizontal = 4.dp),
+                color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium)
+        } else Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (unread in listOf(false, true)) {
+                val label = tr(if (unread) R.string.refine_unread else R.string.feed_all)
+                val count = if (unread) page.unread else page.total
+                val selected = unread == filters.unread
+                val colors = MaterialTheme.colorScheme
+                Box(Modifier.heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton) {
+                    change(filters.copy(unread = unread))
+                }, contentAlignment = Alignment.Center) {
+                    Surface(shape = MaterialTheme.shapes.extraLarge,
+                        color = if (selected) colors.primary else colors.surfaceVariant) {
+                        Text("$label  $count", Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) colors.onPrimary else colors.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        val description = tr(R.string.refine_edition) + " · " + tr(R.string.refine_results) + " " + page.stories.size
+        TextButton(toggle, Modifier.expandedState(open).semantics {
+            contentDescription = description
+            liveRegion = LiveRegionMode.Polite
+        }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+            Text(tr(R.string.feed_filters))
+            Spacer(Modifier.width(6.dp))
+            DisclosureMark(open)
+        }
+    }
+}
+
+@Composable
+internal fun ContinueStory(story: Story, open: () -> Unit) {
+    Surface(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open),
+        color = MaterialTheme.colorScheme.primaryContainer) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+            Text(tr(R.string.resume_story) + "  →", style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary)
+            Text(story.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun StoryKicker(story: Story, state: ReadingState) {
+    val colors = MaterialTheme.colorScheme
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (state != ReadingState.NEW) {
+            val label = when (state) {
+                ReadingState.READ -> "✓ " + tr(R.string.refine_read)
+                ReadingState.IN_PROGRESS -> tr(R.string.feed_in_progress)
+                else -> tr(R.string.refine_updated)
+            }
+            Surface(shape = MaterialTheme.shapes.small,
+                color = if (state == ReadingState.READ) colors.surfaceVariant else colors.primaryContainer) {
+                Text(label, Modifier.padding(horizontal = 7.dp, vertical = 3.dp), color = colors.primary,
+                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            }
+        }
+        Box(Modifier.padding(vertical = 3.dp)) { StoryDateline(story) }
+    }
+}
+
+@Composable
+internal fun FeedMenu(reader: Reader, story: Story, snapshot: Snapshot, busy: Boolean, hide: () -> Unit) {
+    var open by remember(story.id) { mutableStateOf(false) }
+    val saved = story.saved(snapshot.profile)
+    val more = tr(R.string.more_sections) + " · " + story.title
+    Box {
+        IconButton({ open = true }, Modifier.expandedState(open).semantics { contentDescription = more }) {
+            Text("⋯", style = MaterialTheme.typography.headlineSmall)
+        }
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem(text = { Text(tr(if (saved) R.string.unsave else R.string.save)) }, enabled = !busy, onClick = {
+                open = false
+                if (saved) reader.edit(*(story.aliases + story.id).map { Edit("saved", it, false) }.toTypedArray())
+                else reader.edit(Edit("saved", story.id, true))
+            })
+            DropdownMenuItem(text = { Text(tr(R.string.dismiss_story)) }, onClick = {
+                open = false
+                hide()
+            })
+        }
     }
 }

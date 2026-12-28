@@ -1,5 +1,11 @@
 package io.theficos.riscontro
 
+internal fun Snapshot.acceptsRefresh(base: Snapshot): Boolean =
+    session != null && session == base.session && edition === base.edition &&
+        editionLanguage == base.editionLanguage && editionTag == base.editionTag &&
+        lastRefresh == base.lastRefresh && profile == base.profile && edits.isEmpty() &&
+        followSystem == base.followSystem
+
 // Persist the latest edition immediately. Only the displayed list stays pinned
 // while the reader is using it. Never reuse that list as a network base.
 internal fun Screen.commitEdition(next: Snapshot, refreshed: Boolean, hold: Boolean): Screen {
@@ -29,9 +35,12 @@ internal fun Screen.displayed(): Screen {
     return copy(snapshot = snapshot.withLocalEdition(latest.copy(events = old.events)))
 }
 
-internal fun Screen.newStories(): Int {
+internal fun Screen.newStories(filters: Refinements = Refinements(), dismissed: Set<String> = emptySet()): Int {
     val known = held?.events?.mapTo(hashSetOf()) { it.id } ?: return 0
-    return snapshot.edition?.events.orEmpty().count { story ->
-        story.id !in known && story.aliases.none { it in known }
+    val matching = refineEdition(snapshot.edition?.events.orEmpty(), snapshot.profile, filters) {
+        snapshot.unfinished(it) != null
+    }
+    return matching.count { story ->
+        story.id !in known && story.id !in dismissed && story.aliases.none { it in known }
     }
 }

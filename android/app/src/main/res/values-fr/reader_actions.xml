@@ -1,5 +1,5 @@
 <resources>
-    <string name="server_help">Demandez une adresse HTTPS et un compte à la personne qui administre votre installation de Riscontro.</string>
+    <string name="server_help">Utilisez l’adresse reçue avec votre compte.</string>
     <string name="server_invalid">Saisissez uniquement l’adresse HTTPS du serveur, sans identifiants, chemin, paramètres ni fragment.</string>
     <string name="signing_into">Connexion à %1$s</string>
     <string name="pending_logout">En vous déconnectant, vous perdrez les modifications non synchronisées sur cet appareil.</string>

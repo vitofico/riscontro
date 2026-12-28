@@ -1,5 +1,5 @@
 <resources>
-    <string name="server_help">Pide al administrador de Riscontro la dirección HTTPS de la instalación y una cuenta.</string>
+    <string name="server_help">Usa la dirección que recibiste con tu cuenta.</string>
     <string name="server_invalid">Introduce solo la dirección HTTPS del servidor, sin credenciales, ruta, consulta ni fragmento.</string>
     <string name="signing_into">Acceder a %1$s</string>
     <string name="pending_logout">Al salir se perderán los cambios sin sincronizar en este dispositivo.</string>

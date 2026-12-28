@@ -23,6 +23,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
@@ -130,6 +131,10 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        reader.interacted()
+    }
     override fun onStop() {
         if (!isChangingConfigurations) reader.leave()
         super.onStop()
@@ -170,13 +175,16 @@ private fun Masthead() {
 }
 
 @Composable
-private fun SignIn(reader: Reader, screen: Screen) {
+internal fun SignIn(reader: Reader, screen: Screen) {
     var savedOrigin by rememberSaveable { mutableStateOf(screen.snapshot.pending?.origin.orEmpty()) }
     var server by remember { mutableStateOf(savedOrigin) }
     var name by rememberSaveable { mutableStateOf("") }
     var localLogin by rememberSaveable { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
-    val destination = remember(server) { runCatching { origin(server) }.getOrNull() }
+    val destination = remember(server) { serverAddress(server) }
+    var finishedEditing by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    val invalid = finishedEditing && server.isNotBlank() && destination == null
     val valid = destination != null
     LifecycleResumeEffect(Unit) { onPauseOrDispose { password = "" } }
     val canLogin = valid && !screen.busy && name.isNotBlank() && password.isNotEmpty()
@@ -185,13 +193,14 @@ private fun SignIn(reader: Reader, screen: Screen) {
         if (server == value) return
         name = ""
         password = ""
-        savedOrigin = runCatching { origin(value) }.getOrDefault("")
+        finishedEditing = false
+        savedOrigin = serverAddress(value).orEmpty()
         server = value
     }
     fun login() {
         if (canLogin) {
             focus.clearFocus()
-            reader.login(server, name, password)
+            reader.login(requireNotNull(destination), name, password)
             password = ""
         }
     }
@@ -200,20 +209,43 @@ private fun SignIn(reader: Reader, screen: Screen) {
             Masthead()
             HorizontalDivider(thickness = 2.dp, color = MaterialTheme.colorScheme.primary)
             Text(tr(R.string.tagline), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
-            Text(tr(R.string.server_help), style = MaterialTheme.typography.bodyMedium,
+            Text(tr(R.string.welcome_reader), style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedTextField(server, ::changeServer, Modifier.fillMaxWidth(), singleLine = true,
-                enabled = !screen.busy, isError = server.isNotEmpty() && !valid,
+            Spacer(Modifier.height(4.dp))
+            OutlinedTextField(server, ::changeServer, Modifier.fillMaxWidth().onFocusChanged {
+                if (editing && !it.isFocused) finishedEditing = true
+                editing = it.isFocused
+            }, singleLine = true,
+                enabled = !screen.busy, isError = invalid,
                 trailingIcon = {
                     if (server.isNotEmpty()) ClearButton(R.string.clear_field, enabled = !screen.busy) { changeServer("") }
                 },
                 supportingText = {
-                    if (server.isNotEmpty() && !valid) Text(tr(R.string.server_invalid))
-                    destination?.let { Text(tr(R.string.signing_into, it)) }
+                    when {
+                        invalid -> Text(tr(R.string.server_invalid))
+                        destination != null -> Text(tr(R.string.signing_into, destination))
+                        else -> Text(tr(R.string.server_help))
+                    }
                 },
-                label = { Text(tr(R.string.server)) }, placeholder = { Text("https://news.example.org") },
+                label = { Text(tr(R.string.server)) }, placeholder = { Text("news.example.org") },
+                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri,
                     imeAction = if (localLogin) ImeAction.Next else ImeAction.Done))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                for (passwordMode in listOf(false, true)) {
+                    SegmentedButton(selected = localLogin == passwordMode, enabled = !screen.busy,
+                        shape = SegmentedButtonDefaults.itemShape(if (passwordMode) 1 else 0, 2),
+                        onClick = {
+                            if (localLogin != passwordMode) {
+                                focus.clearFocus()
+                                password = ""
+                                localLogin = passwordMode
+                            }
+                        }) {
+                        Text(if (passwordMode) tr(R.string.password) else "Authentik")
+                    }
+                }
+            }
             if (localLogin) {
                 OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !screen.busy,
                     label = { Text(tr(R.string.username)) },
@@ -223,17 +255,10 @@ private fun SignIn(reader: Reader, screen: Screen) {
                     Text(tr(R.string.login))
                 }
             } else {
-                Button({ reader.browser(server) }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                Button({ reader.browser(requireNotNull(destination)) }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     enabled = valid && !screen.busy) { Text(tr(R.string.oidc)) }
-                Text(tr(R.string.link_hint), style = MaterialTheme.typography.bodySmall,
+                if (valid) Text(tr(R.string.link_hint), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            OutlinedButton({
-                focus.clearFocus()
-                password = ""
-                localLogin = !localLogin
-            }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !screen.busy) {
-                Text(tr(if (localLogin) R.string.use_authentik else R.string.login))
             }
             HorizontalDivider()
             Box(Modifier.align(Alignment.CenterHorizontally)) { AppearanceButton() }
@@ -320,13 +345,20 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     val compact = LocalAppearance.current.compact
     val byId = remember(snapshot.edition) { snapshot.edition?.events.orEmpty().associateBy { it.id } }
     val current = selected?.let { id -> snapshot.resolveStory(byId, id) }
-    SideEffect { reader.reading = selected != null }
-    DisposableEffect(reader) { onDispose { reader.reading = false } }
     val lists = mutableListOf<LazyListState>()
     repeat(Section.entries.size) { lists.add(rememberLazyListState()) }
     val list = lists[tabIndex]
     val scope = rememberCoroutineScope()
+    val awayFromTop by remember(list) { derivedStateOf { list.canScrollBackward || list.isScrollInProgress } }
+    SideEffect {
+        reader.reading = selected != null
+        if (selected != null || account || leads || tab != Section.TODAY || awayFromTop || refinements.count > 0)
+            reader.interacted()
+    }
+    DisposableEffect(reader) { onDispose { reader.reading = false } }
     fun navigate(section: Section) {
+        reader.interacted()
+        if (latest.held != null && section != tab) reader.showUpdates()
         if (tab == section) scope.launch { list.scrollToItem(0) }
         if (section != Section.SEARCH) query = ""
         tabIndex = section.ordinal
@@ -388,10 +420,16 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     }
     var removing by remember(current?.id, current?.version) { mutableStateOf(false) }
     var navigation by remember(current?.id, current?.version) { mutableStateOf(true) }
+    var dismissed by remember(revisions) { mutableStateOf(emptySet<String>()) }
     androidx.compose.animation.AnimatedVisibility(visible = navigation) {
         Row(Modifier.fillMaxWidth().padding(start = if (current == null) 20.dp else 8.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
-                if (current == null) Masthead() else TextButton({ selected = null; trail = emptyList() }) { Text("← " + tr(tab.label)) }
+                if (current == null && latest.held != null && tab == Section.TODAY) {
+                    UpdateMasthead(latest, refinements, dismissed) {
+                        reader.showUpdates()
+                        scope.launch { list.scrollToItem(0) }
+                    }
+                } else if (current == null) Masthead() else TextButton({ selected = null; trail = emptyList() }) { Text("← " + tr(tab.label)) }
             }
             if (current == null) IconButton({ account = true }) {
                 Icon(painterResource(R.drawable.tune), tr(R.string.settings))
@@ -436,6 +474,14 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
             selected = story.id
         }
     }
+    // Rank once per edition. Finishing an article or learning its topic should
+    // change the badge in place, not move the card just as the reader goes back.
+    val ranking = remember(snapshot.profile) {
+        snapshot.profile.copy(read = emptyMap(), places = emptyMap(), saved = emptyList())
+    }
+    val todayOrder = remember(revisions, ranking, snapshot.multipleFirst, today) {
+        snapshot.todayStories(System.currentTimeMillis()).map { it.id }
+    }
     val base = remember(snapshot.edition, snapshot.checkpoints, snapshot.profile, snapshot.interest, snapshot.archived, tab, digestIds, today, query, snapshot.multipleFirst) {
         val now = System.currentTimeMillis()
         when (tab) {
@@ -451,13 +497,13 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
             Section.WATCH -> snapshot.ranked(now).filter { it.match(snapshot.profile) != null || it.threadFollowed(snapshot.profile) }
             Section.ASK -> emptyList()
             Section.SEARCH -> snapshot.searchLocal(query)
-            Section.TODAY -> snapshot.todayStories(now)
+            Section.TODAY -> todayOrder.mapNotNull { byId[it] }
         }
     }
-    var dismissed by remember(revisions) { mutableStateOf(emptySet<String>()) }
-    val stories = remember(base, tab, snapshot.profile, snapshot.checkpoints, refinements, dismissed) {
-        if (tab == Section.TODAY) refineEdition(base, snapshot.profile, refinements) { snapshot.unfinished(it) != null }.filterNot { it.id in dismissed } else base
+    val page = remember(base, tab, snapshot.profile, snapshot.checkpoints, refinements, dismissed) {
+        if (tab == Section.TODAY) snapshot.frontPage(base, refinements, dismissed) else null
     }
+    val stories = page?.stories ?: base
     // Reading can remove a story from Unread or Updates. Keep the current
     // order while in the article, but skip items removed by a source change.
     var order by remember(tab, query, refinements, snapshot.multipleFirst) {
@@ -473,16 +519,6 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                     SectionBar(tab, ::navigate, screen.busy,
                         leads = { leads = true }.takeIf { social.isNotEmpty() }) { reader.refresh() }
                     HorizontalDivider()
-                    if (tab == Section.TODAY && current == null && latest.held != null) {
-                        val count = remember(latest.held, latest.snapshot.edition) { latest.newStories() }
-                        FilledTonalButton({
-                            reader.showUpdates()
-                            scope.launch { list.scrollToItem(0) }
-                        }, Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)) {
-                            Text(if (count == 0) tr(R.string.updated_edition) else
-                                LocalReaderResources.current.getQuantityString(R.plurals.new_stories, count, count))
-                        }
-                    }
                     val acrossSources = remember(screen.across) {
                         screen.across?.events.orEmpty().flatMap { it.sources }.distinctBy { it.id }.associateBy { it.id }
                     }
@@ -549,15 +585,23 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                         if (tab == Section.TODAY) item {
                             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp)) {
                                 if (dismissed.isNotEmpty()) TextButton({ dismissed = emptySet() }) { Text(tr(R.string.show_dismissed)) }
-                                EditionFilters(base, stories.size, refinements, status = { expanded ->
-                                    if (expanded || !snapshot.edition.live || screen.problem != null ||
-                                        !snapshot.canReuseEdition(snapshot.profile, System.currentTimeMillis())) {
+                                EditionFilters(base, requireNotNull(page), refinements, status = { expanded ->
+                                    if (expanded || !snapshot.edition.live)
                                         EditionStatus(snapshot.lastRefresh, snapshot.edition.live, snapshot.lastDownload)
-                                    }
+                                    else if (latest.held == null && (screen.problem != null ||
+                                            !snapshot.canReuseEdition(snapshot.profile, System.currentTimeMillis())))
+                                        EditionStatus(snapshot.lastRefresh, snapshot.edition.live)
                                 }) {
                                     if (it.multiple != multipleOnly) selected = null
                                     refinements = it
                                 }
+                            }
+                        }
+                        if (tab == Section.TODAY && page?.resume != null) item {
+                            ContinueStory(page.resume) {
+                                order = stories.map { it.id }
+                                trail = emptyList()
+                                selected = page.resume.id
                             }
                         }
                         if (tab != Section.ASK && tab != Section.SEARCH && base.isEmpty() && !screen.busy) item {
@@ -576,7 +620,9 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                             }
                         }
                         itemsIndexed(stories, key = { _, story -> story.id }) { index, story ->
-                            val lead = index == 0 && (tab == Section.TODAY || tab == Section.BRIEFING || tab == Section.WEEK) && !compact
+                            val state = snapshot.readingState(story)
+                            val finished = state == ReadingState.READ
+                            val lead = !finished && index == 0 && (tab == Section.TODAY || tab == Section.BRIEFING || tab == Section.WEEK) && !compact
                             val active = current?.id == story.id
                             val colors = MaterialTheme.colorScheme
                             Column(Modifier.fillMaxWidth()
@@ -587,20 +633,17 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 order = stories.map { it.id }
                                 trail = emptyList()
                                 selected = story.id
-                            }.padding(horizontal = 20.dp, vertical = if (compact) 10.dp else 20.dp),
+                            }.padding(horizontal = 20.dp).padding(top = if (tab == Section.TODAY) 2.dp else 14.dp,
+                                bottom = if (compact || finished) 10.dp else 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (story.id !in byId) Text(tr(R.string.archive), style = MaterialTheme.typography.labelLarge)
-                                val partial = snapshot.unfinished(story) != null
-                                val finished = !partial && story.lastCursor(snapshot.profile)?.version == story.readingVersion
-                                if (finished) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.primary) {
-                                            Text("✓ " + tr(R.string.refine_read), Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                                                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                        }
-                                        StoryDateline(story)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.weight(1f)) { StoryKicker(story, state) }
+                                    if (tab == Section.TODAY) FeedMenu(reader, story, snapshot, screen.busy) {
+                                        exposures.reset()
+                                        dismissed = dismissed + story.id
                                     }
-                                } else StoryDateline(story)
+                                }
                                 if (tab == Section.WATCH || tab == Section.UPDATES) story.match(snapshot.profile)?.let {
                                     Text(tr(R.string.matches_watch, it), style = MaterialTheme.typography.labelMedium)
                                 }
@@ -609,15 +652,11 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     color = if (finished) colors.onSurfaceVariant else colors.onSurface,
                                     style = when {
                                         lead -> MaterialTheme.typography.headlineLarge
-                                        compact -> MaterialTheme.typography.titleLarge
+                                        compact || finished -> MaterialTheme.typography.titleLarge
                                         else -> MaterialTheme.typography.headlineSmall
                                     })
-                                StoryExtract(story, display, if (lead) 4 else if (compact) 2 else 3)
-                                CardStatus(story, snapshot.profile, partial)
-                                if (tab == Section.TODAY) TextButton({
-                                    exposures.reset()
-                                    dismissed = dismissed + story.id
-                                }) { Text(tr(R.string.dismiss_story)) }
+                                if (!finished) StoryExtract(story, display, if (lead) 3 else 2)
+                                CardStatus(story, snapshot.profile, finished)
                             }
                             HorizontalDivider(Modifier.padding(horizontal = 20.dp),
                                 thickness = if (lead) 2.dp else 1.dp,

@@ -1,4 +1,8 @@
 <resources>
+    <string name="feed_in_progress">Angefangen</string>
+    <string name="feed_all">Alle</string>
+    <string name="feed_filters">Filter</string>
+    <string name="caught_up">Alles gelesen. Tippe auf Alle, um einen Artikel erneut zu lesen.</string>
     <string name="refine_edition">Ausgabe filtern</string>
     <string name="refine_results">Artikel</string>
     <string name="refine_active">Aktive Filter</string>

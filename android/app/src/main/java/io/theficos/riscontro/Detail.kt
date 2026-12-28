@@ -225,10 +225,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         item {
             if (archived) Text(tr(R.string.archive), fontWeight = FontWeight.Bold)
             Column(if (answers == null) area.modifier else Modifier) {
-                StoryDateline(story)
-                if (story.lastCursor(profile)?.version == story.readingVersion && snapshot.unfinished(story) == null)
-                    Text("✓ " + tr(R.string.refine_read), color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.labelLarge)
+                val state = snapshot.readingState(story)
+                StoryKicker(story, if (state == ReadingState.IN_PROGRESS) ReadingState.NEW else state)
                 ReadingText(passage(story.title, display), actions?.takeUnless { lookup || answers?.insufficient == true },
                     Modifier.padding(top = 8.dp, bottom = 4.dp).semantics { heading() }, MaterialTheme.typography.headlineLarge,
                     original = reports.any { it.title == story.title })

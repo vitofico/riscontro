@@ -171,6 +171,26 @@ class RecoveryTest {
         }
     }
 
+    @Test fun frontPageCountsOnlyRelevantStoriesAndResumesTheMostRecent() {
+        val first = Story("a",1,"A","2026-03-07","News","IT",emptyList())
+        val stories = listOf(first,first.copy(id="b"),first.copy(id="c",version=2),first.copy(id="d"))
+        val snapshot = Snapshot(session, edition = Edition(stories, Budget(0,0,0)),
+            profile = Profile(read = mapOf("a" to first.cursor(), "c" to first.cursor())),
+            checkpoints = mapOf("d" to Checkpoint(100,1,1,0)))
+        val all = snapshot.frontPage(stories,Refinements(),emptySet())
+        assertEquals(4,all.total)
+        assertEquals(3,all.unread)
+        assertEquals("d",all.resume?.id)
+        assertEquals(ReadingState.UPDATED,snapshot.readingState(stories[2]))
+        val filtered = snapshot.frontPage(stories,Refinements(unread=true),setOf("b","d"))
+        assertEquals(listOf("c"),filtered.stories.map { it.id })
+        assertNull(filtered.resume)
+        assertTrue(snapshot.acceptsRefresh(snapshot))
+        assertFalse(snapshot.copy(session=null).acceptsRefresh(snapshot))
+        assertFalse(snapshot.edit(Edit("saved","a",true)).acceptsRefresh(snapshot))
+        assertFalse(snapshot.excluding(listOf("paper")).acceptsRefresh(snapshot))
+    }
+
     @Test fun backwardsTimeRefreshesButFreshSnapshotStaysQuiet() {
         val saved = Snapshot(session = session, lastRefresh = 100_000)
         assertTrue(saved.needsRefresh(99_999))
