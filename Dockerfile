@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM rust:1.96-bookworm@sha256:a339861ae23e9abb272cea45dfafde21760d2ce6577a70f8a926153677902663 AS deps
+FROM rust:1.100-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS deps
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --locked --release && rm -r src
@@ -13,14 +13,16 @@ RUN touch src/main.rs && cargo rustc --locked --release --bin riscontro -- -C st
     objcopy --only-keep-debug riscontro /symbols/riscontro.debug && \
     strip riscontro && objcopy --add-gnu-debuglink=/symbols/riscontro.debug riscontro && \
     sha256sum riscontro >/symbols/binary.sha256 && \
-    address=$(nm /symbols/riscontro.debug | awk '/[tT] .*riscontro4main/{print $1;exit}') && \
-    test -n "$address" && addr2line -e /symbols/riscontro.debug "$address" | tee /symbols/probe.txt && \
-    grep -Eq 'src/main.rs:[1-9]' /symbols/probe.txt
+    # The first instruction of optimized main may belong to inlined std code.
+    readelf --debug-dump=decodedline /symbols/riscontro.debug | \
+    awk '$1 == "main.rs" && $2 > 0 && $3 ~ /^0x/ {print $3}' | \
+    addr2line -e /symbols/riscontro.debug | \
+    grep -m1 -E '(^|/)src/main\.rs:[1-9]' > /symbols/probe.txt
 
 FROM scratch AS symbols
 COPY --from=backend /symbols/ /
 
-# Web assets are platform independent. Run esbuild on the builder CPU.
+# Web assets are platform independent. Run the bundler on the builder CPU.
 FROM --platform=$BUILDPLATFORM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS frontend
 WORKDIR /app
 COPY web/package*.json ./
