@@ -15,6 +15,7 @@
     <string name="updated_edition">↑ Mostra edizione aggiornata</string>
     <plurals name="new_stories">
         <item quantity="one">↑ %1$d nuova notizia</item>
+        <item quantity="many">↑ %1$d nuove notizie</item>
         <item quantity="other">↑ %1$d nuove notizie</item>
     </plurals>
 </resources>
