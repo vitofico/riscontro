@@ -700,12 +700,12 @@ async fn reading(
             let topic = native::with_developments(topic, &related);
             (
                 topic,
-                answers::question_key("native-event-v1", &req.lang, &identity, &related)?,
+                answers::question_key("native-event-v2", &req.lang, &identity, &related)?,
             )
         } else {
             (
                 topic,
-                answers::question_key("native-v2", &req.lang, &identity, &[])?,
+                answers::question_key("native-v3", &req.lang, &identity, &[])?,
             )
         };
         let result = app

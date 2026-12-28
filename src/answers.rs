@@ -287,6 +287,17 @@ fn reports_for_model<'a>(current: &str, evidence: &'a [Passage<'a>]) -> Vec<Repo
         .collect()
 }
 
+pub(crate) fn language_name(lang: &str) -> Option<&'static str> {
+    Some(match lang {
+        "it" => "Italian",
+        "es" => "Spanish",
+        "en" => "English",
+        "fr" => "French",
+        "de" => "German",
+        _ => return None,
+    })
+}
+
 pub(super) async fn generate(
     event: &Event,
     related: &[Event],
@@ -296,14 +307,7 @@ pub(super) async fn generate(
     reading: &Reading,
     (base, route, token): Connection<'_>,
 ) -> Result<Vec<Claim>, String> {
-    let language = match lang {
-        "it" => "Italian",
-        "es" => "Spanish",
-        "en" => "English",
-        "fr" => "French",
-        "de" => "German",
-        _ => return Err("invalid_language".into()),
-    };
+    let language = language_name(lang).ok_or("invalid_language")?;
     let evidence = checked_passages(event, related)?;
     if reading.is_article() {
         return article::generate(

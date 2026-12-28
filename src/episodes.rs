@@ -131,6 +131,10 @@ fn casualty_count(h: &str) -> Option<String> {
         else{None}
     })
 }
+pub(crate) fn mentions_toll(title: &str) -> bool {
+    casualty_count(&fold(title)).is_some()
+}
+
 fn classify(s: &Source) -> Option<Match> {
     if !crate::research::searchable(s) || s.retrospective || s.clipped_title {
         return None;
@@ -249,7 +253,13 @@ fn classify(s: &Source) -> Option<Match> {
             && any("reopen resume riprend riapr reanuda reabre reprend rouvr wiederaufnahme");
         let truce = any("ceasefire tregua waffenruhe")
             || hit("cessate il fuoco|cessez le feu|alto el fuego");
-        let ancillary = protection
+        let diplomatic_break = hit(actor)
+            && !hit("not|no|non|ne|nicht|if|se|si|wenn|could|may|podria|potrebbe")
+            && hit(
+                "rompe relaciones|rompe sus relaciones|rompe le relazioni|rompiamo le relazioni|rompiamo relazioni|rompe i rapporti|rompe relazioni|cuts ties|severs ties|cuts diplomatic ties|severs diplomatic ties|rompt ses relations|bricht diplomatische beziehungen",
+            );
+        let ancillary = diplomatic_break
+            || protection
             || truce
             || any(
                 "solidar tension crisi amenaza minacc droht eskalation contrattacco ultimatum aggressore guerra",
@@ -266,7 +276,9 @@ fn classify(s: &Source) -> Option<Match> {
         if !(core || travel || celebration || warning || ancillary || stem(&b, FORCE)) {
             return None;
         }
-        let (step, rank) = if protection {
+        let (step, rank) = if diplomatic_break {
+            ("diplomatic-break", 1)
+        } else if protection {
             ("shelter", 1)
         } else if truce {
             if any("violat broken rompe bricht rotto") {
@@ -288,7 +300,7 @@ fn classify(s: &Source) -> Option<Match> {
             ("opposition", 1)
         } else if any("factcheck bufala fake") || hit("non mostra|not from|no corresponde") {
             ("verification", 1)
-        } else if hit("if|wenn|se|si responde|si hay")
+        } else if (hit("if|wenn|se|si responde|si hay") && !hit("as if|come se|als wenn"))
             || about("si hay respuesta|se reagiranno|if they retaliate")
         {
             ("conditional", 1)
@@ -515,7 +527,6 @@ pub fn context(event: &Event, events: &[Event]) -> Vec<Event> {
     candidates.sort_by_key(|e| {
         let s = &e.sources[0];
         (
-            std::cmp::Reverse(e.episode.as_ref().unwrap().rank),
             !e.episode.as_ref().unwrap().step.starts_with("correction"),
             s.text.is_empty(),
             std::cmp::Reverse(&e.date),
@@ -538,17 +549,24 @@ pub fn context(event: &Event, events: &[Event]) -> Vec<Event> {
         .map(|s| s.outlet.to_lowercase())
         .collect::<BTreeSet<_>>();
     let mut selected = Vec::new();
-    for diverse in [true, false] {
-        for e in &candidates {
-            let outlet = e.sources[0].outlet.to_lowercase();
-            let source = origin(&e.sources[0]);
-            if diverse
-                && (outlets.contains(&outlet) || origins.contains(&source))
-                && !e.episode.as_ref().unwrap().step.starts_with("correction")
-            {
-                continue;
-            }
-            if seen.insert(&e.episode.as_ref().unwrap().step) {
+    // Diversify within each priority. An unused outlet's commentary must
+    // never displace a correction or a concrete update from a familiar desk.
+    for rank in [2, 1, 0] {
+        for diverse in [true, false] {
+            for e in &candidates {
+                let item = e.episode.as_ref().unwrap();
+                if item.rank != rank || seen.contains(item.step.as_str()) {
+                    continue;
+                }
+                let outlet = e.sources[0].outlet.to_lowercase();
+                let source = origin(&e.sources[0]);
+                if diverse
+                    && (outlets.contains(&outlet) || origins.contains(&source))
+                    && !item.step.starts_with("correction")
+                {
+                    continue;
+                }
+                seen.insert(&item.step);
                 outlets.insert(outlet);
                 origins.insert(source);
                 selected.push((*e).clone());
@@ -659,13 +677,72 @@ mod tests {
         assert_eq!(leads.as_array().unwrap().len(), 9);
         assert!(!leads.to_string().contains("Excluded preview"));
         let key = |items: &[Event]| {
-            crate::answers::question_key("native-event-v1", "it", "", items).unwrap()
+            crate::answers::question_key("native-event-v2", "it", "", items).unwrap()
         };
         let original = key(&related);
         let mut changed = related;
         changed[0].version += 1;
         assert_ne!(original, key(&changed));
     }
+    #[test]
+    fn developments_take_priority_over_additional_commentary() {
+        let mut rows: Vec<_> = (0..11)
+            .map(|i| {
+                let mut row = event(&i.to_string(), "Public report on the incident");
+                row.episode = Some(Episode {
+                    key: "one".into(),
+                    step: i.to_string(),
+                    rank: 0,
+                });
+                row
+            })
+            .collect();
+        for i in [9, 10] {
+            rows[i].episode.as_mut().unwrap().rank = 1;
+            rows[i].sources[0].outlet = rows[0].sources[0].outlet.clone();
+        }
+        let selected = context(&rows[0], &rows);
+        assert_eq!(selected.len(), 8);
+        assert!(
+            selected[..2]
+                .iter()
+                .all(|e| e.episode.as_ref().unwrap().rank == 1)
+        );
+    }
+
+    #[test]
+    fn distinguish_diplomatic_breaks_and_hypotheticals() {
+        let step = |title| {
+            classify(&event("a", title).sources[0])
+                .map(|m| m.step)
+                .unwrap_or_default()
+        };
+        for h in [
+            "Cuba cuts diplomatic ties with US",
+            "Cuba rompe relaciones con Estados Unidos",
+            "Kuba bricht diplomatische Beziehungen zu USA ab",
+            "Cuba rompe le relazioni con gli Stati Uniti",
+            "Cuba rompt ses relations avec Washington",
+        ] {
+            assert_eq!(step(h), "diplomatic-break", "{h}");
+        }
+        for h in [
+            "Cuba cuts ties with private sponsor",
+            "Cuba non rompe le relazioni con gli Stati Uniti",
+            "If Cuba cuts ties with US, trade could suffer",
+        ] {
+            assert_ne!(step(h), "diplomatic-break", "{h}");
+        }
+        assert_ne!(
+            step("Cuba crisis as if the US attack happened yesterday"),
+            "conditional"
+        );
+        assert_eq!(
+            step("US warns of another attack if Cuba retaliates"),
+            "conditional"
+        );
+    }
+
     #[test]
     fn public_advice_and_changed_conditions_count_once_each() {
         let step = |title| classify(&event("a", title).sources[0]).unwrap().step;
