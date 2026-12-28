@@ -835,7 +835,7 @@ section[data-claim="disputed"] {
 .refine-reading > form input { min-width: 0; width: 100%; flex: 1 1 13rem; }
 
 .episode-label { color:var(--fade); font-size:.88rem; font-weight:600 }
-.episode-label b { color:var(--green) }
+.episode-label b, .episode-step { color:var(--green); font-weight:700 }
 .event-coverage { padding:1rem 0; border-block:1px solid var(--rule); margin-block:1.2rem }
 .event-coverage > div { display:flex; flex-wrap:wrap; gap:.4rem; margin-block:.6rem }
 .event-coverage button { text-align:start; min-height:44px; padding:.55rem .8rem; color:var(--green); border:1px solid var(--rule); border-radius:1.5rem; background:transparent }

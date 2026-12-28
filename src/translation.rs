@@ -547,12 +547,12 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
                 .cloned()
         }
     };
-    let labels = match lang {
-        "fr" => ["Autre source", "Sur le même sujet", "Titre seul"],
-        "de" => ["Weitere Quelle", "Zum Thema", "Nur Schlagzeile"],
-        "es" => ["Otra fuente", "Noticia relacionada", "Solo titular"],
-        "it" => ["Altra fonte", "Notizia collegata", "Solo titolo"],
-        _ => ["Another source", "Related coverage", "Headline only"],
+    let (other_source, headline_only) = match lang {
+        "fr" => ("Autre source", "Titre seul"),
+        "de" => ("Weitere Quelle", "Nur Schlagzeile"),
+        "es" => ("Otra fuente", "Solo titular"),
+        "it" => ("Altra fonte", "Solo titolo"),
+        _ => ("Another source", "Headline only"),
     };
     let machine = match lang {
         "fr" => "Traduction automatique",
@@ -568,28 +568,14 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
             label.to_owned()
         }
     };
-    let titles: HashMap<_, _> = events
-        .iter()
-        .filter_map(|e| {
-            let first = e.sources.first()?;
-            Some((
-                e.id.clone(),
-                (
-                    e.date.clone(),
-                    translated(&first.lang, &e.title)?,
-                    first.lang != lang,
-                ),
-            ))
-        })
-        .collect();
     for e in events {
-        let Some((_, title, _)) = titles.get(&e.id) else {
-            continue;
-        };
         let Some(lead) = e.sources.first() else {
             continue;
         };
-        e.title.clone_from(title);
+        let Some(title) = translated(&lead.lang, &e.title) else {
+            continue;
+        };
+        e.title = title;
         e.display_lang = lang.into();
         let excerpt = e.sources.iter().enumerate().find_map(|(i, s)| {
             if s.social || s.text.trim().is_empty() || s.text.trim() == s.title.trim() {
@@ -608,7 +594,7 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
             } else {
                 format!(
                     "{} · {} — {text}",
-                    attribution(s.lang != lang, labels[0]),
+                    attribution(s.lang != lang, other_source),
                     s.outlet
                 )
             })
@@ -623,30 +609,19 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
                     (headline != e.title).then(|| {
                         format!(
                             "{} · {} — {headline}",
-                            attribution(s.lang != lang, labels[0]),
+                            attribution(s.lang != lang, other_source),
                             s.outlet
                         )
                     })
-                })
-        };
-        let related = || {
-            e.timeline
-                .iter()
-                .filter_map(|id| titles.get(id))
-                .find(|(_, headline, _)| headline != title)
-                .map(|(date, headline, foreign)| {
-                    format!("{} · {date} — {headline}", attribution(*foreign, labels[1]))
                 })
         };
         let (kind, summary) = if let Some(text) = excerpt {
             ("excerpt", text)
         } else if let Some(text) = other() {
             ("headline", text)
-        } else if let Some(text) = related() {
-            ("related", text)
         } else {
             let mut context = vec![
-                labels[2],
+                headline_only,
                 lead.outlet.as_str(),
                 e.date.as_str(),
                 e.topic.as_str(),
@@ -990,7 +965,7 @@ mod tests {
         assert_eq!(events[0].display_lang, "en");
     }
     #[test]
-    fn presentation_preserves_sources_versions_and_labels_related_headlines() {
+    fn presentation_never_borrows_a_summary_from_a_different_story() {
         let mut events = vec![
             Event {
                 id: "x".into(),
@@ -1028,8 +1003,9 @@ mod tests {
         assert_eq!(events[0].title, "Eins");
         assert_eq!(events[0].version, 8);
         assert_eq!(events[0].sources[0].title, "One");
-        assert!(events[0].summary.contains("Zum Thema"));
-        assert_eq!(events[0].summary_kind, "related");
+        assert!(!events[0].summary.contains("Zwei"));
+        assert_eq!(events[0].summary_kind, "metadata");
+        assert_eq!(events[0].timeline, ["y"]);
         assert_eq!(events[1].summary, "Details");
         assert!(!usable("10 votes", "100 Stimmen"));
         assert!(usable("10 votes", "10 Stimmen"));

@@ -36,4 +36,16 @@ class EventCoverageTest {
         assertEquals(listOf(corrected),coverageIndex(listOf(copy,corrected),read).getValue("incident").updates)
         assertEquals(first.episode,json.decodeFromString<Story>(json.encodeToString(Story.serializer(),first)).episode)
     }
+    @Test fun multiOutletLeadAndVisibleChange() {
+        val main = first.copy(sources=first.sources + first.sources.first().copy(id="z",outlet="Second"))
+        val rows = listOf(copy,updated,main)
+        val index = coverageIndex(rows,Profile())
+        assertEquals(main,index.getValue("incident").lead)
+        assertEquals(updated,index.getValue("incident").highlight)
+        assertEquals(listOf(main),groupStories(rows,index))
+        assertEquals(listOf(updated),groupStories(rows,coverageIndex(rows,read)))
+        val late = Profile(read=mapOf("a" to Cursor(Instant.parse(date+"T14:00:00Z").toEpochMilli(),1,date,listOf("a"))))
+        assertNull(coverageIndex(rows,late).getValue("incident").highlight)
+        assertEquals(copy,coverageIndex(listOf(copy,updated),Profile()).getValue("incident").lead)
+    }
 }

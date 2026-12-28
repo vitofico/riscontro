@@ -4,11 +4,12 @@ import { lastRead, type Profile } from "./profile";
 import { editionCopy } from "./editionCopy";
 import { unfinished } from "./progress";
 
-export type Coverage = {
+type Coverage = {
   lead: Story;
   members: Story[];
   developments: Story[];
   updates: Story[];
+  highlight?: Story;
   outlets: number;
   articles: number;
   caughtUp: boolean;
@@ -44,13 +45,20 @@ export function coverageIndex(rows: Story[], profile: Profile) {
       const read = reports.some(s => lastRead(profile,s)?.version === (s.read_version ?? s.version));
       const first = reports[0];
       if (!first.episode!.rank && !revised) continue;
-      developments.push(revised ?? first);
+      // Keep the best-covered account of the core fact on its latest day.
+      // A revision always wins. On equal coverage retain the newer account.
+      const support = (s: Story) => new Set(s.sources.filter(r => !r.social).map(r => r.outlet.toLowerCase())).size;
+      const main = first.episode!.rank === 2 ? reports.reduce((best,s) =>
+        s.date === first.date && support(s) > support(best) ? s : best) : first;
+      developments.push(revised ?? main);
       if (revised || (Number.isFinite(cursor) && !read && stamp.get(reports[reports.length-1])! > cursor))
-        updates.push(revised ?? first);
+        updates.push(revised ?? main);
     }
     const lead = developments.find(s => s.episode!.rank === 2) ?? developments[0] ?? members[0];
     const sources = members.flatMap(s => s.sources).filter(s => !s.social);
-    result.set(key, {lead,members,developments,updates,
+    const highlight = (Number.isFinite(cursor) ? updates : developments).find(s =>
+      s.episode!.rank === 1 && s.id !== lead.id && s.title.trim() !== lead.title.trim());
+    result.set(key, {lead,members,developments,updates,highlight,
       outlets: new Set(sources.map(s => s.outlet.toLowerCase())).size,
       articles: new Set(sources.map(s => s.id)).size, caughtUp: Number.isFinite(cursor) && !updates.length});
   }
@@ -88,10 +96,12 @@ export function EventCoverage({group,lang,current,open}:{
   group:Coverage;lang:Language;current:Story;open:(id:string)=>void;
 }) {
   const t=editionCopy(lang);
-  const [updates]=useState(group.updates);
+  const updates = group.updates.filter(s => s.id !== current.id);
   const [tab,setTab]=useState("");
   const [limit,setLimit]=useState(8);
-  const tabs={onlyUpdates:updates, developments:group.developments, allCoverage:group.members};
+  const tabs = { onlyUpdates: updates,
+    developments: group.developments.length > 1 ? group.developments : [],
+    allCoverage: group.members };
   const rows=tabs[tab as keyof typeof tabs] ?? [];
   return <section className="event-coverage" aria-label={t("allCoverage")}>
     <CoverageLabel group={group} lang={lang}/>

@@ -662,8 +662,11 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                         compact || finished -> MaterialTheme.typography.titleLarge
                                         else -> MaterialTheme.typography.headlineSmall
                                     })
-                                if (headline.id != story.id) {
-                                    Text(passage(story.title, display), style = MaterialTheme.typography.bodyLarge,
+                                val extra = if (headline.id != story.id) story else group?.highlight
+                                if (extra != null) {
+                                    if (extra.episode?.rank == 1) Text(EditionLabels(snapshot.editionLanguage)("developments"),
+                                        style = MaterialTheme.typography.labelMedium, color = colors.primary)
+                                    Text(passage(extra.title, extra.readingLanguage(snapshot.editionLanguage, snapshot.edition.live)), style = MaterialTheme.typography.bodyLarge,
                                         color = colors.onSurface, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 } else if (!finished) StoryExtract(story, display, if (lead) 3 else 2)
                                 if (group != null) CoverageLabel(group, snapshot.editionLanguage)

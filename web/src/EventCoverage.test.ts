@@ -30,3 +30,19 @@ test("corrections to a read report survive the episode",()=>{
   const corrected={...first,version:2};
   expect(coverageIndex([repeat,corrected],profile).get("incident")?.updates).toEqual([corrected]);
 });
+test("a well-covered event keeps its headline beside a recent development", () => {
+  const main = {...first, sources:[...first.sources, {...first.sources[0],id:"z",outlet:"Second"}]};
+  const change = report("new","decision","13");
+  const rows = [repeat,change,main];
+  const index = coverageIndex(rows,empty);
+  expect(index.get("incident")).toMatchObject({lead:main,highlight:change});
+  expect(groupStories(rows,index,empty,false)).toEqual([main]);
+  expect(groupStories(rows,coverageIndex(rows,profile),profile,false)).toEqual([change]);
+  const late = {...profile,read:{a:{...profile.read.a,at:Date.parse(date+"T14:00:00Z")}}};
+  expect(coverageIndex(rows,late).get("incident")?.highlight).toBeUndefined();
+  expect(coverageIndex([repeat,change],empty).get("incident")?.lead).toBe(repeat);
+});
+test("a previous day's stronger account does not displace today's report", () => {
+  const earlier = {...first,date:"2026-02-28",sources:[...first.sources,{...first.sources[0],outlet:"Second"}]};
+  expect(coverageIndex([repeat,earlier],empty).get("incident")?.lead).toBe(repeat);
+});

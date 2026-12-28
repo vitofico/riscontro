@@ -1427,6 +1427,8 @@ function App({ access }: { access: Access }) {
                 {cards.map((e, index) => {
                   const group = e.episode && grouped.get(e.episode.key);
                   const headline = group?.lead ?? e;
+                  const extra = headline !== e ? e : group?.highlight;
+                  const showExtra = extra && !(live && profile.soften && sensitive(extra));
                   const hideHeadline = live && profile.soften && (sensitive(headline) || sensitive(e));
                   const state = !group || unfinished(profile,e) ? readingState(profile,e)
                     : group.caughtUp ? "read" : group.updates.length ? "updated" : undefined;
@@ -1438,7 +1440,8 @@ function App({ access }: { access: Access }) {
                       data-story={e.id}
                       data-finished={state === "read"}
                       aria-labelledby={"card-title-" + index}
-                      aria-describedby={"card-info-" + index + " card-meta-" + index}
+                      aria-describedby={"card-info-" + index + " card-meta-" + index +
+                        (showExtra && !hideHeadline ? " card-extra-" + index : "")}
                       aria-current={e.id === story?.id}
                       onClick={() => choose(e.id)}
                     >
@@ -1479,9 +1482,12 @@ function App({ access }: { access: Access }) {
                         >
                           {hideHeadline ? t("clipWatch") : headline.title}
                         </strong>
-                        {headline !== e && !hideHeadline &&
-                          <span className="card-excerpt" lang={e.display_lang || e.sources[0]?.lang}>{e.title}</span>}
-                        {live && headline === e &&
+                        {showExtra && !hideHeadline &&
+                          <span className="card-excerpt" id={"card-extra-" + index}>
+                            {extra.episode?.rank === 1 && <span className="episode-step">{ux("developments")} · </span>}
+                            <span lang={extra.display_lang || extra.sources[0]?.lang}>{extra.title}</span>
+                          </span>}
+                        {live && !showExtra && headline === e &&
                           e.summary_kind !== "related" && e.summary && e.summary.trim() !== e.title.trim() &&
                           !(profile.soften && sensitive(e)) && (
                             <span

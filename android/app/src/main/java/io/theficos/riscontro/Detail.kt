@@ -269,7 +269,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             if (!lookup && (edition.route == null || !available && answers == null)) ReadingSources(sources, actions, extras)
         }
         if (!archived && story.episode != null) item(key = "event:" + story.id) {
-            val group = remember(edition.events, story.id) {
+            val group = remember(edition.events, story.id, profile.read) {
                 coverageIndex(edition.events.filter { it.episode?.key == story.episode.key }, profile)[story.episode.key]
             }
             if (group != null) EventCoverage(story,group,snapshot.editionLanguage,open)

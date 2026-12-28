@@ -12,7 +12,7 @@ import kotlinx.serialization.Serializable
 
 internal data class Coverage(
     val lead: Story, val members: List<Story>, val developments: List<Story>,
-    val updates: List<Story>, val caughtUp: Boolean, val outlets: Int, val articles: Int
+    val updates: List<Story>, val highlight: Story?, val caughtUp: Boolean, val outlets: Int, val articles: Int
 )
 
 // The group is a view. No cursor, bookmark or reading checkpoint is copied to another article.
@@ -27,13 +27,20 @@ internal fun coverageIndex(stories: List<Story>, profile: Profile): Map<String,C
             val first = reports.first()
             val read = reports.any { it.lastCursor(profile)?.version == it.readingVersion }
             if (first.episode!!.rank == 0 && revised == null) return@mapNotNull null
-            val representative = revised ?: first
+            val representative = revised ?: if (first.episode.rank == 2) {
+                reports.filter { it.date == first.date }.maxByOrNull { row ->
+                    row.sources.filterNot { it.social }.distinctBy { it.outlet.lowercase() }.size
+                } ?: first
+            } else first
             if (revised != null || (cursor != null && !read && times.getValue(reports.last().id) > cursor)) updates.add(representative)
             representative
         }
         val lead = steps.maxByOrNull { it.episode!!.rank } ?: ordered.first()
         val sources = rows.flatMap { it.sources }.filterNot { it.social }.distinctBy { it.id }
-        Coverage(lead,ordered,steps,updates,cursor != null && updates.isEmpty(),
+        val highlight = (if (cursor == null) steps else updates).firstOrNull {
+            it.episode?.rank == 1 && it.id != lead.id && it.title.trim() != lead.title.trim()
+        }
+        Coverage(lead,ordered,steps,updates,highlight,cursor != null && updates.isEmpty(),
             sources.distinctBy { it.outlet.lowercase() }.size,sources.size)
     }
 }
@@ -64,24 +71,20 @@ internal fun EventCoverage(story: Story, group: Coverage, language: String, open
     val key = story.id
     var view by rememberSaveable(key) { mutableStateOf("") }
     var limit by rememberSaveable(key) { mutableIntStateOf(8) }
-    val updates = remember(key,group.members) { group.updates }
+    val updates = group.updates.filterNot { it.id == key }
+    val tabs = mapOf("onlyUpdates" to updates, "developments" to group.developments.takeIf { it.size > 1 }.orEmpty(), "allCoverage" to group.members)
     Column(Modifier.fillMaxWidth()) {
         HorizontalDivider()
         CoverageLabel(group, language)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((tab, rows) in listOf("onlyUpdates" to updates,"developments" to group.developments,"allCoverage" to group.members)) {
+            for ((tab, rows) in tabs) {
                 if (rows.isNotEmpty()) FilterChip(view == tab, {
                     view = if (view == tab) "" else tab
                     limit = 8
                 }, { Text(labels(tab) + " · " + rows.size) })
             }
         }
-        val rows = when (view) {
-            "onlyUpdates" -> updates
-            "developments" -> group.developments
-            "allCoverage" -> group.members
-            else -> emptyList()
-        }
+        val rows = tabs[view].orEmpty()
         rows.take(limit).forEach { other ->
             TextButton({ open(other.id) }, Modifier.fillMaxWidth(), enabled = other.id != key) {
                 Column(Modifier.fillMaxWidth()) {
