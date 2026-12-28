@@ -9,6 +9,7 @@ mod briefing;
 mod catalogue;
 mod edition_delta;
 mod embeddings;
+mod episodes;
 mod ingest;
 mod library;
 mod live;
@@ -270,11 +271,8 @@ impl App {
             .find(|e| e.id == event.id && e.version == event.version)
             .ok_or(Error("stale"))?;
         if let Some(context) = related {
-            let revisions = current
-                .iter()
-                .filter(|e| fresh.timeline.contains(&e.id))
-                .take(8)
-                .map(|e| (&e.id, e.version));
+            let selected = episodes::context(fresh, &current);
+            let revisions = selected.iter().map(|e| (&e.id, e.version));
             if !revisions.eq(context.iter().map(|e| (&e.id, e.version))) {
                 return Err(Error("stale"));
             }
@@ -677,12 +675,7 @@ async fn reading(
     if req.version != event.version {
         return Err(Error("stale"));
     }
-    let related: Vec<_> = events
-        .iter()
-        .filter(|e| event.timeline.contains(&e.id))
-        .take(8)
-        .cloned()
-        .collect();
+    let related = episodes::context(event, &events);
     let token = app.payer(req.token.as_deref())?.token();
     let c = app.connection.as_ref().ok_or(Error("token"))?;
     let selected = input.reading.selection(event)?;
@@ -703,7 +696,18 @@ async fn reading(
         && selected.is_none()
         && let Some(topic) = native::topic(event)
     {
-        let key = answers::question_key("native-v2", &req.lang, &identity, &[])?;
+        let (topic, key) = if event.episode.is_some() {
+            let topic = native::with_developments(topic, &related);
+            (
+                topic,
+                answers::question_key("native-event-v1", &req.lang, &identity, &related)?,
+            )
+        } else {
+            (
+                topic,
+                answers::question_key("native-v2", &req.lang, &identity, &[])?,
+            )
+        };
         let result = app
             .infer(&owner, event, &key, mode, token.is_some(), async {
                 let mut claims = native::read(
@@ -828,6 +832,26 @@ async fn reading(
         let (sections, coverage) = answers::assemble(&mut response.0.claims, event, &context);
         response.0.sections = sections;
         response.0.coverage = Some(coverage);
+    }
+    // Include the exact public reports behind sibling citations, even when
+    // a translation is missing from this device's edition.
+    let mut background = background;
+    if event.episode.is_some() && selected.is_none() {
+        let cited = response
+            .0
+            .claims
+            .iter()
+            .chain(response.0.sections.iter().flat_map(|s| &s.claims))
+            .flat_map(|c| &c.sources)
+            .collect::<std::collections::BTreeSet<_>>();
+        for s in related.iter().flat_map(|e| &e.sources) {
+            if cited.contains(&s.id)
+                && research::searchable(s)
+                && !background.iter().any(|b| b.id == s.id)
+            {
+                background.push(s.clone());
+            }
+        }
     }
     response.0.source_reading = source_reading;
     response.0.reading_fallback = fallback;

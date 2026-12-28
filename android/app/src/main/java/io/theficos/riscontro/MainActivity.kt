@@ -619,8 +619,14 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 }
                             }
                         }
-                        itemsIndexed(stories, key = { _, story -> story.id }) { index, story ->
-                            val state = snapshot.readingState(story)
+                        itemsIndexed(stories, key = { _, story -> if (page != null) story.episode?.key ?: story.id else story.id }) { index, story ->
+                            val group = page?.coverage?.get(story.episode?.key)
+                            val state = when {
+                                group == null || snapshot.unfinished(story) != null -> snapshot.readingState(story)
+                                group.caughtUp -> ReadingState.READ
+                                group.updates.isNotEmpty() -> ReadingState.UPDATED
+                                else -> ReadingState.NEW
+                            }
                             val finished = state == ReadingState.READ
                             val lead = !finished && index == 0 && (tab == Section.TODAY || tab == Section.BRIEFING || tab == Section.WEEK) && !compact
                             val active = current?.id == story.id
@@ -648,15 +654,20 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     Text(tr(R.string.matches_watch, it), style = MaterialTheme.typography.labelMedium)
                                 }
                                 val display = story.readingLanguage(snapshot.editionLanguage, snapshot.edition.live)
-                                Text(passage(story.title, display), Modifier.semantics { heading() },
+                                val headline = group?.lead ?: story
+                                Text(passage(headline.title, headline.readingLanguage(snapshot.editionLanguage, snapshot.edition.live)), Modifier.semantics { heading() },
                                     color = if (finished) colors.onSurfaceVariant else colors.onSurface,
                                     style = when {
                                         lead -> MaterialTheme.typography.headlineLarge
                                         compact || finished -> MaterialTheme.typography.titleLarge
                                         else -> MaterialTheme.typography.headlineSmall
                                     })
-                                if (!finished) StoryExtract(story, display, if (lead) 3 else 2)
-                                CardStatus(story, snapshot.profile, finished)
+                                if (headline.id != story.id) {
+                                    Text(passage(story.title, display), style = MaterialTheme.typography.bodyLarge,
+                                        color = colors.onSurface, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                } else if (!finished) StoryExtract(story, display, if (lead) 3 else 2)
+                                if (group != null) CoverageLabel(group, snapshot.editionLanguage)
+                                else CardStatus(story, snapshot.profile, finished)
                             }
                             HorizontalDivider(Modifier.padding(horizontal = 20.dp),
                                 thickness = if (lead) 2.dp else 1.dp,

@@ -1,0 +1,699 @@
+//! Group an edition *after* reader source selection. A group is navigation,
+//! never a new evidence identity, an alias, or proof of independent agreement.
+use crate::types::{Event, Source};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+pub struct Episode {
+    pub key: String,
+    pub step: String,
+    // 0 is additional coverage, 1 a development, 2 the defining event.
+    pub rank: u8,
+}
+
+fn fold(s: &str) -> String {
+    crate::live::normalized_title(s)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+fn has(text: &str, choices: &str) -> bool {
+    choices.split('|').any(|p| {
+        text.match_indices(p).any(|(i, _)| {
+            (i == 0 || text.as_bytes()[i - 1] == b' ')
+                && (i + p.len() == text.len() || text.as_bytes()[i + p.len()] == b' ')
+        })
+    })
+}
+fn stem(text: &str, stems: &str) -> bool {
+    stems.split_whitespace().any(|prefix| {
+        text.match_indices(prefix)
+            .any(|(i, _)| i == 0 || text.as_bytes()[i - 1] == b' ')
+    })
+}
+const US: &str = "usa|us|eeuu|ee uu|trump|washington|estados unidos|etats unis|stati uniti|united states|american|americani|estadounidense";
+const FORCE: &str = "attack attacc atac ataqu attaqu angriff luftangriff einschlag militarschlag schlag strike struck bomb raid invasion invad warship militar militair krieg guerra raket missile misil dron drohn eskalation escalation offensiv angegriffen greif";
+const RESPONSE: &str = "condemn condann condena condamn verurteilt denounc";
+const ARREST: &str =
+    "arrest detain fermato fermata festgenomm festnahme detenido detenida interpell";
+const PLACE: &[(&str, &str)] = &[
+    (
+        "cuba",
+        "cuba|kubas|kuba|habana|havana|havanna|havane|avana|cubano|cubani|cubana|cuban|cubans|cubanos|kubanischen",
+    ),
+    ("serbia", "serbia|serbien|serbie|serba|serbian|serbo"),
+    ("cameroon", "cameroon|cameroun|kamerun|camerun|yaounde"),
+    ("nigeria", "nigeria|nigerien|nigerian|nigeriana"),
+    ("lebanon", "libano|lebanon|liban|libanon|beirut|beyrouth"),
+    ("france", "francia|france|frankreich|francais|french"),
+    ("germany", "germania|germany|deutschland|allemagne|alemania"),
+    ("italy", "italia|italy|italien|italie"),
+    ("spain", "spain|espana|spagna|espagne|spanien"),
+    ("portugal", "portugal|portogallo"),
+    ("mexico", "mexico|messico|mexique|mexiko"),
+    ("ecuador", "ecuador|equateur"),
+    ("nepal", "nepal"),
+    ("brazil", "brasil|brazil|brasile|bresil|brasilien"),
+    ("poland", "poland|polonia|pologne|polen"),
+    ("colombia", "colombia|colombie|kolumbien"),
+    ("india", "india|indien|inde"),
+    ("pakistan", "pakistan"),
+    ("tunisia", "tunisia|tunesien|tunisie|tunez"),
+    ("venezuela", "venezuela"),
+    ("panama", "panama"),
+    ("haiti", "haiti"),
+    ("greece", "grecia|greece|grece|griechenland"),
+    ("chile", "chile|chili|cile"),
+    ("argentina", "argentina|argentine|argentinien"),
+    ("romania", "romania|rumania|roumanie|rumanien"),
+    ("hungary", "hungary|ungheria|hungria|hongrie|ungarn"),
+    ("peru", "peru|perou"),
+    ("bangladesh", "bangladesh|bangladesch"),
+    ("usa", "united states|stati uniti|usa|etats unis|eeuu|ee uu"),
+];
+fn place(h: &str, b: &str) -> Option<&'static str> {
+    [h, b].into_iter().find_map(|text| {
+        PLACE
+            .iter()
+            .find(|(_, words)| has(text, words))
+            .map(|p| p.0)
+    })
+}
+// Never turn a country, politician or an entire war into a single event.
+// A strike needs a burst of independent headlines with the same counterpart.
+fn strike_target(h: &str, b: &str) -> Option<(&'static str, &'static str)> {
+    [h, b].into_iter().find_map(|t| {
+        PLACE.iter().find_map(|&(country, names)| {
+            if !has(t, names) {
+                return None;
+            }
+            let actor = match country {
+                "lebanon" => "israel|israele|israeli|israelische|israels|israeliens|israelies|idf",
+                "cuba" | "venezuela" | "panama" | "haiti" | "mexico" => US,
+                _ => return None,
+            };
+            Some((country, actor))
+        })
+    })
+}
+
+struct Match {
+    family: String,
+    step: String,
+    rank: u8,
+    strong: bool,
+}
+fn number(h: &str) -> Option<String> {
+    h.split_whitespace().find_map(|s| match s {
+        "one" | "uno" | "una" | "ein" | "un" => None,
+        "two" | "zwei" | "deux" | "due" | "dos" => Some("2".into()),
+        "three" | "drei" | "trois" | "tre" | "tres" => Some("3".into()),
+        "four" | "vier" | "quatre" | "quattro" | "cuatro" => Some("4".into()),
+        "six" | "sechs" | "sei" | "seis" => Some("6".into()),
+        "nine" | "neuf" | "neun" | "nove" | "nueve" => Some("9".into()),
+        _ => s
+            .parse::<u16>()
+            .ok()
+            .filter(|n| *n < 1900)
+            .map(|n| n.to_string()),
+    })
+}
+
+// Use the number next to the outcome. A time, year or aircraft model
+// elsewhere in the headline does not identify a new casualty count.
+fn casualty_count(h: &str) -> Option<String> {
+    let words = h.split_whitespace().collect::<Vec<_>>();
+    words.windows(2).find_map(|pair|{
+        let outcome=|w:&str|stem(w,"dead death killed mort muert tot deces vittim injur wound ferit herid bless verletzt");
+        if outcome(pair[1]){number(pair[0])}
+        else if outcome(pair[0]) || pair[0]=="kills"{number(pair[1])}
+        else{None}
+    })
+}
+fn classify(s: &Source) -> Option<Match> {
+    if !crate::research::searchable(s) || s.retrospective || s.clipped_title {
+        return None;
+    }
+    let h = fold(&s.title);
+    let b = fold(&s.text.chars().take(360).collect::<String>());
+    let both = format!("{h} {b}");
+    let hit = |words| has(&h, words);
+    let about = |words| has(&both, words);
+    let any = |words| stem(&h, words);
+    let make = |family: String, step: &str, rank: u8, strong: bool| {
+        Some(Match {
+            family,
+            step: step.to_owned(),
+            rank,
+            strong,
+        })
+    };
+    let injury = stem(&both, "injur wound ferit herid bless verletzt");
+    let arrest = stem(&both, ARREST) || hit("un fermo");
+    let death = any("morto morti morts dead death killed kills muert deces tote tot found trovata");
+    let count = || {
+        casualty_count(&h)
+            .or_else(|| number(&h))
+            .or_else(|| casualty_count(&b))
+            .unwrap_or_default()
+    };
+    if any("stampede bousculade calca estampida massenpanik gedrange aglomeracion")
+        || hit("crowd crush")
+    {
+        let country = place(&h, &b)?;
+        if !stem(&both, "concert concierto konzert rapper")
+            || (place(&h, "").is_some()
+                && place(&b, "").is_some_and(|p| p != country)
+                && !stem(&h, "concert concierto konzert rapper"))
+        {
+            return None;
+        }
+        let step = if arrest {
+            "arrest".into()
+        } else {
+            format!("toll-{}", count())
+        };
+        return make(
+            format!("crowd-{country}"),
+            &step,
+            if arrest { 1 } else { 2 },
+            true,
+        );
+    }
+    let handover = hit("passaggio dei poteri|handover of power");
+    if (handover
+        || (stem(&both, "presiden prasiden")
+            && (any(
+                "wahl prasidentenwahl vote presidencial presidential presidenzial presidentiell elected eletto elezion election eleccion sieg vince gana gratul vot gewinn favor wahlsieg",
+            ) || stem(&b, "election elezioni wahl urne voto scrutin"))))
+        && !any("parliamentary parlamentari legislative")
+        && !any(FORCE)
+        && let Some(country) = place(&h, &b)
+    {
+        let (step, rank) = if arrest {
+            ("arrest", 1)
+        } else if any("gratul congrat felicit") {
+            ("reaction", 1)
+        } else if hit(
+            "declares victory|claims victory|rivendica la vittoria|reivindica la victoria",
+        ) {
+            ("claim", 1)
+        } else if about(
+            "early results|preliminary|primi risultati|ersten ergebnissen|premiers resultats|primeros resultados|proiezioni|prognose|projection",
+        ) {
+            ("projection", 1)
+        } else if any(
+            "gewinn wins elected eletto elu trionf gana sieg vince arrasa wahlsieg landslide",
+        ) {
+            ("result", 2)
+        } else if hit("seggi aperti|polls open|ha iniziato|hat begonnen|vota") {
+            ("voting", 1)
+        } else if hit("runoff|ballottaggio|stichwahl|second tour") {
+            ("runoff", 1)
+        } else if any("favor set") {
+            ("forecast", 1)
+        } else {
+            ("coverage", 0)
+        };
+        return make(format!("vote-{country}"), step, rank, rank > 0);
+    }
+    if let Some((country, actor)) = strike_target(&h, &b) {
+        let core = any(FORCE);
+        let strong = core && hit(actor);
+        let hazard = any(
+            "anniversar jahrestag healthcare medicin farmac covid history detiene weihnachten",
+        ) || hit(
+            "mental health|gasversorgung|chi comanda|decadas|anni di tensioni|revolution|years ago|anni fa",
+        ) || about(
+            "chemical reaction|chemical fire|gas leak|shoe factory|industrial accident|fuga di gas",
+        ) || (hit("beirut|beyrouth")
+            && (any("blast explosion dementier denies") || !core))
+            || hit(
+                "cuba attacks|cuba strikes|cuba bombs|cuba ataca estados unidos|cuba attacca gli stati uniti",
+            );
+        if hazard || hit("drug|salute mentale") {
+            return None;
+        }
+        let travel = any("flight vuelos voli sorvoli lufthansa airspace fluge flugverbot")
+            || hit("allerta viaggi");
+        let celebration = (any("celebra festegg exilio esuli diaspora") || hit("festa"))
+            && (any("diaspora esuli exilio exile") || hit("miami|little havana|little avana"));
+        let warning = any(
+            "lawmakers politicians congress congresso politiker republicans democrats parlamentari elus legisladores",
+        ) && any("warn avvert oppon oppos rechazan");
+        let protection = about(
+            "shelter in place|evacuate|evacuation order|ordine di evacuazione|ripararsi|restare in casa|mise a l abri|refugiarse|schutz suchen",
+        );
+        let reopening = travel
+            && any("reopen resume riprend riapr reanuda reabre reprend rouvr wiederaufnahme");
+        let truce = any("ceasefire tregua waffenruhe")
+            || hit("cessate il fuoco|cessez le feu|alto el fuego");
+        let ancillary = protection
+            || truce
+            || any(
+                "solidar tension crisi amenaza minacc droht eskalation contrattacco ultimatum aggressore guerra",
+            )
+            || about("diaz canel|contrattacco")
+            || hit(
+                "diaspora|impatto|esuli|fate scorta|derecho internacional|batalla|diaz canel|us armee|us drohgebarden|allerta|emergenza",
+            )
+            || (hit(actor)
+                && place(&h, "") == Some(country)
+                && (any(
+                    "pression crisi pressure intervention operaz operacion regime tension liber provok colpisce contro agresion",
+                ) || about("nave da guerra|warship|strike|attacco|tensione|invasione")));
+        if !(core || travel || celebration || warning || ancillary || stem(&b, FORCE)) {
+            return None;
+        }
+        let (step, rank) = if protection {
+            ("shelter", 1)
+        } else if truce {
+            if any("violat broken rompe bricht rotto") {
+                ("truce-broken", 1)
+            } else if any("propos fordert chiede calls") {
+                ("truce-proposal", 1)
+            } else {
+                ("truce", 1)
+            }
+        } else if reopening {
+            ("reopening", 1)
+        } else if celebration {
+            ("diaspora", 1)
+        } else if travel && any("stop raccomanda divieto ban sperr") {
+            ("airspace", 1)
+        } else if travel {
+            ("flights", 1)
+        } else if warning {
+            ("opposition", 1)
+        } else if any("factcheck bufala fake") || hit("non mostra|not from|no corresponde") {
+            ("verification", 1)
+        } else if hit("if|wenn|se|si responde|si hay")
+            || about("si hay respuesta|se reagiranno|if they retaliate")
+        {
+            ("conditional", 1)
+        } else if any("reacts reazioni reacciones") {
+            ("reactions", 1)
+        } else if any(RESPONSE) && hit("kremlin|russia|mosca|russland|cremlino|rusia") {
+            ("russia", 1)
+        } else if any(RESPONSE) {
+            ("reaction", 0)
+        } else if any("smentisc dementier denies desmiente niega dement") {
+            ("denial", 1)
+        } else if any("dead deaths kills killed muertos morti vittime tote morts") {
+            ("deaths", 1)
+        } else if injury && any("ferit herid bless verletzt injur wound") && !hit("no injuries") {
+            ("injuries", 1)
+        } else if hit("diaz canel|diaz-canel")
+            || any("resistance resistenza rendicion kapitulation")
+        {
+            ("response", 1)
+        } else if any(
+            "why perche comment analyse analysis analisis opinion illegal ilegal illegale kommentar legittimo",
+        ) || hit("cosa sappiamo|what we know|was wir wissen")
+        {
+            ("analysis", 0)
+        } else if hit("precision|attacco di precisione|ataque de precision|prazisionsangriff")
+            && core
+            && strong
+        {
+            ("strike", 2)
+        } else if any("warn minacc droht amenaza threat possible weighs") {
+            ("warning", 1)
+        } else if any("distrutt eliminati zerstort destroyed destruido") {
+            ("damage", 1)
+        } else if any("images immagini foto photo bilder testimoni racconti") {
+            ("witness", 0)
+        } else if core
+            && hit(actor)
+            && !any(
+                "protest voices critic festegg testimon accuse accusa condanna giustifi justif rechtfertig opina strategy",
+            )
+        {
+            ("strike", 2)
+        } else {
+            ("coverage", 0)
+        };
+        return make(format!("strike-{country}"), step, rank, strong);
+    }
+    other(s, &h, &both, arrest, death, injury)
+}
+
+// For smaller incidents require a specific named anchor, plus an action.
+// Use the original capitalization before normalization.
+fn other(
+    s: &Source,
+    h: &str,
+    both: &str,
+    arrest: bool,
+    death: bool,
+    injury: bool,
+) -> Option<Match> {
+    let kind = if stem(
+        h,
+        "collapse croll einsturz eingesturzt hauseinsturz effondrement derrumbe",
+    ) && stem(
+        both,
+        "edificio condominio building immeuble wohnhaus hauseinsturz mehrfamilienhaus eingesturzt",
+    ) {
+        "collapse"
+    } else if stem(h, "shooting sparatoria tiroteo fusillade schiesserei") {
+        "shooting"
+    } else if stem(h, "helicopter elicott hubschrauber helicopte")
+        && stem(both, "crash precipit accidente absturz")
+    {
+        "helicopter"
+    } else if stem(h, "acquisisc rileva acquires acquiert compra ubernimmt") {
+        "acquisition"
+    } else if stem(h, "cabinovia gondola telecabine") && stem(h, "blocca stuck panne") {
+        "lift"
+    } else if stem(h, "earthquake terremoto erdbeben seisme") {
+        "quake"
+    } else if stem(h, "charges accusa inculp imputa klagt")
+        && stem(both, "chip puces export commerc trasfer")
+    {
+        "prosecution"
+    } else if stem(h, "boot boat nave barco") && stem(h, "capsiz accident naufrag") {
+        "vessel"
+    } else {
+        return None;
+    };
+    let mut names = BTreeSet::new();
+    for token in s.title.split(|c: char| !c.is_alphabetic()) {
+        if token.chars().count() < 4 || !token.starts_with(char::is_uppercase) {
+            continue;
+        }
+        let name = fold(token);
+        if stem(
+            &name,
+            "crash shooting helicopter toter suche mehrfamilienhaus nach angriff morte morto tempo nuova accidente germania allemagne building person injured wounded killed police manhunt death fire mehrere house haus menschen three four five seven boat arrested unfall corte",
+        ) {
+            continue;
+        }
+        names.insert(name);
+    }
+    let anchor = match kind {
+        "helicopter" | "vessel" => place(h, both).map(str::to_owned),
+        "quake" => ["creta", "kreta", "crete"]
+            .iter()
+            .find(|k| has(h, k))
+            .map(|_| "crete".to_string()),
+        "shooting" if has(h, "sikh|gurdwara") && has(h, "california|kalifornien|californie") => {
+            Some("california-sikh".to_string())
+        }
+        "shooting" => None,
+        "acquisition" => {
+            (names.len() >= 2).then(|| names.into_iter().collect::<Vec<_>>().join("-"))
+        }
+        "prosecution" => names.into_iter().find(|n| {
+            !has(
+                n,
+                "singapore|singapur|singapour|nvidia|chips|puces|chine|china",
+            )
+        }),
+        _ => names.into_iter().find(|n| {
+            !stem(
+                n,
+                "germania italia francia spagna german espana france germany deutschland",
+            )
+        }),
+    }?;
+    let count = number(h).unwrap_or_default();
+    let step = if arrest {
+        "arrest".into()
+    } else if death || injury {
+        format!("{}-{count}", if death { "death" } else { "injury" })
+    } else if stem(h, "suche search ricerca busqueda recherches") {
+        "search".into()
+    } else {
+        "report".into()
+    };
+    Some(Match {
+        family: format!("{kind}-{anchor}"),
+        step,
+        rank: if arrest { 1 } else { 2 },
+        strong: true,
+    })
+}
+
+pub fn annotate(events: &mut [Event]) {
+    let mut groups = BTreeMap::<String, Vec<_>>::new();
+    for (i, e) in events.iter_mut().enumerate() {
+        e.episode = None;
+        let Some(day) = chrono::NaiveDate::parse_from_str(&e.date, "%Y-%m-%d").ok() else {
+            continue;
+        };
+        let Some(s) = e.sources.first() else { continue };
+        let Some(mut item) = classify(s) else {
+            continue;
+        };
+        // Keep revised tolls, denials, corrections and arrests independently reachable.
+        let h = fold(&s.title);
+        if stem(
+            &h,
+            "correction rettifica correctiv correccion korrektur dementi smentit retract",
+        ) || e.claims.iter().any(|c| c.kind == "correction")
+        {
+            item.step = format!("correction-{}-{}", e.id, e.version);
+            item.rank = 2;
+        } else if matches!(item.step.as_str(), "deaths" | "injuries")
+            && let Some(n) = casualty_count(&h)
+        {
+            item.step.push_str(&format!("-{n}"));
+        }
+        groups
+            .entry(item.family.clone())
+            .or_default()
+            .push((day, i, item));
+    }
+    for (family, mut members) in groups {
+        members.sort_by_key(|t| t.0);
+        let mut group = &members[..];
+        while let Some((day, _, _)) = group.first() {
+            let n = group.partition_point(|(date, _, _)| (*date - *day).num_days() <= 2);
+            let batch = &group[..n];
+            group = &group[n..];
+            let strong = batch
+                .iter()
+                .filter(|(_, _, m)| m.strong)
+                .map(|(_, i, _)| events[*i].sources[0].outlet.to_lowercase())
+                .collect::<BTreeSet<_>>();
+            let required = if family.starts_with("strike-") { 3 } else { 2 };
+            if strong.len() < required || family.starts_with("strike-") && n < 6 {
+                continue;
+            }
+            let key = format!("{family}-{day}");
+            for (_, i, m) in batch {
+                events[*i].episode = Some(Episode {
+                    key: key.clone(),
+                    step: m.step.clone(),
+                    rank: m.rank,
+                })
+            }
+        }
+    }
+}
+
+pub fn context(event: &Event, events: &[Event]) -> Vec<Event> {
+    let Some(episode) = &event.episode else {
+        return events
+            .iter()
+            .filter(|e| event.timeline.contains(&e.id))
+            .take(8)
+            .cloned()
+            .collect();
+    };
+    let mut candidates = events
+        .iter()
+        .filter(|e| {
+            e.id != event.id
+                && e.episode.as_ref().is_some_and(|x| x.key == episode.key)
+                && e.sources.iter().all(crate::research::searchable)
+                && !e.sources.is_empty()
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by_key(|e| {
+        let s = &e.sources[0];
+        (
+            std::cmp::Reverse(e.episode.as_ref().unwrap().rank),
+            !e.episode.as_ref().unwrap().step.starts_with("correction"),
+            s.text.is_empty(),
+            std::cmp::Reverse(&e.date),
+            std::cmp::Reverse(&s.published_at),
+            &e.id,
+        )
+    });
+    let mut seen = BTreeSet::from([episode.step.as_str()]);
+    let origin = |s: &Source| {
+        if s.origin.is_empty() || s.origin == "unknown" {
+            s.outlet.to_lowercase()
+        } else {
+            s.origin.to_lowercase()
+        }
+    };
+    let mut origins = event.sources.iter().map(&origin).collect::<BTreeSet<_>>();
+    let mut outlets = event
+        .sources
+        .iter()
+        .map(|s| s.outlet.to_lowercase())
+        .collect::<BTreeSet<_>>();
+    let mut selected = Vec::new();
+    for diverse in [true, false] {
+        for e in &candidates {
+            let outlet = e.sources[0].outlet.to_lowercase();
+            let source = origin(&e.sources[0]);
+            if diverse
+                && (outlets.contains(&outlet) || origins.contains(&source))
+                && !e.episode.as_ref().unwrap().step.starts_with("correction")
+            {
+                continue;
+            }
+            if seen.insert(&e.episode.as_ref().unwrap().step) {
+                outlets.insert(outlet);
+                origins.insert(source);
+                selected.push((*e).clone());
+                if selected.len() == 8 {
+                    return selected;
+                }
+            }
+        }
+    }
+    selected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn event(id: &str, title: &str) -> Event {
+        Event {
+            id: id.into(),
+            date: "2026-03-01".into(),
+            sources: vec![Source {
+                id: id.into(),
+                title: title.into(),
+                lang: "en".into(),
+                outlet: id.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn changing_outcome_and_repetition() {
+        let mut e = vec![
+            event("a", "Crowd crush kills nine before concert in Cameroon"),
+            event("b", "21 dead in crowd crush at concert in Cameroon"),
+            event(
+                "c",
+                "Organisers arrested after 21 die in crowd crush at concert in Cameroon",
+            ),
+            event("d", "21 morts dans une bousculade au concert au Cameroun"),
+            event("e", "21 killed in crowd crush at concert in Nigeria"),
+        ];
+        annotate(&mut e);
+        assert!(e[4].episode.is_none());
+        let keys = e[..4]
+            .iter()
+            .map(|a| &a.episode.as_ref().unwrap().step)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(keys.len(), 3);
+        assert_eq!(context(&e[0], &e).len(), 2);
+    }
+    #[test]
+    fn same_country_is_insufficient() {
+        let mut e = [
+            "US strikes Cuba",
+            "US lawmakers warn against military action on Cuba",
+            "Cuba approves new drug",
+            "US bombs Cuba",
+            "Cuba military targets struck by US",
+            "Miami celebrates US strikes on Cuba",
+            "A Miami gli esuli festeggiano l’attacco Usa a Cuba",
+            "Cuba attacks US",
+            "US strikes Cuba",
+            "US strikes Cuba",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, h)| event(&i.to_string(), h))
+        .collect::<Vec<_>>();
+        e[8].date = "2026-03-05".into();
+        e[9].sources[0].social = true;
+        annotate(&mut e);
+        for i in [2, 7, 8, 9] {
+            assert!(e[i].episode.is_none())
+        }
+        assert_eq!(
+            e[5].episode.as_ref().unwrap().step,
+            e[6].episode.as_ref().unwrap().step
+        );
+        assert_ne!(
+            e[0].episode.as_ref().unwrap().step,
+            e[1].episode.as_ref().unwrap().step
+        )
+    }
+    #[test]
+    fn public_context_is_bounded_and_changes_the_reading_key() {
+        let mut rows: Vec<_> = (0..16)
+            .map(|i| {
+                let mut item = event(&i.to_string(), &format!("Public report about event {i}"));
+                item.episode = Some(Episode {
+                    key: "one".into(),
+                    step: i.to_string(),
+                    rank: 1,
+                });
+                item.sources[0].text = "Excluded preview body".into();
+                item
+            })
+            .collect();
+        rows[1].sources[0].local_only = true;
+        rows[2].sources[0].social = true;
+        rows[3].episode.as_mut().unwrap().key = "different".into();
+        rows[4].episode.as_mut().unwrap().step = "0".into();
+        rows[5].sources[0].private_preview = "private".into();
+        let related = context(&rows[0], &rows);
+        assert_eq!(related.len(), 8);
+        assert!(related.iter().all(|e| e.id.parse::<usize>().unwrap() >= 6));
+        let leads =
+            crate::native::with_developments(crate::native::topic(&rows[0]).unwrap(), &related);
+        assert_eq!(leads.as_array().unwrap().len(), 9);
+        assert!(!leads.to_string().contains("Excluded preview"));
+        let key = |items: &[Event]| {
+            crate::answers::question_key("native-event-v1", "it", "", items).unwrap()
+        };
+        let original = key(&related);
+        let mut changed = related;
+        changed[0].version += 1;
+        assert_ne!(original, key(&changed));
+    }
+    #[test]
+    fn public_advice_and_changed_conditions_count_once_each() {
+        let step = |title| classify(&event("a", title).sources[0]).unwrap().step;
+        assert_eq!(
+            step("US urges its citizens in Cuba to shelter in place"),
+            "shelter"
+        );
+        assert_eq!(
+            step("Cuba resumes flights after US air strikes"),
+            "reopening"
+        );
+        assert_eq!(step("Air Europa cancels flights to Cuba"), "flights");
+        assert_eq!(step("US announces ceasefire in Cuba"), "truce");
+        assert_eq!(casualty_count("at 2 am 32 injured"), Some("32".into()));
+        assert_eq!(casualty_count("f 35 strikes military targets"), None);
+    }
+    #[test]
+    #[ignore = "private, offline catalogue replay"]
+    fn replay() {
+        let input = std::env::var("RISCONTRO_EVENT_INPUT").unwrap();
+        let mut rows: Vec<Event> = serde_json::from_slice(&std::fs::read(input).unwrap()).unwrap();
+        annotate(&mut rows);
+        let out = rows
+            .iter()
+            .filter_map(|e| Some((&e.id, e.episode.as_ref()?)))
+            .collect::<BTreeMap<_, _>>();
+        let f =
+            std::fs::File::create_new(std::env::var("RISCONTRO_EVENT_OUTPUT").unwrap()).unwrap();
+        serde_json::to_writer(f, &out).unwrap()
+    }
+}

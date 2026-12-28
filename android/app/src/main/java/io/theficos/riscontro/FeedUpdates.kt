@@ -40,7 +40,10 @@ internal fun Screen.newStories(filters: Refinements = Refinements(), dismissed: 
     val matching = refineEdition(snapshot.edition?.events.orEmpty(), snapshot.profile, filters) {
         snapshot.unfinished(it) != null
     }
-    return matching.count { story ->
-        story.id !in known && story.id !in dismissed && story.aliases.none { it in known }
-    }
+    val developments = held.events.mapNotNull { it.episode?.let { e -> e.key to e.step } }.toSet()
+    return matching.filter { story ->
+        val step = story.episode
+        story.id !in known && story.id !in dismissed && story.aliases.none { it in known } &&
+            (step == null || step.rank > 0 && (step.key to step.step) !in developments)
+    }.distinctBy { it.episode?.key ?: it.id }.size
 }

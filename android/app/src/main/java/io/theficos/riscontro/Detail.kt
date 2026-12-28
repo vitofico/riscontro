@@ -268,6 +268,12 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             }
             if (!lookup && (edition.route == null || !available && answers == null)) ReadingSources(sources, actions, extras)
         }
+        if (!archived && story.episode != null) item(key = "event:" + story.id) {
+            val group = remember(edition.events, story.id) {
+                coverageIndex(edition.events.filter { it.episode?.key == story.episode.key }, profile)[story.episode.key]
+            }
+            if (group != null) EventCoverage(story,group,snapshot.editionLanguage,open)
+        }
         if (story.history_gap || related.size < story.timeline.size) item(key="gap:"+story.id) {
             Text(tr(R.string.history_gap), style=MaterialTheme.typography.bodyMedium)
         }
@@ -579,6 +585,7 @@ internal fun StoryExtract(story: Story, language: String, lines: Int, actions: P
         }
         if (label != null) Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
     }
+    if (story.summary_kind == "related") return
     if (story.summary.isNotBlank()) {
         if (lines == Int.MAX_VALUE) ReadingText(passage(story.summary, language), actions, Modifier.padding(top = 6.dp))
         else Text(passage(story.summary, language), maxLines = lines,

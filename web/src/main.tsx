@@ -100,6 +100,7 @@ import {
 } from "./data";
 import { translate, type Label } from "./i18n";
 import "./style.css";
+import { coverageIndex, groupStories, CoverageLabel, EventCoverage } from "./EventCoverage";
 import "./briefing.css";
 import "./navigation.css";
 import { AccountButton, AuthGate, type Access } from "./Auth";
@@ -362,8 +363,12 @@ function App({ access }: { access: Access }) {
   const filtered = coverage.stories;
   const daily =
     scope === "briefing" ? timedBriefing(filtered, snapshot, minutes) : null;
-  const baseFeed = daily ? daily.stories
-    : scope === "all" ? refineEdition(filtered, profile, refinements) : filtered;
+  const grouping = scope === "all" && !query.trim();
+  const matchingReports = daily ? daily.stories : scope === "all" ? refineEdition(filtered, profile,
+    grouping ? {...refinements,unread:false} : refinements) : filtered;
+  const grouped = useMemo(() => coverageIndex(grouping ? matchingReports : [],profile),[grouping,matchingReports,profile]);
+  const allGroups = useMemo(() => coverageIndex(detail ? events : [],profile),[detail,events,profile]);
+  const baseFeed = grouping ? groupStories(matchingReports,grouped,profile,refinements.unread) : matchingReports;
   const feed=useMemo(()=>{
     if(!relevance||!query.trim())return baseFeed;
     const scores=new Map(baseFeed.map(s=>[s,Number(!!searchHit(s,query)?.title)]));
@@ -470,7 +475,8 @@ function App({ access }: { access: Access }) {
   const subduedPreview =
     live && !detail && profile.soften && story && sensitive(story);
   const lead = story && leadSource(story);
-  const summary = story && story.summary?.trim() !== story.title.trim() ? story.summary?.trim() : "";
+  const activeGroup = story?.episode ? allGroups.get(story.episode.key) : undefined;
+  const summary = story && story.summary_kind !== "related" && story.summary?.trim() !== story.title.trim() ? story.summary?.trim() : "";
   const extract = live && lead && (lang !== "it" || lead.lang === lang) && !lead.social && lead.text?.trim() !== lead.title.trim() ? lead.text?.trim() : "";
   const singleReport = live && story?.sources.length === 1 && !story.claims.length;
   function storyPassage(text: string) {
@@ -1415,8 +1421,12 @@ function App({ access }: { access: Access }) {
               {emptyResults}
               <ol className="reader-list" role="list">
                 {cards.map((e, index) => {
-                  const state = readingState(profile, e);
-                  return <li key={e.id}>
+                  const group = e.episode && grouped.get(e.episode.key);
+                  const headline = group?.lead ?? e;
+                  const hideHeadline = live && profile.soften && (sensitive(headline) || sensitive(e));
+                  const state = !group || unfinished(profile,e) ? readingState(profile,e)
+                    : group.caughtUp ? "read" : group.updates.length ? "updated" : undefined;
+                  return <li key={group?.lead.episode?.key ?? e.id}>
                     <button
                       key={e.id}
                       className="card"
@@ -1458,17 +1468,17 @@ function App({ access }: { access: Access }) {
                         <strong
                           id={"card-title-" + index}
                           lang={
-                            live && !(profile.soften && sensitive(e))
-                              ? e.display_lang || e.sources[0]?.lang
+                            live && !hideHeadline
+                              ? headline.display_lang || headline.sources[0]?.lang
                               : lang
                           }
                         >
-                          {live && profile.soften && sensitive(e)
-                            ? t("clipWatch")
-                            : e.title}
+                          {hideHeadline ? t("clipWatch") : headline.title}
                         </strong>
-                        {live &&
-                          e.summary && e.summary.trim() !== e.title.trim() &&
+                        {headline !== e && !hideHeadline &&
+                          <span className="card-excerpt" lang={e.display_lang || e.sources[0]?.lang}>{e.title}</span>}
+                        {live && headline === e &&
+                          e.summary_kind !== "related" && e.summary && e.summary.trim() !== e.title.trim() &&
                           !(profile.soften && sensitive(e)) && (
                             <span
                               className="card-excerpt"
@@ -1479,12 +1489,12 @@ function App({ access }: { access: Access }) {
                           )}
                         {whyMatched(e)}
                         <small id={"card-meta-" + index}>
-                          {live ? (
+                          {group ? <CoverageLabel group={group} lang={lang}/> : live ? (
                             <CardFacts story={e} lang={lang} />
                           ) : (
                             e.sources.length + " " + t("sources").toLowerCase()
                           )}
-                          <CardStatus story={e} lang={lang} profile={profile} state={state} />
+                          {!group && <CardStatus story={e} lang={lang} profile={profile} state={state} />}
                         </small>
                       </div>
                       {!live && <Artwork id={e.id} small />}
@@ -1573,6 +1583,8 @@ function App({ access }: { access: Access }) {
                     {preview(summary || extract || "")}
                   </p>
                 )}
+                {activeGroup && !(profile.soften && activeGroup.members.some(sensitive)) &&
+                  <EventCoverage key={story.id} group={activeGroup} current={story} lang={lang} open={choose}/>}
                 {detail && !profile.paused && earlier && earlier.version !== (story.read_version ?? story.version) &&
                   <ReturnNews key={JSON.stringify([story.id,story.version,lang])} ask={edition.route&&!localOnly?{api,allowed,busy,run,token:needsToken?token:"",
                   onBudget:budget=>setEdition(old=>old&&{...old,budget})}:undefined} story={story} earlier={earlier} lang={lang} jump={jump}/>}
