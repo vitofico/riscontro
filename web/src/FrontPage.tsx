@@ -116,7 +116,7 @@ export function FrontPage({
       />
       {stories.length > 0 && (
         <div className="front-grid">
-          {stories.map((e, i) => {
+          {stories.map((e) => {
             const state = readingState(profile, e);
             const subdued = soften && sensitive(e);
             const overview = hasCited(e, "overview");

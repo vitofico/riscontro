@@ -13,7 +13,7 @@ import {styleKey, readingCopy, durations, speedCopy, type ReadingReply, type Rea
 import { Newspapers } from "./Newspapers";
 import { Settings, languages } from "./Settings";
 import { settingsText } from "./settingsCopy";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   X,
@@ -66,7 +66,6 @@ import {
   useProfile,
   rank,
   search,
-  toggle,
   updated,
   followsThread,
   threadIds,
@@ -602,6 +601,11 @@ function App({ access }: { access: Access }) {
     if (drawer instanceof HTMLDetailsElement) drawer.open = true;
     report?.focus();
   }
+  // React can commit the sources tab after the next animation frame.
+  // Wait for the selected report to mount before opening its drawer.
+  useLayoutEffect(() => {
+    if (tab === "sources" && citation) showEvidence();
+  }, [tab, citation, story?.id]);
   const lastReport=useRef<{story:string;scroll:number;pane:number;target:HTMLElement|null}|undefined>(undefined);
   function jump(id: string, from = "", claim?: Claim) {
     lastReport.current=tab==="sources"&&story?{story:story.id,scroll:window.scrollY,pane:pane.current?.scrollTop??0,target:document.activeElement as HTMLElement}:undefined;
@@ -613,7 +617,7 @@ function App({ access }: { access: Access }) {
     cite(id);
     setTab("sources");
     if (story) engage(story, 0.25);
-    requestAnimationFrame(showEvidence);
+    if (tab === "sources" && citation === id) showEvidence();
   }
   useEffect(() => {
     function back() {

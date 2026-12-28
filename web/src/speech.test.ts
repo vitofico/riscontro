@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { passages, chosenVoices, duration, remainingSeconds, voiceGroups } from "./speech";
+import { passages, chosenVoices, duration, narrationSeconds, remainingPassage, voiceGroups } from "./speech";
 
 it("honors per-language preferences only while that local voice is installed", () => {
   const voice = (lang: string, voiceURI: string, localService = true) =>
@@ -14,13 +14,13 @@ it("honors per-language preferences only while that local voice is installed", (
 });
 
 it("estimates remaining time from the current passage at the chosen rate", () => {
-  const items = ["one two", "one two three four", "five six seven"].map((text) => ({
-    text, chunks: text.split(" "),
-  }));
-  expect(remainingSeconds(items, 1, 2, 1, false)).toBe(2);
-  expect(remainingSeconds(items, 1, 2, 2, false)).toBe(1);
-  expect(remainingSeconds(items, 1, 2, 1, true)).toBe(1);
-  expect(remainingSeconds(items, 2, 2, 1, false)).toBe(1);
+  const current = remainingPassage(["one", "two three", "four"], 1, 4);
+  expect(current.text).toBe("three four");
+  const queue = [current, { text: "five six seven" }];
+  expect(narrationSeconds(queue, 1)).toBe(2);
+  expect(narrationSeconds(queue, 2)).toBe(1);
+  expect(narrationSeconds([current], 1)).toBe(1);
+  expect(remainingPassage(["one"], 1, 0).text).toBe("");
   expect(duration(65)).toBe("1:05");
 });
 

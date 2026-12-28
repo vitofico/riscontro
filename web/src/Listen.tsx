@@ -14,7 +14,7 @@ import type { Language, Story } from "./data";
 import { translate } from "./i18n";
 import { readerCopy } from "./readerCopy";
 import {
-  pronounce,measuredRate,positionKey,narration, narrationSeconds, duration, fitQueue, chosenVoices, voiceGroups,
+  pronounce,measuredRate,positionKey,narration, narrationSeconds, remainingPassage, duration, fitQueue, chosenVoices, voiceGroups,
 } from "./speech";
 import "./listen.css";
 
@@ -245,7 +245,7 @@ export function Listen({
         {waiting ? t("loading") : t("voiceUnavailable")+" "+missing}
       </small>
     );
-  const remainingItems=current?[{text:[current.chunks[part]?.slice(offset),...current.chunks.slice(part+1)].join(" ").trim()}]:[];
+  const remainingItems = current ? [remainingPassage(current.chunks, part, offset)] : [];
   return (
     <div className="listen">
       {items.length>0&&missing&&<small>{t("voiceUnavailable")} · {missing}</small>}
