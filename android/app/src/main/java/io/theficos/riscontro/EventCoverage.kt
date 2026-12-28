@@ -7,6 +7,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.Serializable
+import java.time.Instant
 
 @Serializable data class Episode(val key: String, val step: String, val rank: Int)
 
@@ -15,29 +16,43 @@ internal data class Coverage(
     val updates: List<Story>, val highlight: Story?, val caughtUp: Boolean, val outlets: Int, val articles: Int
 )
 
+private fun mainReport(reports: List<Story>): Story {
+    fun support(row: Story) = row.sources.filterNot { it.social }.distinctBy { it.outlet.lowercase() }.size
+    return reports.filter { it.date == reports.first().date }.reduce { best, row ->
+        val count = support(row)
+        val previous = support(best)
+        if (count > previous || (count == previous && count > 1 && row.title.length < best.title.length)) row else best
+    }
+}
+
 // The group is a view. No cursor, bookmark or reading checkpoint is copied to another article.
 internal fun coverageIndex(stories: List<Story>, profile: Profile): Map<String,Coverage> {
     return stories.filter { it.episode != null }.groupBy { it.episode!!.key }.filterValues { it.size > 1 }.mapValues { (_, rows) ->
         val times = rows.associate { it.id to it.publicationMillis() }
         val ordered = rows.sortedByDescending { times[it.id] }
         val cursor = rows.mapNotNull { it.lastCursor(profile) }.maxOfOrNull { it.at }
-        val known = ordered.filter { cursor != null && times.getValue(it.id) <= cursor }
-            .map { it.episode!!.step }.toSet()
+        val byStep = ordered.groupBy { it.episode!!.step }
         val updates = mutableListOf<Story>()
-        val steps = ordered.groupBy { it.episode!!.step }.values.mapNotNull { reports ->
+        // The lead supplies the step. Later additions to its card only
+        // change the order in the full archive.
+        val chronological = byStep.values.map { reports ->
+            val at = reports.minOf { story ->
+                story.sources.firstOrNull()?.published_at?.takeIf { it.isNotBlank() }
+                    ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+                    ?: times.getValue(story.id)
+            }
+            reports to at
+        }.sortedByDescending { it.second }
+        val steps = chronological.mapNotNull { (reports, at) ->
             val revised = reports.firstOrNull { s -> s.lastCursor(profile)?.let { it.version != s.readingVersion } == true }
             val first = reports.first()
-            val read = reports.any { it.lastCursor(profile)?.version == it.readingVersion }
-            if (first.episode!!.rank == 0 && revised == null) return@mapNotNull null
-            val representative = revised ?: if (first.episode.rank == 2) {
-                reports.filter { it.date == first.date }.maxByOrNull { row ->
-                    row.sources.filterNot { it.social }.distinctBy { it.outlet.lowercase() }.size
-                } ?: first
-            } else first
-            val step = first.episode.step
-            val superseded = (step == "forecast" && "result" in known) ||
-                ((step == "death-" || step == "toll-") && known.any { it != step && it.startsWith(step) })
-            if (revised != null || (cursor != null && !read && !superseded && times.getValue(reports.last().id) > cursor)) updates.add(representative)
+            val (_, step, rank) = first.episode!!
+            val superseded = ((step == "forecast" || step == "projection") && "result" in byStep) ||
+                ((step == "death-" || step == "toll-") && byStep.keys.any { it != step && it.startsWith(step) })
+            if ((rank == 0 || superseded) && revised == null) return@mapNotNull null
+            val representative = revised ?: if (rank == 2) mainReport(reports) else first
+            if (revised != null || (cursor != null && at > cursor &&
+                    reports.none { it.lastCursor(profile)?.version == it.readingVersion })) updates.add(representative)
             representative
         }
         val lead = steps.maxByOrNull { it.episode!!.rank } ?: ordered.first()

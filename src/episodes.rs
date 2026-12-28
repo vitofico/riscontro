@@ -1,6 +1,7 @@
 //! Group an edition *after* reader source selection. A group is navigation,
 //! never a new evidence identity, an alias, or proof of independent agreement.
 use crate::types::{Event, Source};
+mod returns;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
@@ -83,6 +84,7 @@ const PLACE: &[(&str, &str)] = &[
     ("brazil", "brasil|brazil|brasile|bresil|brasilien"),
     ("poland", "poland|polonia|pologne|polen"),
     ("colombia", "colombia|colombie|kolumbien"),
+    ("bangladesh", "bangladesh|bangladesch|bangladeshi|banglades"),
     ("india", "india|indien|inde"),
     ("pakistan", "pakistan"),
     ("tunisia", "tunisia|tunesien|tunisie|tunez"),
@@ -95,7 +97,6 @@ const PLACE: &[(&str, &str)] = &[
     ("romania", "romania|rumania|roumanie|rumanien"),
     ("hungary", "hungary|ungheria|hungria|hongrie|ungarn"),
     ("peru", "peru|perou"),
-    ("bangladesh", "bangladesh|bangladesch"),
     ("usa", "united states|stati uniti|usa|etats unis|eeuu|ee uu"),
 ];
 fn place(h: &str, b: &str) -> Option<&'static str> {
@@ -285,7 +286,15 @@ fn classify(s: &Source) -> Option<Match> {
             && hit(
                 "rompe relaciones|rompe sus relaciones|rompe le relazioni|rompiamo le relazioni|rompiamo relazioni|rompe i rapporti|rompe relazioni|cuts ties|severs ties|cuts diplomatic ties|severs diplomatic ties|rompt ses relations|bricht diplomatische beziehungen",
             );
+        // A live headline may quote another speaker in a separate sentence.
+        // Keep negation attached to the order it actually modifies.
+        let expulsion = hit(actor) && any("diplomat") && s.title.split(['.', ';', '!', '?']).any(|sentence| {
+            let clause = fold(sentence);
+            has(&clause, "orders us diplomats out|orders american diplomats out|orders israeli diplomats out|caccia i diplomatici|espelle i diplomatici|expels diplomats|expels us diplomats|expulsa a los diplomaticos|expulse les diplomates")
+                && !has(&clause, "not|non|ne|nicht|if|se|si|wenn|could|may|podria|potrebbe|no expulsa|denies|niega|smentisce")
+        });
         let ancillary = diplomatic_break
+            || expulsion
             || protection
             || truce
             || any(
@@ -305,6 +314,8 @@ fn classify(s: &Source) -> Option<Match> {
         }
         let (step, rank) = if diplomatic_break {
             ("diplomatic-break", 1)
+        } else if expulsion {
+            ("diplomat-expulsion", 1)
         } else if protection {
             ("shelter", 1)
         } else if truce {
@@ -335,7 +346,11 @@ fn classify(s: &Source) -> Option<Match> {
             ("reactions", 1)
         } else if any(RESPONSE) && hit("kremlin|russia|mosca|russland|cremlino|rusia") {
             ("russia", 1)
-        } else if any(RESPONSE) {
+        } else if any(RESPONSE)
+            || hit(
+                "violation of international law|violazione del diritto internazionale|violacion del derecho internacional",
+            )
+        {
             ("reaction", 0)
         } else if any("smentisc dementier denies desmiente niega dement") {
             ("denial", 1)
@@ -375,7 +390,7 @@ fn classify(s: &Source) -> Option<Match> {
         };
         return make(format!("strike-{country}"), step, rank, strong);
     }
-    other(s, &h, &both, arrest, death, injury)
+    other(s, &h, &both, arrest, death, injury).or_else(|| returns::candidate(&h, &both))
 }
 
 // For smaller incidents require a specific named anchor, plus an action.
@@ -391,10 +406,11 @@ fn other(
     let kind = if stem(
         h,
         "collapse croll einsturz eingesturzt hauseinsturz effondrement derrumbe",
-    ) && stem(
-        both,
-        "edificio condominio building immeuble wohnhaus hauseinsturz mehrfamilienhaus eingesturzt",
-    ) {
+    ) && (has(h, "house collapse")
+        || stem(
+            both,
+            "edificio condominio building immeuble wohnhaus hauseinsturz mehrfamilienhaus eingesturzt",
+        )) {
         "collapse"
     } else if stem(h, "shooting sparatoria tiroteo fusillade schiesserei") {
         "shooting"
@@ -425,7 +441,7 @@ fn other(
         let name = fold(token);
         if stem(
             &name,
-            "crash shooting helicopter toter anwohner einsturz suche mehrfamilienhaus nach angriff morte morto tempo nuova accidente germania allemagne building person injured wounded killed police manhunt death fire mehrere house haus menschen three four five seven boat arrested unfall corte",
+            "collapse search crash shooting helicopter toter anwohner einsturz suche mehrfamilienhaus nach angriff morte morto tempo nuova accidente germania allemagne building person injured wounded killed police manhunt death fire mehrere house haus menschen three four five seven boat arrested unfall corte",
         ) {
             continue;
         }
@@ -475,12 +491,10 @@ fn other(
     };
     Some(Match {
         family: format!("{kind}-{anchor}"),
-        rank: if step == "witness" {
-            0
-        } else if arrest {
-            1
-        } else {
-            2
+        rank: match step.as_str() {
+            "witness" => 0,
+            "arrest" | "search" => 1,
+            _ => 2,
         },
         step,
         strong: true,
@@ -526,6 +540,17 @@ pub fn annotate(events: &mut [Event]) {
             .entry(item.family.clone())
             .or_default()
             .push((day, i, item));
+    }
+    let returns = groups
+        .extract_if(.., |family, _| family.starts_with("return-"))
+        .collect::<Vec<_>>();
+    for (_, members) in returns {
+        for member in returns::resolve(members, events) {
+            groups
+                .entry(member.2.family.clone())
+                .or_default()
+                .push(member);
+        }
     }
     for (family, mut members) in groups {
         members.sort_by_key(|t| t.0);
@@ -652,6 +677,86 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+    #[test]
+    fn denied_entry_requires_name_place_and_two_visible_outlets() {
+        let mut rows = [
+            event("a", "Former minister Lena Rivera denied entry to Italy"),
+            event("b", "Italia, ex premier Lena Rivera respinta al rientro"),
+            event("c", "Protests over Rivera's return to Italy"),
+            event("d", "Italy: former minister Nina Rivera denied entry"),
+            event("e", "Leader Lena Rivera denied entry to France"),
+            event("f", "Italy: Lena Rivera discusses the budget"),
+            event("g", "Lena Rivera plans a return to Italy"),
+            event(
+                "h",
+                "Former minister Lena Rivera may be denied entry to Italy",
+            ),
+            event("i", "Italy: 12 killed in protests over Rivera's return"),
+        ];
+        rows[6].date = "2026-02-25".into();
+        annotate(&mut rows);
+        for (i, step) in [
+            (0, "entry-denied"),
+            (1, "entry-denied"),
+            (2, "unrest"),
+            (7, "background"),
+            (8, "unrest-12"),
+        ] {
+            assert_eq!(rows[i].episode.as_ref().unwrap().step, step);
+        }
+        assert!(rows[3..7].iter().all(|e| e.episode.is_none()));
+        assert_eq!(
+            rows[0].episode.as_ref().unwrap().key,
+            rows[2].episode.as_ref().unwrap().key
+        );
+        rows[1].sources[0].outlet = "A".into();
+        annotate(&mut rows);
+        assert!(rows.iter().all(|e| e.episode.is_none()));
+        rows[1].sources[0].outlet = "B".into();
+        rows[1].sources[0].local_only = true;
+        annotate(&mut rows);
+        assert!(rows.iter().all(|e| e.episode.is_none()));
+    }
+
+    #[test]
+    fn search_is_a_development_of_the_collapse() {
+        let mut rows = [
+            event("a", "House collapse in Riverton kills two"),
+            event("b", "Riverton: Search after building collapse"),
+        ];
+        annotate(&mut rows);
+        assert_eq!(rows[0].episode.as_ref().unwrap().rank, 2);
+        assert_eq!(rows[1].episode.as_ref().unwrap().rank, 1);
+    }
+
+    #[test]
+    fn diplomatic_orders_and_legal_opinions_are_not_the_strike() {
+        let step = |h| classify(&event("a", h).sources[0]).unwrap().step;
+        assert_eq!(
+            step("Cuba orders US diplomats out following the attack"),
+            "diplomat-expulsion"
+        );
+        assert_eq!(
+            step("Cuba, dopo il raid l'Avana caccia i diplomatici Usa"),
+            "diplomat-expulsion"
+        );
+        assert_eq!(
+            step("Cuba: le trattative non riprendono. Il governo caccia i diplomatici Usa"),
+            "diplomat-expulsion"
+        );
+        assert_ne!(
+            step("Cuba non caccia i diplomatici Usa dopo il raid"),
+            "diplomat-expulsion"
+        );
+        assert_ne!(
+            step("If Cuba orders US diplomats out after the attack"),
+            "diplomat-expulsion"
+        );
+        assert_eq!(
+            step("Experts call US strike on Cuba a violation of international law"),
+            "reaction"
+        );
     }
     #[test]
     fn election_results_in_inflected_languages() {

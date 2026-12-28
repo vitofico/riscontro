@@ -27,8 +27,16 @@ function buckets(rows: Story[], field: "key" | "step") {
   return groups;
 }
 
-// Keep individual cursors intact. A newly syndicated report for a known
-// development does not advance its first publication time.
+// Prefer a concise headline when several outlets support each account.
+function mainReport(reports: Story[]) {
+  const support = (s: Story) => new Set(s.sources.filter(r => !r.social).map(r => r.outlet.toLowerCase())).size;
+  return reports.reduce((best,s) => {
+    if (s.date !== reports[0].date) return best;
+    const count = support(s), previous = support(best);
+    return count > previous || (count === previous && count > 1 && s.title.length < best.title.length) ? s : best;
+  });
+}
+
 export function coverageIndex(rows: Story[], profile: Profile) {
   const result = new Map<string, Coverage>();
   for (const [key, members] of buckets(rows, "key")) {
@@ -36,27 +44,33 @@ export function coverageIndex(rows: Story[], profile: Profile) {
     const stamp = new Map(members.map(s => [s, published(s)]));
     members.sort((a,b) => stamp.get(b)! - stamp.get(a)!);
     const cursor = Math.max(...members.map(s => lastRead(profile,s)?.at ?? -Infinity));
-    const known = new Set(members.filter(s => stamp.get(s)! <= cursor).map(s => s.episode!.step));
+    const steps = buckets(members, "step");
+    // The lead supplies the step. An unrelated later source on its card
+    // must not change when readers first encountered that development.
+    const firstSeen = (reports: Story[]) => Math.min(...reports.map(s => {
+      const lead = Date.parse(s.sources[0]?.published_at ?? "");
+      return Number.isFinite(lead) ? lead : stamp.get(s)!;
+    }));
+    const chronological = [...steps.values()].map(reports => ({reports, at:firstSeen(reports)}))
+      .sort((a,b) => b.at-a.at);
     const developments: Story[] = [], updates: Story[] = [];
-    for (const reports of buckets(members, "step").values()) {
+    // Sort developments by their first appearance. Keep the report archive
+    // newest first, including reprints and superseded preliminary accounts.
+    for (const {reports,at} of chronological) {
       const revised = reports.find(s => {
         const previous = lastRead(profile,s);
         return previous && previous.version !== (s.read_version ?? s.version);
       });
-      const read = reports.some(s => lastRead(profile,s)?.version === (s.read_version ?? s.version));
       const first = reports[0];
-      if (!first.episode!.rank && !revised) continue;
-      // Keep the best-covered account of the core fact on its latest day.
-      // A revision always wins. On equal coverage retain the newer account.
-      const support = (s: Story) => new Set(s.sources.filter(r => !r.social).map(r => r.outlet.toLowerCase())).size;
-      const main = first.episode!.rank === 2 ? reports.reduce((best,s) =>
-        s.date === first.date && support(s) > support(best) ? s : best) : first;
-      developments.push(revised ?? main);
-      const step = first.episode!.step;
-      const superseded = (step === "forecast" && known.has("result")) ||
-        ((step === "death-" || step === "toll-") && [...known].some(k => k !== step && k.startsWith(step)));
-      if (revised || (Number.isFinite(cursor) && !read && !superseded && stamp.get(reports[reports.length-1])! > cursor))
-        updates.push(revised ?? main);
+      const {rank,step} = first.episode!;
+      const superseded = ((step === "forecast" || step === "projection") && steps.has("result")) ||
+        ((step === "death-" || step === "toll-") && [...steps.keys()].some(k => k !== step && k.startsWith(step)));
+      if ((!rank || superseded) && !revised) continue;
+      const representative = revised ?? (rank === 2 ? mainReport(reports) : first);
+      developments.push(representative);
+      if (revised || (Number.isFinite(cursor) && at > cursor &&
+          !reports.some(s => lastRead(profile,s)?.version === (s.read_version ?? s.version))))
+        updates.push(representative);
     }
     const lead = developments.find(s => s.episode!.rank === 2) ?? developments[0] ?? members[0];
     const sources = members.flatMap(s => s.sources).filter(s => !s.social);
@@ -102,8 +116,9 @@ export function EventCoverage({group,lang,current,open}:{
   const t=editionCopy(lang);
   // Reading this report advances the cursor. Keep this visit's recap open
   // while resolving headlines only from the currently visible edition.
-  const [atOpen] = useState(() => new Set(group.updates.map(s => s.id)));
-  const recap = group.members.filter(s => atOpen.has(s.id));
+  const [atOpen] = useState(() => group.updates.map(s => s.id));
+  const visible = new Map(group.members.map(s => [s.id,s]));
+  const recap = atOpen.map(id => visible.get(id)).filter((s): s is Story => !!s);
   const updates = recap.filter(s => s.id !== current.id);
   const [tab,setTab]=useState(updates.length ? "onlyUpdates" : "");
   const [limit,setLimit]=useState(3);

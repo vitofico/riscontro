@@ -59,3 +59,27 @@ test("use the most recent visit and skip superseded details unless corrected",()
     expect(coverageIndex([...rows.slice(1,3),correction],latest).get("incident")?.updates).toEqual([correction]);
   }
 });
+
+test("late repeats and secondary sources cannot reorder developments",()=>{
+  const early=report("e","response","11"), latest=report("f","decision","13");
+  const repeat=report("g","response","15");
+  const padded={...first,sources:[...first.sources,...report("new","strike","16").sources]};
+  const rows=[padded,early,latest,repeat];
+  const index=coverageIndex(rows,profile);
+  expect(index.get("incident")).toMatchObject({lead:padded,highlight:latest,updates:[latest,repeat]});
+  expect(index.get("incident")?.members).toEqual([padded,repeat,latest,early]);
+  expect(groupStories(rows,index,profile,true)).toEqual([latest]);
+  const late={...profile,read:{z:{...profile.read.a,ids:["z"]}}};
+  const before=report("z","background","08",0);
+  expect(coverageIndex([before,...rows],late).get("incident")?.updates).toEqual([latest,repeat]);
+});
+test("prefer concise corroborated leads and leave forecasts in full coverage",()=>{
+  const votes=[report("a","result","11",2),report("longer","result","12",2)]
+    .map(s=>({...s,sources:[...s.sources,{...s.sources[0],id:"extra",outlet:"Second"}]}));
+  const rows=[...votes,report("p","projection","13"),report("q","forecast","14")];
+  const group=coverageIndex(rows,empty).get("incident")!;
+  expect(group.lead).toBe(votes[0]);
+  expect(group.developments).toEqual([votes[0]]);
+  expect(group.members).toHaveLength(4);
+  expect(group.highlight).toBeUndefined();
+});

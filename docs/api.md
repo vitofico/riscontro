@@ -154,18 +154,24 @@ links, saved items and evidence boundaries. Clients may ignore the fields.
 
 The daily feed groups matching cards after applying topic and source filters.
 For repeated accounts of the same central fact on the latest day, a card with
-more distinct visible outlets can supply the headline. A revision takes priority.
+more distinct visible outlets can supply the headline. When several outlets
+support each candidate equally, clients prefer the shorter headline. A revision
+takes priority.
 A separate line can show a development that the reader has not caught up on.
 The full list and the individual reports remain accessible from the article.
 The event badge compares the first publication of each recognized development
-with the reader's activity on the event. An edited report that has already
+with the reader's activity on the event. Clients order developments by the
+earliest visible lead report for each step. Adding a source to that card does
+not advance the step. The full archive keeps later reports, including forecasts
+and projections superseded by a result. An edited report that has already
 been read can surface again. Exact syndicated copies preserve the read cursor
 while evidence revisions still invalidate generated comparisons.
 
 Grouping uses a maximum three-calendar-day window and requires corroborating
 outlets. It recognizes selected families of incidents, elections, market
-transactions and military actions. The existing semantic and lexical article
-matcher runs first. When headline vectors are available, the collector can
+transactions, military actions and denied entry. The latter requires two outlets
+naming the same person in the same country in reports of a refusal.
+The existing semantic and lexical article matcher runs first. When headline vectors are available, the collector can
 also suggest groups of single-report cards from different outlets within
 12 hours. Every pair must pass checks for shared names, details, timing,
 compatible actions and figures, and semantic similarity. The server discards
