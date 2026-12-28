@@ -142,12 +142,41 @@ class RecoveryTest {
         assertFalse(pending.accepts(code, 99))
     }
 
+    @Test fun quietCommitsHoldTheOriginalOrderAndRespectEvidenceBoundaries() {
+        val story = Story("a",1,"A","2026-03-07","News","IT",emptyList())
+        val edition = Edition(listOf(story),Budget(0,0,0))
+        val old = Snapshot(session, edition = edition, editionLanguage = "en")
+        val answer = Answer("a",1,"en","Why?",emptyList())
+        val start = Screen(old,answer = answer)
+        val additional = story.copy(id="b")
+        val next = old.copy(edition = edition.copy(events = listOf(additional,story)), editionTag = "next")
+        val pending = start.commitEdition(next,true,true)
+        assertSame(edition,pending.held)
+        assertEquals(edition,pending.displayed().snapshot.edition)
+        assertNull(pending.displayed().snapshot.editionTag)
+        assertEquals("next",pending.snapshot.editionTag)
+        assertSame(answer,pending.revealEdition().answer)
+        val later = next.copy(edition = edition.copy(events = listOf(additional,story.copy(version=2))))
+        val two = pending.commitEdition(later,true,true)
+        assertEquals(1,two.newStories())
+        assertSame(edition,two.held)
+        assertSame(answer,two.answer)
+        assertNull(two.revealEdition().answer)
+        assertNull(two.commitEdition(later,true,false).held)
+        for (incompatible in listOf(next.copy(session=null), next.copy(editionLanguage="it"),
+            next.copy(edition=edition.copy(sources=Selection(emptyList(),listOf("muted")))))) {
+            val result = two.commitEdition(incompatible,true,true)
+            assertNull(result.held)
+            assertNull(result.answer)
+        }
+    }
+
     @Test fun backwardsTimeRefreshesButFreshSnapshotStaysQuiet() {
         val saved = Snapshot(session = session, lastRefresh = 100_000)
         assertTrue(saved.needsRefresh(99_999))
         assertFalse(saved.needsRefresh(100_000))
-        assertFalse(saved.needsRefresh(400_000))
-        assertTrue(saved.needsRefresh(400_001))
+        assertFalse(saved.needsRefresh(100_000 + REFRESH_INTERVAL_MS))
+        assertTrue(saved.needsRefresh(100_001 + REFRESH_INTERVAL_MS))
         assertTrue(saved.edit(Edit("saved", "news", true)).needsRefresh(100_001))
         assertFalse(Snapshot().needsRefresh(100_000))
     }

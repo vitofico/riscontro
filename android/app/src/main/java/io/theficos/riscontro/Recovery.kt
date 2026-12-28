@@ -18,7 +18,9 @@ internal fun Pending.validAt(now: Long) = now - issued in 0L..300_000L
 internal fun Pending.accepts(code: String?, now: Long) =
     validAt(now) && code != null && Regex("[0-9a-f]{64}").matches(code)
 
-internal const val REFRESH_INTERVAL_MS = 300_000L
+// Leave a little slack for a 30-minute periodic job that runs early.
+internal const val REFRESH_INTERVAL_MS = 25 * 60_000L
+internal fun Snapshot.missingEdition() = session != null && (edition == null || editionLanguage != profile.language)
 internal fun Snapshot.needsRefresh(now: Long) =
     session != null && (edits.isNotEmpty() || lastRefresh == 0L || now - lastRefresh !in 0L..REFRESH_INTERVAL_MS)
 

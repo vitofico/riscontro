@@ -97,6 +97,7 @@ internal class Api(
         }
         val transport = if (inference && http === defaultHttp) inferenceHttp else http
         val editionRequest = path.startsWith("/api/v1/edition?")
+        if (editionRequest) request.header("X-Riscontro-Delta", "1")
         val call = transport.newCall(request.build())
         if (editionRequest && tag != null) conditionalCount.incrementAndGet()
         if (editionRequest) active(call)
@@ -167,17 +168,22 @@ internal class Api(
     fun edition(language: String, snapshot: Snapshot): Pair<Edition, String?> {
         require(language in languages)
         val cached = snapshot.edition?.takeIf { snapshot.editionLanguage == language && snapshot.session == session }
-        val response = send("/api/v1/edition?lang=$language", tag = cached?.let { snapshot.editionTag })
-        val value = if (response.unchanged) requireNotNull(cached) else requireNotNull(response.edition)
-        if (!response.unchanged) {
-            val ids = hashSetOf<String>()
-            for (event in value.events) {
-                require(event.id.isNotBlank() && ids.add(event.id))
-                val sources = hashSetOf<String>()
-                require(event.sources.all { it.id.isNotBlank() && sources.add(it.id) })
-            }
+        val path = "/api/v1/edition?lang=$language"
+        val base = cached?.let { snapshot.editionTag }
+        val response = send(path, tag = base)
+        if (response.unchanged) return requireNotNull(cached) to response.tag
+        val received = requireNotNull(response.edition)
+        if (received.delta == null) return received.validated() to response.tag
+        return try {
+            require(response.tag != null && response.tag != base)
+            received.rebuild(requireNotNull(cached), requireNotNull(base)).validated() to response.tag
+        } catch (e: IllegalArgumentException) {
+            // Recover only a rejected patch. Never retry a stopped or truncated transfer here.
+            if (base == null) throw e
+            recoveryCount.incrementAndGet()
+            val full = send(path)
+            requireNotNull(full.edition).validated() to full.tag
         }
-        return value to response.tag
     }
     fun budget(limit: Int, automatic: Int): Budget {
         require(limit in 0..1000 && automatic in 0..100)
@@ -245,3 +251,33 @@ internal class Api(
 }
 
 internal fun validQuestion(text: String) = text.isNotBlank() && text.length <= 1000
+
+private fun Edition.rebuild(cached: Edition, tag: String): Edition {
+    val patch = requireNotNull(delta)
+    require(patch.base == tag && patch.previous == cached.events.size && patch.order.size <= 12_000)
+    val used = BooleanArray(patch.previous)
+    val changed = events.iterator()
+    val result = patch.order.map { index ->
+        if (index == -1) {
+            require(changed.hasNext())
+            changed.next()
+        } else {
+            require(index in used.indices && !used[index])
+            used[index] = true
+            cached.events[index]
+        }
+    }
+    require(!changed.hasNext())
+    return copy(events = result, delta = null)
+}
+
+private fun Edition.validated(): Edition {
+    require(delta == null)
+    val ids = hashSetOf<String>()
+    for (event in events) {
+        require(event.id.isNotBlank() && ids.add(event.id))
+        val sources = hashSetOf<String>()
+        require(event.sources.all { it.id.isNotBlank() && sources.add(it.id) })
+    }
+    return this
+}

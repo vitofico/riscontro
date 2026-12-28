@@ -35,6 +35,57 @@ class ApiTest {
         println("24 refreshes conditional_body_bytes=0 unconditional_body_bytes="+(bytes-first))
         assertEquals(first*25,bytes)
     }
+    @Test fun deltaReusesOnlyUnchangedStoriesAndReplacesAllMetadata() {
+        val session = Session(host,cookie,"one","Reporter",Long.MAX_VALUE)
+        val stories = List(250) { Story("id"+it,1,"News", "2026-03-07","News","IT",emptyList(),summary="x".repeat(512)) }
+        val old = Edition(stories, Budget(0, 0, 0))
+        val snapshot = Snapshot(session, edition = old, editionLanguage = "it", editionTag = "\"old\"")
+        val changed = listOf(stories[1].copy(summary = "Corrected"), stories[0].copy(id = "new"))
+        val order = listOf(-1, -1) + (249 downTo 3)
+        val patch = Edition(changed, Budget(1,10,50), delta = EditionDelta("\"old\"",250,order))
+        val expected = patch.copy(events = changed + stories.drop(3).reversed(), delta = null)
+        fun bytes(value: Edition) = json.encodeToString(Edition.serializer(),value)
+        val client = api(session) {
+            assertEquals("1", it.header("X-Riscontro-Delta"))
+            assertEquals("\"old\"", it.header("If-None-Match"))
+            it.response(bytes(patch),200,"ETag","\"next\"")
+        }
+        val (fresh,tag) = client.edition("it",snapshot)
+        assertEquals(expected, fresh)
+        assertSame(stories.last(), fresh.events[2])
+        assertEquals("\"next\"", tag)
+        assertTrue(bytes(patch).length * 20 < bytes(expected).length)
+        println("Edition delta bytes="+bytes(patch).length+" full="+bytes(expected).length)
+    }
+
+    @Test fun rejectedPatchRecoversOnceAndInterruptedTransferKeepsBase() {
+        val old = Edition(listOf(Story("a",1,"A","2026-03-07","News","IT",emptyList())),Budget(0,0,0))
+        val snapshot = Snapshot(edition = old, editionTag = "old", editionLanguage = "it")
+        val valid = EditionDelta("old", 1, listOf(0))
+        for (invalid in listOf(valid.copy(base="wrong"), valid.copy(previous=2), valid.copy(order=listOf(0,0)),
+            valid.copy(order=listOf(-2)), valid.copy(order=listOf(1)), valid.copy(order=listOf(-1)))) {
+            var calls = 0
+            val client = api {
+                calls++
+                if (calls == 1) it.response(json.encodeToString(Edition.serializer(),
+                    old.copy(events=emptyList(),delta=invalid)),200,"ETag","next")
+                else {
+                    assertNull(it.header("If-None-Match"))
+                    it.response(edition,200,"ETag","recovered")
+                }
+            }
+            assertEquals("recovered",client.edition("it",snapshot).second)
+            assertEquals(2,calls)
+        }
+        var attempts = 0
+        assertThrows(IllegalArgumentException::class.java) {
+            api { attempts++; it.response("""{"events":[],"delta":{""") }.edition("it",snapshot)
+        }
+        assertEquals(1,attempts)
+        assertSame(old,snapshot.edition)
+        assertEquals("old",snapshot.editionTag)
+    }
+
     private val host = "https://news.example.org"
     private val cookie = "__Host-riscontro-session=fake"
     private val identity = """{"user":{"session":"one","name":"Reporter"}}"""

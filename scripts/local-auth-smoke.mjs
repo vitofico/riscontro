@@ -201,10 +201,16 @@ try {
     denied,
   );
 
-  await request(a, edition);
+  const incremental = { "X-Riscontro-Delta": "1" };
+  const initialEdition = await request(a, edition, undefined, [200], incremental);
+  assert.equal(initialEdition.delta, undefined);
   const oldTag = a.tag;
   await request(tablet, edition, undefined, [304], { "If-None-Match": oldTag });
-  await request(b, edition, undefined, [200], { "If-None-Match": oldTag });
+  const otherEdition = await request(b, edition, undefined, [200], {
+    ...incremental,
+    "If-None-Match": oldTag,
+  });
+  assert.equal(otherEdition.delta, undefined);
   await request(anonymous, edition, undefined, [401], {
     "If-None-Match": oldTag,
   });
@@ -265,9 +271,24 @@ try {
 
   await request(a, budget, { limit: 1, automatic: 0 });
   await request(b, budget, { limit: 0, automatic: 0 });
+  const patch = await request(tablet, edition, undefined, [200], {
+    ...incremental,
+    "If-None-Match": oldTag,
+  });
+  assert.deepEqual(patch.events, []);
+  assert.deepEqual(patch.delta, {
+    base: oldTag,
+    previous: initialEdition.events.length,
+    order: initialEdition.events.map((_, i) => i),
+  });
+  assert.equal(patch.budget.limit, 1);
+  const compactTag = tablet.tag;
   const view = await request(tablet, edition, undefined, [200], {
     "If-None-Match": oldTag,
   });
+  assert.equal(tablet.tag, compactTag);
+  assert.deepEqual({ ...patch, events: view.events, delta: undefined }, { ...view, delta: undefined });
+  console.log("Edition transfer bytes", JSON.stringify(patch).length, JSON.stringify(view).length);
   assert.equal(view.budget.limit, 1);
   assert.equal(view.budget.spent, 0);
   const [event, next] = view.events;

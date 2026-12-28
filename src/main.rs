@@ -7,6 +7,7 @@ use access::Reader;
 mod answers;
 mod briefing;
 mod catalogue;
+mod edition_delta;
 mod embeddings;
 mod ingest;
 mod library;
@@ -421,6 +422,14 @@ async fn edition(
             v.split(',')
                 .any(|item| item.trim().trim_start_matches("W/") == tag)
         });
+    let bytes = if headers.get("x-riscontro-delta").is_some_and(|v| v == "1") {
+        let base = headers
+            .get(header::IF_NONE_MATCH)
+            .and_then(|v| v.to_str().ok());
+        edition_delta::encode(&owner, &query.lang, &tag, base, value, bytes)?
+    } else {
+        bytes
+    };
     let mut res = if unchanged {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
@@ -428,8 +437,12 @@ async fn edition(
     };
     res.headers_mut()
         .insert(header::ETAG, tag.parse().expect("hex etag"));
-    res.headers_mut()
-        .insert(header::VARY, "Cookie, X-Riscontro-Session".parse().unwrap());
+    res.headers_mut().insert(
+        header::VARY,
+        "Cookie, X-Riscontro-Session, X-Riscontro-Delta, If-None-Match"
+            .parse()
+            .unwrap(),
+    );
     Ok(res)
 }
 async fn synthesize(

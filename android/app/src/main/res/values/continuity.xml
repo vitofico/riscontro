@@ -12,4 +12,9 @@
     <string name="new_stories">New</string>
     <string name="also_covered">Similar coverage</string>
     <string name="clear_reading">Clear reading history</string>
+    <string name="updated_edition">↑ Show updated edition</string>
+    <plurals name="new_stories">
+        <item quantity="one">↑ %1$d new story</item>
+        <item quantity="other">↑ %1$d new stories</item>
+    </plurals>
 </resources>
