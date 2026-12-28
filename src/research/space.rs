@@ -229,9 +229,11 @@ fn select(source: &Source, bytes: &[u8]) -> Vec<Source> {
     };
     let mut reports = Vec::new();
     for entry in feed.entries.into_iter().take(24) {
-        let (Some(timestamp), Some(title), Some(link)) =
-            (entry.published, entry.title, entry.links.first())
-        else {
+        let (Some(timestamp), Some(title), Some(link)) = (
+            entry.published.as_ref().and_then(live::feed_time),
+            entry.title,
+            entry.links.first(),
+        ) else {
             continue;
         };
         let published = timestamp.date_naive();
@@ -252,7 +254,8 @@ fn select(source: &Source, bytes: &[u8]) -> Vec<Source> {
             byline: entry
                 .authors
                 .first()
-                .map(|a| live::visible(&a.name, 100))
+                .and_then(|a| a.name.as_deref())
+                .map(|name| live::visible(name, 100))
                 .unwrap_or_default(),
             text: passage(
                 entry.summary.as_ref().map(|s| s.content.as_str()),

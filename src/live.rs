@@ -309,7 +309,14 @@ fn market_day(feed: &Feed) -> bool {
     feed.url.starts_with("https://it.investing.com/rss/news_")
 }
 
-fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
+// Normalize the parser's zoned timestamps before comparing dates or building IDs.
+pub(crate) fn feed_time(value: &jiff::ZonedDateTime) -> Option<DateTime<Utc>> {
+    std::time::SystemTime::try_from(value)
+        .ok()
+        .map(DateTime::from)
+}
+
+fn report(feed: &Feed, e: feed_rs::model::Entry, published: DateTime<Utc>) -> Option<Source> {
     let title_fingerprint = digest(&e.title.as_ref()?.content);
     let language = e
         .language
@@ -392,7 +399,8 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
         let authors = e
             .authors
             .iter()
-            .map(|author| visible(&author.name, 80))
+            .filter_map(|author| author.name.as_deref())
+            .map(|name| visible(name, 80))
             .filter(|name| !name.is_empty() && !name.contains('@'))
             .filter(|name| credited.insert(name.to_lowercase()))
             .take(4)
@@ -402,14 +410,14 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
             byline.push_str(" …");
         }
     }
-    let published = e.published.or(e.updated)?;
     let timestamp = |dt: DateTime<Utc>| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     // Even headline-only feeds may identify a wire in the author field.
     // Inspect the attribution without storing a byline or article body.
     let agencies = e
         .authors
         .iter()
-        .flat_map(|author| agency_credits(&author.name))
+        .filter_map(|author| author.name.as_deref())
+        .flat_map(agency_credits)
         .collect::<BTreeSet<_>>();
     let joint_agencies = if agencies.len() > 1 {
         agencies.iter().map(|name| name.to_string()).collect()
@@ -515,6 +523,8 @@ fn report(feed: &Feed, e: feed_rs::model::Entry) -> Option<Source> {
         published_at: timestamp(published),
         updated_at: e
             .updated
+            .as_ref()
+            .and_then(feed_time)
             .filter(|d| *d > published)
             .map(timestamp)
             .unwrap_or_default(),
@@ -593,7 +603,11 @@ fn parse_reports(
         parser = parser.timestamp_parser(|value| {
             let time =
                 chrono::NaiveDateTime::parse_from_str(value.trim(), "%Y-%m-%d %H:%M:%S").ok()?;
-            Some(time.and_utc())
+            Some(
+                jiff::Timestamp::from_second(time.and_utc().timestamp())
+                    .ok()?
+                    .to_zoned_datetime(jiff::tz::TimeZone::UTC),
+            )
         });
     }
     let parsed = parser.build().parse(bytes).ok()?;
@@ -606,7 +620,12 @@ fn parse_reports(
         source_times(bytes)
     };
     for (index, entry) in parsed.entries.into_iter().enumerate() {
-        let Some(published) = entry.published.or(entry.updated) else {
+        let Some(published) = entry
+            .published
+            .as_ref()
+            .or(entry.updated.as_ref())
+            .and_then(feed_time)
+        else {
             intake.rejected += 1;
             continue;
         };
@@ -628,7 +647,7 @@ fn parse_reports(
             intake.rejected += 1;
             continue;
         }
-        let Some(mut row) = report(feed, entry) else {
+        let Some(mut row) = report(feed, entry, published) else {
             intake.rejected += 1;
             continue;
         };
@@ -2127,6 +2146,27 @@ mod tests {
             agency_credits("Associated Press and Reuters with AFP"),
             ["Associated Press", "Reuters", "AFP"]
         );
+    }
+
+    #[test]
+    fn zoned_atom_dates_keep_the_instant_and_skip_unnamed_authors() {
+        let feeds: Vec<Feed> = serde_json::from_str(include_str!("../sources.json")).unwrap();
+        let mut feed = feeds.into_iter().find(|f| f.outlet == "RaiNews").unwrap();
+        feed.excerpt = true;
+        let atom = br#"<feed xmlns="http://www.w3.org/2005/Atom"><title>News</title>
+          <entry><title>A report</title><id>urn:abc</id>
+            <link href="https://www.rainews.it/story"/>
+            <published>2026-12-22T00:30:00+02:00</published>
+            <updated>2026-12-21T23:00:00Z</updated>
+            <author><email>desk@example.org</email></author>
+            <author><name>Example Writer</name></author>
+          </entry></feed>"#;
+        let report = reports(&feed, atom).unwrap().remove(0);
+        assert_eq!(report.date, "2026-12-21");
+        assert_eq!(report.published_at, "2026-12-21T22:30:00Z");
+        assert_eq!(report.updated_at, "2026-12-21T23:00:00Z");
+        assert_eq!(report.source_time, "2026-12-22T00:30:00+02:00");
+        assert_eq!(report.byline, "Example Writer");
     }
 
     #[test]
