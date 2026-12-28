@@ -513,13 +513,20 @@ internal fun Newspaper(reader: Reader, screen: Screen, inbox: Int, delivered: ()
                                 }
                                 items(response.events) { event ->
                                     if (byId[event.id]?.version == event.version)
-                                        TextButton({ trail = emptyList(); selected = event.id }) { Text(event.title) }
-                                    else Text(event.title + " · " + tr(R.string.unavailable_match), Modifier.padding(16.dp))
+                                        TextButton({ trail = emptyList(); selected = event.id }) { Text(event.title + " · " + event.reportDate()) }
+                                    else Text(event.title + " · " + event.reportDate() + " · " + tr(R.string.unavailable_match), Modifier.padding(16.dp))
                                 }
                             }
                         }
                         if (tab == Section.BRIEFING) item {
                             EditionHeading(today, since, minutes) { minutes = it }
+                            if (since != null && base.isNotEmpty()) {
+                                val counts = base.groupingBy { snapshot.priority(it) }.eachCount()
+                                val labels = mapOf(4 to tr(R.string.correction), 2 to tr(R.string.refine_updated),
+                                    1 to tr(R.string.resume_story), 0 to tr(R.string.new_stories))
+                                Text(labels.mapNotNull { (k, name) -> counts[k]?.let { "$name · $it" } }.joinToString(" / "),
+                                    Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                         if (tab == Section.TODAY) item {
                             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp)) {

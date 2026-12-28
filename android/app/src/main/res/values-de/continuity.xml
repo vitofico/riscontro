@@ -1,0 +1,15 @@
+<resources>
+    <string name="only_changes">Nur Änderungen · 1 KI-Anfrage</string>
+    <string name="no_changes">Keine neuen Fakten bestätigt.</string>
+    <string name="keep_reading">Artikel, gelesene Quellen und Leseposition geräteübergreifend speichern</string>
+    <string name="my_readings">Mein Leseverlauf</string>
+    <string name="current_news">Aktuelle Ausgabe</string>
+    <string name="retention_off">Aus</string>
+    <string name="reopen_saved">Artikel wieder öffnen · ohne KI</string>
+    <string name="day_one">1 Tag</string>
+    <string name="day_seven">7 Tage</string>
+    <string name="day_month">30 Tage</string>
+    <string name="new_stories">Neu</string>
+    <string name="also_covered">Ähnliche Berichte</string>
+    <string name="clear_reading">Leseverlauf löschen</string>
+</resources>

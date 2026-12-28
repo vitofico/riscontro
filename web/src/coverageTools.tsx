@@ -1,3 +1,4 @@
+import { editionCopy } from "./editionCopy";
 import { useRef, useState } from "react";
 import { BellPlus, Send, Sparkles, X } from "lucide-react";
 import {
@@ -262,6 +263,7 @@ type Response = {
   budget: Budget;
 };
 type Props = {
+  historyDays?:number;
   lang: Language;
   api: Requester;
   feed: Story[];
@@ -279,6 +281,7 @@ type Props = {
 };
 
 export function AskEdition({
+  historyDays,
   lang,
   api,
   feed,
@@ -298,6 +301,8 @@ export function AskEdition({
   const [question, setQuestion] = useState("");
   const r = readerCopy(lang);
   const [selection, select] = useState<Story[]>();
+  const [period,choosePeriod]=useState(0);
+  const days=historyDays && period<=historyDays?period:0;
   const explicit = !!selection;
   const [pending, setPending] = useState(false);
   const [pinned, pin] = useState("");
@@ -308,10 +313,11 @@ export function AskEdition({
       receipt: string;
       at: Date;
       selected?: Story[];
+      history?:number;
     }
   >();
   const [expanded, setExpanded] = useState(false);
-  const answer = previous?.events.every((match) =>
+  const answer = previous?.history || previous?.events.every((match) =>
     events.some(
       (item) => item.id === match.id && item.version === match.version,
     ),
@@ -347,7 +353,9 @@ export function AskEdition({
   );
   const active = sourceIndex.get(source) ?? -1;
   const second = sourceIndex.get(pinned) ?? -1;
-  const scopeText = explicit
+  const copy=editionCopy(lang);
+  const periods=[copy("current_news"),copy("day_one"),copy("day_seven"),copy("day_month")];
+  const scopeText = days ? copy("my_readings")+" · "+periods[[0,1,7,30].indexOf(days)] : explicit
     ? scope +
       " · " +
       stories.length +
@@ -365,7 +373,7 @@ export function AskEdition({
     const { event, source } = reports[index];
     return (
       <div>
-        <button className="citation-index" onClick={() => choose(event.id)}>
+        <button className="citation-index" disabled={!events.some(item=>item.id===event.id&&item.version===event.version)} onClick={() => choose(event.id)}>
           <PreviewTitle story={event} lang={lang} soften={soften} />{" "}
           · {date(event.date, lang)}
         </button>
@@ -405,6 +413,7 @@ export function AskEdition({
                   lang,
                   question: text,
                   token: token || undefined,
+                  history_days:days||undefined,
                   ids: explicit ? stories.map((s) => s.id) : undefined,
                 });
                 onBudget(response.budget);
@@ -414,6 +423,7 @@ export function AskEdition({
                   at: new Date(),
                   receipt: scopeText,
                   selected: selection,
+                  history:days,
                 });
                 show("");
                 pin("");
@@ -428,7 +438,12 @@ export function AskEdition({
             });
           }}
         >
-          <label>
+          {!!historyDays&&<label>{copy("my_readings")}
+            <select disabled={busy} value={days} onChange={e=>{select(undefined);choosePeriod(Number(e.target.value))}}>
+              {[0,1,7,30].filter(d=>d<=historyDays).map((d,i)=><option value={d} key={d}>{periods[i]}</option>)}
+            </select>
+          </label>}
+          {!days&&<label>
             <input
               type="checkbox"
               checked={explicit}
@@ -439,7 +454,7 @@ export function AskEdition({
             />
             {t("limitScope")} · {scope}
             {explicit && " · " + stories.length + "/" + feed.length}
-          </label>
+          </label>}
           {explicit && <small>
             {r("selection")} {r("exclude")} ·{" "}
             {Math.max(0, feed.length - stories.length)}{" "}
@@ -589,9 +604,11 @@ export function AskEdition({
                       {cited.has(event.id) && <b>{r("citedStory")}</b>}
                       <button
                         type="button"
+                        disabled={!events.some(item=>item.id===event.id&&item.version===event.version)}
                         onClick={() => choose(event.id)}
                       >
                         <PreviewTitle story={event} lang={lang} soften={soften} />
+                        {answer.history ? " · "+date(event.date,lang) : null}
                       </button>
                     </li>
                   ))}

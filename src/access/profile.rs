@@ -11,6 +11,10 @@ pub(super) struct Update {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Preferences {
+    retention: Option<i64>,
+    #[serde(rename = "clearAt")]
+    clear_at: Option<i64>,
+    places: BTreeMap<String, Place>,
     language: Option<String>,
     pins: Vec<String>,
     saved: Vec<String>,
@@ -36,6 +40,14 @@ struct FollowRule {
     _confirm: Option<bool>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Place {
+    at: i64,
+    version: i32,
+    paragraph: usize,
+    receipt: Option<String>,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Cursor {
@@ -84,6 +96,18 @@ fn validate(value: &Value) -> Result<()> {
                 || !phrase.chars().any(char::is_alphanumeric)
                 || phrase.chars().any(char::is_control)
         })
+        || p.retention.is_some_and(|d| ![0, 1, 7, 30].contains(&d))
+        || p.clear_at.is_some_and(|at| at < 0)
+        || p.places.len() > 100
+        || p.places.iter().any(|(id, v)| {
+            !valid_id(id)
+                || v.at < 0
+                || v.version < 0
+                || v.paragraph > 512
+                || v.receipt
+                    .as_ref()
+                    .is_some_and(|r| uuid::Uuid::parse_str(r).is_err())
+        })
         || p.read.len() > 500
         || p.read.iter().any(|(id, c)| {
             !valid_id(id)
@@ -111,7 +135,7 @@ pub(super) async fn read(
     let db = a.0.db.connect().await?;
     let row = db
         .query_opt(
-            "SELECT revision,CASE WHEN revision=$2 THEN NULL ELSE profile END FROM accounts WHERE reader=$1 AND NOT disabled",
+            "SELECT revision,CASE WHEN revision=$2 THEN NULL ELSE profile - '_library' END FROM accounts WHERE reader=$1 AND NOT disabled",
             &[&user.id,&query.since],
         )
         .await?
@@ -129,12 +153,29 @@ pub(super) async fn save(
     Json(update): Json<Update>,
 ) -> Result<Json<Value>> {
     validate(&update.profile)?;
-    let db = a.0.db.connect().await?;
+    let mut client = a.0.db.connect().await?;
+    let db = client.transaction().await?;
+    let old=db.query_opt(
+        "SELECT profile FROM accounts WHERE reader=$1 AND revision=$2 AND NOT disabled FOR UPDATE",
+        &[&user.id,&update.revision],
+    ).await?.ok_or(Error("conflict"))?.get::<_,Option<Value>>(0).unwrap_or_default();
+    // An older client cannot silently turn retention back on.
+    let mut next = update.profile;
+    for key in ["retention", "clearAt"] {
+        if next[key].is_null() && !old[key].is_null() {
+            next[key] = old[key].clone();
+        }
+    }
+    let mut stored = crate::library::with_snapshots(&a.0.db, &user.id, &old, &next).await?;
     let row=db.query_opt("UPDATE accounts SET profile=$3, revision=revision+1 WHERE reader=$1 AND revision=$2 AND NOT disabled
         AND EXISTS(SELECT 1 FROM sessions WHERE id=$4 AND reader=$1 AND expires>now()) RETURNING revision",
-        &[&user.id,&update.revision,&update.profile,&user.session]).await?.ok_or(Error("conflict"))?;
+        &[&user.id,&update.revision,&stored,&user.session]).await?.ok_or(Error("conflict"))?;
+    db.commit().await?;
+    if let Some(fields) = stored.as_object_mut() {
+        fields.remove("_library");
+    }
     Ok(Json(
-        json!({"revision":row.get::<_,i64>(0),"profile":update.profile}),
+        json!({"revision":row.get::<_,i64>(0),"profile":stored}),
     ))
 }
 
@@ -158,6 +199,9 @@ mod tests {
             validate(&json!({"pins":["IT","ES"],"saved":["rent-vote"],"language":"es","watch":["Pedro Sánchez","Sénat"]})).is_ok()
         );
         for v in [
+            json!({"_library":{"history":[]}}),
+            json!({"places":{"a":{"version":1,"at":5,"paragraph":999}}}),
+            json!({"retention":2}),
             json!({"watch":[" "]}),
             json!({"watch":["x".repeat(65)]}),
             json!({"watch":vec!["word";31]}),

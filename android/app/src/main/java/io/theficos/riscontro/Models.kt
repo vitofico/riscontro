@@ -117,7 +117,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 @Serializable data class Synthesis(val claims: List<Claim>, val budget: Budget, val background: List<Source> = emptyList(),
     val reading_fallback: Boolean = false, val source_reading: List<ReadingItem> = emptyList(),
     val sections: List<ReadingSection> = emptyList(), val coverage: String = "", val insufficient: Boolean = false,
-    val version: Int? = null)
+    val version: Int? = null, val receipt: String? = null)
+@Serializable data class Place(val at: Long, val version: Int, val paragraph: Int, val receipt: String? = null)
 @Serializable data class Cursor(val at: Long, val version: Int, val date: String, val ids: List<String>)
 @Serializable data class FollowRule(val until: String? = null, val confirm: Boolean = false)
 @Serializable data class Profile(
@@ -127,6 +128,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val chronological: Boolean = false, val paused: Boolean = false,
     val watch: List<String> = emptyList(),
     val watchRules: Map<String,WatchRule> = emptyMap(),
+    val places: Map<String,Place> = emptyMap(), val retention: Int = 7, val clearAt: Long? = null,
     val rules: Map<String, FollowRule> = emptyMap()
 ) {
     internal val terms by lazy {
@@ -190,13 +192,19 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
         }
         // Unfollowing clears rules. Keep that intent across a later refollow.
         val retained = edits.filterNot {
-            it.key == action.key && (it.field == action.field ||
+            action.field == "clearReading" && it.field in setOf("read", "place", "clearReading") ||
+            it.key == action.key && (it.field == action.field || (action.field == "read" && it.field == "place") ||
                 (action.field == "following" && !action.enabled && it.field == "confirmation"))
         }
         val reset = action.field == "following" && action.enabled &&
             edits.any { it.key == action.key && it.field == "following" && (!it.enabled || it.resetRule) }
         return copy(
-            checkpoints = if (action.field == "read") checkpoints - action.key else checkpoints,
+            checkpoints = when (action.field) {
+                "read" -> checkpoints - action.key
+                "clearReading" -> emptyMap()
+                else -> checkpoints
+            },
+            interest = if (action.field == "clearReading") emptyMap() else interest,
             edits = retained + action.copy(resetRule = reset),
             followSystem = if (action.field == "language") false else followSystem,
             profile = action.applyTo(profile)
@@ -208,7 +216,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 @Serializable data class Edit(
     val field: String, val key: String = "", val enabled: Boolean = false,
     val cursor: Cursor? = null, val values: List<String> = emptyList(), val resetRule: Boolean = false,
-    val watchRule: WatchRule? = null
+    val watchRule: WatchRule? = null, val place: Place? = null
 ) {
     private fun replace(list: List<String>) = if (enabled) (list + key).distinct() else list - key
     fun applyTo(p: Profile): Profile = when (field) {
@@ -237,8 +245,13 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
         }
         "pin" -> p.copy(pins = replace(p.pins), initialized = true)
         "pins" -> p.copy(pins = values, initialized = true)
-        "read" -> if (cursor != null && cursor.at > (p.read[key]?.at ?: -1L))
-            p.copy(read = p.read + (key to cursor)) else p
+        "clearReading" -> p.copy(read = emptyMap(), places = emptyMap(), clearAt = maxOf(key.toLong(), p.clearAt ?: 0L))
+        "retention" -> p.copy(retention = key.toInt(), places = if (key == "0") emptyMap() else p.places)
+        "place" -> if (place != null && p.retention > 0 && !p.paused &&
+            place.at > maxOf(p.read[key]?.at ?: -1L, p.places[key]?.at ?: -1L, p.clearAt ?: -1L))
+            p.copy(places = (p.places + (key to place)).entries.sortedByDescending { it.value.at }.take(100).associate { it.toPair() }) else p
+        "read" -> if (cursor != null && cursor.at > maxOf(p.read[key]?.at ?: -1L, p.clearAt ?: -1L))
+            p.copy(read = p.read + (key to cursor), places = if ((p.places[key]?.at ?: 0) <= cursor.at) p.places - key else p.places) else p
         else -> error("Unsupported profile edit")
     }
 }
@@ -256,6 +269,7 @@ internal fun payload(remote: Revision, profile: Profile): Revision {
     var limit = recent.size
     while (true) {
         val fields = json.encodeToJsonElement(profile.copy(
+            places = profile.places.filterValues { it.at > System.currentTimeMillis() - profile.retention * 86400000L },
             watchRules = profile.watchRules.filterKeys { it in profile.watch },
             rules = profile.rules.filterKeys { it in profile.following }.entries.take(500).associate { it.toPair() },
             read = recent.take(limit).associate { it.key to it.value }
@@ -297,6 +311,22 @@ internal fun Snapshot.nextStory(byId: Map<String, Story>, order: List<String>, c
     order.asSequence().dropWhile { it != current.id && it !in current.aliases }
         .drop(1).mapNotNull { resolveStory(byId, it) }.firstOrNull { it.id != current.id }
 
+internal fun Story.reportKey(): String {
+    val first = sources.firstOrNull { !it.social } ?: return id
+    if (first.origin.isBlank() || first.title.trim().length < 28 || claims.any { it.kind == "correction" }) return id
+    return localDay() + "|" + first.origin.lowercase() + "|" + first.title.trim().lowercase()
+}
+
+internal fun Snapshot.priority(story: Story): Int {
+    if (profile.paused) return 0
+    val read = story.lastCursor(profile)
+    if (read != null && read.version != story.readingVersion) return if (story.claims.any { claim ->
+        claim.kind == "correction" && claim.sources.isNotEmpty() && claim.sources.all { id -> story.sources.any { it.id == id } }
+    }) 4 else 2
+    if (unfinished(story) != null) return 1
+    return if (read == null) 0 else -1
+}
+
 internal fun Snapshot.ranked(now: Long): List<Story> {
     val events = edition?.events.orEmpty()
     if (profile.chronological) return events.sortedByDescending { it.publicationMillis() }
@@ -307,13 +337,17 @@ internal fun Snapshot.ranked(now: Long): List<Story> {
     ) }
     // A strong interest in yesterday's topic must never replace today's edition.
     val today = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
+    fun grouped(items: List<Story>): List<Story> {
+        if (profile.paused || profile.read.isEmpty() && profile.places.isEmpty() && checkpoints.isEmpty()) return items
+        return items.groupBy { it.reportKey() }.values.sortedByDescending { group -> group.maxOf { priority(it) } }.flatten()
+    }
     val pool = events.sortedByDescending { scores[it.id] }.toMutableList()
     val current = if (edition?.live == true) pool.filter { it.localDay() == today } else emptyList()
     if (current.isNotEmpty()) {
         val fresh = current.mapTo(hashSetOf()) { it.id }
-        return ordered(current, diversify = true) + ordered(pool.filterNot { it.id in fresh })
+        return grouped(ordered(current, diversify = true)) + ordered(pool.filterNot { it.id in fresh })
     }
-    return ordered(pool)
+    return grouped(ordered(pool))
 }
 
 private val discoveryTopics = listOf(

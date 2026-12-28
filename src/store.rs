@@ -232,6 +232,23 @@ impl Database {
     pub async fn prune(&self) -> Result<()> {
         let db = self.connect().await?;
         for statement in [
+            "WITH expired AS (
+                SELECT reader, (extract(epoch from now())-86400*COALESCE((profile->>'retention')::int,7))*1000 AS cutoff
+                FROM accounts WHERE jsonb_typeof(profile->'places')='object' AND EXISTS (
+                    SELECT FROM jsonb_each(profile->'places') p
+                    WHERE (p.value->>'at')::bigint < (extract(epoch from now())-86400*COALESCE((profile->>'retention')::int,7))*1000
+                ) LIMIT 1000 FOR UPDATE SKIP LOCKED)
+            UPDATE accounts AS a SET revision=revision+1, profile=jsonb_set(profile,'{places}',COALESCE((
+                SELECT jsonb_object_agg(key,value) FROM jsonb_each(profile->'places')
+                WHERE (value->>'at')::bigint>=cutoff),'{}'))
+            FROM expired AS e WHERE a.reader=e.reader",
+            "WITH expired AS (SELECT reader, ((extract(epoch from now())-86400*COALESCE((profile->>'retention')::int,7))*1000)::bigint AS cutoff
+        FROM accounts WHERE profile ? '_library' AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(profile#>'{_library,history}','[]') || COALESCE(profile#>'{_library,articles}','[]')) AS x WHERE (x->>'at')::bigint < (extract(epoch from now())-86400*COALESCE((profile->>'retention')::int,7))*1000)
+        LIMIT 1000 FOR UPDATE SKIP LOCKED)
+        UPDATE accounts AS a SET profile=jsonb_set(profile,'{_library}',jsonb_build_object(
+        'history',COALESCE((SELECT jsonb_agg(x) FROM jsonb_array_elements(profile#>'{_library,history}') x WHERE (x->>'at')::bigint >= cutoff),'[]'),
+        'articles',COALESCE((SELECT jsonb_agg(x) FROM jsonb_array_elements(profile#>'{_library,articles}') x WHERE (x->>'at')::bigint >= cutoff),'[]')))
+        FROM expired AS e WHERE a.reader=e.reader",
             "DELETE FROM attempts WHERE id IN (SELECT id FROM attempts WHERE started < now()-interval '7 days' ORDER BY started LIMIT 1000 FOR UPDATE SKIP LOCKED)",
             "DELETE FROM articles WHERE id IN (SELECT id FROM articles WHERE seen_at < now()-interval '7 days' ORDER BY seen_at LIMIT 1000 FOR UPDATE SKIP LOCKED)",
         ] {

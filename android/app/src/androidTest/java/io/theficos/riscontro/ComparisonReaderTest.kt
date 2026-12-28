@@ -462,6 +462,45 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun syncedParagraphAndCompletionMark() {
+        val today = java.time.LocalDate.now().toString()
+        val story = park.copy(date = today, title = "Riapre il parco lungo il fiume")
+        val key = java.util.UUID.randomUUID().toString()
+        val paragraphs = (0..20).map { Claim("overview", "Tappa $it. " +
+            "Il parco riapre oggi al pubblico. I lavori continuano sulla sponda orientale. ".repeat(2), listOf("r")) }
+        val state = sample(story)
+        val profile = Profile(language = "it", places = mapOf(story.id to Place(System.currentTimeMillis(), 1, 10, key)))
+        val screen = state.copy(snapshot = state.snapshot.copy(editionLanguage = "it", profile = profile),
+            answer = Answer(story.id, 1, "it", "Approfondisci", paragraphs, article = true, receipt = key))
+        val done = mutableStateOf(false)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        activity.ReaderTheme {
+                            Surface(Modifier.fillMaxSize()) {
+                                Column(Modifier.safeDrawingPadding()) {
+                                    if (done.value) Newspaper(reader, screen.copy(answer = null,
+                                        snapshot = screen.snapshot.copy(profile = profile.copy(places = emptyMap(),
+                                            read = mapOf(story.id to story.cursor())))), 0) {}
+                                    else Detail(reader, screen, story, false, null, {}, {}, open = {})
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            awaitText("Tappa 10.")
+            awaitGone("Tappa 1.")
+            awaitGone("✓ Letta")
+            capture("resume")
+            scenario.onActivity { done.value = true }
+            awaitText("✓ Letta")
+            capture("completed")
+        }
+    }
+
     @Test fun frontPageOpensLeadAndSwitchesToSaved() {
         val today = java.time.LocalDate.now().toString()
         val lead = Story("a", 1, "A new night train connects Milan and Barcelona", today, "Transport", "IT",

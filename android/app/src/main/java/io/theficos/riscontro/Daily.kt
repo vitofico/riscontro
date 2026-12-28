@@ -48,27 +48,35 @@ internal fun Snapshot.digest(
     minutes: Int, now: Long, since: LocalDate? = null
 ): List<Story> {
     val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+    val last = profile.read.values.maxOfOrNull { it.at }?.coerceAtMost(now)
     val stories = ranked(now).filter { story ->
         if (since == null && edition?.live == true && story.localDay() != today) return@filter false
         val read = story.lastCursor(profile)
         when {
+            unfinished(story) != null -> true
             read != null -> read.version != story.readingVersion
+            since != null && last != null && edition?.live == true ->
+                story.localDay() == today || story.publicationMillis() in last..now
             since == null -> true
             else -> story.localDay() in since.toString()..today || edition?.live != true && story.date >= since.toString()
         }
     }
+    val reports = mutableSetOf<String>()
     val chosen = mutableListOf<Story>()
     val covered = mutableSetOf<String>()
     var available = minutes * 60
-    fun fits(story: Story) = story.id !in covered && story.thread.none { id -> chosen.any { it.id == id } } &&
+    fun fits(story: Story) = story.reportKey() !in reports && story.id !in covered && story.thread.none { id -> chosen.any { it.id == id } } &&
         story.seconds() <= available
     fun add(story: Story?) {
         if (story == null) return
         chosen.add(story)
+        reports.add(story.reportKey())
         covered.add(story.id)
         covered.addAll(story.thread)
         available -= story.seconds()
     }
+    add(stories.firstOrNull { priority(it) == 4 && fits(it) })
+    add(stories.firstOrNull { priority(it) == 1 && fits(it) })
     for (country in (profile.pins + "WORLD").distinct()) {
         add(stories.firstOrNull { it.country == country && (country != "WORLD" || it.knownWorld) && fits(it) })
     }

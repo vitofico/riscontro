@@ -1,3 +1,6 @@
+import { CardStatus } from "./EditionFilters";
+import {lastRead,type Profile} from "./profile";
+import {unfinished} from "./progress";
 import { editionCopy } from "./editionCopy";
 import { estimatedSeconds, hasCited } from "./editionFilter";
 import { Listen } from "./Listen";
@@ -14,7 +17,7 @@ import { distinctiveFigures, seconds, type Minutes, type Window } from "./desk";
 import "./desk.css";
 
 export function FrontPage({
-  reader,
+  reader,profile,
   stories,
   lang,
   choose,
@@ -25,7 +28,7 @@ export function FrontPage({
   paused,
   soften,
 }: {
-  reader?:string;
+  reader?:string; profile:Profile;
   stories: Story[];
   lang: Language;
   choose: (id: string) => void;
@@ -86,6 +89,10 @@ export function FrontPage({
         </div>
       </div>
       <p>{mode==="changes"?{en:"Stories with new evidence since you read them.",es:"Noticias con información nueva desde tu lectura.",it:"Notizie con nuove informazioni dalla tua lettura.",fr:"Articles enrichis depuis votre lecture.",de:"Berichte mit neuen Informationen seit dem Lesen."}[lang]:t(note[mode])}</p>
+      {mode==="catchUp" && <p>{(["new_stories","updated","corrections","resume"] as const).map(kind=>{
+        const count=stories.filter(e=>(unfinished(profile,e)?"resume":!lastRead(profile,e)?"new_stories":e.claims.some(c=>c.kind==="correction"&&c.sources.length)?"corrections":"updated")===kind).length;
+        return count?editionCopy(lang)(kind)+" · "+count:"";
+      }).filter(Boolean).join(" / ")}</p>}
       {paused && <small>{editionCopy(lang)("paused")}</small>}
       {total > minutes * 60 && (
         <p role="status">
@@ -133,7 +140,7 @@ export function FrontPage({
                     )
                   ))}
                 <small>
-                  <CardFacts story={e} lang={lang} />
+                  <CardFacts story={e} lang={lang} /><CardStatus story={e} profile={profile} lang={lang}/>
                 </small>
               </button>
             );

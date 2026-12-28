@@ -9,6 +9,7 @@ mod briefing;
 mod catalogue;
 mod embeddings;
 mod ingest;
+mod library;
 mod live;
 mod markets;
 mod model;
@@ -166,6 +167,8 @@ fn explicit_payer_and_question_policy() {
 
 #[derive(Serialize)]
 struct InferenceResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    receipt: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     sections: Vec<answers::Section>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -353,6 +356,7 @@ impl App {
             self.check_revision(owner, lang, event, related).await?;
         }
         Ok(Json(InferenceResponse {
+            receipt: None,
             sections: vec![],
             coverage: None,
             insufficient: false,
@@ -733,6 +737,12 @@ async fn reading(
                 translation::source_reading(event.sources.iter(), &req.lang).await;
             response.0.coverage = Some("limited");
         }
+        if matches!(mode, Mode::Manual)
+            && let Err(error) =
+                library::remember(&app.db, &owner, &req.lang, event, &mut response.0).await
+        {
+            eprintln!("article storage failed: {error:?}");
+        }
         return Ok(response);
     }
     if matches!(mode, Mode::Prepare) || input.reading.quick {
@@ -809,6 +819,14 @@ async fn reading(
     response.0.source_reading = source_reading;
     response.0.reading_fallback = fallback;
     response.0.background = background;
+    if input.reading.is_article()
+        && selected.is_none()
+        && matches!(mode, Mode::Manual)
+        && let Err(error) =
+            library::remember(&app.db, &owner, &req.lang, event, &mut response.0).await
+    {
+        eprintln!("article storage failed: {error:?}");
+    }
     Ok(response)
 }
 
@@ -1022,6 +1040,8 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/me/schedule", put(schedule))
         .route("/research", post(research::lookup))
         .route("/events/{id}/ask", post(ask))
+        .route("/events/{id}/saved", get(library::saved))
+        .route("/events/{id}/changes", post(library::changes))
         .route("/reading-progress/{id}", get(native::progress))
         .route("/reading-preview/{id}", get(native::preview))
         .route("/events/{id}/prepare-article", post(prepare_article))

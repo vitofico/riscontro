@@ -94,7 +94,7 @@ impl Selection {
         Ok(Self { outlets, muted })
     }
 
-    fn allows(&self, outlet: &str) -> bool {
+    pub(crate) fn allows(&self, outlet: &str) -> bool {
         self.outlets.contains(outlet) && !self.muted.contains(outlet)
     }
 
@@ -232,7 +232,7 @@ pub async fn update(
         .connect()
         .await?
         .execute(
-            "UPDATE readers SET muted=$2 WHERE id=$1",
+            "WITH cleared AS (UPDATE accounts SET profile=profile - '_library' WHERE reader=$1 AND profile ? '_library' AND EXISTS (SELECT 1 FROM readers WHERE id=$1 AND muted IS DISTINCT FROM $2)) UPDATE readers SET muted=$2 WHERE id=$1",
             &[&reader, &names],
         )
         .await?;

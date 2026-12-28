@@ -48,6 +48,9 @@ export type Profile = {
   pins: string[];
   read: Record<string, Cursor>;
   positions?: Positions;
+  places?: import("./progress").Places;
+  retention?: number;
+  clearAt?: number;
   signals: Record<string, Signal>;
   paused: boolean;
   chronological: boolean;
@@ -230,8 +233,10 @@ export function record(profile: Profile, event: Story, now = Date.now()) {
     .slice(0, 500);
   const remaining = { ...profile.positions };
   delete remaining[event.id];
+  const places={...profile.places};
+  delete places[event.id];
   return {
-    ...profile, positions:remaining,
+    ...profile, positions:remaining, places,
     read: Object.fromEntries(recent),
   };
 }
@@ -243,6 +248,21 @@ export type Reason =
   | "recent"
   | "personal"
   | "edition";
+// Only consolidate identical lead reporting. Never fold a correction into an older report.
+export function reportKey(story:Story){
+  const first=story.sources.find(s=>!s.social&&!s.context_only);
+  if(!first?.origin?.trim()||first.title.trim().length<28||story.claims.some(c=>c.kind==="correction"))return story.id;
+  return JSON.stringify([storyDay(story),first.origin.toLowerCase(),first.title.toLowerCase().trim()]);
+}
+export function priority(profile:Profile,story:Story){
+  if(profile.paused)return 0;
+  const last=lastRead(profile,story);
+  if(last&&last.version!==(story.read_version??story.version)){
+    return story.claims.some(c=>c.kind==="correction"&&c.sources.length&&c.sources.every(id=>story.sources.some(s=>s.id===id)))?4:2;
+  }
+  if(unfinished(profile,story))return 1;
+  return last||coveredBy(profile,story)?-1:0;
+}
 export function rank(events: Story[], profile: Profile, now = Date.now()) {
   // The number of selectable stories must match the loop bound, even if
   // a refresh supplies the same ID twice at a discovery boundary.
@@ -290,13 +310,14 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
         : preferText && source?.format === "video"
           ? 5
           : 0;
-    const score = learned - penalty;
+    const interest=priority(profile,event);
+    const score = learned - penalty + 6*interest;
     const quality =
       Math.min(2, originCount(event)) +
       Number(!!source?.text) -
       2 * Number(source?.format === "video") -
       penalty;
-    return { event, index, score, instant, fresh, outlet, quality, correction };
+    return { event, index, score, instant, fresh, outlet, quality:quality+interest*3, correction };
   });
   const ordered: Story[] = [];
   type Item = (typeof candidates)[number];
@@ -446,6 +467,17 @@ export function rank(events: Story[], profile: Profile, now = Date.now()) {
       .filter((c) => !c.fresh)
       .sort((a, b) => b.instant - a.instant)
       .forEach((item) => take(item, "recent"));
+  if(!profile.paused && (Object.keys(profile.read).length||Object.keys(profile.places??{}).length||Object.keys(profile.positions??{}).length)){
+    const groups=new Map<string,Story[]>();
+    for(const story of ordered.slice(0,pool.length)){
+      const key=reportKey(story);
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key)!.push(story);
+    }
+    const items=[...groups.values()].map(group=>({group,level:Math.max(...group.map(s=>priority(profile,s)))}));
+    items.sort((a,b)=>b.level-a.level);
+    return {ordered:items.flatMap(item=>item.group).concat(ordered.slice(pool.length)),reasons};
+  }
   return { ordered, reasons };
 }
 export function search(
@@ -584,7 +616,7 @@ export function useProfile(account?: AccountSync) {
   function forget() {
     opened.current.clear();
     impressions.current.clear();
-    patch({ signals: {}, read: {}, positions:{}, corrections: {} });
+    patch({ signals: {}, read: {}, positions:{}, places:{}, clearAt:Date.now(), corrections: {} });
   }
   function open(event: Story) {
     if (!profile.paused) opened.current.add(revision(event));
@@ -596,7 +628,14 @@ export function useProfile(account?: AccountSync) {
       const deep = unfinished(p,event)?.article;
       // Do not lose an interrupted article just by looking at its preview.
       if (pos && !pos.article && (done || deep)) return p;
-      if (pos) return {...p, positions:positions({...p.positions,[event.id]:pos})};
+      if (pos) {
+        const places={...p.places};
+        if(account && p.retention!==0 && (!pos.article||pos.receipt)){
+          const {at,version,paragraph,receipt}=pos;
+          places[event.id]={at,version,paragraph,receipt};
+        }
+        return {...p,places, positions:positions({...p.positions,[event.id]:pos})};
+      }
       if (done && !deep) return p;
       return record(p,event);
     });

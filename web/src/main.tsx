@@ -181,7 +181,7 @@ function App({ access }: { access: Access }) {
     patch({
       ...next,
       rules: next.rules,
-      positions: !Object.keys(next.read).length && Object.keys(profile.read).length ? {} : profile.positions,
+      positions: next.clearAt!==profile.clearAt || !Object.keys(next.read).length && Object.keys(profile.read).length ? {} : profile.positions,
       signals:
         !Object.keys(next.read).length && Object.keys(profile.read).length
           ? {}
@@ -228,7 +228,7 @@ function App({ access }: { access: Access }) {
   const [panel, setPanel] = useState<"search" | "filters" | "more" | null>(null);
   const filtersButton = useRef<HTMLButtonElement>(null);
   const [resetCount, resetConversations] = useState(0);
-  const sessionKey = JSON.stringify([account?.id, lang, profile.paused, edition?.sources?.muted, resetCount]);
+  const sessionKey = JSON.stringify([account?.id, lang, profile.paused, profile.clearAt, profile.retention, edition?.sources?.muted, resetCount]);
   const conversations = useMemo(() => new Map<string, ReadingTurn[]>(), [sessionKey]);
   const [moreStory, setMoreStory] = useState("");
   const [tips, showTips] = useState(false);
@@ -285,6 +285,9 @@ function App({ access }: { access: Access }) {
   const [previous, setPrevious] = useState<
     (typeof profile.read)[string] | undefined
   >(profile.read[linkId()]);
+  useEffect(()=>{
+    if(profile.clearAt)setPrevious(value=>value && value.at<=profile.clearAt! ? undefined : value);
+  },[profile.clearAt]);
   const [day, setDay] = useState(() => calendarDay(Date.now()));
   useEffect(() => {
     function refreshDay() {
@@ -310,7 +313,7 @@ function App({ access }: { access: Access }) {
       [...discovered].filter(([, r]) => r === "discover").map(([id]) => id),
     );
   }, [scope, profile.chronological, events, snapshot, reasons, day]);
-  const [windowMode, setWindowMode] = useState<DeskWindow>("today");
+  const [windowMode, setWindowMode] = useState<DeskWindow>(()=>!profile.paused&&Object.keys(profile.read).length?"catchUp":"today");
   const [minutes, setMinutes] = useState<Minutes>(() => {
     const saved = Number(local("riscontro.briefing.minutes"));
     return saved === 10 || saved === 20 ? saved : 5;
@@ -525,7 +528,7 @@ function App({ access }: { access: Access }) {
       // When a cached article expires, let the free preview count again.
       // A reader must never need another generation to finish a story.
       if (!pos && turn?.article && unfinished(profile,item)?.article && !document.getElementById("story-answer")) return;
-      progress(item,pos);
+      progress(item,pos?.article&&turn?.receipt?{...pos,receipt:turn.receipt}:pos);
     });
   function allowed() {
     if (needsToken && !token) {
@@ -552,7 +555,7 @@ function App({ access }: { access: Access }) {
       if (!heading) return;
       const pos = item && unfinished(profile,item);
       const turn = item && conversations.get(JSON.stringify([item.id,item.version]))?.at(-1);
-      if (pos?.article && turn && remembered.current.get(turn)===pos.at) {
+      if (pos?.article && turn && (remembered.current.get(turn)===pos.at || !!pos.receipt && turn.receipt===pos.receipt)) {
         const node = pane.current?.querySelectorAll<HTMLElement>('p[id^="answer-ref-text-"]')[pos.paragraph];
         if (node) {
           node.focus({preventScroll:true});
@@ -1259,12 +1262,12 @@ function App({ access }: { access: Access }) {
             </div>
             {prepareAction}
             {edition?.route && (
-              <AskEdition
+              <AskEdition historyDays={account&&!profile.paused?profile.retention??7:0}
                 soften={live && !!profile.soften}
                 hidden={detail}
                 events={events}
                 choose={choose}
-                key={lang + "-" + scope + "-" + country}
+                key={[lang,scope,country,profile.clearAt,profile.retention,profile.paused].join("-")}
                 lang={lang}
                 api={api}
                 feed={feed}
@@ -1341,7 +1344,7 @@ function App({ access }: { access: Access }) {
               </h1>
             </div>
             {alert}
-            <FrontPage reader={account?.id??"guest"}
+            <FrontPage profile={profile} reader={account?.id??"guest"}
               stories={feed}
               lang={lang}
               choose={choose}
@@ -1532,6 +1535,7 @@ function App({ access }: { access: Access }) {
                 >
                   {story.title}
                 </h1>
+                {detail&&<div className="read-state" role="status"><CardStatus story={story} profile={profile} lang={lang}/></div>}
                 {live && (
                   <small className="byline">
                     {originalUrl ? (
@@ -1568,7 +1572,8 @@ function App({ access }: { access: Access }) {
                   </p>
                 )}
                 {detail && !profile.paused && earlier && earlier.version !== (story.read_version ?? story.version) &&
-                  <ReturnNews story={story} earlier={earlier} lang={lang} jump={jump}/>}
+                  <ReturnNews key={JSON.stringify([story.id,story.version,lang])} ask={edition.route&&!localOnly?{api,allowed,busy,run,token:needsToken?token:"",
+                  onBudget:budget=>setEdition(old=>old&&{...old,budget})}:undefined} story={story} earlier={earlier} lang={lang} jump={jump}/>}
                 {!live && <Artwork id={story.id} />}
                 <div className="actions">
                   <button
@@ -1724,6 +1729,7 @@ function App({ access }: { access: Access }) {
                   onBudget={budget => setEdition(old => old && { ...old, budget })}
                   fallback={live ? story.id : undefined} privateOnly={!!localOnly}
                   primary={{ event: story, sources: refs, jump, conversations,
+                    restore:detail&&account&&!profile.paused&&profile.retention!==0?(unfinished(profile,story)??true):undefined,
                     learnKey: profile.paused ? undefined : styleKey(account?.id),
                     onClearAnswer: () => {
                       if (anchor.startsWith("answer-ref-")) {

@@ -880,7 +880,14 @@ try {
     await page.locator("article .dek").scrollIntoViewIfNeeded();
     const savedProgress = key => JSON.parse(localStorage.getItem("riscontro.profile.1"))?.[key]?.["6"];
     await page.waitForFunction(savedProgress,"positions",{timeout:8000});
+    const capture=async (state)=>{
+      if(process.env.READING_CAPTURE) await page.screenshot({path:process.env.READING_CAPTURE+"/"+state+width+".png"});
+    };
+    assert.equal(await page.locator(".read-state .read-check").count(),0);
+    await capture("partial");
     await page.waitForFunction(savedProgress,"read",{timeout:10000});
+    await page.locator(".read-state .read-check").waitFor();
+    await capture("completed");
     await page.locator(".back").click();
     await page.waitForURL(u => !u.searchParams.has("story"));
     assert.equal(await page.locator(".card").count(), unread.length - 1);
@@ -891,6 +898,9 @@ try {
     await page.locator(".card").first().waitFor();
     // An answer finishing on another story stays available without spending again.
     await page.reload();
+    await page.locator(".card[data-story='6'] .read-check").waitFor();
+    await page.locator(".card[data-story='6']").scrollIntoViewIfNeeded();
+    await capture("feed");
     await page.locator(".card").first().click();
     let release;
     pendingReply = new Promise(done => { release = done; });
@@ -1048,10 +1058,12 @@ try {
     edition.events = [{...events[6],version:2,sources:[...events[6].sources,events[1].sources[0]]}];
     await page.reload();
     await page.locator(".card").first().click();
-    await page.locator(".return-news button").waitFor();
+    await page.locator(".return-news button").first().waitFor();
+    assert.equal(await page.locator(".read-state .read-check").count(),0);
+    await capture("revised");
     assert.match(await page.locator(".return-news").innerText(),/Il Quotidiano/);
     await fits();
-    await page.locator(".return-news button").press("Enter");
+    await page.locator(".return-news button").first().press("Enter");
     await page.locator("#evidence").waitFor();
     assert.equal(writes.filter(w=>w.path==="ask").length,beforeUpdate);
     await page.locator(".back").click();

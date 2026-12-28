@@ -17,6 +17,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.util.Locale
 
+@Composable
+internal fun periods(@androidx.annotation.StringRes zero: Int) = linkedMapOf(
+    "0" to tr(zero), "1" to tr(R.string.day_one), "7" to tr(R.string.day_seven), "30" to tr(R.string.day_month))
+
 internal fun validSettingNumber(value: String, ceiling: Int): Boolean =
     value.length in 1..ceiling.toString().length && value.all { it in '0'..'9' } &&
         (value.toIntOrNull() ?: -1) in 0..ceiling
@@ -281,6 +285,20 @@ private fun ReadingPreferences(reader: Reader, snapshot: Snapshot, enabled: Bool
         reader.edit(Edit("paused", enabled = it))
     }
     Text(tr(R.string.pause_help), style = MaterialTheme.typography.bodySmall)
+    StudioMenu(tr(R.string.keep_reading), periods(R.string.retention_off), profile.retention.toString(), enabled) {
+        reader.edit(Edit("retention", it))
+    }
+    var clearing by remember { mutableStateOf(false) }
+    TextButton({ clearing = true }, enabled = enabled) { Text(tr(R.string.clear_reading)) }
+    if (clearing) AlertDialog(onDismissRequest = { clearing = false },
+        title = { Text(tr(R.string.clear_reading) + "?") },
+        confirmButton = { TextButton({
+            clearing = false
+            reader.clearConversation()
+            reader.clearAcross()
+            reader.edit(Edit("clearReading", System.currentTimeMillis().toString()))
+        }) { Text(tr(R.string.clear_reading)) } },
+        dismissButton = { TextButton({ clearing = false }) { Text(tr(R.string.close)) } })
     HorizontalDivider()
     Text(tr(R.string.device_only), style = MaterialTheme.typography.labelMedium)
     SettingSwitch(tr(R.string.multi_priority), snapshot.multipleFirst, enabled) { reader.preferMultiple(it) }

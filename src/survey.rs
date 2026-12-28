@@ -355,6 +355,7 @@ pub(crate) struct Survey {
     question: String,
     token: Option<String>,
     ids: Option<Vec<String>>,
+    history_days: Option<i64>,
 }
 
 pub(crate) async fn ask(
@@ -366,13 +367,22 @@ pub(crate) async fn ask(
     if !crate::LANGUAGES.contains(&req.lang.as_str()) {
         return Err(Error("invalid"));
     }
+    if req.history_days.is_some() && req.ids.is_some() {
+        return Err(Error("invalid"));
+    }
+    let events = || async {
+        match req.history_days {
+            Some(days) => crate::library::archive(&app.db, &owner, &req.lang, days).await,
+            None => app.db.for_reader(&owner, &req.lang).await,
+        }
+    };
     let scope = Scope::parse(question, req.ids.as_deref())?;
     if matches!(&scope, Scope::Search(query) if query.terms.is_empty()) {
         return Ok(Json(
             json!({"claims":[],"events":[],"status":"insufficient_query","budget":app.db.budget(&owner,None).await?}),
         ));
     }
-    let mut selected = scope.select(app.db.for_reader(&owner, &req.lang).await?)?;
+    let mut selected = scope.select(events().await?)?;
     let Some((lead, others)) = selected.split_first() else {
         return Ok(Json(
             json!({"claims":[],"events":[],"budget":app.db.budget(&owner,None).await?}),
@@ -397,7 +407,7 @@ pub(crate) async fn ask(
         })
         .await?;
     if app.db.live {
-        let current = app.db.for_reader(&owner, &req.lang).await?;
+        let current = events().await?;
         if selected.iter().any(|e| {
             !current
                 .iter()

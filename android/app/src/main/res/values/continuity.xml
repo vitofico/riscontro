@@ -1,0 +1,15 @@
+<resources>
+    <string name="only_changes">Only what changed · 1 AI request</string>
+    <string name="no_changes">No new facts confirmed.</string>
+    <string name="keep_reading">Keep articles, reading sources and positions across devices</string>
+    <string name="my_readings">My reading history</string>
+    <string name="current_news">Current edition</string>
+    <string name="retention_off">Off</string>
+    <string name="reopen_saved">Reopen article · no AI request</string>
+    <string name="day_one">1 day</string>
+    <string name="day_seven">7 days</string>
+    <string name="day_month">30 days</string>
+    <string name="new_stories">New</string>
+    <string name="also_covered">Similar coverage</string>
+    <string name="clear_reading">Clear reading history</string>
+</resources>

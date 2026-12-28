@@ -1,6 +1,19 @@
 import type { Language } from "./data";
 
 const labels = {
+  only_changes: ["Only what changed · 1 AI request", "Solo le novità · 1 richiesta IA", "Solo novedades · 1 solicitud de IA", "Les nouveautés · 1 requête IA", "Nur Änderungen · 1 KI-Anfrage"],
+  no_changes: ["No new facts confirmed.", "Nessuna novità confermata.", "Sin novedades confirmadas.", "Aucun fait nouveau confirmé.", "Keine neuen Fakten bestätigt."],
+  keep_reading: ["Keep articles, reading sources and positions across devices", "Conserva articoli, fonti lette e posizione tra dispositivi", "Guardar artículos, fuentes leídas y posición entre dispositivos", "Conserver articles, sources lues et position entre appareils", "Artikel, gelesene Quellen und Leseposition geräteübergreifend speichern"],
+  my_readings: ["My reading history", "Le mie letture", "Mis lecturas", "Mes lectures", "Mein Leseverlauf"],
+  current_news: ["Current edition", "Edizione attuale", "Edición actual", "Édition actuelle", "Aktuelle Ausgabe"],
+  retention_off: ["Off", "Disattivato", "Desactivado", "Désactivé", "Aus"],
+  reopen_saved: ["Reopen article · no AI request", "Riapri articolo · senza usare IA", "Reabrir artículo · sin IA", "Rouvrir l’article · sans IA", "Artikel wieder öffnen · ohne KI"],
+  day_one: ["1 day", "1 giorno", "1 día", "1 jour", "1 Tag"],
+  day_seven: ["7 days", "7 giorni", "7 días", "7 jours", "7 Tage"],
+  day_month: ["30 days", "30 giorni", "30 días", "30 jours", "30 Tage"],
+  new_stories: ["New", "Nuove", "Nuevas", "Nouveaux", "Neu"],
+  also_covered: ["Similar coverage", "Altre notizie simili", "Cobertura similar", "Articles similaires", "Ähnliche Berichte"],
+
   storyTools: ["More story actions", "Altre azioni", "Más acciones", "Autres actions", "Weitere Aktionen"],
   tools: ["Edition tools", "Strumenti", "Herramientas", "Outils", "Werkzeuge"],
   related: ["Related stories", "Notizie collegate", "Noticias relacionadas", "Articles associés", "Ähnliche Beiträge"],
@@ -24,7 +37,7 @@ const labels = {
   results: ["Stories", "Notizie", "Noticias", "Articles", "Artikel"],
   active: ["Active filters", "Filtri attivi", "Filtros activos", "Filtres actifs", "Aktive Filter"],
   unread: ["Unread", "Da leggere", "Sin leer", "Non lus", "Ungelesen"],
-  read: ["Read", "Letto", "Leída", "Lu", "Gelesen"],
+  read: ["Read", "Letta", "Leída", "Lu", "Gelesen"],
   updated: ["Updated since reading", "Aggiornato dopo la lettura", "Actualizada tras la lectura", "Mis à jour depuis la lecture", "Nach dem Lesen aktualisiert"],
   saved: ["Saved", "Salvato", "Guardada", "Enregistré", "Gespeichert"],
   followed: ["Followed", "Seguito", "Seguida", "Suivi", "Gefolgt"],

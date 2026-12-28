@@ -1,6 +1,6 @@
 import { fit, seconds, type Minutes } from "./desk";
 import { international, type Story, type Budget } from "./data";
-import { rank, threadIds, lastRead, type Profile } from "./profile";
+import { rank, reportKey,priority, threadIds, lastRead, type Profile } from "./profile";
 
 // Reserve each distinct pinned country and an international slot before
 // filling from learned preferences. Prefer one event per thread, but don't
@@ -12,14 +12,19 @@ export function briefing(events: Story[], profile: Profile, limit = 5) {
   });
   const result: Story[] = [];
   const represented = new Set<string>();
+  const reports = new Set<string>();
   const add = (story: Story | undefined) => {
     if (!story || result.length >= limit || result.includes(story)) return;
+    if(reports.has(reportKey(story)))return;
+    reports.add(reportKey(story));
     result.push(story);
     for (const id of threadIds(story)) represented.add(id);
   };
   const distinct = (story: Story) =>
-    !represented.has(story.id) &&
+    !reports.has(reportKey(story)) && !represented.has(story.id) &&
     !threadIds(story).some((id) => represented.has(id));
+  add(ordered.find(s=>priority(profile,s)===4));
+  add(ordered.find(s=>priority(profile,s)===1));
   for (const country of [...new Set([...profile.pins, "WORLD"])]) {
     const choices = ordered.filter((s) =>
       country === "WORLD" ? international(s) : s.country === country,

@@ -19,10 +19,18 @@ import java.text.DateFormat
 import java.util.Date
 
 @Serializable
-data class Checkpoint(val at: Long, val version: Int, val item: Int, val offset: Int, val article: String? = null)
+data class Checkpoint(val at: Long, val version: Int, val item: Int, val offset: Int, val article: String? = null,
+    val paragraph: Int = 0, val receipt: String? = null)
 
-internal fun Snapshot.unfinished(story: Story) = checkpoints[story.id]?.takeIf {
-    !profile.paused && it.version == story.version && (story.lastCursor(profile)?.at ?: -1L) < it.at
+internal fun Snapshot.unfinished(story: Story): Checkpoint? {
+    if (profile.paused) return null
+    val local = checkpoints[story.id]?.takeIf { it.version == story.version }
+    val remote = profile.places[story.id]?.takeIf { it.version == story.version && profile.retention > 0 &&
+        it.at > System.currentTimeMillis() - profile.retention * 86400000L }
+    val point = if (remote != null && (local == null || local.at < remote.at))
+        Checkpoint(remote.at, remote.version, if (remote.receipt != null) 1 else 0, 0,
+            remote.receipt, remote.paragraph, remote.receipt) else local
+    return point?.takeIf { maxOf(story.lastCursor(profile)?.at ?: -1L, profile.clearAt ?: -1L) < it.at }
 }
 
 internal fun Snapshot.checkpoint(story: Story, point: Checkpoint): Snapshot {
@@ -46,6 +54,9 @@ internal class ActiveReading(chars: Int) {
 }
 
 internal class ReadingArea {
+    val paragraphs = sortedMapOf<Int, LayoutCoordinates>()
+    fun mark(index: Int) = Modifier.onGloballyPositioned { paragraphs[index] = it }
+    fun first() = paragraphs.entries.firstOrNull { it.value.isAttached && it.value.boundsInWindow().height >= 12f }?.key ?: 0
     var layout: LayoutCoordinates? = null
     val modifier = Modifier.onGloballyPositioned { layout = it }
 }
@@ -69,6 +80,7 @@ internal fun ObserveReading(reader: Reader, snapshot: Snapshot, story: Story, an
         var active = last
         var previous = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
         var saved: Pair<Int, Int>? = null
+        var endSince = 0L
         var lastSaved = 0L
         while (!state.finished) {
             delay(500)
@@ -80,9 +92,10 @@ internal fun ObserveReading(reader: Reader, snapshot: Snapshot, story: Story, an
             previous = position
             val layout = area.layout?.takeIf { it.isAttached } ?: continue
             val visible = layout.boundsInWindow()
-            if (now - active > 30000L || visible.height < 12f || list.isScrollInProgress) continue
+            if (now - active > 30000L || visible.height < 12f || list.isScrollInProgress) { endSince = 0L; continue }
             val bottom = layout.localToWindow(Offset(0f, layout.size.height.toFloat())).y
-            if (!state.sample(delta, bottom <= visible.bottom + 1f)) continue
+            endSince = if (bottom > visible.bottom + 1f) 0L else if (endSince == 0L) now else endSince
+            if (!state.sample(delta, endSince > 0 && now - endSince >= 900)) continue
             if (state.finished) {
                 val partial = current.unfinished(story)
                 // Once the article expires, a free preview can finish the story again.
@@ -92,7 +105,7 @@ internal fun ObserveReading(reader: Reader, snapshot: Snapshot, story: Story, an
                 saved = position
                 lastSaved = now
                 reader.saveCheckpoint(session, story, Checkpoint(System.currentTimeMillis(), story.version,
-                    position.first, position.second, answer?.readingId))
+                    position.first, position.second, answer?.readingId, area.first(), answer?.receipt))
             }
         }
     }
@@ -102,7 +115,7 @@ internal fun Story.newReports(cursor: Cursor): List<Source> =
     if (cursor.ids.size >= 32) emptyList() else sources.filter { !it.social && it.id !in cursor.ids }
 
 @Composable
-internal fun ReturnNews(story: Story, previous: Cursor) {
+internal fun ReturnNews(story: Story, previous: Cursor, enabled: Boolean, changes: List<Claim>?, ask: () -> Unit) {
     val fresh = story.newReports(previous)
     val correction = story.claims.firstOrNull { claim ->
         claim.kind == "correction" && claim.sources.any { id -> fresh.any { it.id == id } } &&
@@ -115,6 +128,14 @@ internal fun ReturnNews(story: Story, previous: Cursor) {
             val date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT,
                 LocalReaderResources.current.configuration.locales[0]).format(Date(previous.at))
             Text(tr(R.string.read_since) + " · " + date, style = MaterialTheme.typography.labelLarge)
+            if (fresh.isNotEmpty() && story.sources.any { it.id in previous.ids && !it.social }) {
+                if (changes == null) TextButton(ask, enabled = enabled) { Text(tr(R.string.only_changes)) }
+                else if (changes.isEmpty()) Text(tr(R.string.no_changes))
+                else changes.forEach { claim ->
+                    Text(claim.text)
+                    story.sources.filter { it.id in claim.sources }.forEach { OriginalLink(it, byline = true) }
+                }
+            }
             if (correction != null) {
                 Text(tr(R.string.correction), style = MaterialTheme.typography.labelMedium)
                 Text(correction.text)

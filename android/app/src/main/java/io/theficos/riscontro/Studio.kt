@@ -227,7 +227,9 @@ internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, 
         for (index in shown) key(index) {
             val claim = claims[index]
             if (open || focus) Text(tr(R.string.studio_paragraph) + " ${index+1}", style = MaterialTheme.typography.labelMedium)
-            ArticleParagraph(claim, references, actions, ids, body) { cited = it }
+            Box(visibleArea?.mark(index) ?: Modifier) {
+                ArticleParagraph(claim, references, actions, ids, body) { cited = it }
+            }
             if (index == 0) claim.verification?.let { VerificationLine(it, references) }
             if (open || focus) FlowRow {
                 TextButton({ marked = if (index in marked) marked - index else marked + index }) {

@@ -11,7 +11,7 @@
 ## Implementation and safeguards
 
 - Separate opening, meaningful progress and completion. Count active foreground reading of the story text, scaled by length with a minimum dwell. Require the reader to reach the end of the relevant text. Ignore idle intervals, overlaid UI, backgrounding and passive requests. A short preview can finish without scrolling if the text fits. Independently track an unfinished longer reading when available. Keep interest feedback separate.
-- Keep existing signed-in progress, read aliases and conflict handling. Do not reinterpret historical reads. Keep bounded device-local checkpoints keyed by story and revision, without storing article text or uploading positions. Ignore incompatible or stale checkpoints and respect paused history. Never send reading history to a model.
+- Keep existing signed-in progress, read aliases and conflict handling. Do not reinterpret historical reads. Keep device-local offsets and ignore incompatible or stale checkpoints. The [returning reader plan](reader-continuity.md) adds signed-in paragraph and article retention. Respect paused history and never send a reading log to the model. Only an explicit archive question selects prior source excerpts for inference.
 - Reuse the current account and catalogue schema. Preserve publisher links and source restrictions. No claim about reading on another site. No attempt to infer familiarity across unrelated stories. Defer cross-story fact matching until it can distinguish a correction, disagreement and repetition with reliable provenance.
 
 ## Verification and release
