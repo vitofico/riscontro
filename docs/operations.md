@@ -130,6 +130,18 @@ The first run downloads eight Argos language packages over HTTPS, verifies their
 
 Only public headlines and permitted excerpts are translated. Non-English pairs go through English. The worker uses a bounded in-memory cache. While models or translations load, readers can see original text. Refresh the edition to pick up completed translations. An unavailable worker never triggers a paid request. Comparisons and personal questions use the separate allowance described above.
 
+### Offline event grouping check
+
+Set `RISCONTRO_EVENT_INPUT` to a JSON array of public cards and
+`RISCONTRO_EVENT_OUTPUT` to a new file. Run
+`cargo test --locked episodes::tests::replay -- --ignored --exact` once
+without vectors, then again with a fresh output and `RISCONTRO_EVENT_VECTORS`
+pointing to the matching normalized headline vectors keyed by source ID.
+Use only vectors from the exact headline revision and configured model.
+Compare membership, steps and ranks and inspect new matches for changed
+figures, actors, actions and unrelated incidents. Keep inputs outside the repository.
+The replay makes no network requests.
+
 ### Native web readings
 
 Managed live web articles use Svincolo routes `gpt-6-luna` (Responses) and `claude-haiku-5-5` (Messages). Allow both routes. Each attempt has a 30 second deadline, up to three searches and 5,000 output tokens. One reader reservation covers both attempts. Provider charges can apply to both. Authentication and configuration failures stop immediately. Personal credentials, explicit source selections, comparisons, offline readings and follow-up questions retain their configured route. Native citations establish provenance at paragraph level. They do not prove entailment or independent corroboration.

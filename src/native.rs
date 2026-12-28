@@ -101,9 +101,13 @@ pub fn with_developments(mut topic: Value, related: &[Event]) -> Value {
         };
         let headline = s.title.chars().take(360).collect::<String>();
         if !leads.iter().any(|row| row["headline"] == headline) {
-            leads.push(
-                json!({"headline":headline,"date":s.date,"outlet":s.outlet,"development":true}),
-            );
+            let repeat = e
+                .episode
+                .as_ref()
+                .is_some_and(crate::episodes::Episode::same_report);
+            leads.push(json!({
+                "headline": headline, "date": s.date, "outlet": s.outlet, "development": !repeat
+            }));
         }
     }
     topic
