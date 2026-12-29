@@ -98,7 +98,19 @@ fn warm_cycle_advances_by_distinct_inputs_and_json_bytes() {
 }
 
 pub(crate) fn enabled() -> bool {
+    #[cfg(test)]
+    if FAKE_WORKER.try_with(|_| ()).is_ok() {
+        return true;
+    }
     std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() == Ok("true")
+}
+
+fn worker() -> String {
+    #[cfg(test)]
+    if let Ok(url) = FAKE_WORKER.try_with(Clone::clone) {
+        return url;
+    }
+    "http://127.0.0.1:53941/".into()
 }
 
 async fn translations(events: &[Event], lang: &str, warm: Option<usize>) -> Option<Texts> {
@@ -180,7 +192,13 @@ async fn translations(events: &[Event], lang: &str, warm: Option<usize>) -> Opti
 #[derive(Default)]
 pub(crate) struct HeadlineCache(Texts);
 impl HeadlineCache {
-    pub async fn update(&mut self, sources: &[crate::types::Source]) -> crate::live::Pivot {
+    /// Ask for missing headlines, then wait up to `patience` for the worker to
+    /// finish the rest. A reader's request passes no patience.
+    pub async fn update(
+        &mut self,
+        sources: &[crate::types::Source],
+        patience: Duration,
+    ) -> crate::live::Pivot {
         if !enabled() {
             return Default::default();
         }
@@ -197,12 +215,25 @@ impl HeadlineCache {
             .collect();
         self.0
             .retain(|(from, text), _| current.contains(&(from.as_str(), "en", text.as_str())));
-        let missing = current
+        let mut missing: Vec<_> = current
             .into_iter()
             .filter(|(from, _, text)| !self.0.contains_key(&(from.to_string(), text.to_string())))
             .collect();
-        if let Some(resolved) = lookup(missing).await {
-            self.0.extend(resolved);
+        let deadline = tokio::time::Instant::now() + patience;
+        let mut withheld = BTreeSet::new();
+        let mut cache_only = false;
+        while let Some(found) = checked_lookup(missing.clone(), &mut withheld, cache_only).await {
+            self.0.extend(found);
+            missing.retain(|(from, _, text)| {
+                let key = (from.to_string(), text.to_string());
+                !self.0.contains_key(&key) && !withheld.contains(&key)
+            });
+            let next = tokio::time::Instant::now() + Duration::from_secs(3);
+            if missing.is_empty() || next > deadline {
+                break;
+            }
+            tokio::time::sleep_until(next).await;
+            cache_only = true;
         }
         sources
             .iter()
@@ -330,7 +361,7 @@ async fn checked_lookup(
         poll: bool,
     ) -> Option<(Vec<Option<String>>, bool)> {
         let mut res = client
-            .post("http://127.0.0.1:53941/")
+            .post(worker())
             .header("X-Cache-Only", if poll { "1" } else { "0" })
             .json(entries)
             .send()
@@ -419,18 +450,76 @@ fn withheld_translations_are_not_pending() {
     assert_eq!(rejected, BTreeSet::from([("en".into(), "Snow".into())]));
 }
 
+// Digit groups, with 10,000 and 10 mila both read as 10000. The worker applies
+// the same rule in translation/worker.py.
+fn figures(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut rest = text;
+    let mut grouping = false;
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+        let gap = &rest[..start];
+        let run = &rest[start..];
+        let end = run.find(|c: char| !c.is_ascii_digit()).unwrap_or(run.len());
+        let digits = &run[..end];
+        let separated = matches!(gap, "." | "," | "'" | "’" | " " | "\u{a0}" | "\u{202f}");
+        if grouping && separated && end == 3 {
+            found.last_mut().expect("open group").push_str(digits);
+        } else {
+            // Decimals never start a new group.
+            grouping = end <= 3 && !(matches!(gap, "." | ",") && !found.is_empty());
+            found.push(digits.to_owned());
+        }
+        rest = &run[end..];
+        let mut words = rest
+            .trim_start()
+            .split(|c: char| !c.is_alphanumeric())
+            .map(str::to_lowercase);
+        if matches!(
+            words.next().as_deref(),
+            Some("mila" | "mil" | "mille" | "tausend" | "thousand")
+        ) && !words
+            .next()
+            // Other languages write "10 mil millones" as 10 billion.
+            .is_some_and(|w| w.starts_with("mili") || w.starts_with("mill"))
+        {
+            found.last_mut().expect("number").push_str("000");
+            grouping = false;
+        }
+    }
+    found
+}
+
+#[test]
+fn thousands_match_across_languages() {
+    // Keep in step with the same table in translation/test_worker.py.
+    for (a, b) in [
+        ("10 mila persone in piazza", "10,000 people in the square"),
+        ("30mila tifosi", "30,000 fans"),
+        ("15 Tausend Euro", "15.000 euros"),
+        ("5 100 euros", "5,100 euros"),
+        ("10 mil millones", "10 billion"),
+        ("2,5 punti", "2.5 points"),
+        ("1.234.567,50", "1,234,567.50"),
+    ] {
+        assert_eq!(figures(a), figures(b), "{a}");
+    }
+    for (a, b) in [
+        ("10 mila persone", "100,000 people"),
+        ("10 mila persone", "10 people"),
+        ("10.2", "102"),
+        ("0.5 200", "0.5200"),
+        ("2026 100", "2026100"),
+    ] {
+        assert_ne!(figures(a), figures(b), "{a}");
+    }
+}
+
 fn usable(original: &str, output: &str) -> bool {
-    let digits = |s: &str| {
-        s.split(|c: char| !c.is_ascii_digit())
-            .filter(|w| !w.is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
     !output.trim().is_empty()
         && output.len() <= original.len() * 5 + 60
         && !output.chars().any(char::is_control)
         && !output.contains("<unk>")
-        && digits(original) == digits(output)
+        && figures(original) == figures(output)
 }
 
 // A display-only digest. Keep originals and model evidence untouched.
@@ -602,13 +691,28 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
         let Some(lead) = e.sources.first() else {
             continue;
         };
-        let Some(title) = translated(&lead.lang, &e.title) else {
+        // Another outlet in the same card may have the only translated headline.
+        let Some((titled, title)) = translated(&lead.lang, &e.title)
+            .map(|title| (0, title))
+            .or_else(|| {
+                e.sources
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .filter(|(_, s)| !s.social && !s.context_only)
+                    .find_map(|(i, s)| Some((i, translated(&s.lang, &s.title)?)))
+            })
+        else {
             continue;
         };
         e.title = title;
         e.display_lang = lang.into();
         let excerpt = e.sources.iter().enumerate().find_map(|(i, s)| {
             if s.social || s.text.trim().is_empty() || s.text.trim() == s.title.trim() {
+                return None;
+            }
+            // The summary has to name the outlet of a borrowed title.
+            if titled != 0 && i != titled {
                 return None;
             }
             let text = translated(
@@ -647,16 +751,14 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
         };
         let (kind, summary) = if let Some(text) = excerpt {
             ("excerpt", text)
-        } else if let Some(text) = other() {
+        } else if let Some(text) = (titled == 0).then(other).flatten() {
             ("headline", text)
         } else {
             let mut context = vec![
                 headline_only,
-                lead.outlet.as_str(),
-                e.date.as_str(),
+                e.sources[titled].outlet.as_str(),
                 e.topic.as_str(),
             ];
-            context.extend(e.places.iter().take(2).map(String::as_str));
             context.retain(|v| !v.is_empty());
             ("metadata", context.join(" · "))
         };
@@ -849,12 +951,120 @@ pub async fn warm(db: crate::store::Database) {
             && !events.is_empty()
         {
             compact_previews(&mut events);
-            for target in crate::LANGUAGES {
-                let _ = translations(&events, target, Some(round)).await;
-            }
+            let posts = db.social_posts().await.unwrap_or_default();
+            warm_round(&events, posts, round).await;
             round = round.wrapping_add(1);
         }
         tokio::time::sleep(Duration::from_secs(90)).await;
+    }
+}
+
+async fn warm_round(events: &[Event], mut posts: Vec<serde_json::Value>, round: usize) {
+    for target in crate::LANGUAGES {
+        let _ = translations(events, target, Some(round)).await;
+        // Only the Italian edition translates posts, and it hides the others.
+        present_leads(&mut posts, target).await;
+    }
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    static FAKE_WORKER: String;
+}
+
+#[cfg(test)]
+mod fake_worker {
+    use super::*;
+    use crate::types::Source;
+    use axum::{Json, Router, http::HeaderMap, routing::post};
+    use std::sync::{Arc, Mutex};
+    use tokio::time::Instant;
+
+    type Row = (String, String, String);
+
+    /// Run `work` against a loopback worker whose `reply` sees whether the
+    /// call may only read the cache, and the requested rows.
+    async fn with<T>(
+        reply: impl Fn(bool, &[Row]) -> Vec<Option<String>> + Send + Sync + 'static,
+        work: impl Future<Output = T>,
+    ) -> T {
+        let reply = Arc::new(reply);
+        let app = Router::new().route(
+            "/",
+            post(move |headers: HeaderMap, Json(rows): Json<Vec<Row>>| {
+                let reply = reply.clone();
+                async move { Json(reply(headers["x-cache-only"] == "1", &rows)) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let result = FAKE_WORKER.scope(url, work).await;
+        server.abort();
+        result
+    }
+
+    fn headline(id: &str) -> Source {
+        Source {
+            id: id.into(),
+            title: format!("Titolo {id}"),
+            lang: "it".into(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn refresh_waits_for_late_headlines_and_not_for_withheld_ones() {
+        let sources = ["quick", "late", "withheld"].map(headline);
+        let start = Instant::now();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        let reply = move |cache_only: bool, rows: &[Row]| {
+            seen.lock().unwrap().push((cache_only, rows.len()));
+            rows.iter()
+                .map(|(_, _, text)| match text.as_str() {
+                    "Titolo quick" => Some("Quick".into()),
+                    "Titolo withheld" => Some(String::new()),
+                    _ => (start.elapsed() > Duration::from_secs(5)).then(|| "Late".into()),
+                })
+                .collect()
+        };
+        let pivot = with(reply, async {
+            let mut cache = HeadlineCache::default();
+            let first = cache.update(&sources, Duration::ZERO).await;
+            assert_eq!(first.len(), 1);
+            assert!(start.elapsed() < Duration::from_secs(3));
+            cache.update(&sources, Duration::from_secs(60)).await
+        })
+        .await;
+        assert_eq!(pivot.len(), 2);
+        assert_eq!(pivot["late"], "Late");
+        assert!(start.elapsed() < Duration::from_secs(20));
+        // Only the first call of each update may queue work, and an answered
+        // headline is never asked for again.
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls[..3], [(false, 3), (false, 2), (true, 1)]);
+        assert!(calls[2..].iter().all(|call| *call == (true, 1)));
+    }
+
+    #[tokio::test]
+    async fn posts_are_translated_before_the_first_italian_visit() {
+        let posts = vec![serde_json::json!({"lang":"en","title":"New study"})];
+        // Like the real worker, answer from the cache what was asked before.
+        let cache = Mutex::new(BTreeSet::new());
+        let reply = move |_: bool, rows: &[Row]| {
+            rows.iter()
+                .map(|row| (!cache.lock().unwrap().insert(row.clone())).then(|| "Studio".into()))
+                .collect()
+        };
+        let mut visible = posts.clone();
+        with(reply, async {
+            warm_round(&[], posts, 0).await;
+            present_leads(&mut visible, "it").await;
+        })
+        .await;
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0]["title"], "Studio");
     }
 }
 
@@ -972,6 +1182,61 @@ mod tests {
             assert!(events[0].summary.contains(outlet));
             assert!(events[0].summary.contains("Traduzione automatica"));
         }
+    }
+
+    #[test]
+    fn a_card_borrows_the_title_of_another_outlet() {
+        let source = |outlet: &str, lang: &str, title: &str| Source {
+            outlet: outlet.into(),
+            lang: lang.into(),
+            title: title.into(),
+            ..Default::default()
+        };
+        let mut card = Event {
+            title: "Talks fail".into(),
+            topic: "Mondo".into(),
+            date: "2026-12-24".into(),
+            places: vec!["002".into()],
+            sources: vec![
+                source("Daily", "en", "Talks fail"),
+                source("EL PAÍS", "es", "Fracasa el diálogo"),
+            ],
+            ..Default::default()
+        };
+        let mut texts = Texts::from([(
+            ("es".into(), "Fracasa el diálogo".into()),
+            "Fallisce il dialogo".into(),
+        )]);
+        let mut cards = vec![card.clone()];
+        apply(&mut cards, "it", &texts);
+        retain_readable(&mut cards, "it");
+        assert_eq!(cards[0].title, "Fallisce il dialogo");
+        // The summary names the outlet of the title, without stored values.
+        assert_eq!(cards[0].summary, "Solo titolo · EL PAÍS · Mondo");
+
+        card.sources[0].text = "They left early.".into();
+        card.sources[1].text = "Se fueron.".into();
+        texts.insert(
+            ("en".into(), "They left early.".into()),
+            "Sono partiti presto.".into(),
+        );
+        texts.insert(
+            ("es".into(), "Se fueron.".into()),
+            "Se ne sono andati.".into(),
+        );
+        let mut cards = vec![card.clone()];
+        apply(&mut cards, "it", &texts);
+        assert_eq!(
+            cards[0].summary,
+            "Altra fonte · Traduzione automatica · EL PAÍS — Se ne sono andati."
+        );
+
+        // A background report is about something else.
+        card.sources[1].context_only = true;
+        let mut cards = vec![card];
+        apply(&mut cards, "it", &texts);
+        retain_readable(&mut cards, "it");
+        assert!(cards.is_empty());
     }
 
     #[test]

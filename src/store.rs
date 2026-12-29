@@ -293,7 +293,10 @@ impl Database {
         }
         tx.commit().await?;
         crate::embeddings::update(&db, &sources, vectors).await;
-        let pivot = last.headlines.update(&sources).await;
+        let pivot = last
+            .headlines
+            .update(&sources, std::time::Duration::from_secs(60))
+            .await;
         let basis = crate::live::publication_fingerprint(&sources, vectors, &pivot);
         if last.unchanged(&db, basis).await? {
             println!(
@@ -332,6 +335,17 @@ impl Database {
             return Ok(Default::default());
         }
         social_page(&self.connect().await?, outlets, after).await
+    }
+    pub(crate) async fn social_posts(&self) -> Result<Vec<Value>> {
+        let rows = self
+            .connect()
+            .await?
+            .query(
+                "SELECT data FROM articles WHERE data->>'social'='true' AND seen_at>now()-interval '1 hour'",
+                &[],
+            )
+            .await?;
+        Ok(rows.into_iter().map(|row| row.get(0)).collect())
     }
     pub async fn ready(&self) -> Result<bool> {
         let row = self

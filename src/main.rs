@@ -1116,7 +1116,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let router = access
         .routes(api)
         .fallback_service(Compression::new(ServeDir::new("web/dist")))
-        .layer(axum::middleware::from_fn(access::security_headers))
+        .layer(axum::middleware::from_fn_with_state(
+            access.secure(),
+            access::security_headers,
+        ))
         .route(
             "/revision",
             get(|| async { option_env!("RISCONTRO_REVISION").unwrap_or("development") }),

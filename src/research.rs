@@ -876,7 +876,7 @@ async fn fetch_external(event: &Event, source: &Source, key: String) -> Option<V
         return Some(vec![]);
     }
     let pivot = crate::translation::HeadlineCache::default()
-        .update(std::slice::from_ref(source))
+        .update(std::slice::from_ref(source), Duration::ZERO)
         .await;
     let english = if source.lang == "en" {
         words.clone()

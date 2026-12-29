@@ -2,7 +2,7 @@
 
 ## Upgrade an existing reader
 
-Back up PostgreSQL and application secrets. Keep the same database, mode and OWNER_PASSWORD for the first start. Set PUBLIC_ORIGIN to the exact HTTPS origin shown in the browser. Serve the app, /auth and /api together at the root of that origin. Remove any proxy Basic challenge when switching to the new release.
+Back up PostgreSQL and application secrets. Keep the same database, mode and OWNER_PASSWORD for the first start. Set PUBLIC_ORIGIN to the exact HTTPS origin shown in the browser. With an HTTPS origin the server sends Strict-Transport-Security for one year, for this host only. Serve the app, /auth and /api together at the root of that origin. Remove any proxy Basic challenge when switching to the new release.
 
 1. Sign in with username **owner** and your existing password. The same reader ID keeps your budget, requests and schedule.
 2. On the browser containing your previous saves, accept the optional import if you want to sync them. Old browser data cannot be recovered from a server backup.

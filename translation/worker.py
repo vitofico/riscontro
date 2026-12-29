@@ -1,5 +1,6 @@
 """Loopback-only translator. No credentials, full articles or reader identifiers."""
-from collections import defaultdict, OrderedDict
+from collections import Counter, defaultdict, OrderedDict
+from contextlib import suppress
 from functools import lru_cache
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,8 +24,9 @@ ENGINE_LIMIT = int(os.environ.get("TRANSLATION_ENGINES", "2"))
 if not 1 <= ENGINE_LIMIT <= 8:
     raise ValueError("TRANSLATION_ENGINES must be between 1 and 8")
 BUNDLE = sha256(Path(__file__).with_name("models.sha256").read_bytes()).hexdigest()
-CACHE = OrderedDict()
-LAST_CLEAR = time.monotonic()
+CACHE = OrderedDict()  # Translation and time of last use, least recent first.
+CACHE_LIMIT = 16000
+CACHE_SECONDS = 86400
 LOCK = Lock()
 QUEUE = Queue(maxsize=8)
 PENDING = set()
@@ -48,6 +50,12 @@ def unpack(archive, dest):
         stage.rename(dest)
 
 
+def discard(archive):
+    # Only the unpacked model is used. A shared directory may be read-only.
+    with suppress(OSError):
+        archive.unlink(missing_ok=True)
+
+
 BUNDLES = {}
 
 
@@ -57,14 +65,15 @@ def install():
         expected, filename = line.split()
         pair = filename.split("-")[1]
         dest = ROOT / (pair + "-" + expected)
+        archive = ROOT / filename
         if dest.is_dir():
             BUNDLES[pair] = dest
+            discard(archive)
             continue
         legacy = ROOT / pair
         if (legacy / ("v2-" + expected)).is_file():
             BUNDLES[pair] = legacy
             continue
-        archive = ROOT / filename
         if not archive.is_file():
             with urlopen("https://argos-net.com/v1/" + filename, timeout=90) as response:
                 with archive.with_suffix(".part").open("wb") as out:
@@ -79,6 +88,7 @@ def install():
             raise ValueError("Unexpected translation package " + pair)
         unpack(archive, dest)
         BUNDLES[pair] = dest
+        discard(archive)
 
 
 @lru_cache(maxsize=ENGINE_LIMIT)
@@ -92,7 +102,108 @@ def engine(pair):
     return processor, translator
 
 
-def faithful(source, target):
+# Acronyms that change with the language. Every other one must stay as written.
+ACRONYMS = [set(group.split()) for group in (
+    "NATO OTAN", "UN ONU UNO", "EU UE", "US USA EEUU", "ECB BCE EZB", "IMF FMI IWF",
+    "WHO OMS", "GDP PIL PIB BIP", "AIDS SIDA",
+)]
+# News labels in capitals are ordinary words, not names.
+LABELS = set("""LIVE DIRECT DIRECTO DIRETTA LIVEBLOG LIVETICKER TICKER VIDEO VIDEOS FOTO FOTOS PHOTO PHOTOS PODCAST
+BREAKING NEWS ULTIMA HORA ULTIMORA URGENT URGENTE EILMELDUNG EIL UPDATE EXCLUSIVE EXCLUSIVA EXCLUSIF ESCLUSIVA
+EXKLUSIV OPINION INTERVIEW INTERVISTA ENTREVISTA""".split())
+
+# Word patterns for negation or refusal, condition, plan, likelihood and
+# confirmation. Each language has its own set: "mai" is never in Italian and
+# May in French, "plant" is a verb only in German. Patterns leave accents out,
+# except for conditions, where "würde" and "wurde" differ.
+MARKERS = {
+    "en": (
+        "not no never cannot nobody none nothing den(?:y|ies|ied|ying|ials?) reject(?:s|ed|ing|ion)? "
+        "refus(?:e|es|ed|ing|al) retracts withdrew",
+        "could would might conditional",
+        "propos(?:e|es|ed|ing|als?) plans planned planning",
+        "likely probable probably",
+        "confirm(?:s|ed|ing|ation)?",
+    ),
+    "it": (
+        "non no mai nessun[oa]? niente nulla rifiut(?:a|ano|o|are|at[oaie]) respin(?:ge|gono|gere|se|sero|t[oaie]) "
+        "neg(?:a|ano|o|are|at[oaie]) smenti(?:sce|scono|re|rono|t[oaie])?",
+        r"\w*(?<!c)rebbe(?:ro)?",
+        "propo(?:ne|ngono|st[oaie]) progett(?:a|ano|at[oaie]) pianific(?:a|ano|at[oaie]) previsto",
+        "probabil[ei] probabilmente",
+        "conferm(?:a|ano|o|are|at[oaie])",
+    ),
+    "es": (
+        "no nunca jamas ningun[oa]? nadie nada rechaz(?:an?|o|ar|aron|ad[oa]s?) (?:de)?nieg(?:an?|o) "
+        "(?:de)?neg(?:o|ar|aron|ad[oa]s?) desm(?:ienten?|intio|intieron|entir|entid[oa]s?) rehus(?:an?|o|ar|aron)",
+        "(?:podr|habr|deber|tendr|har|estar)[ií]an? serían?",
+        "proponen? propuest[oa]s? previsto plane(?:an?|ad[oa]s?) planteado planific(?:an?|ad[oa]s?)",
+        "probables? probablemente",
+        "confirm(?:an?|o|ar|aron|ad[oa]s?|acion)",
+    ),
+    "fr": (
+        "non pas jamais aucune? rien refus(?:e|es|ent|er|ee|ees)? rejet(?:te|tent|er|e|es|ee|ees)? "
+        "ni(?:e|ent|er|es|ee|ees) dement(?:ent|ir|i|is|ie|ies)?",
+        # Conditional endings, but not retirait, espérait or retrait.
+        r"\w*(?:er|rr|[lnu]dr|evr|ttr|îtr|aur|(?<!\bt)(?<!\bret)(?<!\batt)(?<!sp|xp|dm)ir)ai(?:t|ent)",
+        "propos(?:e|es|ent|er|ee|ees) propositions? envisage(?:nt)? prevu prevoi(?:t|ent) planifi(?:e|ent|ee|ees)",
+        "probables? probablement",
+        "confirm(?:e|es|ent|er|ee|ees|ation)",
+    ),
+    "de": (
+        "nicht nichts nie niemals nein kein(?:e|en|em|er|es)? niemand(?:en|em)? "
+        "lehn(?:t|en|te|ten) (?:abge|ab)lehn(?:t|en|te|ten) abzulehnen ablehnung (?:ver)?weiger(?:t|n|te|ten) verweigerung "
+        "bestreite[nt] bestreitet bestritt(?:en)? dementier(?:t|en|te|ten) dementi (?:ge)?leugne(?:t|n|te|ten) "
+        "zuruckweisen zuruckzuweisen zuruckgewiesen",
+        "(?:würd|könnt|dürft|müsst|wär|hätt)en? sollten?",
+        "vorgeschlagen vorschlage? geplant(?:e|en|er|es)? plan(?:t|en|te|ten)",
+        "wahrscheinlich(?:e|en|er|es)?",
+        "bestatig(?:t|en|te|ten|ung)",
+    ),
+}
+# Words that carry a condition or a plan only in some sentences. They agree
+# with a text that has the marker and with one that does not.
+OPEN = {
+    "en": ("", "should expected", "plan", "", ""),
+    "it": ("", "", "pian[oi]", "", ""),
+    "es": ("", "", "plan(?:es)?", "", ""),
+    "fr": ("", "", "plans?", "", ""),
+    "de": ("", "soll(?:en)?", "plane?", "", ""),
+}
+MARKERS, OPEN = ({lang: [re.compile("|".join(group.split()) or "(?!)") for group in groups]
+                  for lang, groups in table.items()} for table in (MARKERS, OPEN))
+
+
+def flags(lang, text):
+    lower = unicodedata.normalize("NFC", text.lower())
+    if lang == "en":
+        lower = re.sub(r"n['’]t\b", " not", lower)
+    words = set(re.findall(r"\w+", lower))
+    # A separated German verb means rejects only with both of its parts.
+    if lang == "de" and words & {"weist", "weisen", "wies", "wiesen"} and "zurück" in words:
+        words.add("zuruckweisen")
+    plain = {"".join(c for c in unicodedata.normalize("NFD", word) if not unicodedata.combining(c)) for word in words}
+    result = []
+    for index, (sure, unsure) in enumerate(zip(MARKERS[lang], OPEN[lang], strict=True)):
+        forms = words if index == 1 else plain
+        found = any(map(sure.fullmatch, forms))
+        result.append(None if not found and any(map(unsure.fullmatch, forms)) else found)
+    # The month is capitalised, the verb is not.
+    if lang == "en" and re.search(r"\bmay\b", text):
+        result[1] = True
+    return result
+
+
+def figures(text):
+    """Digit groups, with 10,000 and 10 mila both read as 10000."""
+    text = re.sub(r"(?<!\d)(?<!\d[.,])\d{1,3}(?:[.,'’ \u00a0\u202f]\d{3})+(?!\d)",
+                  lambda m: re.sub(r"\D", "", m[0]), text)
+    # Leave "10 mil millones" alone, which other languages write as 10 billion.
+    text = re.sub(r"(\d)\s*(?:mila|mil|mille|tausend|thousand)\b(?!\s+mil[il])", r"\g<1>000", text, flags=re.I)
+    return re.findall(r"\d+", text)
+
+
+def faithful(pair, source, target):
     # Each supported language uses Latin script. Preserve other alphabets in
     # source names and quotes, but reject letters introduced by either model.
     if "<unk>" in target or any(
@@ -112,24 +223,15 @@ def faithful(source, target):
         name = re.sub(r"^(The|Les|Die|Der|Das|Una|Los|Las)\s+", "", name)
         if " " in name and not re.search(r"\b"+re.escape(name)+r"\b", target):
             return False
-    names = re.findall(r"\b(?:[A-Z]{3,}|[A-Z][a-z]+[A-Z]\w+)\b", source)
-    if any(name not in target.split() and not re.search(r"\b" + name + r"\b", target) for name in names):
-        return False
-    markers = (
-        "not never denies denied rejected refuses refused denying denial retracts withdrew nicht nie abgelehnt bestreitet dementiert non mai negato nega smentisce respinto no nunca nego niega desmiente rechazado pas jamais refuse dement nie dementi dementent dementieren bestritten dementita smentito negato deniega desmintio",
-        "could would conditional potrebbe sarebbe podria podrian pourraient pourrait serait",
-        "proposed proposes proposal proposing plans planned planning propone proposto proposta propuesto propuesta proponen previsto planea planteado vorgeschlagen vorschlag geplant plant propose proposition envisage prevu prevoit",
-        "likely probable wahrscheinlich probabile probabilmente probablemente probablement",
-        "confirmed confermato confermata confirmado confirmada confirme confirmee bestatigt",
-    )
-    def flags(text):
-        words = set(re.findall(r"\w+", "".join(c for c in unicodedata.normalize("NFD", text.lower())
-                                                if not unicodedata.combining(c))))
-        modal=bool(words.intersection({"might","podria","pourrait"})) or bool(re.search(r"\b(?:may|würde|würden|könnte|könnten)\b",text))
-        result=[bool(words.intersection(group.split())) for group in markers]
-        result[1]=result[1] or modal
-        return result
-    return flags(source) == flags(target) and re.findall(r"\d+", source) == re.findall(r"\d+", target)
+    names = set(re.findall(r"\b(?:[A-Z]{3,}|[A-Z][a-z]+[A-Z]\w+)\b", source)) - LABELS
+    undotted = re.sub(r"\b(?:[A-Z]\.){2,}", lambda m: m[0].replace(".", ""), target)
+    for name in names:
+        accepted = next((group for group in ACRONYMS if name in group), {name})
+        if not any(re.search(r"\b" + word + r"\b", undotted) for word in accepted):
+            return False
+    known, translated = (flags(lang, text) for lang, text in zip(pair.split("_"), (source, target), strict=True))
+    return (all(a is None or b is None or a == b for a, b in zip(known, translated, strict=True))
+            and figures(source) == figures(target))
 
 
 def prepare(pair, text):
@@ -193,7 +295,7 @@ def translate_parts(pair, texts, beam):
             # retry leaves the original visible, including on the next leg.
             if pair == "es_en" and beam == 1 and len(retry) < 2:
                 retry.append(index)
-        elif faithful(texts[index], value):
+        elif faithful(pair, texts[index], value):
             restored[index] = prefixes[index] + value if value else ""
     if retry:
         alternatives = translate_parts(pair, [texts[i] for i in retry], beam=5)
@@ -214,27 +316,50 @@ def via_english(source, target, batch):
     return [next(translated) if v else "" for v in pivot]
 
 
+def trim(now):
+    while CACHE and (len(CACHE) > CACHE_LIMIT or now - next(iter(CACHE.values()))[1] > CACHE_SECONDS):
+        CACHE.popitem(last=False)
+
+
+def recall(key, now):
+    if key not in CACHE:
+        return None
+    value, _ = CACHE.pop(key)
+    CACHE[key] = value, now
+    return value
+
+
+def process(task):
+    groups = defaultdict(list)
+    for source, target, text in task:
+        groups[source, target].append(text)
+    failed = Counter()
+    for (source, target), texts in groups.items():
+        with LOCK:
+            missing = [t for t in texts if cache_key((source, target, t)) not in CACHE]
+        for start in range(0, len(missing), 32):
+            batch = missing[start:start + 32]
+            try:
+                output = via_english(source, target, batch)
+            except Exception as exc:
+                # A broken model must not hold up the other languages.
+                failed[source, target, type(exc).__name__] += 1
+                continue
+            with LOCK:
+                now = time.monotonic()
+                for text, value in zip(batch, output):
+                    CACHE[cache_key((source, target, text))] = value, now
+                trim(now)
+    for (source, target, reason), batches in failed.items():
+        print(f"Translation failed {source}_{target} {reason} batches={batches}", flush=True)
+
+
 def work():
     while True:
         queued, task = QUEUE.get()
         started = time.monotonic()
         try:
-            groups = defaultdict(list)
-            for source, target, text in task:
-                groups[source, target].append(text)
-            for (source, target), texts in groups.items():
-                with LOCK:
-                    missing = [t for t in texts if cache_key((source, target, t)) not in CACHE]
-                for start in range(0, len(missing), 32):
-                    batch = missing[start:start + 32]
-                    output = via_english(source, target, batch)
-                    with LOCK:
-                        for text, value in zip(batch, output):
-                            CACHE[cache_key((source, target, text))] = value
-                            if len(CACHE) > 16000:
-                                CACHE.popitem(last=False)
-        except Exception as exc:
-            print("Translation failed", type(exc).__name__, flush=True)
+            process(task)
         finally:
             with LOCK:
                 PENDING.discard(task)
@@ -250,7 +375,6 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        global LAST_CLEAR
         try:
             self.connection.settimeout(3)
             size = int(self.headers["Content-Length"])
@@ -268,9 +392,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         with LOCK:
-            if time.monotonic() - LAST_CLEAR > 86400:
-                CACHE.clear()
-                LAST_CLEAR = time.monotonic()
+            trim(time.monotonic())
             poll=self.headers.get("X-Cache-Only")=="1"
             if not poll and task not in PENDING and any(cache_key(key) not in CACHE for key in task):
                 try:
@@ -286,7 +408,8 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(.05)
         with LOCK:
             pending=task in PENDING
-            body = json.dumps([CACHE.get(cache_key(key)) for key in task], ensure_ascii=False).encode()
+            now = time.monotonic()
+            body = json.dumps([recall(cache_key(key), now) for key in task], ensure_ascii=False).encode()
         self.send_response(200)
         self.send_header("X-Model-Bundle", BUNDLE)
         if pending:

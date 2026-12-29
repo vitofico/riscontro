@@ -168,8 +168,8 @@ non-primary origin. Stories may contribute to several origins.
 
 Run **bash scripts/installation.sh** with the same Compose environment as the
 live stack. It checks PostgreSQL, the age of the latest verified publication
-and application readiness. The app and database each keep three 10 MB log
-files. The public /version endpoint reports the compiled catalogue digest
+and application readiness, and the translation worker when it is enabled. The
+app, database and translation worker each keep three 10 MB log files. The public /version endpoint reports the compiled catalogue digest
 even when an operator supplies a separate feed list.
 
 Build the **server** Docker target to omit the translation packages on hosts
