@@ -53,6 +53,6 @@ it("does not count a day and month as a measurement",()=>{
   const measured=(text:string)=>matchText({kind:"overview",text,sources:["x"]},"","","measure",false);
   for(const text of ["Elezioni del 12 maggio 2026","On May 12 voters decide","May 12th, 2026","12 de mayo de 2026","Le 1er mai","Am 12. Mai",
     "Dal 12-15 Agosto","el 3 de febrero","le 14 août","2026 will be long"]) expect([text,measured(text)]).toEqual([text,false]);
-  for(const text of ["5% nel 2026","2000 morti il 12 maggio","In maggio 12 morti","In May 12 people died","Im August 12 Tote",
+  for(const text of ["5% nel 2026","2000 morti il 12 maggio","In maggio 12 morti","In May 12 people died","By May 2026 12 people had died","Im August 12 Tote",
     "May 12,000 people","12 may stay","1.500 a maggio"]) expect([text,measured(text)]).toEqual([text,true]);
 });

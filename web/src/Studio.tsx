@@ -34,7 +34,8 @@ const years=/(?!(?<=^|[.!?]\s)\d\d00\s+\p{L}{4,})\b(?:19|20)\d{2}(?:-\d{2}-\d{2}
 const dayMonth=new RegExp(String.raw`(?<![\p{N}.,])(?:\d{1,2}\s*[-–]\s*)?\d{1,2}(?:st|nd|rd|th|er|º|°|\.)?\s+(?:(?:de|of)\s+)?(?:${months(["it","es","en","fr","de"])})(?!\p{L})`,"gu");
 // Only English puts the month first. "In May 12 people" is a count.
 const monthDay=new RegExp(String.raw`(?<!\p{L}|\b[Ii][mn]\s)(?:${months(["en"])})\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*[-–]\s*\d{1,2})?(?![\p{L}\p{N}]|[.,]\p{N}|\s*[%€])`,"gu");
-const measured=(text:string)=>/\p{N}/u.test(text.replace(years,"").replace(dayMonth,"").replace(monthDay,""));
+// The mark for a year keeps "By May 2026 12 people" from reading as May 12.
+const measured=(text:string)=>/\p{N}/u.test(text.replace(years,"·").replace(dayMonth,"").replace(monthDay,""));
 
 export function matchText(c:Claim, query:string, source:string, filter:typeof filters[number], marked:boolean, sources:Article[]=[]) {
   const count = new Set(c.sources).size;

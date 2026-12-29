@@ -169,6 +169,10 @@ it("explains partial words, hyphens and phrases in the original spelling",()=>{
   expect(hit('headline:"ecco perche"')).toEqual([true,"ecco perche\u0301"]);
   expect(hit('"l\'officina di forli"')).toEqual([false,"l’oﬃcina di Forlì"]);
   expect(searchHit({...event,sources:[]},"perch")).toMatchObject({title:false,word:"perch",before:"Ecco  ",after:"é l’oﬃcina di Forlì chiude"});
+  // One part of a hyphenated term does not make a title match.
+  const toll={...story,title:"19 morti a Roma",summary:"Un focolaio di covid-19",sources:[]};
+  expect(searchHit(toll,"covid-19")).toMatchObject({title:false,word:"covid-19"});
+  expect(searchHit({...toll,title:"Covid, 19 morti a Roma"},"covid-19")).toMatchObject({title:true,word:"Covid"});
   expect(hit("or")).toBeUndefined();
   expect(hit("origin:ansa")).toBeUndefined();
   expect(hit('"')).toBeUndefined();

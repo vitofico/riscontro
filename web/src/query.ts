@@ -260,7 +260,7 @@ function wanted(input:string) {
   if(prefix&&!["word:","headline:"].includes(prefix))return [];
   const value=key.slice(prefix?.length??0);
   const phrase=prefix==="headline:"||value.startsWith('"')?value.replace(/^"|"$/g,"").trim():undefined;
-  const parts=/^\d{4}-\d{2}-\d{2}$/.test(value)?[value]:[value,...value.split(/\p{Pd}+/u)];
+  const parts=/^\d{4}-\d{2}-\d{2}$/.test(value)?[value]:value.split(/\p{Pd}+/u).filter(Boolean);
   return [{input, prefix, value, phrase, parts}];
 }
 
@@ -284,8 +284,12 @@ export function searchHit(story:Story,query:string) {
       if(!found&&phrase===undefined&&prefix!=="word:"){
         found=tokens.find(t=>equivalents.get(value)?.includes(t.key));
         if(found)synonym=input;
-        else for(const part of parts)
-          found??=tokens.find(t=>t.key===part)??(part.length>2&&!/^\d+$/.test(part)?locate(field.text,part):undefined);
+        else{
+          const place=(part:string)=>tokens.find(t=>t.key===part)??(part.length>2&&!/^\d+$/.test(part)?locate(field.text,part):undefined);
+          // "19 dead" alone is no match for covid-19: every part has to be there.
+          const places=parts.map(place);
+          found=place(value)??(places.every(Boolean)?places[0]:undefined);
+        }
       }
       if(!found)continue;
       const {at,word}=found, end=at+word.length;
