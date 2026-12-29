@@ -26,6 +26,7 @@ pub struct Database {
     pub reader_ceiling: i32,
     pub spending: Option<crate::spending::Ceilings>,
     last_edition: std::sync::Arc<tokio::sync::Mutex<refresh::LastEdition>>,
+    pub(crate) published: std::sync::Arc<std::sync::Mutex<crate::catalogue::Published>>,
 }
 
 #[derive(Deserialize)]
@@ -132,6 +133,7 @@ impl Database {
             scheduling: false,
             draining: Default::default(),
             last_edition: Default::default(),
+            published: Default::default(),
         }
     }
     pub(crate) async fn connect(&self) -> Result<Client> {
@@ -363,10 +365,14 @@ impl Database {
             .await?;
         Ok(rows.into_iter().map(|row| row.get(0)).collect())
     }
-    pub async fn ready(&self) -> Result<bool> {
-        let row = self
-            .connect()
-            .await?
+    /// The caller keeps the connection for the next probe. A failure or a
+    /// timeout drops it.
+    pub async fn ready(&self, held: &mut Option<Client>) -> Result<bool> {
+        let db = match held.take() {
+            Some(client) if !client.is_closed() => client,
+            _ => self.connect().await?,
+        };
+        let row = db
             .query_one(
                 "SELECT EXISTS (SELECT 1 FROM reports WHERE lang='it')
             AND EXISTS (SELECT 1 FROM reports WHERE lang='es')
@@ -377,6 +383,7 @@ impl Database {
                 &[&self.live],
             )
             .await?;
+        *held = Some(db);
         Ok(row.get(0))
     }
     pub async fn schedule(&self, owner: &str, lang: &str, hour: Option<i32>) -> Result<()> {
@@ -392,10 +399,8 @@ impl Database {
         }
         Ok(())
     }
-    pub async fn scheduled(&self, owner: &str) -> Result<Option<Value>> {
-        Ok(self
-            .connect()
-            .await?
+    pub async fn scheduled(&self, db: &Client, owner: &str) -> Result<Option<Value>> {
+        Ok(db
             .query_opt(
                 "SELECT jsonb_strip_nulls(jsonb_build_object('lang',lang,'hour',hour_utc,'outcome',outcome,
                     'active',$2::boolean,'attemptedAt',attempted_at,'completedAt',completed_at,'prepared',prepared,'skipped',skipped))
@@ -407,6 +412,19 @@ impl Database {
     }
     pub async fn events(&self, lang: &str) -> Result<Vec<Event>> {
         self.reports(&self.connect().await?, lang, None).await
+    }
+    /// Names the current publication, and changes with every refresh. Nothing
+    /// when the last one is more than a day old.
+    pub(crate) async fn revision(&self, client: &Client) -> Result<Option<String>> {
+        Ok(client
+            .query_opt(
+                "SELECT encode(basis,'hex')||' '||verified_at FROM publication
+                 WHERE verified_at>now()-interval '24 hours'
+                 AND EXISTS (SELECT 1 FROM articles WHERE seen_at>now()-interval '24 hours' AND data->>'social' IS DISTINCT FROM 'true')",
+                &[],
+            )
+            .await?
+            .map(|row| row.get(0)))
     }
     pub(crate) async fn reports(
         &self,
@@ -478,8 +496,13 @@ impl Database {
         };
         digest.iter().map(|b| format!("{b:02x}")).collect()
     }
-    pub async fn hydrate(&self, owner: &str, events: &mut [Event], lang: &str) -> Result<Budget> {
-        let db = self.connect().await?;
+    pub async fn hydrate(
+        &self,
+        db: &Client,
+        owner: &str,
+        events: &mut [Event],
+        lang: &str,
+    ) -> Result<Budget> {
         db.execute(
             "INSERT INTO readers(id) VALUES ($1) ON CONFLICT DO NOTHING",
             &[&owner],
@@ -903,7 +926,9 @@ mod tests {
             .await
             .unwrap();
         let mut list = vec![event.clone()];
-        db.hydrate(&owner, &mut list, "it").await.unwrap();
+        db.hydrate(&db.connect().await.unwrap(), &owner, &mut list, "it")
+            .await
+            .unwrap();
         assert!(list[0].claims.is_empty());
         assert!(matches!(
             db.reserve(&owner, &event, "it", true, true).await,
@@ -918,7 +943,9 @@ mod tests {
             .execute(insert, &[&owner, &current, &original])
             .await
             .unwrap();
-        db.hydrate(&owner, &mut list, "it").await.unwrap();
+        db.hydrate(&db.connect().await.unwrap(), &owner, &mut list, "it")
+            .await
+            .unwrap();
         assert_eq!(json!(list[0].claims), original);
         let Reservation::Cached(claims) =
             db.reserve(&owner, &event, "it", true, false).await.unwrap()
@@ -934,7 +961,9 @@ mod tests {
                 .execute(insert, &[&owner, &current, &malformed])
                 .await
                 .unwrap();
-            db.hydrate(&owner, &mut list, "it").await.unwrap();
+            db.hydrate(&db.connect().await.unwrap(), &owner, &mut list, "it")
+                .await
+                .unwrap();
             assert!(list[0].claims.is_empty());
             assert!(!list[0].sources.is_empty());
         }
@@ -958,7 +987,9 @@ mod tests {
         let owner = Uuid::new_v4().to_string();
         let event = ingest::events("it").remove(0);
         let mut list = vec![event.clone()];
-        db.hydrate(&owner, &mut list, "it").await.unwrap();
+        db.hydrate(&db.connect().await.unwrap(), &owner, &mut list, "it")
+            .await
+            .unwrap();
         let Reservation::New(id) = db.reserve(&owner, &event, "it", false, true).await.unwrap()
         else {
             panic!()
@@ -1013,7 +1044,14 @@ mod tests {
         let b = Uuid::new_v4().to_string();
         let events = ingest::events("it");
         for owner in [&a, &b] {
-            db.hydrate(owner, &mut events.clone(), "it").await.unwrap();
+            db.hydrate(
+                &db.connect().await.unwrap(),
+                owner,
+                &mut events.clone(),
+                "it",
+            )
+            .await
+            .unwrap();
             db.budget(
                 owner,
                 Some(Limits {
@@ -1035,7 +1073,9 @@ mod tests {
         db.finish(id, Some(&events[0].claims)).await.unwrap();
         assert!(matches!(db.finish(id, None).await, Err(Error("conflict"))));
         let mut hydrated = vec![events[0].clone(), events[1].clone(), events[0].clone()];
-        db.hydrate(&a, &mut hydrated, "it").await.unwrap();
+        db.hydrate(&db.connect().await.unwrap(), &a, &mut hydrated, "it")
+            .await
+            .unwrap();
         assert_eq!(hydrated[0].claims.len(), events[0].claims.len());
         assert!(hydrated[1].claims.is_empty());
         assert_eq!(hydrated[2].claims.len(), events[0].claims.len());

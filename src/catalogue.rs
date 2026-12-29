@@ -3,7 +3,12 @@ use crate::{App, Database, Error, Reader, Result, types::Event};
 use axum::{Extension, Json, extract::State};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, io::Read, sync::OnceLock};
+use std::{
+    collections::{BTreeSet, HashMap},
+    io::Read,
+    sync::{Arc, OnceLock},
+};
+use tokio_postgres::Client;
 
 mod polls;
 pub(crate) use polls::{recent_articles, record_polls, save_articles};
@@ -190,43 +195,99 @@ impl Selection {
     }
 }
 
+/// Stories of the current publication, by language and muted outlets. Readers
+/// with the same choice share them, so keep nothing of a reader in here.
+#[derive(Default)]
+pub(crate) struct Published {
+    revision: String,
+    editions: HashMap<(String, BTreeSet<String>), Arc<Vec<Event>>>,
+}
+
+impl Published {
+    /// Each edition takes several megabytes.
+    const LIMIT: usize = 4;
+
+    fn get(&self, revision: &str, lang: &str, muted: &BTreeSet<String>) -> Option<Arc<Vec<Event>>> {
+        if self.revision != revision {
+            return None;
+        }
+        self.editions.get(&(lang.into(), muted.clone())).cloned()
+    }
+
+    fn keep(&mut self, revision: String, lang: &str, muted: &BTreeSet<String>, events: Vec<Event>) {
+        if self.revision != revision || self.editions.len() >= Self::LIMIT {
+            self.revision = revision;
+            self.editions.clear();
+        }
+        self.editions
+            .insert((lang.into(), muted.clone()), events.into());
+    }
+}
+
 impl Database {
     pub async fn selected(
         &self,
         reader: &str,
         lang: &str,
     ) -> Result<(Vec<Event>, Option<Selection>)> {
-        let (mut events, selection) = self.visible(reader, lang, None).await?;
-        if selection.is_some() {
-            crate::episodes::annotate(&mut events);
-        }
-        Ok((events, selection))
+        self.selected_on(&self.connect().await?, reader, lang).await
     }
 
-    async fn visible(
+    pub async fn selected_on(
         &self,
+        db: &Client,
         reader: &str,
         lang: &str,
-        ids: Option<&[&str]>,
     ) -> Result<(Vec<Event>, Option<Selection>)> {
-        let db = self.connect().await?;
-        let mut events = self.reports(&db, lang, ids).await?;
+        let Some(selection) = self.selection(db, reader).await? else {
+            return Ok((self.reports(db, lang, None).await?, None));
+        };
+        // Read the revision first. If a publication follows in between, its
+        // stories are kept under the old one and the next request reads again.
+        let revision = self.revision(db).await?;
+        if let Some(revision) = &revision {
+            let kept = self
+                .published
+                .lock()
+                .unwrap()
+                .get(revision, lang, &selection.muted);
+            if let Some(events) = kept {
+                return Ok((Vec::clone(&events), Some(selection)));
+            }
+        }
+        let mut events = self.reports(db, lang, None).await?;
+        selection.filter(&mut events, lang);
+        crate::episodes::annotate(&mut events);
+        // An edition that expires in between reads as empty. Never keep that.
+        if let Some(revision) = revision
+            && !events.is_empty()
+        {
+            let mut published = self.published.lock().unwrap();
+            published.keep(revision, lang, &selection.muted, events.clone());
+        }
+        Ok((events, Some(selection)))
+    }
+
+    async fn selection(&self, db: &Client, reader: &str) -> Result<Option<Selection>> {
         if !self.live {
-            return Ok((events, None));
+            return Ok(None);
         }
         let row = db
             .query_opt("SELECT muted FROM readers WHERE id=$1", &[&reader])
             .await?;
         let muted = row.map(|r| r.get::<_, Vec<String>>(0)).unwrap_or_default();
-        let selection = Selection::new(muted.into_iter().collect())?;
-        selection.filter(&mut events, lang);
-        Ok((events, Some(selection)))
+        Selection::new(muted.into_iter().collect()).map(Some)
     }
 
     /// Named stories with this reader's sources. Links to stories outside
     /// `ids` and episodes are left out.
     pub async fn stories(&self, reader: &str, lang: &str, ids: &[&str]) -> Result<Vec<Event>> {
-        Ok(self.visible(reader, lang, Some(ids)).await?.0)
+        let db = self.connect().await?;
+        let mut events = self.reports(&db, lang, Some(ids)).await?;
+        if let Some(selection) = self.selection(&db, reader).await? {
+            selection.filter(&mut events, lang);
+        }
+        Ok(events)
     }
 
     pub async fn for_reader(&self, reader: &str, lang: &str) -> Result<Vec<Event>> {
@@ -250,14 +311,13 @@ impl Database {
         self.social(&allowed, after).await
     }
 
-    pub async fn usage_stats(&self, reader: &str) -> Result<Value> {
-        let db = self.connect().await?;
+    pub async fn usage_stats(&self, db: &Client, reader: &str) -> Result<Value> {
         let row=db.query_one(
             "SELECT COALESCE((SELECT hits FROM cache_usage WHERE reader=$1 AND day=current_date),0)",
             &[&reader]).await?;
         let mut usage = json!({"cacheHits":row.get::<_,i64>(0)});
         if self.live {
-            usage["feeds"] = polls::status(&db, reader).await?;
+            usage["feeds"] = polls::status(db, reader).await?;
         }
         Ok(usage)
     }

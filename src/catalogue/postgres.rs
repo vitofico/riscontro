@@ -112,6 +112,40 @@ async fn source_isolation() {
         db.for_reader(&reader, "it").await.unwrap()[0].version,
         event.version
     );
+    publications(&db, &client, &reader, &event.id).await;
+}
+
+async fn publications(db: &Database, client: &Client, reader: &str, id: &str) {
+    let title = async || {
+        let events = db.for_reader(reader, "it").await.unwrap();
+        events.first().map(|e| e.title.clone())
+    };
+    let publish = async |age: &str| {
+        let sql = format!("UPDATE publication SET verified_at=clock_timestamp()-interval '{age}'");
+        client.batch_execute(&sql).await.unwrap();
+    };
+    let first = title().await;
+    assert!(first.is_some());
+    client
+        .execute(
+            "UPDATE reports SET evidence=jsonb_set(evidence,'{title}','\"Nuova\"') WHERE id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap();
+    // Stories are read again only with the next publication.
+    assert_eq!(title().await, first);
+    publish("0 hours").await;
+    assert_eq!(title().await.as_deref(), Some("Nuova"));
+    publish("25 hours").await;
+    assert_eq!(title().await, None);
+    publish("1 hour").await;
+    assert_eq!(title().await.as_deref(), Some("Nuova"));
+    client
+        .batch_execute("UPDATE articles SET seen_at=now()-interval '25 hours'")
+        .await
+        .unwrap();
+    assert_eq!(title().await, None);
 }
 
 async fn collection(db: &Database, reader: &str, other: &str) {
@@ -120,7 +154,7 @@ async fn collection(db: &Database, reader: &str, other: &str) {
     record_polls(&client, std::slice::from_ref(&poll))
         .await
         .unwrap();
-    let stats = db.usage_stats(other).await.unwrap();
+    let stats = db.usage_stats(&client, other).await.unwrap();
     let mut unchanged = poll.clone();
     unchanged["stats"]["status"] = json!("unchanged");
     unchanged["stats"]["receivedBytes"] = json!(0);
@@ -130,7 +164,7 @@ async fn collection(db: &Database, reader: &str, other: &str) {
             .await
             .unwrap();
     }
-    assert_eq!(db.usage_stats(other).await.unwrap(), stats);
+    assert_eq!(db.usage_stats(&client, other).await.unwrap(), stats);
     assert_eq!(
         client
             .query_one(
@@ -143,7 +177,10 @@ async fn collection(db: &Database, reader: &str, other: &str) {
         "1"
     );
     assert!(stats["feeds"][0]["snapshotAt"].is_string());
-    assert_eq!(db.usage_stats(reader).await.unwrap()["feeds"], json!([]));
+    assert_eq!(
+        db.usage_stats(&client, reader).await.unwrap()["feeds"],
+        json!([])
+    );
     assert_eq!(
         client
             .query_one(
@@ -195,19 +232,21 @@ async fn collection(db: &Database, reader: &str, other: &str) {
     }
     let failure = json!({"key":"test","ids":[],"success":false,"stats":{"outlet":"DIRE","status":"transport"}});
     record_polls(&client, &[failure]).await.unwrap();
-    let failed = db.usage_stats(other).await.unwrap();
+    let failed = db.usage_stats(&client, other).await.unwrap();
     assert!(failed["feeds"][0]["lastSuccess"].is_string());
     let empty =
         json!({"key":"test","ids":[],"success":false,"stats":{"outlet":"DIRE","status":"empty"}});
     record_polls(&client, &[empty]).await.unwrap();
-    let status = db.usage_stats(other).await.unwrap();
+    let status = db.usage_stats(&client, other).await.unwrap();
     assert!(status["feeds"][0]["lastPollOk"].is_string());
     assert!(status["feeds"][0]["outage"].is_string());
     record_polls(&client, &[poll]).await.unwrap();
-    assert!(db.usage_stats(other).await.unwrap()["feeds"][0]["recoverySeconds"].is_number());
+    assert!(
+        db.usage_stats(&client, other).await.unwrap()["feeds"][0]["recoverySeconds"].is_number()
+    );
     assert!(client.query_one("SELECT (stats->'daily'->(stats->>'day')->>'polls')::int>=6 FROM feed_status WHERE feed_key='test'",&[]).await.unwrap().get::<_,bool>(0));
     assert_eq!(
-        db.usage_stats(other).await.unwrap()["feeds"][0]["status"],
+        db.usage_stats(&client, other).await.unwrap()["feeds"][0]["status"],
         "ok"
     );
     let mut a = crate::types::Source {

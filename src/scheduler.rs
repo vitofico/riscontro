@@ -269,7 +269,7 @@ mod tests {
             .get(0);
         for lang in ["fr", "de"] {
             db.schedule(&reader, lang, Some(hour)).await.unwrap();
-            let saved = db.scheduled(&reader).await.unwrap().unwrap();
+            let saved = db.scheduled(&client, &reader).await.unwrap().unwrap();
             assert_eq!(saved["lang"], lang);
             assert_eq!(saved["hour"], hour);
             assert_eq!(saved["active"], false);

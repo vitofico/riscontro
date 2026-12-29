@@ -218,16 +218,20 @@ struct EditionResponse {
 
 impl App {
     async fn edition(&self, owner: &str, lang: &str) -> Result<EditionResponse> {
-        let (mut events, sources) = self.db.selected(owner, lang).await?;
+        let client = self.db.connect().await?;
+        let (mut events, sources) = self.db.selected_on(&client, owner, lang).await?;
+        // Posts have a time limit, which does not stop their query. On a shared
+        // connection it would hold up the others.
         let (budget, social, usage, schedule) = tokio::join!(
-            self.db.hydrate(owner, &mut events, lang),
+            self.db.hydrate(&client, owner, &mut events, lang),
             tokio::time::timeout(
                 Duration::from_secs(2),
                 self.db.leads(sources.as_ref(), None)
             ),
-            self.db.usage_stats(owner),
-            self.db.scheduled(owner),
+            self.db.usage_stats(&client, owner),
+            self.db.scheduled(&client, owner),
         );
+        drop(client);
         let social = social.ok().and_then(Result::ok);
         let budget = budget?;
         let (mut leads, social_next) = social.unwrap_or_default();
@@ -1121,9 +1125,16 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let health = app.db.clone();
     let (ready_tx, ready) = tokio::sync::watch::channel(None);
     workers.spawn(async move {
-        loop {
+        // Open a new connection every minute. A server that has none left for
+        // its readers must not count as ready.
+        let mut probe = None;
+        for round in 0u64.. {
+            if round.is_multiple_of(12) {
+                probe = None;
+            }
             let state =
-                tokio::time::timeout(std::time::Duration::from_secs(5), health.ready()).await;
+                tokio::time::timeout(std::time::Duration::from_secs(5), health.ready(&mut probe))
+                    .await;
             let ok_at = matches!(state, Ok(Ok(true))).then(std::time::Instant::now);
             if ready_tx.send(ok_at).is_err() {
                 break;
@@ -1266,7 +1277,9 @@ mod paid_requests {
         *calls.1.lock().unwrap() = Some(server.abort_handle());
         let db = Database::new(env::var("DATABASE_URL").unwrap(), base.clone());
         let owner = uuid::Uuid::new_v4().to_string();
-        db.hydrate(&owner, &mut [], "it").await.unwrap();
+        db.hydrate(&db.connect().await.unwrap(), &owner, &mut [], "it")
+            .await
+            .unwrap();
         let limits = Limits {
             limit: 100,
             automatic: 100,
