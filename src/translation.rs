@@ -8,6 +8,38 @@ use std::time::Duration;
 type Key = (String, String);
 type Texts = HashMap<Key, String>;
 
+/// Who waits for the texts. The worker answers readers before it goes on with
+/// background work, and never translates for a cached request.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Need {
+    Reader,
+    Background,
+    Cached,
+}
+
+/// How far a language is, in distinct texts.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Progress {
+    translated: usize,
+    withheld: usize,
+    pending: usize,
+    unsupported: usize,
+}
+
+impl Progress {
+    fn log(self, lang: &str) {
+        let Self {
+            translated,
+            withheld,
+            pending,
+            unsupported,
+        } = self;
+        eprintln!(
+            "Edition translation target={lang} translated={translated} withheld={withheld} pending={pending} unsupported={unsupported}"
+        );
+    }
+}
+
 fn supported(lang: &str) -> bool {
     crate::LANGUAGES.contains(&lang)
 }
@@ -113,7 +145,11 @@ fn worker() -> String {
     "http://127.0.0.1:53941/".into()
 }
 
-async fn translations(events: &[Event], lang: &str, warm: Option<usize>) -> Option<Texts> {
+async fn translations(
+    events: &[Event],
+    lang: &str,
+    warm: Option<usize>,
+) -> Option<(Texts, Progress)> {
     if !enabled() || !supported(lang) {
         return None;
     }
@@ -152,7 +188,11 @@ async fn translations(events: &[Event], lang: &str, warm: Option<usize>) -> Opti
                 let end = start + translation_page(&entries[start..], 0).end;
                 let Ok(Some(found)) = tokio::time::timeout_at(
                     deadline,
-                    checked_lookup(entries[start..end].to_vec(), &mut rejected_warm, true),
+                    checked_lookup(
+                        entries[start..end].to_vec(),
+                        &mut rejected_warm,
+                        Need::Cached,
+                    ),
                 )
                 .await
                 else {
@@ -164,27 +204,30 @@ async fn translations(events: &[Event], lang: &str, warm: Option<usize>) -> Opti
         }
         texts
     };
-    let (mut result, overflow) = tokio::join!(
-        checked_lookup(entries[page.clone()].to_vec(), &mut rejected, false),
+    let need = match warm {
+        Some(_) => Need::Background,
+        None => Need::Reader,
+    };
+    let (found, overflow) = tokio::join!(
+        checked_lookup(entries[page.clone()].to_vec(), &mut rejected, need),
         cached
     );
-    if !overflow.is_empty() {
-        result.get_or_insert_with(Texts::new).extend(overflow);
-    }
+    let mut texts = found.unwrap_or_default();
+    texts.extend(overflow);
     // A withheld text has an answer that failed the check. It will not improve
     // by waiting, so never report it as pending.
-    let translated = result.as_ref().map_or(0, Texts::len);
     let withheld = rejected.len() + rejected_warm.len();
-    eprintln!(
-        "Edition translation target={lang} translated={translated} withheld={withheld} pending={} unsupported={}",
-        total - translated - withheld,
-        events
+    let progress = Progress {
+        translated: texts.len(),
+        withheld,
+        pending: total - texts.len() - withheld,
+        unsupported: events
             .iter()
             .flat_map(|e| &e.sources)
             .filter(|s| !s.social && !supported(&s.lang))
-            .count()
-    );
-    result
+            .count(),
+    };
+    Some((texts, progress))
 }
 
 // Match on the public headline only. Keep successful translations through a
@@ -221,8 +264,12 @@ impl HeadlineCache {
             .collect();
         let deadline = tokio::time::Instant::now() + patience;
         let mut withheld = BTreeSet::new();
-        let mut cache_only = false;
-        while let Some(found) = checked_lookup(missing.clone(), &mut withheld, cache_only).await {
+        let mut need = if patience.is_zero() {
+            Need::Reader
+        } else {
+            Need::Background
+        };
+        while let Some(found) = checked_lookup(missing.clone(), &mut withheld, need).await {
             self.0.extend(found);
             missing.retain(|(from, _, text)| {
                 let key = (from.to_string(), text.to_string());
@@ -233,7 +280,7 @@ impl HeadlineCache {
                 break;
             }
             tokio::time::sleep_until(next).await;
-            cache_only = true;
+            need = Need::Cached;
         }
         sources
             .iter()
@@ -276,22 +323,29 @@ pub(crate) async fn present_leads(posts: &mut Vec<serde_json::Value>, lang: &str
     if lang != "it" {
         return;
     }
-    let texts = if enabled() {
-        let entries = posts
-            .iter()
-            .filter_map(|p| Some((p["lang"].as_str()?, lang, p["title"].as_str()?)))
-            .filter(|(from, _, title)| {
-                supported(from)
-                    && *from != lang
-                    && !title.is_empty()
-                    && title.chars().count() <= 1024
-            })
-            .collect();
-        lookup(entries).await.unwrap_or_default()
-    } else {
-        Texts::new()
-    };
+    let (texts, _) = lead_texts(posts, lang, Need::Reader).await;
     italian_leads(posts, &texts);
+}
+
+/// The translated titles of posts, and how many are still missing.
+async fn lead_texts(posts: &[serde_json::Value], lang: &str, need: Need) -> (Texts, usize) {
+    if !enabled() {
+        return Default::default();
+    }
+    let entries: BTreeSet<_> = posts
+        .iter()
+        .filter_map(|p| Some((p["lang"].as_str()?, lang, p["title"].as_str()?)))
+        .filter(|(from, _, title)| {
+            supported(from) && *from != lang && !title.is_empty() && title.chars().count() <= 1024
+        })
+        .collect();
+    let total = entries.len();
+    let mut withheld = BTreeSet::new();
+    let texts = checked_lookup(entries.into_iter().collect(), &mut withheld, need)
+        .await
+        .unwrap_or_default();
+    let missing = total - texts.len() - withheld.len();
+    (texts, missing)
 }
 
 fn italian_leads(posts: &mut Vec<serde_json::Value>, texts: &Texts) {
@@ -338,13 +392,18 @@ fn translated_posts_preserve_links_and_drop_missing_translations() {
 }
 
 async fn lookup(entries: BTreeSet<(&str, &str, &str)>) -> Option<Texts> {
-    checked_lookup(entries.into_iter().collect(), &mut BTreeSet::new(), false).await
+    checked_lookup(
+        entries.into_iter().collect(),
+        &mut BTreeSet::new(),
+        Need::Reader,
+    )
+    .await
 }
 
 async fn checked_lookup(
     entries: Vec<(&str, &str, &str)>,
     rejected: &mut BTreeSet<(String, String)>,
-    cache_only: bool,
+    need: Need,
 ) -> Option<Texts> {
     if entries.is_empty() {
         return None;
@@ -358,11 +417,12 @@ async fn checked_lookup(
     async fn request(
         client: &reqwest::Client,
         entries: &[(&str, &str, &str)],
-        poll: bool,
+        need: Need,
     ) -> Option<(Vec<Option<String>>, bool)> {
         let mut res = client
             .post(worker())
-            .header("X-Cache-Only", if poll { "1" } else { "0" })
+            .header("X-Cache-Only", i32::from(need == Need::Cached))
+            .header("X-Background", i32::from(need == Need::Background))
             .json(entries)
             .send()
             .await
@@ -386,12 +446,12 @@ async fn checked_lookup(
     }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     let (mut results, pending) =
-        tokio::time::timeout_at(deadline, request(&client, &entries, cache_only))
+        tokio::time::timeout_at(deadline, request(&client, &entries, need))
             .await
             .ok()??;
     // The worker continues translating after returning a partial response.
     // Retry only missing positions. Cache-only reads cannot enqueue duplicates.
-    if pending && !cache_only {
+    if pending && need != Need::Cached {
         let missing: Vec<_> = results
             .iter()
             .enumerate()
@@ -400,7 +460,7 @@ async fn checked_lookup(
         for indices in missing.chunks(32).take(2) {
             let rows: Vec<_> = indices.iter().map(|&i| entries[i]).collect();
             let Ok(Some((partial, _))) =
-                tokio::time::timeout_at(deadline, request(&client, &rows, true)).await
+                tokio::time::timeout_at(deadline, request(&client, &rows, Need::Cached)).await
             else {
                 break;
             };
@@ -576,7 +636,7 @@ pub(crate) async fn source_reading<'a>(
                 .map(|(s, t, _)| (s.lang.as_str(), lang, *t))
                 .collect(),
             &mut rejected,
-            false,
+            Need::Reader,
         )
         .await
         .unwrap_or_default()
@@ -825,7 +885,7 @@ pub(crate) async fn citations(
     );
     let mut rejected = BTreeSet::new();
     let Some(translations) =
-        checked_lookup(entries.into_iter().collect(), &mut rejected, false).await
+        checked_lookup(entries.into_iter().collect(), &mut rejected, Need::Reader).await
     else {
         return;
     };
@@ -853,7 +913,13 @@ fn compact_previews(events: &mut [Event]) {
 
 pub async fn present(events: &mut [Event], lang: &str) {
     compact_previews(events);
-    let texts = translations(events, lang, None).await.unwrap_or_default();
+    let texts = translations(events, lang, None)
+        .await
+        .map(|(texts, progress)| {
+            progress.log(lang);
+            texts
+        })
+        .unwrap_or_default();
     apply(events, lang, &texts);
     // The Italian edition must not fill a missing translated excerpt with
     // a foreign preview. Source details still contain the original wording.
@@ -945,26 +1011,81 @@ mod italian_edition {
 // Prepare all five presentations from the shared public feed. Per-reader
 // rendering still reconstructs context solely from the visible source set.
 pub async fn warm(db: crate::store::Database) {
-    let mut round: usize = 0;
+    let mut warm = Warm::default();
     loop {
-        if let Ok(mut events) = db.events("en").await
+        if let Ok(Some(revision)) = db.current_revision().await
+            && !warm.done(&revision).await
+            && let Ok(mut events) = db.events("en").await
             && !events.is_empty()
         {
             compact_previews(&mut events);
             let posts = db.social_posts().await.unwrap_or_default();
-            warm_round(&events, posts, round).await;
-            round = round.wrapping_add(1);
+            warm.round(revision, &events, &posts).await;
         }
         tokio::time::sleep(Duration::from_secs(90)).await;
     }
 }
 
-async fn warm_round(events: &[Event], mut posts: Vec<serde_json::Value>, round: usize) {
-    for target in crate::LANGUAGES {
-        let _ = translations(events, target, Some(round)).await;
-        // Only the Italian edition translates posts, and it hides the others.
-        present_leads(&mut posts, target).await;
+#[derive(Default)]
+struct Warm {
+    round: usize,
+    logged: HashMap<&'static str, Progress>,
+    /// The publication that the worker knows in every language, with one of
+    /// its texts.
+    complete: Option<(String, Option<(String, String)>)>,
+}
+
+impl Warm {
+    /// Whether nothing is left to prepare. The worker keeps translations in
+    /// memory only, so ask for one of them to notice a restart.
+    async fn done(&self, revision: &str) -> bool {
+        match &self.complete {
+            Some((known, sample)) if known == revision => match sample {
+                Some((from, title)) => {
+                    let entry = (from.as_str(), other(from), title.as_str());
+                    let mut withheld = BTreeSet::new();
+                    checked_lookup(vec![entry], &mut withheld, Need::Cached)
+                        .await
+                        .is_some_and(|texts| texts.len() + withheld.len() == 1)
+                }
+                None => true,
+            },
+            _ => false,
+        }
     }
+
+    async fn round(&mut self, revision: String, events: &[Event], posts: &[serde_json::Value]) {
+        let mut pending = 0;
+        for target in crate::LANGUAGES {
+            if let Some((_, progress)) = translations(events, target, Some(self.round)).await {
+                pending += progress.pending;
+                if self.logged.insert(target, progress) != Some(progress) {
+                    progress.log(target);
+                }
+            }
+        }
+        // Only the Italian edition translates posts, and it hides the others.
+        pending += lead_texts(posts, "it", Need::Background).await.1;
+        self.round = self.round.wrapping_add(1);
+        self.complete = (pending == 0).then(|| {
+            let sample = events
+                .iter()
+                .flat_map(|e| &e.sources)
+                .find(|s| {
+                    !s.social
+                        && supported(&s.lang)
+                        && !s.title.trim().is_empty()
+                        && s.title.chars().count() <= 1024
+                })
+                .map(|s| (s.lang.clone(), s.title.clone()));
+            (revision, sample)
+        });
+    }
+}
+
+/// A language that texts in `lang` are translated to.
+fn other(lang: &str) -> &'static str {
+    if lang == "it" { "en" } else { "it" }
 }
 
 #[cfg(test)]
@@ -982,10 +1103,10 @@ mod fake_worker {
 
     type Row = (String, String, String);
 
-    /// Run `work` against a loopback worker whose `reply` sees whether the
-    /// call may only read the cache, and the requested rows.
+    /// Run `work` against a loopback worker whose `reply` sees who asks and
+    /// the requested rows.
     async fn with<T>(
-        reply: impl Fn(bool, &[Row]) -> Vec<Option<String>> + Send + Sync + 'static,
+        reply: impl Fn(Need, &[Row]) -> Vec<Option<String>> + Send + Sync + 'static,
         work: impl Future<Output = T>,
     ) -> T {
         let reply = Arc::new(reply);
@@ -993,7 +1114,12 @@ mod fake_worker {
             "/",
             post(move |headers: HeaderMap, Json(rows): Json<Vec<Row>>| {
                 let reply = reply.clone();
-                async move { Json(reply(headers["x-cache-only"] == "1", &rows)) }
+                let need = match (&headers["x-cache-only"], &headers["x-background"]) {
+                    (cached, _) if cached == "1" => Need::Cached,
+                    (_, background) if background == "1" => Need::Background,
+                    _ => Need::Reader,
+                };
+                async move { Json(reply(need, &rows)) }
             }),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1019,8 +1145,8 @@ mod fake_worker {
         let start = Instant::now();
         let calls = Arc::new(Mutex::new(Vec::new()));
         let seen = calls.clone();
-        let reply = move |cache_only: bool, rows: &[Row]| {
-            seen.lock().unwrap().push((cache_only, rows.len()));
+        let reply = move |need: Need, rows: &[Row]| {
+            seen.lock().unwrap().push((need, rows.len()));
             rows.iter()
                 .map(|(_, _, text)| match text.as_str() {
                     "Titolo quick" => Some("Quick".into()),
@@ -1043,8 +1169,11 @@ mod fake_worker {
         // Only the first call of each update may queue work, and an answered
         // headline is never asked for again.
         let calls = calls.lock().unwrap();
-        assert_eq!(calls[..3], [(false, 3), (false, 2), (true, 1)]);
-        assert!(calls[2..].iter().all(|call| *call == (true, 1)));
+        assert_eq!(
+            calls[..3],
+            [(Need::Reader, 3), (Need::Background, 2), (Need::Cached, 1)]
+        );
+        assert!(calls[2..].iter().all(|call| *call == (Need::Cached, 1)));
     }
 
     #[tokio::test]
@@ -1052,19 +1181,60 @@ mod fake_worker {
         let posts = vec![serde_json::json!({"lang":"en","title":"New study"})];
         // Like the real worker, answer from the cache what was asked before.
         let cache = Mutex::new(BTreeSet::new());
-        let reply = move |_: bool, rows: &[Row]| {
+        let reply = move |_: Need, rows: &[Row]| {
             rows.iter()
                 .map(|row| (!cache.lock().unwrap().insert(row.clone())).then(|| "Studio".into()))
                 .collect()
         };
         let mut visible = posts.clone();
         with(reply, async {
-            warm_round(&[], posts, 0).await;
+            Warm::default().round("a".into(), &[], &posts).await;
             present_leads(&mut visible, "it").await;
         })
         .await;
         assert_eq!(visible.len(), 1);
         assert_eq!(visible[0]["title"], "Studio");
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_edition_is_prepared_once() {
+        let cache = Arc::new(Mutex::new(BTreeSet::new()));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let (known, seen) = (cache.clone(), calls.clone());
+        let reply = move |need: Need, rows: &[Row]| {
+            seen.lock().unwrap().push((need, rows.len()));
+            let mut known = known.lock().unwrap();
+            rows.iter()
+                .map(|row| {
+                    let ready = known.contains(row);
+                    if need != Need::Cached {
+                        known.insert(row.clone());
+                    }
+                    ready.then(|| format!("{} {}", row.2, row.1))
+                })
+                .collect()
+        };
+        let events = [Event {
+            sources: vec![headline("a"), headline("b")],
+            ..Default::default()
+        }];
+        let calls = || std::mem::take(&mut *calls.lock().unwrap());
+        with(reply, async {
+            let mut warm = Warm::default();
+            for complete in [false, true] {
+                assert!(!warm.done("one").await);
+                warm.round("one".into(), &events, &[]).await;
+                assert_eq!(warm.complete.is_some(), complete);
+                assert_eq!(calls(), [(Need::Background, 2); 4]);
+            }
+            assert!(warm.done("one").await);
+            assert_eq!(calls(), [(Need::Cached, 1)]);
+            assert!(!warm.done("two").await);
+            // The worker lost its memory in a restart.
+            cache.lock().unwrap().clear();
+            assert!(!warm.done("one").await);
+        })
+        .await;
     }
 }
 

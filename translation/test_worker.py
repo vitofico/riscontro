@@ -2,10 +2,14 @@ from collections import OrderedDict
 from contextlib import redirect_stdout
 from hashlib import sha256
 from io import BytesIO, StringIO
+from itertools import count
 from pathlib import Path
+from queue import PriorityQueue
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 import worker
 
@@ -27,7 +31,6 @@ class WorkerTest(unittest.TestCase):
                                           "Asks those who will not go to vote"))
 
     def test_negation_retry_is_bounded_and_rechecked(self):
-        from types import SimpleNamespace
         processor = SimpleNamespace(encode=lambda t, **kw: [t], decode=lambda tokens: tokens[0])
         attempts = []
         def predict(batch, beam_size, **kw):
@@ -304,6 +307,39 @@ class WorkerTest(unittest.TestCase):
             worker.process((("de", "it", "eins"), ("en", "it", "one")))
             self.assertEqual([value for value, _ in cache.values()], ["ONE"])
         self.assertEqual(output.getvalue(), "Translation failed de_it RuntimeError batches=1\n")
+
+    def test_a_reader_overtakes_background_work(self):
+        reader = (("en", "it", "one"), ("en", "de", "text 40"))
+        background = tuple(("en", "de", f"text {i}") for i in range(96))
+        batches = []
+        def translate(source, target, batch):
+            if not batches:
+                worker.PENDING.add((False, reader))
+                worker.QUEUE.put((False, 2, reader))
+            batches.append((target, len(batch)))
+            return [text.upper() for text in batch]
+        with (patch("worker.via_english", translate), patch.object(worker, "CACHE", OrderedDict()) as cache,
+              patch.object(worker, "PENDING", {(True, background)}) as pending):
+            worker.run(True, 1, background)
+            self.assertEqual(len(cache), 97)
+            self.assertEqual(pending, set())
+        # The text that both asked for is translated once.
+        self.assertEqual(batches, [("de", 32), ("it", 1), ("de", 1), ("de", 31), ("de", 32)])
+
+    def test_the_same_texts_can_wait_for_a_reader_and_for_the_background(self):
+        body = json.dumps([["en", "it", "one"]])
+        def post(**headers):
+            handler = SimpleNamespace(
+                connection=Mock(), path="/", rfile=BytesIO(body.encode()), wfile=BytesIO(),
+                headers={"Content-Length": len(body), **{k.replace("_", "-"): v for k, v in headers.items()}},
+                send_response=Mock(), send_header=Mock(), end_headers=Mock())
+            worker.Handler.do_POST(handler)
+        with (patch.object(worker, "QUEUE", PriorityQueue()) as queue, patch.object(worker, "PENDING", set()),
+              patch.object(worker, "CACHE", OrderedDict()), patch("worker.time.sleep"),
+              patch("worker.time.monotonic", side_effect=count())):
+            for headers in ({"X_Background": "1"}, {"X_Background": "1"}, {}, {}):
+                post(**headers)
+            self.assertEqual([queue.get()[0] for _ in range(queue.qsize())], [False, True])
 
     def test_cache_forgets_only_unused_translations(self):
         hour = 3600

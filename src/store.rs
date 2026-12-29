@@ -413,6 +413,9 @@ impl Database {
     pub async fn events(&self, lang: &str) -> Result<Vec<Event>> {
         self.reports(&self.connect().await?, lang, None).await
     }
+    pub(crate) async fn current_revision(&self) -> Result<Option<String>> {
+        self.revision(&self.connect().await?).await
+    }
     /// Names the current publication, and changes with every refresh. Nothing
     /// when the last one is more than a day old.
     pub(crate) async fn revision(&self, client: &Client) -> Result<Option<String>> {
