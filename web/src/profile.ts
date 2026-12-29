@@ -103,7 +103,7 @@ export function threadIds(story: Story) {
     ),
   ];
 }
-export function follows(profile: Profile, story: Story, now = Date.now()) {
+function follows(profile: Profile, story: Story, now = Date.now()) {
   return (
     activeThread(profile, story, now) || !!matchWatch(profile.watch, story,profile.watchRules,now)
   );

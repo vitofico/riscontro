@@ -63,6 +63,16 @@ pub(super) struct LastEdition {
     published: Option<([u8; 32], i64)>,
 }
 
+// Grouping holds a CPU for a noticeable time. Let page requests continue on
+// another thread, even where the runtime has a single worker.
+pub(super) fn busy<T>(work: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::current().runtime_flavor() {
+        RuntimeFlavor::CurrentThread => work(),
+        _ => tokio::task::block_in_place(work),
+    }
+}
+
 // Reset on every process start. This forces a rebuild after a code upgrade,
 // even if an earlier version used the same feed and embedding data.
 impl LastEdition {
@@ -99,7 +109,7 @@ impl LastEdition {
         let mut baseline = None;
         let mut count = 0;
         for lang in crate::LANGUAGES {
-            let events = edition(lang);
+            let events = busy(|| edition(lang));
             let current = graph(&events)?;
             if let Some(first) = baseline.as_ref() {
                 if first != &current {

@@ -19,6 +19,10 @@ internal fun Story.publicationMillis() =
             LocalDate.parse(date).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
         }.getOrDefault(Long.MIN_VALUE)
 
+// Sort selectors run on every comparison, so parse each publication time once.
+internal fun List<Story>.newestFirst() =
+    map { it to it.publicationMillis() }.sortedByDescending { it.second }.map { it.first }
+
 private val space = Regex("\\s+")
 
 // Estimate only the text available inside Riscontro. Linked newspaper pages

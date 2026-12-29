@@ -66,7 +66,7 @@ internal fun refineEdition(base: List<Story>, profile: Profile, filters: Refinem
     }
     return when (filters.sort) {
         EditionSort.DEFAULT -> matches
-        EditionSort.NEWEST -> matches.map { it to it.publicationMillis() }.sortedByDescending { it.second }.map { it.first }
+        EditionSort.NEWEST -> matches.newestFirst()
         EditionSort.SHORTEST -> matches.map { it to it.cardSeconds() }.sortedBy { it.second }.map { it.first }
     }
 }
@@ -91,7 +91,6 @@ private fun EditionPicker(label: String, choices: List<String>, current: String,
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EditionFilters(base: List<Story>, page: FrontPage, filters: Refinements,
     status: @Composable (Boolean) -> Unit = {}, change: (Refinements) -> Unit) {

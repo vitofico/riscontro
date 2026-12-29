@@ -175,7 +175,6 @@ private fun ArticleParagraph(claim: Claim, references: Map<String,Source>, actio
 }
 
 @Suppress("DEPRECATION")
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, actions: PassageActions?,
     sections: List<ReadingSection>, reports: List<Source>, extras: SourceExtras?,

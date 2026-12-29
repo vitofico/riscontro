@@ -1,9 +1,8 @@
 //! A second pass for reports about the same named event. A matching topic,
 //! two names, or a high vector score alone cannot trigger a merge here.
 use super::{Partition, Source, Terms, headline, matching};
-use crate::live::Index;
+use crate::live::{Index, normalized_title as normalized};
 use chrono::{DateTime, NaiveDate};
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 pub(in crate::live) mod semantic;
 
@@ -18,13 +17,6 @@ struct Signature {
     numbers: Terms,
     day: NaiveDate,
     time: Option<i64>,
-}
-
-fn normalized(word: &str) -> String {
-    word.to_lowercase()
-        .nfd()
-        .filter(|c| !is_combining_mark(*c))
-        .collect()
 }
 
 impl Signature {

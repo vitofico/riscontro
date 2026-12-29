@@ -18,7 +18,6 @@ export const signalCopy = {
     "none": "Nessuna notizia collegata trovata",
     "find": "Cerca altre notizie",
     "empty": "Nessun post trovato",
-    "reports": "Testate e documenti",
     "post": "Post originale"
   },
   "en": {
@@ -39,7 +38,6 @@ export const signalCopy = {
     "none": "No linked story found",
     "find": "Find other stories",
     "empty": "No posts found",
-    "reports": "Reports and documents",
     "post": "Original post"
   },
   "es": {
@@ -60,7 +58,6 @@ export const signalCopy = {
     "none": "Sin noticias relacionadas",
     "find": "Buscar otras noticias",
     "empty": "Sin publicaciones",
-    "reports": "Medios y documentos",
     "post": "Publicación original"
   },
   "fr": {
@@ -81,7 +78,6 @@ export const signalCopy = {
     "none": "Aucun article associé",
     "find": "Chercher d’autres articles",
     "empty": "Aucune publication",
-    "reports": "Articles et documents",
     "post": "Publication originale"
   },
   "de": {
@@ -102,7 +98,6 @@ export const signalCopy = {
     "none": "Kein passender Bericht",
     "find": "Weitere Berichte suchen",
     "empty": "Keine Beiträge",
-    "reports": "Berichte und Dokumente",
     "post": "Originalbeitrag"
   }
 };

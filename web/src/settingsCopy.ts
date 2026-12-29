@@ -141,14 +141,6 @@ const labels = {
     "Traduction automatique",
     "Maschinelle Übersetzung",
   ],
-  context: ["Contesto", "Context", "Contexto", "Contexte", "Kontext"],
-  original: [
-    "Testo originale",
-    "Original text",
-    "Texto original",
-    "Texte original",
-    "Originaltext",
-  ],
   noExcerpt: [
     "La fonte fornisce solo il titolo.",
     "The publisher supplied only a headline.",

@@ -55,10 +55,6 @@
   color: var(--green);
   max-width: 100%;
 }
-.watch-tags button span {
-  min-width: 0;
-  text-align: left;
-}
 .watch-tags button:hover,
 .listen button:hover {
   background: var(--mint);

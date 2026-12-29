@@ -10,7 +10,6 @@
     <string name="day_seven">7 jours</string>
     <string name="day_month">30 jours</string>
     <string name="new_stories">Nouveaux</string>
-    <string name="also_covered">Articles similaires</string>
     <string name="clear_reading">Effacer l’historique de lecture</string>
     <string name="updated_edition">↑ Voir la nouvelle édition</string>
     <plurals name="new_stories">

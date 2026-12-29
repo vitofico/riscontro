@@ -94,6 +94,11 @@ async fn source_isolation() {
         filtered["events"][0]["sources"].as_array().unwrap().len(),
         1
     );
+    let named = db.stories(&reader, "it", &[&event.id]).await.unwrap();
+    assert_eq!(named.len(), 1);
+    assert_eq!(json!(named[0].version), filtered["events"][0]["version"]);
+    assert_eq!(named[0].sources.len(), 1);
+    assert!(db.stories(&reader, "it", &["-"]).await.unwrap().is_empty());
     let unchanged = json!(app.edition(&other, "it").await.unwrap());
     assert_eq!(unchanged["sources"]["muted"], json!([]));
     assert_eq!(

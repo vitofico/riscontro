@@ -143,9 +143,6 @@ time {
   line-height: 1.4;
   color: var(--fade);
 }
-nav small {
-  margin-left: auto;
-}
 .layout {
   display: grid;
   grid-template-columns: 37% minmax(0, 1fr);
@@ -221,9 +218,6 @@ i {
   vertical-align: middle;
   border-radius: 50%;
   background: currentColor;
-}
-small i {
-  margin: 0 6px;
 }
 .thumb {
   width: 25%;
@@ -421,11 +415,6 @@ input {
     justify-content: space-between;
     gap: 0;
   }
-  nav small {
-    order: -1;
-    width: 100%;
-    margin: 10px 0 0;
-  }
   nav button {
     padding: 10px 0;
   }
@@ -521,8 +510,7 @@ input {
   border-radius: 20px;
   gap: 6px;
 }
-.actions button[aria-pressed="true"],
-.find button[aria-pressed="true"] {
+.actions button[aria-pressed="true"] {
   background: var(--mint);
   color: var(--green);
 }
@@ -611,10 +599,6 @@ input[type="checkbox"] {
   margin: 0;
 }
 .preferences button {
-  font-size: 14px;
-}
-.preferences h4 {
-  margin-bottom: 4px;
   font-size: 14px;
 }
 aside,
@@ -830,7 +814,6 @@ section[data-claim="disputed"] {
 .discovery { margin-block: 1rem; overflow-wrap: anywhere; }
 .discovery > summary { cursor: pointer; font-weight: 650; }
 .refine-reading > p { line-height: 1.55; }
-.refine-reading > p > * { display: block; margin-block: .35rem; }
 .refine-reading > form { display: flex; gap: .5rem; flex-wrap: wrap; }
 .refine-reading > form input { min-width: 0; width: 100%; flex: 1 1 13rem; }
 

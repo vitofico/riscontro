@@ -39,7 +39,11 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use std::{env, sync::Arc};
 use store::{Database, Limits, Mode};
-use tower_http::services::ServeDir;
+use tower_http::{
+    CompressionLevel,
+    compression::{Compression, CompressionLayer},
+    services::ServeDir,
+};
 use types::{Claim, Event};
 
 #[derive(Clone)]
@@ -206,7 +210,6 @@ struct EditionResponse {
     live: bool,
     managed: bool,
     social: Vec<Value>,
-    social_unavailable: bool,
     social_next: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     skipped: Vec<Value>,
@@ -227,7 +230,6 @@ impl App {
         );
         let social = social.ok().and_then(Result::ok);
         let budget = budget?;
-        let unavailable = social.is_none();
         let (mut leads, social_next) = social.unwrap_or_default();
         if self.db.live {
             tokio::join!(
@@ -247,7 +249,6 @@ impl App {
             route: self.connection.as_ref().map(|c| c.1.clone()),
             live: self.db.live,
             managed: self.managed.is_some(),
-            social_unavailable: unavailable,
             social: leads,
             social_next,
             skipped: Vec::new(),
@@ -431,7 +432,19 @@ async fn edition(
     let mut res = if unchanged {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        ([(header::CONTENT_TYPE, "application/json")], bytes).into_response()
+        // Compression hides the length that Android needs for its progress bar.
+        let size = bytes.len().to_string();
+        (
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (
+                    header::HeaderName::from_static("x-riscontro-size"),
+                    size.as_str(),
+                ),
+            ],
+            bytes,
+        )
+            .into_response()
     };
     res.headers_mut()
         .insert(header::ETAG, tag.parse().expect("hex etag"));
@@ -889,15 +902,16 @@ fn database(adapter: String) -> std::result::Result<Database, &'static str> {
     Ok(db)
 }
 
-fn operator_flag(name: &str) -> std::result::Result<bool, String> {
-    match env::var(name).as_deref() {
-        Ok("true") | Err(env::VarError::NotPresent) => Ok(true),
-        Ok("false") => Ok(false),
-        _ => Err(format!("{name} must be true or false")),
-    }
+type ManagedToken = std::result::Result<Option<Arc<String>>, &'static str>;
+
+// Read the file once. A later rotation or remount must not look like a missing
+// token to the headline index, which would discard its stored vectors.
+fn managed_token() -> ManagedToken {
+    static TOKEN: std::sync::LazyLock<ManagedToken> = std::sync::LazyLock::new(read_token);
+    TOKEN.clone()
 }
 
-fn managed_token() -> std::result::Result<Option<Arc<String>>, &'static str> {
+fn read_token() -> ManagedToken {
     let direct = env::var("SVINCOLO_TOKEN")
         .ok()
         .filter(|s| !s.trim().is_empty());
@@ -912,7 +926,6 @@ fn managed_token() -> std::result::Result<Option<Arc<String>>, &'static str> {
     if token.is_empty() || token.chars().any(char::is_control) {
         return Err("Invalid SVINCOLO_TOKEN_FILE contents");
     }
-    eprintln!("Managed credential loaded from file. Restart after rotation");
     Ok(Some(Arc::new(token.to_owned())))
 }
 
@@ -971,9 +984,12 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .parse()?;
 
     let managed = managed_token()?;
-    let schedule_enabled = operator_flag("SCHEDULE_ENABLED")?;
+    if env::var_os("SVINCOLO_TOKEN_FILE").is_some() {
+        eprintln!("Managed credential loaded from file. Restart after rotation");
+    }
+    let schedule_enabled = access::flag("SCHEDULE_ENABLED", true)?;
     let _ = briefing::defaults();
-    let auto_migrate = operator_flag("RISCONTRO_AUTO_MIGRATE")?;
+    let auto_migrate = access::flag("RISCONTRO_AUTO_MIGRATE", true)?;
     if managed.is_some() && connection.is_none() {
         return Err("Managed inference requires a route".into());
     }
@@ -1024,7 +1040,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         connection,
         managed,
     };
-    if app.db.live && std::env::var("RISCONTRO_LOCAL_TRANSLATION").as_deref() == Ok("true") {
+    if app.db.live && translation::enabled() {
         workers.spawn(translation::warm(app.db.clone()));
     }
     if app.db.live {
@@ -1083,7 +1099,12 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/reading-preview/{id}", get(native::preview))
         .route("/events/{id}/prepare-article", post(prepare_article))
         .route("/ask", post(survey::ask))
-        .route("/edition", get(edition))
+        // Session responses stay uncompressed. An edition is several megabytes
+        // of repetitive text, so the fastest level already saves most of it.
+        .route(
+            "/edition",
+            get(edition).layer(CompressionLayer::new().quality(CompressionLevel::Fastest)),
+        )
         .route("/leads", get(more_leads))
         .route("/prepare", post(prepare))
         .route("/me/budget", put(budget))
@@ -1092,7 +1113,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .with_state(app);
     let router = access
         .routes(api)
-        .fallback_service(ServeDir::new("web/dist"))
+        .fallback_service(Compression::new(ServeDir::new("web/dist")))
         .layer(axum::middleware::from_fn(access::security_headers))
         .route(
             "/revision",

@@ -74,8 +74,8 @@ internal class Api(
     private class Reply(val first: String, val cookie: Cookie?, val tag: String?, val unchanged: Boolean = false, val edition: Edition? = null)
 
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-    internal fun streamEdition(body: ResponseBody, call: Call? = null): Edition {
-        val total = body.contentLength()
+    internal fun streamEdition(body: ResponseBody, call: Call? = null, size: Long? = null): Edition {
+        val total = size ?: body.contentLength()
         var received = 0L
         var last = -2
         val stream = object : okio.ForwardingSource(body.source()) {
@@ -127,7 +127,8 @@ internal class Api(
             if ((response.body?.contentLength() ?: -1L) > ceiling) throw ResponseTooLarge(ceiling)
             if (editionRequest && response.isSuccessful) {
                 val tagValue = response.header("ETag")?.takeIf { it.length in 2..160 && it.all { c -> c.code in 32..126 } }
-                return Reply("", null, tagValue, edition = streamEdition(requireNotNull(response.body), call))
+                return Reply("", null, tagValue, edition = streamEdition(
+                    requireNotNull(response.body), call, response.header("X-Riscontro-Size")?.toLongOrNull()))
             }
             val source = response.body?.source()
             if (source?.request(ceiling + 1) == true) throw ResponseTooLarge(ceiling)

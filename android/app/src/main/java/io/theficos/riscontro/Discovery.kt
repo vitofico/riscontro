@@ -63,7 +63,6 @@ internal class StoryResearch {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SourceReading(items: List<ReadingItem>, sources: Map<String, Source>) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -110,7 +109,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
         val query = if (id == null) terms.trim() else ""
         val lang = locale
         scope.launch {
-            val continueReading: (suspend (Story) -> Unit)? = if (read && oneTap && story != null) {
+            val continueReading: (suspend (Story) -> Unit)? = if (read && oneTap) {
                 { found ->
                     val now = reader.state.value
                     if (!now.busy && now.snapshot.canReadPublic(story, snapshot) &&

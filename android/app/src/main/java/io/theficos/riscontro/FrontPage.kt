@@ -40,7 +40,6 @@ internal fun EditionStatus(refreshed: Long, live: Boolean, downloaded: Long = 0)
         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EditionHeading(day: LocalDate, since: LocalDate?, minutes: Int, onMinutes: (Int) -> Unit) {
     val locale = LocalReaderResources.current.configuration.locales[0]
@@ -108,7 +107,6 @@ internal fun UpdateMasthead(screen: Screen, filters: Refinements, dismissed: Set
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FeedControls(page: FrontPage, filters: Refinements, open: Boolean, toggle: () -> Unit, change: (Refinements) -> Unit) {
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -161,7 +159,6 @@ internal fun ContinueStory(story: Story, open: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StoryKicker(story: Story, state: ReadingState) {
     val colors = MaterialTheme.colorScheme

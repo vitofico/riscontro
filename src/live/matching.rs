@@ -430,9 +430,7 @@ pub(super) fn conflict(a: &Terms, b: &Terms) -> bool {
         || disjoint(a, b, PARTIES)
         || ((any(a, PEOPLE) && any(b, PARTIES) || any(b, PEOPLE) && any(a, PARTIES))
             && !common_actor(a, b)
-            && !a
-                .intersection(b)
-                .any(|s| specific(s) && !TOPICS.contains(&s.as_str())))
+            && !a.intersection(b).any(|s| specific(s)))
         || (a.contains("forecast") != b.contains("forecast")
             && a.iter().chain(b).any(|s| s.starts_with("percent:")))
         || STAGES.iter().any(|k| a.contains(*k) != b.contains(*k))
@@ -536,7 +534,7 @@ pub(super) fn rank(a: &Terms, b: &Terms, score: f32, mode: Mode) -> Option<usize
             || PEOPLE.contains(&w)
             || PARTIES.contains(&w)
             || w == "europe"
-            || (content(w) && !TOPICS.contains(&w))
+            || specific(w)
     });
     if !anchor && common < 2 {
         return None;

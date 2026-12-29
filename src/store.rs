@@ -313,9 +313,10 @@ impl Database {
             .into_iter()
             .map(|r| serde_json::from_value(r.get(0)).map_err(|_| Error("database")))
             .collect::<Result<Vec<Event>>>()?;
-        let catalogue = last
-            .days
-            .build_with_pivot(&sources, vectors, &previous, &pivot);
+        let catalogue = refresh::busy(|| {
+            last.days
+                .build_with_pivot(&sources, vectors, &previous, &pivot)
+        });
         let count = last
             .publish(&mut db, basis, |lang| catalogue.edition(lang))
             .await?;
@@ -375,16 +376,24 @@ impl Database {
             .map(|r| r.get(0)))
     }
     pub async fn events(&self, lang: &str) -> Result<Vec<Event>> {
+        self.reports(&self.connect().await?, lang, None).await
+    }
+    pub(crate) async fn reports(
+        &self,
+        client: &Client,
+        lang: &str,
+        ids: Option<&[&str]>,
+    ) -> Result<Vec<Event>> {
         if !crate::LANGUAGES.contains(&lang) {
             return Err(Error("invalid"));
         }
-        let client = self.connect().await?;
         let rows=client.query_raw(
             "SELECT evidence FROM reports WHERE lang=$1 AND (NOT $2 OR
              EXISTS (SELECT 1 FROM publication WHERE verified_at>now()-interval '24 hours')
              AND EXISTS (SELECT 1 FROM articles WHERE seen_at>now()-interval '24 hours' AND data->>'social' IS DISTINCT FROM 'true'))
+             AND ($3::text[] IS NULL OR id=ANY($3))
              ORDER BY position,id",
-            [&lang as &(dyn tokio_postgres::types::ToSql + Sync), &self.live],
+            [&lang as &(dyn tokio_postgres::types::ToSql + Sync), &self.live, &ids],
         ).await?;
         rows.map_ok(|row| {
             row.try_get::<_, tokio_postgres::types::Json<Event>>(0)

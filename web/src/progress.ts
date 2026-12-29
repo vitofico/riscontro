@@ -21,7 +21,7 @@ export function unfinished(profile: Profile, story: Story) {
   if (!profile.paused && pos?.version === story.version &&
     ![story.id,...(story.aliases ?? [])].some(id=>profile.read[id]?.at >= pos.at)) return pos;
 }
-export function readingTime(chars: number) {
+function readingTime(chars: number) {
   return Math.max(6000, Math.min(60000, chars * 28));
 }
 export function nextStep(ms: number, chars: number, end: boolean) {

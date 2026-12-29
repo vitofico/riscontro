@@ -908,7 +908,6 @@ async fn fetch_external(event: &Event, source: &Source, key: String) -> Option<V
             .filter(|w| w.len() >= 4)
             .cloned()
             .collect();
-        common.sort();
         common.sort_by_key(|s| std::cmp::Reverse(s.len()));
         if common.len() >= 2 {
             report.lookup_terms = common.into_iter().take(4).collect();

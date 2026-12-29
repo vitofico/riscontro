@@ -1,4 +1,3 @@
-import { client } from "./session";
 export type Language = "it" | "en" | "es" | "fr" | "de";
 export type Budget = {
   limit: number;
@@ -7,7 +6,7 @@ export type Budget = {
   prepared: number;
   reset: string;
 };
-export type ReadingSection = {
+type ReadingSection = {
   kind: "context" | "impact" | "timeline" | "comparison" | "uncertainty" | "figures" | "glossary" | "question" | "people";
   title: string;
   claims: Claim[];
@@ -130,7 +129,6 @@ export type Edition = {
   route: string | null;
 };
 
-export const api = client(null);
 export function filterStories(events: Story[], country: string) {
   if (country === "all") return events;
   return events.filter(

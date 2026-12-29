@@ -332,7 +332,7 @@ internal fun Snapshot.priority(story: Story): Int {
 
 internal fun Snapshot.ranked(now: Long): List<Story> {
     val events = edition?.events.orEmpty()
-    if (profile.chronological) return events.sortedByDescending { it.publicationMillis() }
+    if (profile.chronological) return events.newestFirst()
     val scores = events.associate { it.id to (
         (if (it.update(profile)) 10.0 else 0.0) +
             (if (it.country in profile.pins) 2.0 else 0.0) +
@@ -342,7 +342,8 @@ internal fun Snapshot.ranked(now: Long): List<Story> {
     val today = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
     fun grouped(items: List<Story>): List<Story> {
         if (profile.paused || profile.read.isEmpty() && profile.places.isEmpty() && checkpoints.isEmpty()) return items
-        return items.groupBy { it.reportKey() }.values.sortedByDescending { group -> group.maxOf { priority(it) } }.flatten()
+        return items.groupBy { it.reportKey() }.values.map { group -> group to group.maxOf { priority(it) } }
+            .sortedByDescending { it.second }.flatMap { it.first }
     }
     val pool = events.sortedByDescending { scores[it.id] }.toMutableList()
     val current = if (edition?.live == true) pool.filter { it.localDay() == today } else emptyList()
@@ -436,7 +437,7 @@ internal fun Snapshot.todayStories(now: Long): List<Story> {
     val live = edition?.live == true
     // Stable sort preserves personalization within each group and keeps the
     // current live day ahead of older articles, including multi-source ones.
-    return stories.sortedBy { story ->
-        (if (live && story.localDay() != today) 2 else 0) + (if (story.originCount >= 2) 0 else 1)
-    }
+    return stories.map { story ->
+        story to (if (live && story.localDay() != today) 2 else 0) + (if (story.originCount >= 2) 0 else 1)
+    }.sortedBy { it.second }.map { it.first }
 }

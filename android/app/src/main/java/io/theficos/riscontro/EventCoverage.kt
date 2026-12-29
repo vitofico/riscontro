@@ -84,7 +84,6 @@ internal fun CoverageLabel(group: Coverage, language: String) {
         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EventCoverage(story: Story, group: Coverage, language: String, open: (String) -> Unit) {
     val labels = EditionLabels(language)

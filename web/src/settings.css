@@ -175,7 +175,6 @@
   max-height: 30dvh;
   overflow: auto;
 }
-.settings-footer:empty,
 .settings-footer:not(:has(button)):not(:has(span:not(:empty))) {
   display: none;
 }

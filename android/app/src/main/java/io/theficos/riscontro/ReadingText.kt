@@ -37,7 +37,6 @@ internal class Citation(val marker: String, val open: () -> Unit)
 
 internal class PassageActions(val language: String, val draft: (String) -> Unit)
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReadingText(
     text: AnnotatedString, actions: PassageActions?, modifier: Modifier = Modifier,
