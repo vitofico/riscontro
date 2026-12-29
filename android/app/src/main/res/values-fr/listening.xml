@@ -11,4 +11,5 @@
     <string name="audio_quiet_voice">Réduire les annonces</string>
     <string name="audio_only_language">Langue de lecture uniquement</string>
     <string name="audio_extended_voice">Inclure les corrections, désaccords et incertitudes</string>
+    <string name="voice_settings_failed">Impossible d’ouvrir les paramètres vocaux. Cherchez la synthèse vocale dans les paramètres de votre appareil.</string>
 </resources>

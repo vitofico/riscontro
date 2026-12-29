@@ -21,6 +21,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.ResponseBody.Companion.toResponseBody
 
@@ -1401,6 +1402,7 @@ class ComparisonReaderTest {
             tap("Tone · Formal")
             expect("Formal")
             tap("Plain")
+            awaitText("Local voice · English")
             tap("Bruno")
             expect("Bruno (en-US)")
             tap("Alba (en-GB)")
@@ -1408,6 +1410,8 @@ class ComparisonReaderTest {
             tap("Filters")
             tap("Original language · All")
             expect("All")
+            tap("English")
+            awaitText("Original language · English")
         }
     }
 
@@ -1904,10 +1908,12 @@ class ComparisonReaderTest {
 
     @Test fun savingOfflineStaysQuietAndPending() {
         val attempts = java.util.concurrent.atomic.AtomicInteger()
-        for (failure in listOf(java.io.IOException("offline"), java.net.SocketTimeoutException()))
+        // Without an exception the server answers, but is in maintenance.
+        for (failure in listOf(java.io.IOException("offline"), java.net.SocketTimeoutException(), null))
             withReader("offline", sample(park).snapshot.copy(notifications = true, quiet = QuietHours(false), lastRefresh = 1), {
                 attempts.incrementAndGet()
-                throw failure
+                if (failure != null) throw failure
+                503 to "<html>"
             }) { reader, _ ->
                 val before = attempts.get()
                 reader.edit(Edit("saved", park.id, true)).join()
@@ -2024,5 +2030,219 @@ class ComparisonReaderTest {
                 await("a lower interest") { (reader.state.value.snapshot.interest[event[0].interestKey()]?.score ?: 0.0) < 0 }
             }
         }
+    }
+
+    private fun keepsScreenOn(scenario: ActivityScenario<MainActivity>): Boolean {
+        var result = false
+        fun any(view: android.view.View): Boolean = view.keepScreenOn ||
+            view is android.view.ViewGroup && (0 until view.childCount).any { any(view.getChildAt(it)) }
+        scenario.onActivity { result = any(it.window.decorView) }
+        return result
+    }
+
+    @Test fun narrationKeepsItsSpeedItsPlaceAndTheScreen() {
+        app.listeningPreferences().edit().clear().commit()
+        val long = park.copy(summary = "Riverside paths have reopened after months of careful work by the city gardeners. ".repeat(12))
+        val visible = mutableStateOf(true)
+        fun passage() = awaitText("Passage ").text.toString().substringAfter("Passage ").substringBefore(" /").toInt()
+        fun speed(label: String) {
+            tap("Queue and transcript")
+            tap(label)
+            tap("Close")
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                show(scenario) { Listen(listOf(long), "en", true) }
+                speed("1.5×")
+                scenario.recreate()
+                show(scenario) { if (visible.value) Listen(listOf(long), "en", true) }
+                awaitText("· 1.5×")
+                assertFalse(keepsScreenOn(scenario))
+                tap("Listen to briefing")
+                awaitText("Pause")
+                await("the second passage") { passage() > 1 }
+                assertTrue(keepsScreenOn(scenario))
+                tap("Pause")
+                awaitText("Resume")
+                assertFalse(keepsScreenOn(scenario))
+                val paused = passage()
+                speed("1.25×")
+                awaitText("· 1.25×")
+                assertEquals(paused, passage())
+                tap("Resume")
+                awaitText("Pause")
+                assertTrue(passage() >= paused)
+                assertTrue(keepsScreenOn(scenario))
+                capture("listening")
+                scenario.onActivity { visible.value = false }
+                awaitGone("Pause")
+                assertFalse(keepsScreenOn(scenario))
+            }
+            withReader("listening", sample(park).snapshot) { reader, _ ->
+                assertFalse(app.listeningPreferences().all.isEmpty())
+                reader.logout().join()
+                assertTrue(app.listeningPreferences().all.isEmpty())
+            }
+        } finally { app.listeningPreferences().edit().clear().commit() }
+    }
+
+    @Test fun readingToolsStayWhenTheyScrollOutOfView() {
+        val report = source
+        fun answer(text: String) = Answer(park.id, park.version, "en", "Read",
+            listOf(Claim("paragraph", text, listOf(report.id)), Claim("paragraph", "The bridge stays closed.", listOf(report.id))), article = true)
+        val current = mutableStateOf(answer("The park has reopened."))
+        lateinit var list: androidx.compose.foundation.lazy.LazyListState
+        lateinit var scope: kotlinx.coroutines.CoroutineScope
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val notes = mutableStateMapOf<String, String>()
+            show(scenario) {
+                list = androidx.compose.foundation.lazy.rememberLazyListState()
+                scope = rememberCoroutineScope()
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                    androidx.compose.foundation.lazy.LazyColumn(state = list) {
+                        item(key = "reading") {
+                            Exploration(park, current.value, mapOf(report.id to report), true, false, "", {}, {}, drafts = notes) { _, _, _ -> }
+                        }
+                        items(60) { androidx.compose.material3.Text("Row $it") }
+                    }
+                }
+            }
+            fun scroll(index: Int, offset: Int = 0) = scenario.onActivity { scope.launch { list.scrollToItem(index, offset) } }
+            fun away() { scroll(60); awaitText("Row 59"); awaitGone("The bridge stays closed.") }
+            tap("Sources · ")
+            tap("Reading tools")
+            tap("Mark · 2")
+            type("bridge")
+            awaitText("1/2")
+            away()
+            scroll(0)
+            awaitText("Unmark · 2")
+            awaitText("1/2")
+            capture("tools")
+            away()
+            scenario.onActivity { current.value = answer("The park closes again.") }
+            scroll(0)
+            awaitText("The park closes again.")
+            assertNull(find("Mark · "))
+            assertNull(find("Unmark · "))
+        }
+    }
+
+    @Test fun watchOptionsNameCountriesAndPickADate() {
+        val start = sample(park).snapshot.let { it.copy(profile = it.profile.copy(watch = listOf("Senate"))) }
+        withReader("watch", start) { reader, _ ->
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        ReaderLanguage("de") {
+                            val density = LocalDensity.current
+                            val pixels = activity.resources.displayMetrics.widthPixels
+                            CompositionLocalProvider(LocalDensity provides Density(pixels / 320f, density.fontScale)) {
+                                Surface { Column(Modifier.safeDrawingPadding()) { WatchControls(reader, Screen(start, ready = true)) } }
+                            }
+                        }
+                    }
+                }
+                val texts = app.createConfigurationContext(android.content.res.Configuration(app.resources.configuration)
+                    .apply { setLocale(java.util.Locale.GERMAN) })
+                tap("1/30")
+                tap("Optionen")
+                val width = app.resources.displayMetrics.widthPixels
+                for (label in listOf("Alle Länder", "Spanien", "Italien")) bounds(label).let { assertTrue(label, it.left > 0 && it.right < width) }
+                capture("watch")
+                tap("Italien")
+                tap(texts.getString(R.string.watch_resume))
+                awaitText("Datum auswählen")
+                capture("calendar")
+                // Two months ahead is always in the future. The calendar scrolls to each month.
+                val day = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusMonths(2).withDayOfMonth(15)
+                val label = day.format(java.time.format.DateTimeFormatter.ofPattern("d. MMMM yyyy", java.util.Locale.GERMAN))
+                await(label) {
+                    if (find(label) == null) {
+                        tapDescribed("nächsten Monat")
+                        Thread.sleep(800)
+                    }
+                    find(label) != null
+                }
+                automation.waitForIdle(400, 5000)
+                tap(label)
+                await("a chosen date") { enabled("OK") }
+                tap("OK")
+                awaitText("15.")
+                tap("Speichern")
+                await("the saved rule") { reader.state.value.snapshot.profile.watchRules["Senate"]?.resume == day.toString() }
+                assertEquals("IT", reader.state.value.snapshot.profile.watchRules["Senate"]?.country)
+            }
+        }
+    }
+
+    private fun tapDescribed(label: String) = await("a control named $label") {
+        nodes().firstOrNull { node -> node.isClickable && nodes(node).any { it.contentDescription?.contains(label) == true } }
+            ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    }
+
+    // One document, as a file picker returns it. Everything else is not needed.
+    private class Document(val file: java.io.File) : android.content.ContentProvider() {
+        var broken = false
+        override fun onCreate() = true
+        override fun query(uri: android.net.Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?) =
+            android.database.MatrixCursor(arrayOf(android.provider.OpenableColumns.SIZE)).apply { addRow(arrayOf(file.length())) }
+        override fun openFile(uri: android.net.Uri, mode: String): ParcelFileDescriptor {
+            if (broken) throw java.io.FileNotFoundException("storage full")
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
+        }
+        override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
+            if (method == "android:deleteDocument") file.delete()
+            return Bundle()
+        }
+        override fun getType(uri: android.net.Uri) = "text/html"
+        override fun insert(uri: android.net.Uri, values: android.content.ContentValues?) = null
+        override fun delete(uri: android.net.Uri, where: String?, values: Array<String>?) = 0
+        override fun update(uri: android.net.Uri, new: android.content.ContentValues?, where: String?, values: Array<String>?) = 0
+    }
+
+    @Test fun failedExportRemovesOnlyTheFileItCreated() {
+        val file = java.io.File(app.cacheDir, "export-test.html")
+        val document = Document(file)
+        val host = object : android.app.Application() {
+            init { attachBaseContext(app) }
+            private val resolver = android.content.ContentResolver.wrap(document)
+            override fun getContentResolver() = resolver
+        }
+        val uri = android.net.Uri.parse("content://export.test/document/one")
+        val start = sample(park).snapshot.let { it.copy(profile = it.profile.copy(saved = listOf(park.id))) }
+        val session = start.session!!
+        val vault = Vault(app, "export.db", "riscontro.test.export")
+        try {
+            vault.write(start)
+            val reader = Reader(host, { vault })
+            fun export(version: Int): Boolean {
+                var result = false
+                runBlocking {
+                    reader.loadArchive().join()
+                    reader.exportSaved(ExportRequest(session, mapOf(park.id to version), "en"), uri) { result = it }.join()
+                }
+                return result
+            }
+            file.writeText("")
+            assertFalse(export(park.version + 1))
+            assertFalse(file.exists())
+            file.writeText("")
+            document.broken = true
+            assertFalse(export(park.version))
+            assertFalse(file.exists())
+            // The picker can return an earlier export.
+            file.writeText("earlier")
+            assertFalse(export(park.version))
+            runBlocking { reader.discardExport(uri).join() }
+            assertEquals("earlier", file.readText())
+            document.broken = false
+            assertTrue(export(park.version))
+            assertTrue(file.readText().trimEnd().endsWith("</html>"))
+            file.writeText("")
+            runBlocking { reader.discardExport(uri).join() }
+            assertFalse(file.exists())
+        } finally { vault.erase(); file.delete() }
     }
 }

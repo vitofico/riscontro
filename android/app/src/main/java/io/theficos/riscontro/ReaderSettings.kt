@@ -30,7 +30,7 @@ internal fun validSettingNumber(value: String, ceiling: Int): Boolean =
 
 internal fun languageName(tag: String): String {
     val locale = Locale.forLanguageTag(tag)
-    return locale.getDisplayLanguage(locale).replaceFirstChar { it.titlecase(locale) }
+    return locale.getDisplayLanguage(locale).replaceFirstChar { it.titlecase(locale) }.ifEmpty { tag }
 }
 
 @Composable

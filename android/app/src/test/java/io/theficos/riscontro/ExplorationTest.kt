@@ -61,7 +61,7 @@ class ExplorationTest {
     @Test fun failedSearchNamesTheReason() = kotlinx.coroutines.runBlocking {
         val lookup = StoryResearch()
         for ((failure, message) in listOf(
-            Failure(429, "rate_limited") to R.string.limited,
+            Failure(429, "rate_limited") to R.string.too_many_attempts,
             Failure(401, "session") to R.string.expired,
             java.net.UnknownHostException() to R.string.offline,
             Failure(503, "unavailable") to R.string.discover_failed,

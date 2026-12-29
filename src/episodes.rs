@@ -144,34 +144,69 @@ struct Match {
     strong: bool,
 }
 fn number(h: &str) -> Option<String> {
-    h.split_whitespace().find_map(|s| match s {
-        "one" | "uno" | "una" | "ein" | "un" => None,
-        "two" | "zwei" | "deux" | "due" | "dos" => Some("2".into()),
-        "three" | "drei" | "trois" | "tre" | "tres" => Some("3".into()),
-        "four" | "vier" | "quatre" | "quattro" | "cuatro" => Some("4".into()),
-        "six" | "sechs" | "sei" | "seis" => Some("6".into()),
-        "nine" | "neuf" | "neun" | "nove" | "nueve" => Some("9".into()),
-        _ => s
-            .parse::<u16>()
-            .ok()
-            .filter(|n| *n < 1900)
-            .map(|n| n.to_string()),
-    })
+    let words = h.split_whitespace().collect::<Vec<_>>();
+    (0..words.len()).find_map(|i| value(&words[i..]))
+}
+// Read the first word. The next one tells the Spanish and French numbers
+// from the English "once" and the month in "Sept 11".
+fn value(words: &[&str]) -> Option<String> {
+    let next = words.get(1).copied().unwrap_or_default();
+    let n = match *words.first()? {
+        "two" | "zwei" | "deux" | "due" | "dos" => 2,
+        "three" | "drei" | "trois" | "tre" | "tres" => 3,
+        "four" | "vier" | "quatre" | "quattro" | "cuatro" => 4,
+        "five" | "funf" | "cinq" | "cinque" | "cinco" => 5,
+        "six" | "sechs" | "sei" | "seis" => 6,
+        "sept" if next.starts_with(|c: char| c.is_ascii_digit()) => return None,
+        "seven" | "sieben" | "sept" | "sette" | "siete" => 7,
+        "eight" | "acht" | "huit" | "otto" | "ocho" => 8,
+        "nine" | "neuf" | "neun" | "nove" | "nueve" => 9,
+        "ten" | "zehn" | "dix" | "dieci" | "diez" => 10,
+        "once" if !stem(next, "muert fallecid herid person victimas") => return None,
+        "eleven" | "elf" | "onze" | "undici" | "once" => 11,
+        "twelve" | "zwolf" | "douze" | "dodici" | "doce" => 12,
+        word => word.parse::<u16>().ok().filter(|n| *n < 1900)?,
+    };
+    Some(n.to_string())
 }
 
-// Use the number next to the outcome. A time, year or aircraft model
-// elsewhere in the headline does not identify a new casualty count.
+// Use the number next to the outcome, or one word away as in "12 people
+// killed". A time, year or aircraft model elsewhere in the headline does
+// not identify a new casualty count.
 fn casualty_count(h: &str) -> Option<String> {
     let words = h.split_whitespace().collect::<Vec<_>>();
-    words.windows(2).find_map(|pair|{
-        let outcome=|w:&str|stem(w,"dead death killed mort muert tot deces vittim injur wound ferit herid bless verletzt");
-        if outcome(pair[1]){number(pair[0])}
-        else if outcome(pair[0]) || pair[0]=="kills"{number(pair[1])}
-        else{None}
+    let outcome = |w: &str| {
+        stem(
+            w,
+            "dead death killed getotet mort muert tot deces vittim injur wound ferit herid bless verletzt",
+        )
+    };
+    let victim = |w: &str| {
+        stem(
+            w,
+            "people person menschen soldier soldat soldad child kinder bambin nino enfant worker lavorator operai trabajador obrer travailleur ouvrier arbeiter",
+        )
+    };
+    (0..words.len()).find_map(|i| match &words[i..] {
+        [_, next, ..] if outcome(next) => value(&words[i..]),
+        [first, rest @ ..] if outcome(first) || *first == "kills" => value(rest),
+        [_, noun, next, ..] if victim(noun) && outcome(next) => value(&words[i..]),
+        _ => None,
     })
 }
 pub(crate) fn mentions_toll(title: &str) -> bool {
     casualty_count(&fold(title)).is_some()
+}
+
+// A "political earthquake" is not an incident.
+fn quake(h: &str) -> bool {
+    const WORDS: &str = "earthquake terremoto erdbeben seisme";
+    const FIGURE: &str = "political politico politique politisch";
+    let words = h.split(' ').collect::<Vec<_>>();
+    stem(h, WORDS)
+        && !words.windows(2).any(|w| {
+            stem(w[0], WORDS) && stem(w[1], FIGURE) || stem(w[0], FIGURE) && stem(w[1], WORDS)
+        })
 }
 
 fn classify(s: &Source) -> Option<Match> {
@@ -262,7 +297,9 @@ fn classify(s: &Source) -> Option<Match> {
         };
         return make(format!("vote-{country}"), step, rank, rank > 0);
     }
-    if let Some((country, actor)) = strike_target(&h, &b) {
+    if let Some((country, actor)) = strike_target(&h, &b)
+        && (hit(actor) || !quake(&h))
+    {
         let core = any(FORCE);
         let strong = core && hit(actor);
         let hazard = any(
@@ -434,7 +471,7 @@ fn other(
         "acquisition"
     } else if stem(h, "cabinovia gondola telecabine") && stem(h, "blocca stuck panne") {
         "lift"
-    } else if stem(h, "earthquake terremoto erdbeben seisme") {
+    } else if quake(h) {
         "quake"
     } else if stem(h, "charges accusa inculp imputa klagt")
         && stem(both, "chip puces export commerc trasfer")
@@ -460,11 +497,9 @@ fn other(
         names.insert(name);
     }
     let anchor = match kind {
-        "helicopter" | "vessel" => place(h, both).map(str::to_owned),
-        "quake" => ["creta", "kreta", "crete"]
-            .iter()
-            .find(|k| has(h, k))
-            .map(|_| "crete".to_string()),
+        // Crete is more precise than the country around it.
+        "quake" if has(h, "creta|kreta|crete") => Some("crete".to_string()),
+        "helicopter" | "vessel" | "quake" => place(h, both).map(str::to_owned),
         "shooting" if has(h, "sikh|gurdwara") && has(h, "california|kalifornien|californie") => {
             Some("california-sikh".to_string())
         }
@@ -959,6 +994,67 @@ mod tests {
         assert_eq!(casualty_count("at 2 am 32 injured"), Some("32".into()));
         assert_eq!(casualty_count("f 35 strikes military targets"), None);
     }
+    #[test]
+    fn tolls_are_read_as_words_and_with_a_noun() {
+        for (n, words) in [
+            (2, "two due dos deux zwei"),
+            (3, "three tre tres trois drei"),
+            (4, "four quattro cuatro quatre vier"),
+            (5, "five cinque cinco cinq fünf"),
+            (6, "six sei seis six sechs"),
+            (7, "seven sette siete sept sieben"),
+            (8, "eight otto ocho huit acht"),
+            (9, "nine nove nueve neuf neun"),
+            (10, "ten dieci diez dix zehn"),
+            (11, "eleven undici once onze elf"),
+            (12, "twelve dodici doce douze zwölf"),
+        ] {
+            for (word, outcome) in words
+                .split(' ')
+                .zip(["killed", "morti", "muertos", "morts", "Tote"])
+            {
+                let title = fold(&format!("{word} {outcome}"));
+                assert_eq!(casualty_count(&title), Some(n.to_string()), "{title}");
+            }
+        }
+        let step = |h| classify(&event("a", h).sources[0]).unwrap().step;
+        assert_eq!(step("Building collapse kills five in Naples"), "death-5");
+        assert_eq!(step("Building collapse kills seven in Naples"), "death-7");
+        for title in [
+            "12 people killed in blast",
+            "5 persone morte nel crollo",
+            "20 personas muertas",
+            "3 Menschen getötet",
+        ] {
+            assert!(mentions_toll(title), "{title}");
+        }
+        assert!(!mentions_toll("12 people attend funeral of dead singer"));
+        assert!(!mentions_toll("Actor once injured on stage returns"));
+        assert_eq!(number("sept 11 remembered"), Some("11".into()));
+    }
+
+    #[test]
+    fn earthquakes_group_by_country() {
+        let mut rows = [
+            event("a", "Terremoto in Cile, 5 morti"),
+            event("b", "Earthquake hits Chile, ten dead"),
+            event("c", "Earthquake hits Greece, ten dead"),
+            event("d", "Terremoto en México deja 5 muertos"),
+            event("e", "Earthquake strikes Mexico, hundreds injured"),
+            event("f", "Terremoto politico in Cile"),
+            event("g", "Political earthquake in Mexico"),
+        ];
+        annotate(&mut rows);
+        let key = |i: usize| rows[i].episode.as_ref().map(|e| e.key.as_str());
+        assert_eq!(key(0), Some("quake-chile-2026-03-01"));
+        assert_eq!(key(1), key(0));
+        assert_eq!(key(3), Some("quake-mexico-2026-03-01"));
+        assert_eq!(key(4), key(3));
+        assert!([2, 5, 6].iter().all(|&i| key(i).is_none()));
+        let crete = event("h", "Earthquake in Crete, Greece kills 5");
+        assert_eq!(classify(&crete.sources[0]).unwrap().family, "quake-crete");
+    }
+
     #[test]
     #[ignore = "private, offline catalogue replay"]
     fn replay() {

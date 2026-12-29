@@ -19,4 +19,11 @@ class VerificationTest {
         assertEquals(R.string.verify_three,FactCheck("scored","fact",3).labelId())
         assertEquals(R.string.verify_conflict,FactCheck("conflict","fact",4).labelId())
     }
+
+    @Test fun checkTimeFollowsTheReader() {
+        val shown = localTime("2026-12-29T07:15:00Z", java.util.Locale.ITALY, java.time.ZoneId.of("Europe/Rome"))!!
+        assertTrue(shown, shown.contains("8:15") && shown.contains("29") && shown.contains("dic"))
+        assertNull(localTime("2026-12-29", java.util.Locale.ITALY, java.time.ZoneId.of("Europe/Rome")))
+        assertNull(localTime("", java.util.Locale.ITALY, java.time.ZoneId.of("Europe/Rome")))
+    }
 }

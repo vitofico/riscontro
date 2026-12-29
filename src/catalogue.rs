@@ -8,72 +8,112 @@ use std::{collections::BTreeSet, io::Read, sync::OnceLock};
 mod polls;
 pub(crate) use polls::{recent_articles, record_polls, save_articles};
 
-static CONFIG: OnceLock<Result<Value>> = OnceLock::new();
+// The reason is for the operator only. It never quotes the file.
+type Checked = std::result::Result<Value, String>;
+static CONFIG: OnceLock<Checked> = OnceLock::new();
 
-pub fn feeds() -> Result<Value> {
-    CONFIG
-        .get_or_init(|| {
-            let mut bytes = vec![];
-            if let Some(path) = std::env::var_os("RISCONTRO_FEEDS_FILE") {
-                std::fs::File::open(path)
-                    .and_then(|f| f.take(65537).read_to_end(&mut bytes))
-                    .map_err(|_| Error("feeds"))?;
-                if bytes.is_empty() || bytes.len() > 65536 {
-                    return Err(Error("feeds"));
-                }
+pub(crate) fn configured() -> &'static Checked {
+    CONFIG.get_or_init(|| {
+        let mut bytes = vec![];
+        if let Some(path) = std::env::var_os("RISCONTRO_FEEDS_FILE") {
+            std::fs::File::open(path)
+                .and_then(|f| f.take(65537).read_to_end(&mut bytes))
+                .map_err(|e| format!("cannot read the file ({})", e.kind()))?;
+            if bytes.is_empty() || bytes.len() > 65536 {
+                return Err("the file must hold between 1 byte and 64 KiB".into());
             }
-            combined(&bytes)
-        })
-        .as_ref()
-        .cloned()
-        .map_err(|_| Error("feeds"))
+        }
+        combined(&bytes)
+    })
 }
 
-pub(crate) fn combined(bytes: &[u8]) -> Result<Value> {
-    let mut list: Vec<Value> =
-        serde_json::from_str(include_str!("../sources.json")).map_err(|_| Error("feeds"))?;
+pub fn feeds() -> Result<Value> {
+    configured().clone().map_err(|_| Error("feeds"))
+}
+
+pub(crate) fn combined(bytes: &[u8]) -> Checked {
+    let mut list: Vec<Value> = serde_json::from_str(include_str!("../sources.json"))
+        .map_err(|_| "the built-in catalogue is unreadable")?;
     if !bytes.is_empty() {
-        let extra: Vec<Value> = serde_json::from_slice(bytes).map_err(|_| Error("feeds"))?;
+        let extra: Vec<Value> = serde_json::from_slice(bytes).map_err(|e| {
+            format!(
+                "expected a JSON array of feeds, see line {} column {}",
+                e.line(),
+                e.column()
+            )
+        })?;
         if extra.len() > 32 {
-            return Err(Error("feeds"));
+            return Err("at most 32 feeds are allowed".into());
         }
-        for entry in extra {
-            let item = entry.as_object().ok_or(Error("feeds"))?;
-            let name = entry["outlet"].as_str().ok_or(Error("feeds"))?;
-            let url = reqwest::Url::parse(entry["url"].as_str().ok_or(Error("feeds"))?)
-                .map_err(|_| Error("feeds"))?;
-            if name.trim() != name
-                || name.is_empty()
-                || name.len() > 80
-                || name.starts_with('@')
-                || name.chars().any(char::is_control)
-                || !entry["lang"]
-                    .as_str()
-                    .is_some_and(|lang| crate::LANGUAGES.contains(&lang))
-                || item
-                    .get("country")
-                    .is_some_and(|v| !matches!(v.as_str(), Some("IT" | "ES" | "EU" | "WORLD")))
-                || item
-                    .get("kind")
-                    .is_some_and(|v| !matches!(v.as_str(), Some("primary" | "news")))
-                || item
-                    .keys()
-                    .any(|k| !matches!(k.as_str(), "url" | "outlet" | "country" | "lang" | "kind"))
-                || url.scheme() != "https"
-                || url.domain().is_none()
-                || url.port().is_some()
-                || !url.username().is_empty()
-                || url.password().is_some()
-                || url.fragment().is_some()
-                || url.as_str().len() > 2048
-                || list.iter().any(|s| s["url"] == entry["url"])
-            {
-                return Err(Error("feeds"));
-            }
+        for (at, entry) in extra.into_iter().enumerate() {
+            validate(&entry, &list).map_err(|rule| format!("entry {}: {rule}", at + 1))?;
             list.push(entry);
         }
     }
     Ok(Value::Array(list))
+}
+
+fn validate(entry: &Value, list: &[Value]) -> std::result::Result<(), String> {
+    let rule = |valid: bool, message: &str| {
+        if valid { Ok(()) } else { Err(message.into()) }
+    };
+    let item = entry.as_object().ok_or("must be an object")?;
+    rule(
+        item.keys()
+            .all(|k| matches!(k.as_str(), "url" | "outlet" | "country" | "lang" | "kind")),
+        "only url, outlet, country, lang and kind are allowed",
+    )?;
+    let name = entry["outlet"].as_str().ok_or("outlet must be text")?;
+    rule(
+        name.trim() == name && !name.is_empty() && name.len() <= 80,
+        "outlet must have 1 to 80 bytes without spaces around it",
+    )?;
+    rule(
+        !name.starts_with('@') && !name.chars().any(char::is_control),
+        "outlet must not start with @ or contain control characters",
+    )?;
+    if !entry["lang"]
+        .as_str()
+        .is_some_and(|lang| crate::LANGUAGES.contains(&lang))
+    {
+        return Err(format!(
+            "lang must be one of {}",
+            crate::LANGUAGES.join(", ")
+        ));
+    }
+    let optional = |key, allowed: &[&str]| {
+        item.get(key)
+            .is_none_or(|v| v.as_str().is_some_and(|v| allowed.contains(&v)))
+    };
+    rule(
+        optional("country", &["IT", "ES", "EU", "WORLD"]),
+        "country must be one of IT, ES, EU, WORLD",
+    )?;
+    rule(
+        optional("kind", &["primary", "news"]),
+        "kind must be primary or news",
+    )?;
+    let url = entry["url"]
+        .as_str()
+        .and_then(|url| reqwest::Url::parse(url).ok())
+        .ok_or("url must be a complete address")?;
+    rule(url.scheme() == "https", "url must use https")?;
+    rule(
+        url.domain().is_some() && url.port().is_none(),
+        "url must name a domain, without an IP address or a port",
+    )?;
+    rule(
+        url.username().is_empty() && url.password().is_none() && url.fragment().is_none(),
+        "url must not contain credentials or a fragment",
+    )?;
+    rule(
+        url.as_str().len() <= 2048,
+        "url must have at most 2048 bytes",
+    )?;
+    rule(
+        list.iter().all(|s| s["url"] != entry["url"]),
+        "url is already in the catalogue or in an earlier entry",
+    )
 }
 
 #[derive(Serialize, Default)]
@@ -324,6 +364,24 @@ mod tests {
             entry["url"] = json!(bad);
             assert!(parse(&entry).is_err());
         }
+    }
+
+    #[test]
+    fn rejected_additions_name_the_entry_and_the_rule() {
+        let feed = |n: usize| json!({"outlet":"Test","lang":"en","url":format!("https://news.example.org/{n}")});
+        let reason = |rows: &[Value]| combined(&serde_json::to_vec(rows).unwrap()).unwrap_err();
+        let mut rows = [feed(1), feed(2), feed(3)];
+        rows[2]["lang"] = json!("xx");
+        let message = reason(&rows);
+        assert!(message.starts_with("entry 3: lang must be one of "));
+        assert!(message.contains("it") && message.contains("de"));
+        rows[2] = feed(1);
+        let message = reason(&rows);
+        assert!(message.starts_with("entry 3: url is already"));
+        assert!(!message.contains("example.org"));
+        rows[0]["country"] = json!("XX");
+        assert!(reason(&rows).starts_with("entry 1: country"));
+        assert!(combined(b"[{]").unwrap_err().contains("line 1 column 3"));
     }
 
     #[test]

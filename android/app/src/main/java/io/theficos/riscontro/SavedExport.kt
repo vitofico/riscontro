@@ -17,6 +17,8 @@ internal fun writeExport(output: java.io.OutputStream, html: String) {
     output.bufferedWriter(Charsets.UTF_8).use { it.write(html) }
 }
 
+internal fun exportName(day: java.time.LocalDate) = "riscontro-$day.html"
+
 internal fun Snapshot.staleExports(request: ExportRequest): Set<String> {
     if (session != request.session) return request.versions.keys
     val available = (edition?.events.orEmpty() + archived).distinctBy { it.id }.associateBy { it.id }
@@ -79,13 +81,17 @@ internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reade
             if (request.language != language || snapshot.resolveExport(request) == null) {
                 status = if (stale.isEmpty()) R.string.export_locale_changed else R.string.export_selection_changed
                 visible = true
+                reader.discardExport(uri)
                 return@rememberLauncherForActivityResult
             }
             reader.exportSaved(request, uri) { success ->
                 status = if (success) R.string.export_success else R.string.export_failure
                 if (success) visible = false
             }
-        } else if (uri != null) status = R.string.export_failure
+        } else if (uri != null) {
+            status = R.string.export_failure
+            reader.discardExport(uri)
+        }
     }
     OutlinedButton({ visible = true; status = 0 }, Modifier.padding(horizontal = 16.dp)) {
         Text(tr(R.string.export_choose) + " · " + stories.size)
@@ -152,7 +158,7 @@ internal fun SavedExport(stories: List<Story>, snapshot: Snapshot, reader: Reade
                     stale = emptySet()
                     pending = ExportRequest(session, selected.associate { it.id to it.version }, language)
                     try {
-                        launcher.launch("riscontro.html")
+                        launcher.launch(exportName(java.time.LocalDate.now()))
                     } catch (_: android.content.ActivityNotFoundException) {
                         pending = null
                         noPicker = true

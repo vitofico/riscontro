@@ -11,4 +11,5 @@
     <string name="audio_quiet_voice">Reduce announcements</string>
     <string name="audio_only_language">Reading language only</string>
     <string name="audio_extended_voice">Include corrections, disputes and uncertainties</string>
+    <string name="voice_settings_failed">Could not open the speech settings. Look for text-to-speech in your device settings.</string>
 </resources>

@@ -6,4 +6,7 @@
     <string name="watch_resume">Reprendre le (UTC)</string>
     <string name="watch_aliases">Alias (5 maximum, séparés par ;)</string>
     <string name="watch_save">Enregistrer</string>
+    <string name="watch_any_country">Tous les pays</string>
+    <string name="watch_aliases_many">Utilisez 5 alias au maximum.</string>
+    <string name="watch_aliases_repeated">Supprimez les alias en double.</string>
 </resources>

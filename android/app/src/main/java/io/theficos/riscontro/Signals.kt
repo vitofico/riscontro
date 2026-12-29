@@ -139,7 +139,7 @@ private fun LeadOptions(posts: List<Source>, filters: LeadFilters, update: (Lead
         LeadMenu(filters.account, listOf("" to tr(R.string.lead_account)) + accounts.map { it to it }) {
             update(filters.copy(account = it))
         }
-        LeadMenu(filters.language, listOf("" to tr(R.string.lead_language)) + feeds.map { it to it.uppercase() }) {
+        LeadMenu(filters.language, listOf("" to tr(R.string.lead_language)) + feeds.map { it to languageName(it) }) {
             update(filters.copy(language = it))
         }
         LeadMenu(filters.links, listOf(

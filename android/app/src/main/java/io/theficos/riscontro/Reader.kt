@@ -177,6 +177,7 @@ internal class Reader(
             { work.cancelUniqueWork("morning-digest") },
             { work.cancelUniqueWork("profile-edits") },
             { work.cancelUniqueWork("edition-refresh") },
+            { check(app.listeningPreferences().edit().clear().commit()) },
             { vault.erase() }
         )
         if (cleared && attemptAll({ check(cleanup.edit().remove("pending").remove("sources_pending").commit()) })) {
@@ -250,7 +251,7 @@ internal class Reader(
                     }
                     else -> e.messageId()
                 }
-                if (!(quietOffline && (error == R.string.offline || error == R.string.timed_out) && data.edition != null))
+                if (!(quietOffline && error in quietProblems && data.edition != null))
                     ui.update { it.copy(problem = error) }
                 false
             } finally { if (foreground) ui.update { it.copy(foreground = false) } }
@@ -403,7 +404,22 @@ internal class Reader(
         synchronize()
     }
 
+    // The picker creates the file before anything is written and can also
+    // return an earlier export. Remove only a file that was still empty.
+    private fun emptyDocument(uri: android.net.Uri) = runCatching {
+        app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use {
+            it.moveToFirst() && !it.isNull(0) && it.getLong(0) == 0L
+        }
+    }.getOrNull() == true
+
+    private fun deleteDocument(uri: android.net.Uri) {
+        runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }
+    }
+
+    fun discardExport(uri: android.net.Uri) = scope.launch { if (emptyDocument(uri)) deleteDocument(uri) }
+
     fun exportSaved(request: ExportRequest, uri: android.net.Uri, done: (Boolean) -> Unit) = scope.launch {
+        val empty = emptyDocument(uri)
         var written = false
         guarded {
             val current = data
@@ -421,6 +437,7 @@ internal class Reader(
             written = true
             persist(current.copy(exportedVersions = current.recordExport(stories)))
         }
+        if (!written && empty) deleteDocument(uri)
         withContext(Dispatchers.Main) { done(written) }
     }
 

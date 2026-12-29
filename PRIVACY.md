@@ -15,7 +15,7 @@ The database stores muted outlets and a daily count of cached responses per read
 The Android client keeps a local copy of reading data for offline use. Browser sign-in sends the app a short-lived, single-use grant. Background refresh can contact the configured server while the app is closed. Device notification settings affect what appears on the lock screen.
 
 
-Appearance settings and the chosen Android briefing length stay on the device. Web coverage suggestions use the available reading cursors and outlets from the current edition. Shared feed validators and headline embeddings are stored separately from account data. Optional managed spending reservations keep aggregate amounts by month without reader IDs.
+Appearance settings and the chosen Android briefing length stay on the device. So do narration speed, voices and speech engine, which signing out clears. Web coverage suggestions use the available reading cursors and outlets from the current edition. Shared feed validators and headline embeddings are stored separately from account data. Optional managed spending reservations keep aggregate amounts by month without reader IDs.
 
 Optional follow expiry dates and second-source requirements sync with your follows. Recommendation feedback stays on your device. The collector keeps aggregate feed status and a short history of changed public headlines for up to seven days. The public edition’s coverage counts are calculated after applying source preferences. Opening a linked official directory visits that institution directly without forwarding a search query.
 

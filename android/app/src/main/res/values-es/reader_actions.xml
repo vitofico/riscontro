@@ -59,4 +59,7 @@
     <string name="timed_out">El servidor ha tardado demasiado en responder. Inténtalo más tarde.</string>
     <string name="inference_timed_out">El servidor ha tardado demasiado. La respuesta puede estar lista en breve y este intento puede contar para el límite de hoy.</string>
     <string name="app_version">Versión %1$s (%2$s)</string>
+    <string name="server_unavailable">El servidor no está disponible temporalmente. Inténtalo de nuevo en unos minutos.</string>
+    <string name="too_many_attempts">Demasiados intentos. Espera cinco minutos.</string>
+    <string name="allowance_exhausted">La cuota de IA está agotada por ahora. La cuota diaria se renueva a medianoche UTC.</string>
 </resources>

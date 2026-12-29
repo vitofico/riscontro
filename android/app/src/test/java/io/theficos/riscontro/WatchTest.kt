@@ -148,4 +148,11 @@ class WatchTest {
         for (query in listOf("rome ferry", "\"rome strike\"", "“rome strike” noon", "\"\""))
             assertTrue(query, snapshot.searchLocal(query).isEmpty())
     }
+
+    @Test fun rejectedAliasesNameTheLimit() {
+        assertNull(aliasProblem(listOf("Senate", "Upper house")))
+        assertEquals(R.string.watch_aliases_many, aliasProblem(List(6) { "alias $it" }))
+        assertEquals(R.string.watch_invalid, aliasProblem(listOf("x")))
+        assertEquals(R.string.watch_aliases_repeated, aliasProblem(listOf("Città", "citta")))
+    }
 }

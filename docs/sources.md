@@ -52,7 +52,7 @@ An event ID follows its first member in date and source-ID order. Changes to clu
 
 ## Adding a publication
 
-Operators can mount a read-only JSON file and set RISCONTRO_FEEDS_FILE to its path. Restart the server after changing it. The file adds up to 32 reviewed public feeds, with a combined file limit of 64 KiB. For example, replace the placeholder URL and label in this entry with a verified free feed.
+Operators can mount a read-only JSON file and set RISCONTRO_FEEDS_FILE to its path. Restart the server after changing it. If the file is invalid, the server stops and names the entry and the rule it breaks. The file adds up to 32 reviewed public feeds, with a combined file limit of 64 KiB. For example, replace the placeholder URL and label in this entry with a verified free feed.
 
 ```json
 [{"outlet":"Example News","lang":"es","country":"ES","url":"https://news.example.org/rss"}]

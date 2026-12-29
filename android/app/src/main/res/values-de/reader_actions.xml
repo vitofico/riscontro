@@ -59,4 +59,7 @@
     <string name="timed_out">Der Server hat zu lange für die Antwort gebraucht. Versuchen Sie es später erneut.</string>
     <string name="inference_timed_out">Der Server hat zu lange gebraucht. Die Antwort ist vielleicht bald verfügbar, und dieser Versuch kann auf das heutige Limit angerechnet werden.</string>
     <string name="app_version">Version %1$s (%2$s)</string>
+    <string name="server_unavailable">Der Server ist vorübergehend nicht verfügbar. Versuchen Sie es in einigen Minuten erneut.</string>
+    <string name="too_many_attempts">Zu viele Versuche. Warten Sie fünf Minuten.</string>
+    <string name="allowance_exhausted">Das KI-Kontingent ist vorerst aufgebraucht. Das Tageskontingent erneuert sich um Mitternacht UTC.</string>
 </resources>

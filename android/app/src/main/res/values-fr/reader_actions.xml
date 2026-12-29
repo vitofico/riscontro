@@ -59,4 +59,7 @@
     <string name="timed_out">Le serveur a mis trop de temps à répondre. Réessayez plus tard.</string>
     <string name="inference_timed_out">Le serveur a mis trop de temps. La réponse sera peut-être bientôt prête, et cette tentative peut compter dans la limite du jour.</string>
     <string name="app_version">Version %1$s (%2$s)</string>
+    <string name="server_unavailable">Le serveur est momentanément indisponible. Réessayez dans quelques minutes.</string>
+    <string name="too_many_attempts">Trop de tentatives. Attendez cinq minutes.</string>
+    <string name="allowance_exhausted">Le quota d’IA est épuisé pour le moment. Le quota quotidien se renouvelle à minuit UTC.</string>
 </resources>

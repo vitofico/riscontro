@@ -58,7 +58,8 @@ internal class StoryResearch {
         } catch (e: Exception) {
             message = when {
                 e is Failure && e.invalidatesSession() -> R.string.expired
-                else -> e.messageId().takeUnless { it == R.string.invalid } ?: R.string.discover_failed
+                // The server also answers 503 when a search provider is down.
+                else -> e.messageId().takeUnless { it == R.string.invalid || it == R.string.server_unavailable } ?: R.string.discover_failed
             }
         } finally {
             loading = false
@@ -228,7 +229,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                                 screen.busy, reader.drafts[draft].orEmpty(), { reader.drafts[draft] = it }, reader::clearConversation,
                                 managed = edition.live && edition.managed, preview = answer != null && answer === screen.preview,
                                 openUpdate = if (screen.preview != null && screen.previewId == null) reader::openUpdate else null,
-                                extras = extras, originals = originals, canAsk = canAsk) { text, article, web ->
+                                extras = extras, originals = originals, canAsk = canAsk, drafts = reader.drafts) { text, article, web ->
                                 reader.ask(story, text, token, article, web)
                                 token = ""
                             }

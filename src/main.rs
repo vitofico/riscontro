@@ -995,7 +995,9 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     }
     let mut db = database(format!("v2:{connection:?}"))?;
     if db.live {
-        catalogue::feeds().map_err(|_| "Invalid RISCONTRO_FEEDS_FILE")?;
+        catalogue::configured()
+            .as_ref()
+            .map_err(|reason| format!("Invalid RISCONTRO_FEEDS_FILE: {reason}"))?;
     }
     db.scheduling = schedule_enabled && managed.is_some();
     db.spending = spending::Ceilings::configured(managed.is_some())?;

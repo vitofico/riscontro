@@ -18,6 +18,9 @@ class SavedExportTest {
         assertNull(snapshot.copy(profile = snapshot.profile.copy(language = "it")).resolveExport(request))
     }
 
+    @Test fun suggestedNameCarriesTheDay() =
+        assertEquals("riscontro-2026-03-07.html", exportName(java.time.LocalDate.of(2026, 3, 7)))
+
     @Test fun finalizationFailureDoesNotReachRecording() {
         val output = object : java.io.ByteArrayOutputStream() {
             override fun close() { throw java.io.IOException("storage full") }

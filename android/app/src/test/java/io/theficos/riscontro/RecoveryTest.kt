@@ -67,7 +67,11 @@ class RecoveryTest {
             Failure(409, "busy") to R.string.ai_busy,
             Failure(401, "token") to R.string.ai_key,
             Failure(503, "model_rate_limited") to R.string.ai_unavailable,
-            Failure(429, "exhausted") to R.string.limited,
+            Failure(429, "exhausted") to R.string.allowance_exhausted,
+            Failure(429, "rate_limited") to R.string.too_many_attempts,
+            Failure(429, null) to R.string.limited,
+            Failure(503, "database") to R.string.server_unavailable,
+            Failure(502, null) to R.string.server_unavailable,
             Failure(400, null) to R.string.invalid,
             Failure(401, "credentials") to R.string.rejected
         )) {

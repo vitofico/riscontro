@@ -11,4 +11,5 @@
     <string name="audio_quiet_voice">Weniger Ansagen</string>
     <string name="audio_only_language">Nur Lesesprache</string>
     <string name="audio_extended_voice">Korrekturen, Streitpunkte und Unsicherheiten vorlesen</string>
+    <string name="voice_settings_failed">Die Spracheinstellungen konnten nicht geöffnet werden. Suchen Sie in den Geräteeinstellungen nach der Sprachausgabe.</string>
 </resources>

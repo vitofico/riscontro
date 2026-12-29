@@ -5,6 +5,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
@@ -24,6 +25,8 @@ internal fun coverageLabel(name: String): Int? = when (name) {
     "limited" -> R.string.read_limited
     else -> null
 }
+
+internal fun <T : Any> setSaver() = listSaver<Set<T>, T>({ it.toList() }, { it.toSet() })
 
 internal class ArticleRequest(val style: String, val depth: String, val angle: String = "general", val sources: List<String>? = null, val quick: Boolean = false)
 
@@ -96,17 +99,22 @@ internal fun Exploration(
     suggestion: String? = null, consumed: () -> Unit = {}, canAsk: Boolean = true,
     extras: SourceExtras? = null, originals: List<Source> = emptyList(), readingArea: ReadingArea? = null,
     managed: Boolean = false, preview: Boolean = false, openUpdate: (() -> Unit)? = null,
+    drafts: MutableMap<String, String> = remember { mutableStateMapOf() },
     send: (String, ArticleRequest?, Boolean) -> Unit
 ) {
     var depth by rememberSaveable(story.id) {
         mutableStateOf(learned?.depth?.takeIf { it == "flash" || it == "medium" } ?: "short")
     }
-    var skipped by remember(story.id, story.version) { mutableStateOf(setOf<String>()) }
+    // The list disposes this item once it leaves the screen. Name the evidence in
+    // the keys, so that choices made for other evidence are not restored.
+    // Text the reader typed stays in the drafts, never in saved instance state.
+    val evidenceKey = story.id + ":" + story.version
+    var skipped by rememberSaveable(evidenceKey, key = "skipped:$evidenceKey", stateSaver = setSaver<String>()) { mutableStateOf(emptySet()) }
     val found = story.id.startsWith("research-")
     var web by rememberSaveable(story.id) { mutableStateOf(true) }
-    var quick by remember(story.id, story.version) { mutableStateOf(false) }
+    var quick by rememberSaveable(evidenceKey, key = "quick:$evidenceKey") { mutableStateOf(false) }
     val fastAvailable = managed && web && !found && depth == "flash" && skipped.isEmpty()
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var composing by remember { mutableStateOf(draft.isNotBlank()) }
     var parked by remember { mutableStateOf("") }
     val questionFocus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -205,13 +213,14 @@ internal fun Exploration(
             }
         }
         val turns = remember(answer) { answer?.turns().orEmpty() }
-        var selected by remember(answer) { mutableIntStateOf(turns.lastIndex) }
+        val answerKey = answer?.readingId.orEmpty()
+        var selected by rememberSaveable(answerKey, key = "selected:$answerKey") { mutableIntStateOf(turns.lastIndex) }
         if (answer != null) {
             if (preview) {
                 if (openUpdate == null) Text(tr(R.string.reading_checking))
                 else Button(openUpdate, enabled = !busy) { Text(tr(R.string.reading_update)) }
             }
-            val turn = turns[selected]
+            val turn = turns.getOrElse(selected) { turns.last() }
             val reading = turn.reading.ifEmpty { if ((turn.fallback || turn.insufficient) && found) story.source_reading else emptyList() }
             val references = remember(turn, evidence) { evidence + turn.background.orEmpty().associateBy { it.id } }
             val article = turn.article && !turn.insufficient && !turn.fallback && reading.isEmpty()
@@ -242,8 +251,10 @@ internal fun Exploration(
                 val ids = (turn.claims + turn.sections.flatMap { it.claims }).citationOrder(references)
                 ids.mapNotNull { references[it] } + story.sources + turn.background.orEmpty() + originals
             }
-            key(turn) {
+            key(answerKey, selected) {
+                val find = "find:$answerKey:$selected"
                 StudioReading(turn.claims, references, actions, turn.sections, reports, extras,
+                    query = drafts[find].orEmpty(), search = { drafts[find] = it },
                     readingArea = readingArea?.takeIf { !preview && article && selected == turns.lastIndex },
                     followUp = {
                     if (!preview && canAsk && !turn.insufficient && !composing && draft.isBlank()) {

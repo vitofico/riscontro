@@ -11,7 +11,8 @@ fn proposed(bytes: &[u8]) -> Result<Vec<Feed>, String> {
     if bytes.is_empty() || bytes.len() > 65536 {
         return Err("Supply a nonempty feed list of at most 64 KiB".into());
     }
-    crate::catalogue::combined(bytes).map_err(|_| "List rejected by the operator catalogue")?;
+    crate::catalogue::combined(bytes)
+        .map_err(|reason| format!("List rejected by the operator catalogue: {reason}"))?;
     let feeds: Vec<Feed> = serde_json::from_slice(bytes).map_err(|_| "Invalid feed list")?;
     if feeds.is_empty()
         || feeds

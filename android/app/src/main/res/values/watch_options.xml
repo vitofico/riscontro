@@ -6,4 +6,7 @@
     <string name="watch_resume">Resume on (UTC)</string>
     <string name="watch_aliases">Aliases (up to 5, separated by ;)</string>
     <string name="watch_save">Save</string>
+    <string name="watch_any_country">Any country</string>
+    <string name="watch_aliases_many">Use at most 5 aliases.</string>
+    <string name="watch_aliases_repeated">Remove repeated aliases.</string>
 </resources>

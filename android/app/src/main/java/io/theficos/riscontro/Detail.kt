@@ -256,7 +256,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     snapshot.learnedStyle(story), { reader.forgetStyle(story) },
                     managed = edition.live && edition.managed, preview = answers != null && answers === screen.preview,
                     openUpdate = if (screen.preview != null && screen.previewId == null) reader::openUpdate else null,
-                    suggestion = suggested, consumed = { suggested = null }, canAsk = available, extras = extras, readingArea = area) { text, article, web ->
+                    suggestion = suggested, consumed = { suggested = null }, canAsk = available, extras = extras, readingArea = area,
+                    drafts = reader.drafts) { text, article, web ->
                     reader.ask(story, text, token, article, web)
                     token = ""
                 }

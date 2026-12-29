@@ -170,7 +170,7 @@ Run scripts/ledger-audit.sql with psql in the intended edition schema. If all ea
 
 ## Embedding fallback
 
-Vector outage log records show the elapsed milliseconds since the start of the first failed refresh in this process. A refresh with usable vectors closes the interval with a Vector recovery record. Restarting or disabling the integration clears this local timer. A missing endpoint or an empty edition alone does not establish a provider failure.
+Vector outage log records show the elapsed milliseconds since the start of the first failed refresh in this process. A refresh with usable vectors closes the interval with a Vector recovery record. Headlines that already have a vector keep it during an outage, and the record counts the titles without one. A title the provider refuses is left out without counting as an outage. Restarting or disabling the integration clears this local timer. A missing endpoint or an empty edition alone does not establish a provider failure.
 
 ## Local translation smoke
 

@@ -43,6 +43,9 @@ internal fun Pending.callbackProblem(code: String?, refused: Boolean, now: Long)
     else -> null
 }
 
+// The reader can wait these out while a downloaded edition stays readable.
+internal val quietProblems = setOf(R.string.offline, R.string.timed_out, R.string.server_unavailable)
+
 internal fun Exception.messageId() = when (this) {
     is UnsavedSnapshot -> R.string.vault_unsaved
     is ResponseTooLarge -> R.string.response_too_large
@@ -64,6 +67,8 @@ internal fun Throwable.diagnostic(): String {
 }
 
 internal fun Failure.messageId() = when {
+    code == "rate_limited" -> R.string.too_many_attempts
+    code == "exhausted" -> R.string.allowance_exhausted
     status == 429 -> R.string.limited
     code == "credentials" -> R.string.rejected
     code == "stale" || code == "missing" -> R.string.story_changed
@@ -72,6 +77,7 @@ internal fun Failure.messageId() = when {
     code == "invalid_evidence" -> R.string.ai_evidence
     code == "token" -> R.string.ai_key
     code == "model" || code == "model_rate_limited" -> R.string.ai_unavailable
+    status >= 500 -> R.string.server_unavailable
     else -> R.string.invalid
 }
 
