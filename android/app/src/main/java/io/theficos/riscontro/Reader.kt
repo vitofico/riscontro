@@ -68,6 +68,9 @@ internal fun Array<out Edit>.needsForeground() = any { it.field != "read" }
 internal val Screen.locked get() = problem == R.string.unlock_failed || problem == R.string.vault_key_missing ||
     problem == R.string.incompatible_snapshot || problem == R.string.storage_unavailable
 
+// These states offer their own recovery actions, so their message has to stay.
+internal fun Screen.canDismissProblem() = problem != null && !locked && problem != R.string.cleanup_failed
+
 internal class Reader(
     private val app: Application,
     vaultFactory: () -> Vault = { Vault(app) },
@@ -76,6 +79,9 @@ internal class Reader(
     // Owned by the application reader so an activity recreation cannot
     // detach a picker result from its request. Never serialize the session.
     val pendingExport = androidx.compose.runtime.mutableStateOf<ExportRequest?>(null)
+    // Unsent questions and search terms survive an activity recreation in
+    // memory only. Never write them to the vault or to saved instance state.
+    val drafts = androidx.compose.runtime.mutableStateMapOf<String, String>()
     private val vault by lazy(vaultFactory)
     private val work by lazy { WorkManager.getInstance(app) }
     private val manager = app.getSystemService(NotificationManager::class.java)
@@ -154,6 +160,7 @@ internal class Reader(
 
     private fun clear(reason: Int? = null) {
         pendingExport.value = null
+        drafts.clear()
         ui.value = Screen(ready = true, problem = reason)
         debounce?.cancel()
         debounce = null
@@ -236,13 +243,7 @@ internal class Reader(
                         clear(R.string.expired)
                         ui.value.problem ?: R.string.expired
                     }
-                    e is UnsavedSnapshot -> R.string.vault_unsaved
-                    e is ResponseTooLarge -> R.string.response_too_large
-                    e is javax.net.ssl.SSLException -> R.string.connection_security
-                    e is android.content.ActivityNotFoundException -> R.string.browser_missing
-                    e is Failure -> e.messageId()
-                    e is IOException -> R.string.offline
-                    else -> R.string.invalid
+                    else -> e.messageId()
                 }
                 if (!(quietOffline && error == R.string.offline && data.edition != null))
                     ui.update { it.copy(problem = error) }
@@ -279,19 +280,26 @@ internal class Reader(
             throw e
         }
     }
-    fun callback(code: String?) = action {
+    fun dismissProblem() = ui.update { if (it.canDismissProblem()) it.copy(problem = null) else it }
+
+    // Requests sent outside the reader lock report a revoked session here.
+    fun rejected(session: Session, failure: Failure) = action(foreground = false) {
+        if (data.session == session && failure.invalidatesSession()) throw failure
+    }
+
+    fun callback(code: String?, refused: Boolean) = action {
         val pending = data.pending ?: run {
             if (data.session == null) ui.update { it.copy(problem = R.string.login_here) }
             return@action
         }
-        val now = System.currentTimeMillis()
-        if (!pending.validAt(now)) {
-            clear(R.string.login_expired)
-            return@action
+        when (val problem = pending.callbackProblem(code, refused, System.currentTimeMillis())) {
+            null -> {
+                persist(Snapshot())
+                signedIn(Api(pending.origin).exchange(requireNotNull(code), pending.verifier))
+            }
+            R.string.login_expired -> clear(problem)
+            else -> ui.update { it.copy(problem = problem) }
         }
-        require(code != null && pending.accepts(code, now))
-        persist(Snapshot())
-        signedIn(Api(pending.origin).exchange(code, pending.verifier))
     }
     private fun signedIn(session: Session) {
         persistSession(session, { persist(it) }) { Api(it.origin, it).logout() }

@@ -49,4 +49,11 @@
     <string name="vault_unsaved">Changes could not be saved on this device. Check free space and retry.</string>
     <string name="vault_key_missing">The device key is unavailable. Retry after unlocking the device. Erasing local data will remove unsynced changes.</string>
     <string name="refresh_language">Refresh the edition in your selected language before sending a request.</string>
+    <string name="dismiss_problem">Dismiss message</string>
+    <string name="storage_locked">Saved data can’t be opened</string>
+    <string name="unlock_help">Retrying keeps your saved articles and unsynced changes. Try this first.</string>
+    <string name="reset_help">Erasing removes them from this device, then you can sign in again.</string>
+    <string name="edition_download">Downloading your edition</string>
+    <string name="edition_download_help">It will then be available offline.</string>
+    <string name="login_refused">Sign-in was cancelled or refused. You can start again.</string>
 </resources>

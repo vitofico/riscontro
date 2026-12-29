@@ -7,13 +7,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+@Composable
+internal fun ChoiceItem(label: String, current: Boolean, enabled: Boolean = true, pick: () -> Unit) {
+    DropdownMenuItem({ Text(label) }, pick, Modifier.semantics { role = Role.RadioButton; selected = current },
+        trailingIcon = { if (current) Text("✓", Modifier.clearAndSetSemantics {}) }, enabled = enabled)
+}
 
 @Composable
 internal fun StudioMenu(label: String, choices: Map<String,String>, value: String,
@@ -26,8 +31,7 @@ internal fun StudioMenu(label: String, choices: Map<String,String>, value: Strin
         }
         DropdownMenu(open, { open = false }) {
             choices.forEach { (id, name) ->
-                DropdownMenuItem(text = { Text(if (id == value) "✓ $name" else name) },
-                    onClick = { open = false; change(id) })
+                ChoiceItem(name, id == value) { open = false; change(id) }
             }
         }
     }

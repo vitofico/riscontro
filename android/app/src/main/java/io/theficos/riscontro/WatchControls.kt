@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.Modifier
@@ -17,7 +18,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 @Composable
 internal fun WatchControls(reader: Reader, screen: Screen) {
     val profile = screen.snapshot.profile
-    var phrase by remember { mutableStateOf("") }
+    var phrase by rememberSaveable { mutableStateOf("") }
     val name = phrase.trim()
     val reason = when {
         name.isNotEmpty() && !validWatch(name) -> R.string.watch_invalid
@@ -88,10 +89,7 @@ private fun PickHour(label: Int, hour: Int, unavailable: Int, change: (Int) -> U
     }.time)
     TextButton({ show = true }, Modifier.expandedState(show)) { Text(tr(label, display(hour))) }
     DropdownMenu(show, { show = false }) {
-        for (h in 0..23) DropdownMenuItem({ Text(display(h)) },
-            modifier = Modifier.semantics { selected = h == hour },
-            trailingIcon = { if (h == hour) Text("✓", Modifier.clearAndSetSemantics {}) },
-            onClick = { show = false; change(h) }, enabled = h != unavailable)
+        for (h in 0..23) ChoiceItem(display(h), h == hour, enabled = h != unavailable) { show = false; change(h) }
     }
 }
 
@@ -121,9 +119,11 @@ internal fun AcrossSearch(reader: Reader, screen: Screen, question: String, edit
                 focus.clearFocus()
                 reader.askAcross(question, token, days)
                 token = ""
-            }, enabled = current && !screen.busy && validQuestion(question) && (!needsToken || token.isNotBlank())) {
+            }, enabled = current && !screen.busy && edition.budget.spent < edition.budget.limit &&
+                validQuestion(question) && (!needsToken || token.isNotBlank())) {
                 Text(tr(R.string.send))
             }
+            AllowanceNote(edition.budget)
         }
     }
 }

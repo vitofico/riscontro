@@ -29,4 +29,6 @@
     <string name="depth_extended">Détaillé</string>
     <string name="article_citations">Sources citées</string>
     <string name="public_only">Rechercher uniquement des sources · Gratuit</string>
+    <string name="allowance_used">Les requêtes IA d’aujourd’hui sont épuisées. Elles se renouvellent à minuit UTC.</string>
+    <string name="reading_ready">Votre texte est prêt</string>
 </resources>

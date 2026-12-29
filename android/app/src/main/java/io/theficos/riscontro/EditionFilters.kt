@@ -83,9 +83,7 @@ private fun EditionPicker(label: String, choices: List<String>, current: String,
         }
         DropdownMenu(open, { open = false }) {
             choices.forEach { option ->
-                DropdownMenuItem(text = { Text(display(option).ifEmpty { all }) },
-                    modifier = Modifier.semantics { selected = current == option },
-                    onClick = { select(option); open = false })
+                ChoiceItem(display(option).ifEmpty { all }, current == option) { select(option); open = false }
             }
         }
     }

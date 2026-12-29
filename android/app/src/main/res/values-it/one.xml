@@ -29,4 +29,6 @@
     <string name="depth_extended">Esteso</string>
     <string name="article_citations">Fonti citate</string>
     <string name="public_only">Cerca solo le fonti · Gratis</string>
+    <string name="allowance_used">Le richieste IA di oggi sono esaurite. Si rinnovano a mezzanotte UTC.</string>
+    <string name="reading_ready">La lettura è pronta</string>
 </resources>

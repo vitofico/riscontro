@@ -29,4 +29,6 @@
     <string name="depth_extended">Extended</string>
     <string name="article_citations">Cited sources</string>
     <string name="public_only">Find sources only · Free</string>
+    <string name="allowance_used">Today’s AI requests are used up. They renew at midnight UTC.</string>
+    <string name="reading_ready">Your reading is ready</string>
 </resources>

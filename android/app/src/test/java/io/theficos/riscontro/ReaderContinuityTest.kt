@@ -26,6 +26,14 @@ class ReaderContinuityTest {
         assertEquals(listOf(archive), current.archivedFor(edition.copy(events = listOf(old, story.copy(aliases = emptyList()))), prefs))
     }
 
+    @Test fun savedStoriesStayInReadingHistoryAfterLeavingTheEdition() {
+        val archive = story.copy(id = "archive", aliases = emptyList())
+        val unread = story.copy(id = "unread", aliases = emptyList())
+        val snapshot = Snapshot(edition = edition.copy(events = listOf(story, unread)), archived = listOf(archive),
+            profile = profile.copy(read = mapOf("old" to cursor, "archive" to cursor.copy(at = 30L))))
+        assertEquals(listOf(archive, story), snapshot.recentlyRead())
+    }
+
     @Test fun mostRecentReadControlsDigestUpdatesAndSkipLearning() {
         val prefs = profile.copy(read = mapOf("old" to cursor, "new" to cursor.copy(at = 10L, version = 1)))
         val snapshot = Snapshot(edition = edition, profile = prefs)

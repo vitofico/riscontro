@@ -10,8 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.*
 
@@ -134,17 +133,22 @@ internal fun Exploration(
     }
     val start = remember { BringIntoViewRequester() }
     var waiting by remember { mutableStateOf(false) }
+    var ready by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
+    fun begin() { focus.clearFocus(); waiting = true; ready = false }
     var resetting by remember { mutableStateOf(false) }
     LaunchedEffect(answer) {
         if (waiting && answer != null) {
             waiting = false
+            ready = true
             if (answer.question == draft.trim()) edit("")
             expanded = false
             composing = draft.isNotBlank() && answer.question != draft.trim()
             start.bringIntoView()
         }
     }
+    // A failure returns no answer. Do not report the next save as a reading.
+    LaunchedEffect(busy) { if (!busy) waiting = false }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val options = story.sources.filter { it.aiEligible }
         val eligible = options.filterNot { it.id in skipped }
@@ -155,8 +159,7 @@ internal fun Exploration(
         val label = tr(if (story.id.startsWith("research-")) R.string.one_details else R.string.deep_explore)
         if (answer == null) {
             Button({
-                focus.clearFocus()
-                waiting = true
+                begin()
                 val choice = ArticleRequest(if (depth == "flash") "brief" else "news", depth,
                     sources = eligible.map { it.id }.takeIf { skipped.isNotEmpty() }, quick = quick && fastAvailable)
                 send(label + " · " + depths.getValue(depth), choice, web)
@@ -164,10 +167,12 @@ internal fun Exploration(
                 Text(label + " · " + tr(R.string.one_cost))
             }
         }
-        if (busy && waiting) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(tr(R.string.studio_loading))
-        }
+        val preparing = busy && waiting
+        if (preparing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        // One node for both messages, so that screen readers announce the change.
+        if (preparing || ready && answer != null) Text(tr(if (preparing) R.string.studio_loading else R.string.reading_ready),
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (answer == null) {
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton({ expanded = !expanded }, Modifier.expandedState(expanded)) {
@@ -277,7 +282,7 @@ internal fun Exploration(
                 edit(old)
                 questionFocus.requestFocus()
             }, enabled = !busy) { Text(tr(R.string.studio_restore)) }
-            Button({ focus.clearFocus(); waiting = true; send(draft.trim(), null, web) }, enabled = enabled && validQuestion(draft)) {
+            Button({ begin(); send(draft.trim(), null, web) }, enabled = enabled && validQuestion(draft)) {
                 Text(tr(R.string.send) + " · " + tr(R.string.one_cost))
             }
         }

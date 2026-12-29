@@ -49,4 +49,11 @@
     <string name="vault_unsaved">No se pudieron guardar los cambios en este dispositivo. Comprueba el espacio disponible y vuelve a intentarlo.</string>
     <string name="vault_key_missing">La clave del dispositivo no está disponible. Desbloquea el dispositivo y vuelve a intentarlo. Borrar los datos locales eliminará los cambios sin sincronizar.</string>
     <string name="refresh_language">Actualiza la edición en el idioma seleccionado antes de enviar una solicitud.</string>
+    <string name="dismiss_problem">Descartar mensaje</string>
+    <string name="storage_locked">No se pueden abrir los datos guardados</string>
+    <string name="unlock_help">Al reintentar se conservan los artículos guardados y los cambios sin sincronizar. Prueba esto primero.</string>
+    <string name="reset_help">Al borrar se eliminan de este dispositivo y luego puedes volver a iniciar sesión.</string>
+    <string name="edition_download">Descargando tu edición</string>
+    <string name="edition_download_help">Después estará disponible sin conexión.</string>
+    <string name="login_refused">El inicio de sesión se canceló o se rechazó. Puedes empezar de nuevo.</string>
 </resources>

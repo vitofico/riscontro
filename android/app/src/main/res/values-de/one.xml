@@ -29,4 +29,6 @@
     <string name="depth_extended">Ausführlich</string>
     <string name="article_citations">Zitierte Quellen</string>
     <string name="public_only">Nur Quellen suchen · Kostenlos</string>
+    <string name="allowance_used">Die KI-Anfragen für heute sind aufgebraucht. Um Mitternacht UTC gibt es neue.</string>
+    <string name="reading_ready">Ihr Text ist fertig</string>
 </resources>

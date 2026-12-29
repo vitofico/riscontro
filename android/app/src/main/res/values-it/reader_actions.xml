@@ -49,4 +49,11 @@
     <string name="vault_unsaved">Impossibile salvare le modifiche sul dispositivo. Controlla lo spazio disponibile e riprova.</string>
     <string name="vault_key_missing">La chiave non è disponibile. Sblocca il dispositivo e riprova. Eliminando i dati locali perderai le modifiche non sincronizzate.</string>
     <string name="refresh_language">Aggiorna la rassegna nella lingua selezionata prima di inviare una richiesta.</string>
+    <string name="dismiss_problem">Chiudi messaggio</string>
+    <string name="storage_locked">Impossibile aprire i dati salvati</string>
+    <string name="unlock_help">Riprovare conserva gli articoli salvati e le modifiche non sincronizzate. Comincia da qui.</string>
+    <string name="reset_help">L’eliminazione li rimuove da questo dispositivo, poi puoi accedere di nuovo.</string>
+    <string name="edition_download">Sto scaricando la tua edizione</string>
+    <string name="edition_download_help">Poi sarà disponibile anche offline.</string>
+    <string name="login_refused">Accesso annullato o rifiutato. Puoi ricominciare.</string>
 </resources>

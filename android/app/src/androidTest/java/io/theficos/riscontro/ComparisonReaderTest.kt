@@ -5,6 +5,7 @@ import android.os.ParcelFileDescriptor
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -17,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import kotlinx.coroutines.runBlocking
@@ -52,6 +54,36 @@ class ComparisonReaderTest {
         var node = awaitText(text)
         while (!node.isClickable) node = node.parent ?: error("No action for $text")
         assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    private fun nodes(node: AccessibilityNodeInfo? = automation.rootInActiveWindow): List<AccessibilityNodeInfo> =
+        if (node == null) emptyList() else listOf(node) + (0 until node.childCount).flatMap { nodes(node.getChild(it)) }
+
+    private fun await(label: String, condition: () -> Boolean) {
+        repeat(80) {
+            if (condition()) return
+            Thread.sleep(100)
+        }
+        error("Timed out: $label")
+    }
+
+    private fun enabled(button: String): Boolean {
+        val label = nodes().first { it.text?.toString() == button }
+        return label.isEnabled && label.parent?.isEnabled != false
+    }
+
+    // Selectable article text is reported as editable too, but it takes no input.
+    private fun field() = nodes().firstOrNull { AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT in it.actionList }
+
+    private fun type(value: String) {
+        val text = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
+        await("a text field") {
+            field()?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text) == true
+        }
+    }
+
+    @After fun forgetDrafts() {
+        (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Riscontro).reader.drafts.clear()
     }
 
     private fun capture(name: String) {
@@ -962,10 +994,12 @@ class ComparisonReaderTest {
             scenario.onActivity { exhausted.value = true }
             awaitGone("Chiedi su questa storia")
             awaitGone("Token per questa richiesta")
+            awaitText("Le richieste IA di oggi sono esaurite")
             awaitText("Fonti · 2")
             tap("Torna alla notizia")
             scenario.onActivity { active.value = primary; exhausted.value = false }
             awaitText("La lettura principale.")
+            assertNull(find("Le richieste IA di oggi sono esaurite"))
             tap("Altre fonti trovate · 1")
             awaitText("Risultato pubblico.")
             awaitGone("La lettura principale.")
@@ -1272,6 +1306,397 @@ class ComparisonReaderTest {
             tap("Punti in comune")
             tap("RaiNews · elDiario.es")
             awaitText("Países Bajos")
+        }
+    }
+
+    @Test fun usedUpAllowanceIsExplainedWhereTheReadingWouldBe() {
+        val base = sample(park)
+        val screen = base.copy(snapshot = base.snapshot.copy(edition = base.snapshot.edition!!.copy(budget = Budget(3, 3, 0))))
+        val across = mutableStateOf(false)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        Column(Modifier.safeDrawingPadding()) {
+                            if (across.value) AcrossSearch(reader, screen, "What changed?") {}
+                            else Detail(reader, screen, park, false, null, {}, {}, open = {})
+                        }
+                    }
+                }
+            }
+            awaitText("They renew at midnight UTC")
+            assertNull(field())
+            scenario.onActivity { across.value = true }
+            awaitText("What changed?")
+            awaitText("They renew at midnight UTC")
+            assertFalse(enabled("Ask"))
+        }
+    }
+
+    @Test fun failedReadingStopsPreparingAndAnAnswerIsAnnounced() {
+        val busy = mutableStateOf(false)
+        val answer = mutableStateOf<Answer?>(null)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState())) {
+                            Exploration(park, answer.value, mapOf(source.id to source), !busy.value, busy.value,
+                                "", {}, {}) { _, _, _ -> busy.value = true }
+                        }
+                    }
+                }
+            }
+            tap("Explore further")
+            assertEquals(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE, awaitText("Preparing your reading").liveRegion)
+            scenario.onActivity { busy.value = false }
+            awaitGone("Preparing your reading")
+            // A save makes the reader busy too.
+            scenario.onActivity { busy.value = true }
+            await("a busy reader") { !enabled("Explore further · 1 AI request") }
+            assertNull(find("Preparing your reading"))
+            scenario.onActivity { busy.value = false }
+            await("an idle reader") { enabled("Explore further · 1 AI request") }
+            tap("Explore further")
+            awaitText("Preparing your reading")
+            scenario.onActivity {
+                answer.value = Answer(park.id, 1, "en", "Report", listOf(Claim("overview", "Two paths are open.", listOf(source.id))), article = true)
+                busy.value = false
+            }
+            assertEquals(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE, awaitText("Your reading is ready").liveRegion)
+            awaitText("Two paths are open.")
+            assertNull(find("Preparing your reading"))
+        }
+    }
+
+    @Test fun menusMarkExactlyOneCurrentChoice() {
+        val voices = listOf(AudioVoice("Alba", "en-GB", 1), AudioVoice("Bruno", "en-US", 2))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState())) {
+                            var choice by remember { mutableStateOf("a") }
+                            StudioMenu("Tone", mapOf("a" to "Plain", "b" to "Formal"), choice, true) { choice = it }
+                            var voice by remember { mutableStateOf<String?>(null) }
+                            VoicePicker("en", voices, voice, true) { voice = it }
+                            var filters by remember { mutableStateOf(Refinements()) }
+                            EditionFilters(listOf(park), Snapshot().frontPage(listOf(park), filters, emptySet()), filters) { filters = it }
+                        }
+                    }
+                }
+            }
+            fun expect(current: String) {
+                await("one choice, $current") {
+                    val marked = nodes().filter { it.isCheckable && it.isChecked }
+                    marked.size == 1 && find(current, marked.single()) != null
+                }
+                assertNull(find("✓ "))
+            }
+            tap("Tone · Plain")
+            expect("Plain")
+            capture("menu")
+            tap("Formal")
+            tap("Tone · Formal")
+            expect("Formal")
+            tap("Plain")
+            tap("Bruno")
+            expect("Bruno (en-US)")
+            tap("Alba (en-GB)")
+            awaitText("Alba ▾")
+            tap("Filters")
+            tap("Original language · All")
+            expect("All")
+        }
+    }
+
+    @Test fun unsentQuestionSurvivesRecreationAndSignOutForgetsIt() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Riscontro
+        val vault = Vault(app, "drafts.db", "riscontro.test.drafts")
+        try {
+            vault.write(sample(park).snapshot)
+            val reader = Reader(app, { vault })
+            fun show(activity: MainActivity) = activity.setContent {
+                ReaderLanguage("en") {
+                    Column(Modifier.safeDrawingPadding().imePadding()) {
+                        Detail(reader, sample(park), park, false, null, {}, {}, open = {})
+                    }
+                }
+            }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity(::show)
+                awaitText("Ask a question")
+                type("Who paid for the works?")
+                awaitText("Who paid for the works?")
+                scenario.recreate()
+                scenario.onActivity(::show)
+                awaitText("Who paid for the works?")
+                assertFalse(json.encodeToString(Snapshot.serializer(), vault.read()).contains("Who paid"))
+                runBlocking { reader.logout().join() }
+                awaitGone("Who paid for the works?")
+                assertTrue(reader.drafts.isEmpty())
+            }
+        } finally { vault.erase() }
+    }
+
+    @Test fun savedArchiveIsSearchedAfterAColdStart() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Riscontro
+        val vault = Vault(app, "archive.db", "riscontro.test.archive")
+        val saved = park.copy(id = "ferry", title = "A ferry returns to the lake", summary = "The crossing takes ten minutes.")
+        try {
+            val initial = sample(park).snapshot
+            vault.write(initial.copy(archived = listOf(saved),
+                profile = initial.profile.copy(saved = listOf(saved.id), read = mapOf(saved.id to saved.cursor()))))
+            for (section in listOf("Search offline", "Reading history")) {
+                val reader = Reader(app, { vault })
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    scenario.onActivity { activity ->
+                        activity.setContent {
+                            val screen by reader.state.collectAsState()
+                            ReaderLanguage("en") {
+                                Column(Modifier.safeDrawingPadding()) { if (screen.ready) Newspaper(reader, screen, 0) {} }
+                            }
+                        }
+                    }
+                    awaitText(park.title)
+                    assertTrue(reader.state.value.archiveDeferred)
+                    tap("More")
+                    tap(section)
+                    if (section == "Search offline") type("ferry")
+                    awaitText(saved.title)
+                }
+            }
+        } finally { vault.erase() }
+    }
+
+    @Test fun backReturnsToTodayBeforeLeaving() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("en") { Column(Modifier.safeDrawingPadding()) { Newspaper(reader, sample(park), 0) {} } }
+                }
+            }
+            awaitText(park.title)
+            scenario.onActivity { assertFalse(it.onBackPressedDispatcher.hasEnabledCallbacks()) }
+            tap("Saved")
+            awaitGone(park.title)
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitText(park.title)
+            scenario.onActivity {
+                assertFalse(it.isFinishing)
+                assertFalse(it.onBackPressedDispatcher.hasEnabledCallbacks())
+            }
+        }
+    }
+
+    @Test fun hiddenStoryStaysHiddenUntilItsEvidenceChanges() {
+        val second = park.copy(id = "bridge", title = "The bridge repairs")
+        val edition = mutableStateOf(sample(park, second))
+        val attached = mutableStateOf(true)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        val holder = rememberSaveableStateHolder()
+                        if (attached.value) holder.SaveableStateProvider("reader") {
+                            Column(Modifier.safeDrawingPadding()) { Newspaper(reader, edition.value, 0) {} }
+                        }
+                    }
+                }
+            }
+            awaitText(second.title)
+            val hidden = if (nodes().mapNotNull { it.text?.toString() }.first { it == park.title || it == second.title } == park.title) park else second
+            tap("⋯")
+            tap("Hide for now")
+            awaitGone(hidden.title)
+            scenario.onActivity { attached.value = false }
+            awaitGone("Restore hidden stories")
+            val ferry = park.copy(id = "ferry", title = "A new ferry starts")
+            scenario.onActivity { edition.value = sample(park, second, ferry); attached.value = true }
+            awaitText(ferry.title)
+            assertNull(find(hidden.title))
+            awaitText("Restore hidden stories")
+            scenario.onActivity {
+                edition.value = sample(*listOf(park, second, ferry).map { if (it.id == hidden.id) it.copy(version = 2) else it }.toTypedArray())
+            }
+            awaitText(hidden.title)
+            awaitGone("Restore hidden stories")
+        }
+    }
+
+    @Test fun briefingLengthIsRememberedOnTheDevice() {
+        val launch = mutableIntStateOf(0)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val choices = context.getSharedPreferences("reading", android.content.Context.MODE_PRIVATE)
+        choices.edit().clear().commit()
+        fun chosen() = nodes().filter { it.isCheckable && it.isChecked }.mapNotNull { chip -> nodes(chip).firstNotNullOfOrNull { it.text } }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val reader = (activity.application as Riscontro).reader
+                    activity.setContent {
+                        ReaderLanguage("en") {
+                            Column(Modifier.safeDrawingPadding()) {
+                                key(launch.intValue) { Newspaper(reader, sample(park), 0) {} }
+                            }
+                        }
+                    }
+                }
+                tap("Briefing")
+                await("five minutes") { chosen().singleOrNull()?.contains("5") == true }
+                tap("20 min")
+                await("twenty minutes") { chosen().singleOrNull()?.contains("20") == true }
+                scenario.onActivity { launch.intValue++ }
+                await("a new reader") { chosen().isEmpty() }
+                tap("Briefing")
+                await("twenty minutes again") { chosen().singleOrNull()?.contains("20") == true }
+            }
+        } finally { choices.edit().clear().commit() }
+    }
+
+    @Test fun problemCanBeClosedAndLeavesWithItsSection() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Riscontro
+        val vault = Vault(app, "problem.db", "riscontro.test.problem")
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                // A callback without a pending attempt explains itself on the real screen.
+                runBlocking { app.reader.callback(null, false).join() }
+                awaitText("Start signing in from this app")
+                await("a close button") {
+                    nodes().firstOrNull { it.contentDescription?.toString() == "Dismiss message" }?.parent
+                        ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+                }
+                awaitGone("Start signing in from this app")
+                vault.write(sample(park).snapshot)
+                val reader = Reader(app, { vault })
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        val screen by reader.state.collectAsState()
+                        ReaderLanguage("en") {
+                            Column(Modifier.safeDrawingPadding()) {
+                                screen.problem?.let { ProblemBanner(it, reader::dismissProblem) }
+                                if (screen.ready) Newspaper(reader, screen, 0) {}
+                            }
+                        }
+                    }
+                }
+                awaitText(park.title)
+                runBlocking { reader.refresh().join() }
+                awaitText("Cannot reach the server")
+                tap("Saved")
+                awaitGone("Cannot reach the server")
+            }
+        } finally { vault.erase() }
+    }
+
+    @Test fun revokedSessionFoundByASearchSignsOut() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Riscontro
+        val vault = Vault(app, "revoked.db", "riscontro.test.revoked")
+        try {
+            val session = sample(park).snapshot.session!!
+            vault.write(sample(park).snapshot)
+            val reader = Reader(app, { vault })
+            runBlocking {
+                reader.loadArchive().join()
+                reader.rejected(session.copy(id = "earlier"), Failure(401, "session")).join()
+                reader.rejected(session, Failure(429, "rate_limited")).join()
+                assertEquals(session.id, reader.state.value.snapshot.session?.id)
+                assertNull(reader.state.value.problem)
+                reader.rejected(session, Failure(401, "session")).join()
+            }
+            assertNull(reader.state.value.snapshot.session)
+            assertEquals(R.string.expired, reader.state.value.problem)
+        } finally { vault.erase() }
+    }
+
+    @Test fun lockedStorageFitsANarrowScreenAtLargeType() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            var margin = 0f
+            var width = 0
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                width = activity.resources.displayMetrics.widthPixels
+                margin = width / 320f * 20
+                activity.setContent {
+                    CompositionLocalProvider(LocalDensity provides Density(width / 320f, 2f)) {
+                        ReaderLanguage("de") {
+                            activity.ReaderTheme {
+                                Surface(Modifier.fillMaxSize()) {
+                                    Column(Modifier.safeDrawingPadding()) {
+                                        ProblemBanner(R.string.unlock_failed, null)
+                                        LockedStorage(reader, false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            fun inside(text: String) {
+                val bounds = android.graphics.Rect().also { awaitText(text).getBoundsInScreen(it) }
+                assertTrue("$text $bounds", bounds.left >= margin && bounds.right <= width - margin && bounds.height() > 0)
+            }
+            assertTrue(awaitText("Gespeicherte Daten lassen sich nicht").isHeading)
+            capture("locked")
+            for (button in listOf("Lokale Daten erneut öffnen", "Lokale Daten löschen und erneut anmelden")) {
+                repeat(4) {
+                    if (find(button) == null) swipe(true)
+                    automation.waitForIdle(300, 3000)
+                }
+                inside(button)
+            }
+            capture("locked-end")
+        }
+    }
+
+    @Test fun firstDownloadIsExplainedAndCanBeRetried() {
+        val empty = sample().let { it.copy(snapshot = it.snapshot.copy(edition = null)) }
+        val screen = mutableStateOf(empty.copy(foreground = true))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("en") { Column(Modifier.safeDrawingPadding()) { Newspaper(reader, screen.value, 0) {} } }
+                }
+            }
+            awaitText("Downloading your edition")
+            awaitText("available offline")
+            assertNull(find("Retry edition download"))
+            scenario.onActivity { screen.value = empty.copy(problem = R.string.offline) }
+            awaitText("Retry edition download")
+            assertNull(find("Downloading your edition"))
+        }
+    }
+
+    @Test fun onlySignInFieldsOfferSavedCredentials() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        Column(Modifier.safeDrawingPadding()) {
+                            Secret("", {}, R.string.token)
+                            SignIn(reader, Screen(ready = true))
+                        }
+                    }
+                }
+            }
+            tap("Password")
+            awaitText("Username")
+            scenario.onActivity { activity ->
+                fun roots(view: android.view.View): List<androidx.compose.ui.node.RootForTest> =
+                    listOfNotNull(view as? androidx.compose.ui.node.RootForTest) +
+                        ((view as? android.view.ViewGroup)?.let { group -> (0 until group.childCount).flatMap { roots(group.getChildAt(it)) } }.orEmpty())
+                fun fields(node: SemanticsNode): List<SemanticsNode> =
+                    listOf(node).filter { SemanticsActions.SetText in it.config } + node.children.flatMap(::fields)
+                val types = fields(roots(activity.window.decorView).single().semanticsOwner.rootSemanticsNode)
+                    .map { it.config.getOrNull(SemanticsProperties.ContentType) }
+                assertEquals(listOf(null, null, androidx.compose.ui.autofill.ContentType.Username,
+                    androidx.compose.ui.autofill.ContentType.Password), types)
+            }
         }
     }
 }

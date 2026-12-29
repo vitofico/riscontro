@@ -8,7 +8,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 
 internal fun Story.signal(): Int = when {
@@ -167,10 +166,7 @@ private fun <T> LeadMenu(current: T, options: List<Pair<T, String>>, change: (T)
         }
         DropdownMenu(show, { show = false }) {
             options.forEach { (value, label) ->
-                DropdownMenuItem({ Text(label) }, onClick = {
-                    show = false
-                    change(value)
-                }, modifier = Modifier.semantics { selected = current == value })
+                ChoiceItem(label, current == value) { show = false; change(value) }
             }
         }
     }

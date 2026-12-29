@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- The paths of mark.xml, centred within the 66 dp safe zone. -->
+    <group android:scaleX="1.2" android:scaleY="1.2" android:translateX="28.8" android:translateY="30">
+        <path android:fillColor="#EC643E" android:pathData="M1,7L28,1L28,31L1,37Z"/>
+        <path android:fillColor="#14685B" android:pathData="M14,9L41,3L41,33L14,39Z"/>
+        <path android:fillColor="#123631" android:pathData="M14,9L28,6L28,31L14,34Z"/>
+    </group>
+</vector>

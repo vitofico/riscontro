@@ -3,8 +3,6 @@ package io.theficos.riscontro
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.*
 import java.util.Locale
 import kotlin.math.ceil
 
@@ -30,9 +28,7 @@ internal fun VoicePicker(language: String, choices: List<AudioVoice>, preference
         }
         DropdownMenu(open, { open = false }) {
             for (voice in choices) {
-                DropdownMenuItem({
-                    Text("${voice.name} (${voice.locale})", Modifier.semantics { selected = voice == current })
-                }, { pick(voice.name); open = false })
+                ChoiceItem("${voice.name} (${voice.locale})", voice == current) { pick(voice.name); open = false }
             }
         }
     }

@@ -49,4 +49,11 @@
     <string name="vault_unsaved">Änderungen konnten auf diesem Gerät nicht gespeichert werden. Prüfen Sie den freien Speicher und versuchen Sie es erneut.</string>
     <string name="vault_key_missing">Der Geräteschlüssel ist nicht verfügbar. Entsperren Sie das Gerät und versuchen Sie es erneut. Beim Löschen lokaler Daten gehen nicht synchronisierte Änderungen verloren.</string>
     <string name="refresh_language">Aktualisieren Sie die Ausgabe in der ausgewählten Sprache, bevor Sie eine Anfrage senden.</string>
+    <string name="dismiss_problem">Meldung schließen</string>
+    <string name="storage_locked">Gespeicherte Daten lassen sich nicht öffnen</string>
+    <string name="unlock_help">Beim erneuten Versuch bleiben gespeicherte Artikel und nicht synchronisierte Änderungen erhalten. Beginnen Sie damit.</string>
+    <string name="reset_help">Beim Löschen werden sie von diesem Gerät entfernt. Danach können Sie sich erneut anmelden.</string>
+    <string name="edition_download">Ihre Ausgabe wird heruntergeladen</string>
+    <string name="edition_download_help">Danach ist sie auch offline verfügbar.</string>
+    <string name="login_refused">Die Anmeldung wurde abgebrochen oder abgelehnt. Sie können erneut beginnen.</string>
 </resources>

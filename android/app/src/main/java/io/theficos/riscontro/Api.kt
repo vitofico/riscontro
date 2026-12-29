@@ -59,6 +59,10 @@ internal val defaultHttp = OkHttpClient.Builder()
 internal val inferenceHttp = defaultHttp.newBuilder()
     .readTimeout(70, TimeUnit.SECONDS).callTimeout(75, TimeUnit.SECONDS).build()
 
+// A slow link may need minutes for a full edition. The default connect and read
+// timeouts still end a stalled transfer. Stay finite: a sync holds the reader lock.
+internal val editionHttp = defaultHttp.newBuilder().callTimeout(3, TimeUnit.MINUTES).build()
+
 internal val conditionalCount = java.util.concurrent.atomic.AtomicLong()
 internal val recoveryCount = java.util.concurrent.atomic.AtomicLong()
 
@@ -104,8 +108,13 @@ internal class Api(
             val body = payload.toRequestBody("application/json".toMediaType())
             if (put) request.put(body) else request.post(body)
         }
-        val transport = if (inference && http === defaultHttp) inferenceHttp else http
         val editionRequest = path.startsWith("/api/v1/edition?")
+        val transport = when {
+            http !== defaultHttp -> http
+            inference -> inferenceHttp
+            editionRequest -> editionHttp
+            else -> http
+        }
         if (editionRequest) request.header("X-Riscontro-Delta", "1")
         val call = transport.newCall(request.build())
         if (editionRequest && tag != null) conditionalCount.incrementAndGet()

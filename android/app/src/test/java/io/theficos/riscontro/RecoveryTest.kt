@@ -182,13 +182,35 @@ class RecoveryTest {
         assertEquals(3,all.unread)
         assertEquals("d",all.resume?.id)
         assertEquals(ReadingState.UPDATED,snapshot.readingState(stories[2]))
-        val filtered = snapshot.frontPage(stories,Refinements(unread=true),setOf("b","d"))
+        val filtered = snapshot.frontPage(stories,Refinements(unread=true),setOf("b:1","d:1"))
         assertEquals(listOf("c"),filtered.stories.map { it.id })
         assertNull(filtered.resume)
+        // A hidden story returns with new evidence, including in the count of new stories.
+        assertEquals(listOf("a","c","d"),snapshot.frontPage(stories,Refinements(),setOf("b:1","c:1")).stories.map { it.id })
+        val waiting = Screen(snapshot, held = Edition(listOf(first), Budget(0,0,0)))
+        assertEquals(2,waiting.newStories(dismissed = setOf("b:1","c:1")))
         assertTrue(snapshot.acceptsRefresh(snapshot))
         assertFalse(snapshot.copy(session=null).acceptsRefresh(snapshot))
         assertFalse(snapshot.edit(Edit("saved","a",true)).acceptsRefresh(snapshot))
         assertFalse(snapshot.excluding(listOf("paper")).acceptsRefresh(snapshot))
+    }
+
+    @Test fun refusedSignInIsReportedWithoutSpendingTheAttempt() {
+        val pending = Pending(session.origin, "test", 100)
+        val code = "a".repeat(64)
+        assertNull(pending.callbackProblem(code, false, 200))
+        assertEquals(R.string.login_refused, pending.callbackProblem(null, true, 200))
+        assertEquals(R.string.invalid, pending.callbackProblem("invalid", false, 200))
+        assertEquals(R.string.invalid, pending.callbackProblem(null, false, 200))
+        assertEquals(R.string.login_expired, pending.callbackProblem(null, true, 400_000))
+    }
+
+    @Test fun onlyMessagesWithoutTheirOwnRecoveryCanBeDismissed() {
+        assertTrue(Screen(problem = R.string.offline).canDismissProblem())
+        for (problem in listOf(null, R.string.cleanup_failed, R.string.unlock_failed, R.string.vault_key_missing,
+                R.string.incompatible_snapshot, R.string.storage_unavailable)) {
+            assertFalse(Screen(problem = problem).canDismissProblem())
+        }
     }
 
     @Test fun backwardsTimeRefreshesButFreshSnapshotStaysQuiet() {

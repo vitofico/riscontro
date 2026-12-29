@@ -49,4 +49,11 @@
     <string name="vault_unsaved">Impossible d’enregistrer les modifications sur cet appareil. Vérifiez l’espace disponible et réessayez.</string>
     <string name="vault_key_missing">La clé de l’appareil est indisponible. Déverrouillez l’appareil et réessayez. Effacer les données locales supprimera les modifications non synchronisées.</string>
     <string name="refresh_language">Actualisez l’édition dans la langue choisie avant d’envoyer une requête.</string>
+    <string name="dismiss_problem">Fermer le message</string>
+    <string name="storage_locked">Impossible d’ouvrir les données enregistrées</string>
+    <string name="unlock_help">Réessayer conserve vos articles enregistrés et vos modifications non synchronisées. Commencez par là.</string>
+    <string name="reset_help">L’effacement les supprime de cet appareil, puis vous pouvez vous reconnecter.</string>
+    <string name="edition_download">Téléchargement de votre édition</string>
+    <string name="edition_download_help">Elle sera ensuite disponible hors connexion.</string>
+    <string name="login_refused">La connexion a été annulée ou refusée. Vous pouvez recommencer.</string>
 </resources>

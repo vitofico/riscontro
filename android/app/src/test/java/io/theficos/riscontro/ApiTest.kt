@@ -159,7 +159,10 @@ class ApiTest {
         assertTrue(inferenceHttp.callTimeoutMillis > 60_000)
         assertTrue(inferenceHttp.readTimeoutMillis > 60_000)
         assertEquals(25_000, defaultHttp.callTimeoutMillis)
-        for (client in listOf(defaultHttp, inferenceHttp)) {
+        // The largest edition at 1 Mbit/s, while a stalled transfer still ends early.
+        assertTrue(editionHttp.callTimeoutMillis > EDITION_BYTES * 8 / 1000)
+        assertEquals(10_000, editionHttp.readTimeoutMillis)
+        for (client in listOf(defaultHttp, inferenceHttp, editionHttp)) {
             assertFalse(client.retryOnConnectionFailure)
             assertFalse(client.followRedirects)
             assertFalse(client.followSslRedirects)

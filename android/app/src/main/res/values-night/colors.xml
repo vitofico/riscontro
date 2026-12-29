@@ -1,0 +1,4 @@
+<resources>
+    <!-- Default night paper in Appearance.kt. -->
+    <color name="launch_window">#211D27</color>
+</resources>

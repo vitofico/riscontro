@@ -34,6 +34,25 @@ internal fun deliveredIds(previous: Set<String>, current: Set<String>, post: () 
     return previous.intersect(current)
 }
 
+// The browser redirect is public, so any page can open it. A refusal must not
+// consume the pending attempt. A new attempt replaces it and it expires by itself.
+internal fun Pending.callbackProblem(code: String?, refused: Boolean, now: Long): Int? = when {
+    !validAt(now) -> R.string.login_expired
+    refused -> R.string.login_refused
+    !accepts(code, now) -> R.string.invalid
+    else -> null
+}
+
+internal fun Exception.messageId() = when (this) {
+    is UnsavedSnapshot -> R.string.vault_unsaved
+    is ResponseTooLarge -> R.string.response_too_large
+    is javax.net.ssl.SSLException -> R.string.connection_security
+    is android.content.ActivityNotFoundException -> R.string.browser_missing
+    is Failure -> messageId()
+    is java.io.IOException -> R.string.offline
+    else -> R.string.invalid
+}
+
 internal fun Failure.messageId() = when {
     status == 429 -> R.string.limited
     code == "credentials" -> R.string.rejected

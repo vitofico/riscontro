@@ -40,6 +40,8 @@ internal fun EditionStatus(refreshed: Long, live: Boolean, downloaded: Long = 0)
         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+internal val briefingLengths = listOf(5, 10, 20)
+
 @Composable
 internal fun EditionHeading(day: LocalDate, since: LocalDate?, minutes: Int, onMinutes: (Int) -> Unit) {
     val locale = LocalReaderResources.current.configuration.locales[0]
@@ -51,7 +53,7 @@ internal fun EditionHeading(day: LocalDate, since: LocalDate?, minutes: Int, onM
         Text(if (since == null) tr(R.string.digest_help) else tr(R.string.catchup_help, since.format(date)),
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (choice in listOf(5, 10, 20)) {
+            for (choice in briefingLengths) {
                 FilterChip(minutes == choice, { onMinutes(choice) }, { Text(tr(R.string.minutes, choice)) })
             }
         }
@@ -76,7 +78,7 @@ internal data class FrontPage(val stories: List<Story>, val total: Int, val unre
 internal fun Snapshot.frontPage(base: List<Story>, filters: Refinements, dismissed: Set<String>): FrontPage {
     val matches = refineEdition(base, profile, filters.copy(unread = false))
     val coverage = coverageIndex(matches, profile)
-    val all = groupStories(matches, coverage) { unfinished(it) != null }.filterNot { it.id in dismissed || coverage[it.episode?.key]?.members?.any { row -> row.id in dismissed } == true }
+    val all = groupStories(matches, coverage) { unfinished(it) != null }.filterNot { it.revision in dismissed || coverage[it.episode?.key]?.members?.any { row -> row.revision in dismissed } == true }
     var recent: Story? = null
     var latest = Long.MIN_VALUE
     val remaining = all.filter { story ->
