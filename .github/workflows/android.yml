@@ -68,7 +68,7 @@ jobs:
           bytes=$(wc -c < app/build/outputs/apk/release/app-release-unsigned.apk)
           echo "Unsigned release APK is $bytes bytes (budget 3900000)"
           test "$bytes" -le 3900000
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.version.outputs.release == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           name: unsigned-apk
@@ -77,7 +77,7 @@ jobs:
           retention-days: 1
           overwrite: true
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.version.outputs.release == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           name: android-mapping
