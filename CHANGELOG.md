@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Answers and comparisons accept more correct figures. Amounts such as €5bn, 5 Mrd. Euro and 25 millions d’euros keep their scale and currency, 10 000 in French, Spanish and German is one number, CO₂ and m³ add no stray figures, areas differ from distances, and more words for people killed or injured match across languages. German and French statements keep their speaker in the evidence.
+- A paid AI answer is stored even when the phone sleeps or the tab closes, so asking again costs nothing. Preparing several stories returns the ones that worked, with a reason for the others. Short bursts of sign-ins, searches and database requests wait a moment instead of failing. Gas explosions and gold medals are no longer filed under commodities, and French headlines find background about the ECB.
+- The sign-in page tells an Authentik outage from a refusal. The server log names the cause of failed Authentik sign-ins, AI requests and database connections without personal data. A rejected model answer returns HTTP 502, and comparing changes is refused when the read marker is full.
+
 - Far fewer correct translations are thrown away. Local translation now accepts acronyms that change with the language such as OTAN and NATO, labels such as LIVE, the month of May, contractions, refusals and conditionals in all five languages, and thousands written as 10 mila. A translation that drops a refusal or a condition is withheld more reliably.
 - The Italian edition keeps a story when any of its outlets has a translated headline, and shows foreign social posts from the first visit. A refresh waits up to a minute for new headline translations before it groups stories. Summaries of stories with only a headline no longer show raw dates and place codes.
 - Translations in use are no longer forgotten once a day, and a broken language model no longer stops the other languages. Compose keeps translation models in a volume and limits the log of the translation worker. The installation check reports that worker. Servers with an HTTPS origin send Strict-Transport-Security, and failures to remove expired sign-in data are logged.

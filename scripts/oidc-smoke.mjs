@@ -86,8 +86,10 @@ const child = spawn('target/debug/riscontro', [], {
     OIDC_ISSUER: issuer, OIDC_CLIENT_ID: client, OIDC_CLIENT_SECRET: secret,
     OIDC_ALLOWED_GROUPS: 'readers', RISCONTRO_MODE: 'demo',
   },
-  stdio: 'ignore',
+  stdio: ['ignore', 'ignore', 'pipe'],
 })
+let log = ''
+child.stderr.setEncoding('utf8').on('data', chunk => { log += chunk })
 let stopped = false
 child.on('error', () => { stopped = true })
 child.on('exit', () => { stopped = true })
@@ -133,6 +135,15 @@ function callback(url, overrides = {}) {
   return '/auth/callback?' + new URLSearchParams({ code, state: p.get('state') })
 }
 
+// Each failure leaves exactly one line for the operator.
+async function logged(label) {
+  const line = 'Authentik sign-in failed: '
+  for (let n = 0; n < 50 && !log.includes(line); n++) await sleep(20)
+  const found = log.split('\n').filter(s => s.startsWith(line)).map(s => s.slice(line.length))
+  check(found.length === 1 && found[0] === label, 'Expected the log label "' + label + '", got ' + JSON.stringify(found))
+  log = ''
+}
+
 async function finish(path, success) {
   const result = await request(path)
   check(result.status === 303, 'Callback must redirect')
@@ -167,10 +178,19 @@ try {
   browser.clear()
   await finish(unbound, false)
   check(exchanges === prior && !await current(), 'Missing browser binding')
-  for (const overrides of [{ groups: ['other'] }, { nonce: random() }, { aud: 'wrong' }, { badSignature: true }]) {
+  log = ''
+  for (const [overrides, label] of [
+    [{ groups: ['other'] }, 'not admitted'], [{ nonce: random() }, 'token rejected'],
+    [{ aud: 'wrong' }, 'token rejected'], [{ badSignature: true }, 'token rejected'],
+  ]) {
     await finish(callback(await start(), overrides), false)
+    await logged(label)
     check(!await current(), 'Invalid token authorized')
   }
+  const unknown = callback(await start())
+  codes.clear()
+  await finish(unknown, false)
+  await logged('token exchange refused')
   const path = callback(await start())
   const before = new Map(browser)
   await finish(path, true)
@@ -219,6 +239,12 @@ try {
   check(active?.id === owner.id && active.session !== owner.session, 'Missing independent mobile session')
   check((await request(exchange, { code, verifier })).status === 401, 'Mobile grant replayed')
   check((await request('/auth/logout', {}, active.session)).ok, 'Device logout failed')
+  log = ''
+  mock.close()
+  mock.closeAllConnections()
+  const outage = await request('/auth/login/oidc')
+  check(outage.headers.get('location') === '/?auth_error=unavailable', 'An outage must not look like a refusal')
+  await logged('discovery failed')
   console.log('OIDC link, signed login, group, nonce, audience, logout and replay checks passed')
 } finally {
   if (!stopped) child.kill()

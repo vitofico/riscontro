@@ -14,7 +14,32 @@ use serde::{Deserialize, Serialize};
 
 const CONFIG: &str = "Invalid OIDC configuration";
 const UNAVAILABLE: &str = "Identity provider unavailable";
-const REJECTED: &str = "Sign-in denied";
+
+/// Why a sign-in failed. The label is fixed text and safe to log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    Discovery,
+    Unreachable,
+    Exchange,
+    Token,
+    NotAdmitted,
+}
+
+impl Failure {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Discovery => "discovery failed",
+            Self::Unreachable => "token endpoint unreachable",
+            Self::Exchange => "token exchange refused",
+            Self::Token => "token rejected",
+            Self::NotAdmitted => "not admitted",
+        }
+    }
+    /// The provider could not answer, so trying later can help.
+    pub fn outage(self) -> bool {
+        matches!(self, Self::Discovery | Self::Unreachable)
+    }
+}
 
 pub struct Start {
     pub url: String,
@@ -182,6 +207,13 @@ impl Provider {
             .send()
             .await
             .map_err(|_| failure())?;
+        if response.status().is_client_error() {
+            // The provider answered and refused, for example a wrong secret.
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                UNAVAILABLE,
+            ));
+        }
         if !response.status().is_success() {
             return Err(failure());
         }
@@ -197,11 +229,11 @@ impl Provider {
         Ok(answer)
     }
 
-    async fn client(&self) -> Result<AuthClient, String> {
+    async fn client(&self) -> Result<AuthClient, Failure> {
         // Fetch fresh signing keys for the callback, including on key rotation.
         let metadata = CoreProviderMetadata::discover_async(self.issuer.clone(), self)
             .await
-            .map_err(|_| UNAVAILABLE)?;
+            .map_err(|_| Failure::Discovery)?;
         if metadata.issuer() != &self.issuer
             || !self.same_origin(metadata.authorization_endpoint().as_str())
             || !metadata
@@ -211,7 +243,7 @@ impl Provider {
                 .id_token_signing_alg_values_supported()
                 .contains(&CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256)
         {
-            return Err(UNAVAILABLE.into());
+            return Err(Failure::Discovery);
         }
         Ok(AuthClient::from_provider_metadata(
             metadata,
@@ -221,7 +253,7 @@ impl Provider {
         .set_redirect_uri(self.redirect.clone()))
     }
 
-    pub async fn begin(&self, link: bool) -> Result<Start, String> {
+    pub async fn begin(&self, link: bool) -> Result<Start, Failure> {
         let client = self.client().await?;
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
         let mut request = client
@@ -249,29 +281,36 @@ impl Provider {
         code: &str,
         nonce: &str,
         verifier: &str,
-    ) -> Result<Identity, String> {
+    ) -> Result<Identity, Failure> {
         if code.is_empty()
             || code.len() > 8192
             || nonce.is_empty()
             || !(43..=128).contains(&verifier.len())
         {
-            return Err(REJECTED.into());
+            return Err(Failure::Token);
         }
         let client = self.client().await?;
         let tokens = client
             .exchange_code(AuthorizationCode::new(code.to_owned()))
-            .map_err(|_| UNAVAILABLE)?
+            .map_err(|_| Failure::Discovery)?
             .set_pkce_verifier(PkceCodeVerifier::new(verifier.to_owned()))
             .request_async(self)
             .await
-            .map_err(|_| REJECTED)?;
-        let token = tokens.id_token().ok_or(REJECTED)?;
+            .map_err(|error| match error {
+                RequestTokenError::Request(e)
+                    if e.kind() != std::io::ErrorKind::PermissionDenied =>
+                {
+                    Failure::Unreachable
+                }
+                _ => Failure::Exchange,
+            })?;
+        let token = tokens.id_token().ok_or(Failure::Token)?;
         let verifier = client
             .id_token_verifier()
             .set_allowed_algs([CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256]);
         let claims = token
             .claims(&verifier, &Nonce::new(nonce.to_owned()))
-            .map_err(|_| REJECTED)?;
+            .map_err(|_| Failure::Token)?;
         let now = chrono::Utc::now().timestamp();
         if claims
             .authorized_party()
@@ -279,17 +318,17 @@ impl Provider {
             || claims.audiences().len() != 1
             || !(now - 360..=now + 60).contains(&claims.issue_time().timestamp())
         {
-            return Err(REJECTED.into());
+            return Err(Failure::Token);
         }
         if let Some(expected) = claims.access_token_hash() {
             let hash = AccessTokenHash::from_token(
                 tokens.access_token(),
-                token.signing_alg().map_err(|_| REJECTED)?,
-                token.signing_key(&verifier).map_err(|_| REJECTED)?,
+                token.signing_alg().map_err(|_| Failure::Token)?,
+                token.signing_key(&verifier).map_err(|_| Failure::Token)?,
             )
-            .map_err(|_| REJECTED)?;
+            .map_err(|_| Failure::Token)?;
             if &hash != expected {
-                return Err(REJECTED.into());
+                return Err(Failure::Token);
             }
         }
         let subject = claims.subject().as_str();
@@ -297,7 +336,7 @@ impl Provider {
             .allow
             .accepts(subject, &claims.additional_claims().groups)
         {
-            return Err(REJECTED.into());
+            return Err(Failure::NotAdmitted);
         }
         // Display labels are never identity or linking keys.
         let name = claims
@@ -319,7 +358,8 @@ impl Provider {
 // re-decoding token payloads separately from signature verification.
 use openidconnect::{
     AccessTokenHash, Client, EmptyExtraTokenFields, EndpointMaybeSet, EndpointNotSet, EndpointSet,
-    IdTokenFields, OAuth2TokenResponse, StandardErrorResponse, StandardTokenResponse,
+    IdTokenFields, OAuth2TokenResponse, RequestTokenError, StandardErrorResponse,
+    StandardTokenResponse,
     core::{
         CoreAuthDisplay, CoreAuthPrompt, CoreErrorResponseType, CoreGenderClaim, CoreJsonWebKey,
         CoreJweContentEncryptionAlgorithm, CoreRevocableToken, CoreRevocationErrorResponse,

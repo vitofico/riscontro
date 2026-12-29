@@ -36,6 +36,14 @@ fn distinctive_search_terms() {
         keywords("Bill 124 on housing"),
         keywords("Bill 125 on housing")
     );
+    assert_eq!(
+        keywords("La Banque centrale européenne relève ses taux"),
+        ["banque", "centrale", "européenne"]
+    );
+    assert_eq!(
+        keywords("Actualités : inondation à Valence"),
+        ["valence", "inondation"]
+    );
 }
 pub(super) fn keywords(title: &str) -> Vec<String> {
     let lower = title.to_lowercase();
@@ -43,6 +51,7 @@ pub(super) fn keywords(title: &str) -> Vec<String> {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
+    let folded: Vec<_> = tokens.iter().map(|w| live::normalized_title(w)).collect();
     for phrase in [
         "european central bank",
         "banca centrale europea",
@@ -51,8 +60,12 @@ pub(super) fn keywords(title: &str) -> Vec<String> {
         "united nations",
     ] {
         let words: Vec<_> = phrase.split_whitespace().collect();
-        if tokens.windows(words.len()).any(|w| w == words) {
-            return words.into_iter().map(str::to_owned).collect();
+        if let Some(at) = folded.windows(words.len()).position(|w| w == words) {
+            // Search with the spelling of the headline.
+            return tokens[at..at + words.len()]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
         }
     }
     for pair in tokens.windows(2) {
@@ -78,7 +91,7 @@ pub(super) fn keywords(title: &str) -> Vec<String> {
         let proper =
             w.starts_with(char::is_uppercase) && (i > 0 || w.chars().all(char::is_uppercase));
         let desk = matches!(
-            lower.as_str(),
+            live::normalized_title(w).as_str(),
             "news"
                 | "latest"
                 | "breaking"
@@ -315,6 +328,38 @@ impl Provider<'_> {
 
 static CACHE: Mutex<Vec<(String, Instant, Vec<Source>)>> = Mutex::new(Vec::new());
 static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+
+// Let a short burst queue instead of losing the background of a paid article.
+async fn search_slot(
+    limit: &tokio::sync::Semaphore,
+    wait: Duration,
+) -> Option<tokio::sync::SemaphorePermit<'_>> {
+    let permit = tokio::time::timeout(wait, limit.acquire()).await.ok();
+    if permit.is_none() {
+        eprintln!(
+            "Public search skipped, no free slot after {}ms",
+            wait.as_millis()
+        );
+    }
+    permit?.ok()
+}
+const SEARCH_WAIT: Duration = Duration::from_secs(3);
+
+#[tokio::test]
+async fn searches_wait_briefly_for_a_slot() {
+    let limit = tokio::sync::Semaphore::new(1);
+    let held = limit.acquire().await.unwrap();
+    assert!(
+        search_slot(&limit, Duration::from_millis(20))
+            .await
+            .is_none()
+    );
+    let (slot, ()) = tokio::join!(search_slot(&limit, Duration::from_secs(5)), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop(held);
+    });
+    assert!(slot.is_some());
+}
 
 mod expansion;
 pub(crate) use expansion::reading_questions;
@@ -868,9 +913,7 @@ async fn fetch_external(event: &Event, source: &Source, key: String) -> Option<V
     {
         return Some(results.clone());
     }
-    let Ok(_permit) = LIMIT.try_acquire() else {
-        return None;
-    };
+    let _permit = search_slot(&LIMIT, SEARCH_WAIT).await?;
     let words = keywords(&source.title);
     if words.len() < 2 {
         return Some(vec![]);
@@ -1265,7 +1308,9 @@ pub(super) async fn lookup(
         if words.is_empty() {
             return Err(Error("invalid"));
         }
-        let _permit = LIMIT.try_acquire().map_err(|_| Error("busy"))?;
+        let _permit = search_slot(&LIMIT, SEARCH_WAIT)
+            .await
+            .ok_or(Error("busy"))?;
         let (articles, wiki) = tokio::join!(
             headlines(lang, &words, None),
             Provider::Wiki(lang).lookup(&words)

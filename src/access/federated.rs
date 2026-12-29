@@ -11,6 +11,32 @@ pub(super) struct Start {
     mobile_challenge: Option<String>,
 }
 
+// Operators need the cause. Fixed labels cannot carry codes, subjects or URLs.
+fn failed(label: &str) {
+    eprintln!("Authentik sign-in failed: {label}");
+}
+
+fn provider_failure(failure: crate::oidc::Failure) -> Error {
+    failed(failure.label());
+    Error(if failure.outage() {
+        "unavailable"
+    } else {
+        "denied"
+    })
+}
+
+// The web client has a message for each of these reasons.
+fn failure_page(error: Error) -> Response {
+    Redirect::to(match error.0 {
+        "expired" => "/?auth_error=expired",
+        "taken" => "/?auth_error=linked",
+        "rate_limited" => "/?auth_error=rate_limited",
+        "unavailable" | "database" => "/?auth_error=unavailable",
+        _ => "/?auth_error=denied",
+    })
+    .into_response()
+}
+
 pub(super) async fn start(
     State(a): State<Access>,
     headers: HeaderMap,
@@ -44,7 +70,7 @@ pub(super) async fn start(
     }
     initiate(&a, None, query.mobile_challenge.as_deref())
         .await
-        .unwrap_or_else(|_| Redirect::to("/?auth_error=denied").into_response())
+        .unwrap_or_else(failure_page)
 }
 
 pub(super) async fn link(
@@ -67,11 +93,15 @@ async fn initiate(
 ) -> Result<Response> {
     let provider = a.0.oidc.as_ref().ok_or(Error("unavailable"))?;
     let db = a.0.db.connect().await?;
-    throttle(&db, "oidc", 80).await?;
+    throttle(&db, "oidc", 80).await.inspect_err(|error| {
+        if error.0 == "rate_limited" {
+            failed("throttled");
+        }
+    })?;
     let flow = provider
         .begin(link.is_some())
         .await
-        .map_err(|_| Error("unavailable"))?;
+        .map_err(provider_failure)?;
     let browser = secret();
     let (id, hash) = link.unzip();
     let rows=db.execute("INSERT INTO login_flows(state_hash,browser_hash,nonce,verifier,link_session,password_version,mobile_challenge)
@@ -105,12 +135,7 @@ pub(super) async fn callback(
     h: HeaderMap,
     Query(query): Query<Callback>,
 ) -> Response {
-    let mut response = match complete(&a, h, query).await {
-        Ok(res) => res,
-        Err(Error("expired")) => Redirect::to("/?auth_error=expired").into_response(),
-        Err(Error("taken")) => Redirect::to("/?auth_error=linked").into_response(),
-        Err(_) => Redirect::to("/?auth_error=denied").into_response(),
-    };
+    let mut response = complete(&a, h, query).await.unwrap_or_else(failure_page);
     a.set(&mut response, BINDING, "", 0);
     response
 }
@@ -148,6 +173,7 @@ async fn finish_flow(
     challenge: Option<&str>,
 ) -> Result<Response> {
     if query.error.is_some() {
+        failed("refused by the provider");
         return Err(Error("denied"));
     }
     let link: Option<String> = row.get(2);
@@ -158,7 +184,7 @@ async fn finish_flow(
             row.get(1),
         )
         .await
-        .map_err(|_| Error("denied"))?;
+        .map_err(provider_failure)?;
     let tx = db.transaction().await?;
     let mut response = Redirect::to("/").into_response();
     if let Some(session) = link {

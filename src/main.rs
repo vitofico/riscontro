@@ -61,7 +61,7 @@ impl IntoResponse for Error {
         let status = match self.0 {
             "forbidden" => StatusCode::FORBIDDEN,
             "database" | "unavailable" | "model_rate_limited" => StatusCode::SERVICE_UNAVAILABLE,
-            "model" => StatusCode::BAD_GATEWAY,
+            "model" | "unsupported_response" => StatusCode::BAD_GATEWAY,
             "missing" => StatusCode::NOT_FOUND,
             "exhausted" | "rate_limited" => StatusCode::TOO_MANY_REQUESTS,
             "busy" | "stale" | "taken" | "identity_changed" | "conflict" => StatusCode::CONFLICT,
@@ -80,7 +80,7 @@ impl IntoResponse for Error {
 }
 impl From<tokio_postgres::Error> for Error {
     fn from(err: tokio_postgres::Error) -> Self {
-        eprintln!("database operation failed: {:?}", err.code());
+        eprintln!("Database operation failed: {}", store::failure(&err));
         Self("database")
     }
 }
@@ -296,7 +296,15 @@ impl App {
             store::Reservation::Cached(claims) => return Ok(claims),
             store::Reservation::New(id) => id,
         };
+        let start = std::time::Instant::now();
         let result = dispatch.await;
+        if let Err(reason) = &result {
+            eprintln!(
+                "AI request failed mode={} reason={reason} after={}ms",
+                mode.label(),
+                start.elapsed().as_millis()
+            );
+        }
         self.db.finish(attempt, result.as_ref().ok()).await?;
         result.map_err(|reason| {
             Error(match reason.as_str() {
@@ -456,11 +464,28 @@ async fn edition(
     );
     Ok(res)
 }
+// A phone that sleeps drops its request. Finish work that may already be paid
+// for, so that the next request finds the stored result.
+async fn detached<T: Send + 'static>(
+    work: impl Future<Output = Result<T>> + Send + 'static,
+) -> Result<T> {
+    tokio::spawn(work).await.map_err(|_| Error("unavailable"))?
+}
+
 async fn synthesize(
     State(app): State<App>,
     Extension(Reader(owner)): Extension<Reader>,
     Path(id): Path<String>,
     Json(req): Json<Synthesis>,
+) -> Result<Json<InferenceResponse>> {
+    detached(comparison(app, owner, id, req)).await
+}
+
+async fn comparison(
+    app: App,
+    owner: String,
+    id: String,
+    req: Synthesis,
 ) -> Result<Json<InferenceResponse>> {
     let event = app
         .db
@@ -558,18 +583,28 @@ async fn prepare(
     Extension(Reader(owner)): Extension<Reader>,
     Json(req): Json<Preparation>,
 ) -> Result<Json<EditionResponse>> {
+    detached(prepare_stories(app, owner, req)).await
+}
+
+async fn prepare_stories(
+    app: App,
+    owner: String,
+    req: Preparation,
+) -> Result<Json<EditionResponse>> {
     let events = app.db.for_reader(&owner, &req.lang).await?;
     let selected = preparation_targets(&events, &req, app.db.live)?;
     let mut skipped = Vec::new();
-    let mut exhausted = false;
+    // Once set, the remaining stories cannot succeed either.
+    let mut stopped = None;
+    let mut finished = false;
     for event in selected {
-        if exhausted {
-            skipped.push(serde_json::json!({"id":event.id,"reason":"exhausted"}));
+        if let Some(reason) = stopped {
+            skipped.push(serde_json::json!({"id":event.id,"reason":reason}));
             continue;
         }
-        app.check_revision(&owner, &req.lang, event, None).await?;
-        match app
-            .generate(
+        let generated = async {
+            app.check_revision(&owner, &req.lang, event, None).await?;
+            app.generate(
                 &owner,
                 event,
                 &req.lang,
@@ -577,19 +612,25 @@ async fn prepare(
                 Mode::Prepare,
             )
             .await
-        {
-            Ok(claims) if claims.is_empty() => {
-                skipped.push(serde_json::json!({"id":event.id,"reason":"unsupported"}))
+        }
+        .await;
+        let reason = match generated {
+            Ok(claims) if !claims.is_empty() => {
+                finished = true;
+                continue;
             }
-            Ok(_) => (),
-            Err(Error(
-                reason @ ("busy" | "previous_attempt" | "invalid_evidence" | "exhausted"),
-            )) => {
-                exhausted = reason == "exhausted";
-                skipped.push(serde_json::json!({"id":event.id,"reason":reason}));
+            Ok(_) | Err(Error("unsupported_response")) => "unsupported",
+            Err(Error(reason @ ("busy" | "previous_attempt" | "invalid_evidence" | "stale"))) => {
+                reason
+            }
+            Err(Error("exhausted")) => *stopped.insert("exhausted"),
+            // Keep what the reader already paid for.
+            Err(Error("token" | "model" | "model_rate_limited")) if finished => {
+                *stopped.insert("model")
             }
             Err(e) => return Err(e),
-        }
+        };
+        skipped.push(serde_json::json!({"id":event.id,"reason":reason}));
     }
     let mut result = app.edition(&owner, &req.lang).await?;
     result.skipped = skipped;
@@ -651,7 +692,7 @@ async fn ask(
     Path(id): Path<String>,
     Json(input): Json<Question>,
 ) -> Result<Json<InferenceResponse>> {
-    reading(app, owner, id, input, Mode::Manual).await
+    detached(reading(app, owner, id, input, Mode::Manual)).await
 }
 
 async fn prepare_article(
@@ -666,7 +707,7 @@ async fn prepare_article(
     {
         return Err(Error("invalid"));
     }
-    reading(app, owner, id, input, Mode::Prepare).await
+    detached(reading(app, owner, id, input, Mode::Prepare)).await
 }
 
 async fn reading(
@@ -1183,4 +1224,147 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         return Err("Essential worker stopped unexpectedly".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod paid_requests {
+    use super::*;
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    // Accept every prepared claim, as a correct model answer does.
+    fn approval(body: &Value) -> String {
+        let input: Value =
+            serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+        let count = input["candidates"].as_array().unwrap().len();
+        json!({"indices":(0..count).collect::<Vec<_>>()}).to_string()
+    }
+
+    // Serve one scripted reply per call: "ok", "bad" or "down".
+    async fn fixture(script: &'static [&'static str], delay: Duration) -> (App, String, Calls) {
+        let calls = Calls::default();
+        let seen = calls.clone();
+        let router = Router::new().route(
+            "/v1/chat/completions",
+            post(move |Json(body): Json<Value>| async move {
+                let n = seen.0.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(delay).await;
+                let content = match script[n] {
+                    "ok" => approval(&body),
+                    "bad" => "{}".into(),
+                    _ => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+                };
+                Json(json!({"choices":[{"finish_reason":"stop","message":{"content":content}}]}))
+                    .into_response()
+            }),
+        );
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", socket.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
+        *calls.1.lock().unwrap() = Some(server.abort_handle());
+        let db = Database::new(env::var("DATABASE_URL").unwrap(), base.clone());
+        let owner = uuid::Uuid::new_v4().to_string();
+        db.hydrate(&owner, &mut [], "it").await.unwrap();
+        let limits = Limits {
+            limit: 100,
+            automatic: 100,
+        };
+        db.budget(&owner, Some(limits)).await.unwrap();
+        let app = App {
+            db,
+            managed: Some(Arc::new("fixture".into())),
+            connection: Some(Arc::new((base, "fixture".into()))),
+        };
+        (app, owner, calls)
+    }
+
+    #[derive(Clone, Default)]
+    struct Calls(
+        Arc<AtomicUsize>,
+        Arc<Mutex<Option<tokio::task::AbortHandle>>>,
+    );
+
+    impl Calls {
+        async fn close(&self, app: &App, owner: &str) {
+            self.1.lock().unwrap().take().unwrap().abort();
+            let client = app.db.connect().await.unwrap();
+            client
+                .execute("DELETE FROM readers WHERE id=$1", &[&owner])
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires local Riscontro database with initialized schema"]
+    async fn ledger_disconnected_reader_finds_the_paid_result() {
+        let (app, owner, calls) = fixture(&["ok", "bad"], Duration::from_secs(1)).await;
+        let events = app.db.for_reader(&owner, "it").await.unwrap();
+        let send = |event: &Event| {
+            synthesize(
+                State(app.clone()),
+                Extension(Reader(owner.clone())),
+                Path(event.id.clone()),
+                Json(Synthesis {
+                    lang: "it".into(),
+                    token: None,
+                    version: event.version,
+                }),
+            )
+        };
+        let dropped = tokio::time::timeout(Duration::from_millis(300), send(&events[0])).await;
+        assert!(dropped.is_err());
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let reply = send(&events[0]).await.unwrap().0;
+        assert!(!reply.claims.is_empty());
+        assert_eq!(reply.budget.spent, 1);
+        assert_eq!(calls.0.load(Ordering::SeqCst), 1);
+        // A model failure is not the fault of the request.
+        let refused = send(&events[1]).await.map(|_| ()).unwrap_err();
+        assert_eq!(refused.0, "unsupported_response");
+        assert_eq!(refused.into_response().status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            Error("invalid").into_response().status(),
+            StatusCode::BAD_REQUEST
+        );
+        calls.close(&app, &owner).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires local Riscontro database with initialized schema"]
+    async fn ledger_partial_preparation_keeps_finished_stories() {
+        for (script, spent, ready, reasons) in [
+            (&["ok", "bad", "ok"], 3, 2, &["unsupported"][..]),
+            (&["ok", "down", "ok"], 2, 1, &["model", "model"][..]),
+        ] {
+            let (app, owner, calls) = fixture(script, Duration::ZERO).await;
+            let request = serde_json::from_value(json!({"lang":"it"})).unwrap();
+            let reply = prepare(
+                State(app.clone()),
+                Extension(Reader(owner.clone())),
+                Json(request),
+            )
+            .await
+            .unwrap()
+            .0;
+            let claims = reply.events.iter().filter(|e| !e.claims.is_empty());
+            assert_eq!(claims.count(), ready);
+            assert_eq!(reply.budget.spent, spent);
+            let skipped: Vec<_> = reply.skipped.iter().map(|s| &s["reason"]).collect();
+            assert_eq!(skipped, reasons);
+            calls.close(&app, &owner).await;
+        }
+        let (app, owner, calls) = fixture(&["down"], Duration::ZERO).await;
+        let request = serde_json::from_value(json!({"lang":"it"})).unwrap();
+        let failed = prepare(
+            State(app.clone()),
+            Extension(Reader(owner.clone())),
+            Json(request),
+        )
+        .await;
+        assert!(matches!(failed, Err(Error("model"))));
+        calls.close(&app, &owner).await;
+    }
 }

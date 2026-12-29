@@ -32,7 +32,7 @@ A budget reports limit (0–1000 requests per UTC day), automatic (0–100 perce
 
 A reader token is required for new inference on unmanaged configured routes. Never include it in URLs or store it on disk. A successful response contains source IDs pointing to the event's original passages. The timeline lists related event IDs in chronological order. Changing language keeps event IDs stable.
 
-Application errors carry an error code. Stale versions and busy attempts return HTTP 409. Exhaustion returns 429 on interactive generation. Preparation stops at its allowance and returns the available edition. Invalid limits or languages return 400, missing credentials or sessions 401, missing events 404, model failures 502 and database errors 503. Axum may reject malformed requests before the handler.
+Application errors carry an error code. Stale versions and busy attempts return HTTP 409. Exhaustion returns 429 on interactive generation. Preparation stops at its allowance and returns the available edition. It also returns the edition when a later story fails, and lists every story without a result in `skipped` with a reason. A failure of the model before any story is ready returns the error. Invalid limits or languages return 400, missing credentials or sessions 401, missing events 404, model failures 502 and database errors 503. Axum may reject malformed requests before the handler.
 
 ## Source preferences and usage
 

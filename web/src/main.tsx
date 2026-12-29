@@ -925,7 +925,7 @@ function App({ access }: { access: Access }) {
         const item=events.find(e=>e.id===id);
         if(!item||item.claims.length)return null;
         const prior={en:"Previously attempted",it:"Già tentato",es:"Intento anterior",fr:"Déjà essayé",de:"Bereits versucht"}[lang];
-        return <p key={id}>{profile.soften&&sensitive(item)?t("clipWatch"):item.title} · {reason==="previous_attempt"?prior:t(reason==="invalid_evidence"?"unsupported":reason)}</p>;
+        return <p key={id}>{profile.soften&&sensitive(item)?t("clipWatch"):item.title} · {reason==="previous_attempt"?prior:t(reason==="invalid_evidence"?"unsupported":reason==="model"?"managedError":reason)}</p>;
       })}
     </div>
   ) : (

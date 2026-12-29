@@ -10,6 +10,9 @@ use serde_json::json;
 use tokio_postgres::{Client, NoTls};
 mod refresh;
 
+const SLOTS: usize = 32;
+const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 #[derive(Clone)]
 pub struct Database {
     url: String,
@@ -46,6 +49,13 @@ impl Mode<'_> {
     pub fn automatic(self) -> bool {
         !matches!(self, Self::Manual)
     }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Prepare => "prepare",
+            Self::Scheduled(_) => "scheduled",
+        }
+    }
 }
 
 pub enum Reservation {
@@ -68,6 +78,30 @@ fn usage(row: tokio_postgres::Row, ceiling: i32) -> Budget {
     }
 }
 
+/// Name a database failure without its message, which can quote row data.
+pub(crate) fn failure(error: &tokio_postgres::Error) -> String {
+    if let Some(code) = error.code() {
+        return format!("SQLSTATE {}", code.code());
+    }
+    let text = error.to_string();
+    let kind = text.split(':').next().unwrap_or_default();
+    let cause = std::error::Error::source(error)
+        .and_then(|cause| cause.downcast_ref::<std::io::Error>())
+        .map(|cause| format!(" ({:?})", cause.kind()));
+    format!("{kind}{}", cause.unwrap_or_default())
+}
+
+// A full pool fails many requests at once. One line per minute is enough.
+fn pool_exhausted() {
+    use std::time::{Duration, Instant};
+    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if last.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) {
+        *last = Some(Instant::now());
+        eprintln!("All {SLOTS} database connections stayed in use for {WAIT:?}");
+    }
+}
+
 fn migration_error(error: tokio_postgres::Error) -> &'static str {
     use tokio_postgres::error::SqlState;
     match error.code() {
@@ -77,8 +111,8 @@ fn migration_error(error: tokio_postgres::Error) -> &'static str {
         Some(&SqlState::LOCK_NOT_AVAILABLE) => {
             "Migration lock timed out. Check PostgreSQL blockers before retrying"
         }
-        code => {
-            eprintln!("Database migration failure ({code:?})");
+        _ => {
+            eprintln!("Database migration failure: {}", failure(&error));
             "Database migration failed. Check schema compatibility"
         }
     }
@@ -88,7 +122,7 @@ impl Database {
     pub fn new(url: String, adapter: String) -> Self {
         Self {
             url,
-            slots: tokio::sync::Semaphore::new(32).into(),
+            slots: tokio::sync::Semaphore::new(SLOTS).into(),
             adapter,
             live: false,
             spending: None,
@@ -99,21 +133,27 @@ impl Database {
         }
     }
     pub(crate) async fn connect(&self) -> Result<Client> {
-        tokio::time::timeout(std::time::Duration::from_secs(5), self.open())
+        // A request can hold one connection while it opens another. The shared
+        // deadline ends such a wait when every holder does the same.
+        let deadline = tokio::time::Instant::now() + WAIT;
+        let slot = tokio::time::timeout_at(deadline, self.slots.clone().acquire_owned()).await;
+        let Ok(Ok(permit)) = slot else {
+            pool_exhausted();
+            return Err(Error("unavailable"));
+        };
+        tokio::time::timeout_at(deadline, self.open(permit))
             .await
-            .map_err(|_| Error("unavailable"))?
+            .map_err(|_| {
+                eprintln!("Database connection timed out");
+                Error("unavailable")
+            })?
     }
-    async fn open(&self) -> Result<Client> {
-        let permit = self
-            .slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| Error("unavailable"))?;
+    async fn open(&self, permit: tokio::sync::OwnedSemaphorePermit) -> Result<Client> {
         let (client, connection) = tokio_postgres::connect(&self.url, NoTls).await?;
         tokio::spawn(async move {
             let _slot = permit;
-            if connection.await.is_err() {
-                eprintln!("Postgres connection closed");
+            if let Err(error) = connection.await {
+                eprintln!("Postgres connection lost: {}", failure(&error));
             }
         });
         client
@@ -736,6 +776,36 @@ mod tests {
     use super::*;
     use uuid::Uuid;
 
+    #[tokio::test]
+    async fn full_pool_waits_for_a_slot_until_the_deadline() {
+        // Nothing listens on this port. A refused connection therefore proves
+        // that the request was given a slot.
+        let db = Database::new("postgres://127.0.0.1:1/none".into(), String::new());
+        let all = || db.slots.clone().acquire_many_owned(SLOTS as u32);
+        let held = all().await.unwrap();
+        let (waited, ()) = tokio::join!(db.connect(), async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            drop(held);
+        });
+        assert!(matches!(waited, Err(Error("database"))));
+        let _held = all().await.unwrap();
+        let start = std::time::Instant::now();
+        assert!(matches!(db.connect().await, Err(Error("unavailable"))));
+        assert!(start.elapsed() >= WAIT);
+    }
+
+    #[tokio::test]
+    async fn connection_failures_are_named() {
+        let refused = tokio_postgres::connect("postgres://127.0.0.1:1/none", NoTls)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            failure(&refused),
+            "error connecting to server (ConnectionRefused)"
+        );
+    }
+
     #[test]
     fn comparison_cache_tracks_material_evidence() {
         let mut db = Database::new(String::new(), "route".into());
@@ -926,6 +996,11 @@ mod tests {
         };
         assert_eq!(db.budget(&a, None).await.unwrap().spent, 2);
         let client = db.connect().await.unwrap();
+        let error = client
+            .query_one("SELECT 'private text'::int", &[])
+            .await
+            .unwrap_err();
+        assert_eq!(failure(&error), "SQLSTATE 22P02");
         client
             .execute(
                 "UPDATE attempts SET started=now()-interval '1 day' WHERE reader=$1",

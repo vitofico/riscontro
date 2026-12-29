@@ -363,6 +363,10 @@ pub(crate) async fn ask(
     Extension(Reader(owner)): Extension<Reader>,
     Json(req): Json<Survey>,
 ) -> Result<Json<Value>> {
+    crate::detached(answer(app, owner, req)).await
+}
+
+async fn answer(app: App, owner: String, req: Survey) -> Result<Json<Value>> {
     let question = normalized_question(&req.question)?;
     if !crate::LANGUAGES.contains(&req.lang.as_str()) {
         return Err(Error("invalid"));

@@ -329,9 +329,6 @@ fn normalize(text: &str) -> String {
         .join(" ")
 }
 fn pair(event: &Event, ids: &[String]) -> Option<(Event, Event)> {
-    if ids.is_empty() || ids.len() >= 32 {
-        return None;
-    }
     let (old, new): (Vec<_>, Vec<_>) = event
         .sources
         .iter()
@@ -373,8 +370,17 @@ pub async fn changes(
     Path(id): Path<String>,
     Json(q): Json<Changes>,
 ) -> Result<Json<Value>> {
+    crate::detached(compare_changes(app, owner, id, q)).await
+}
+
+async fn compare_changes(app: App, owner: String, id: String, q: Changes) -> Result<Json<Value>> {
     if !LANGUAGES.contains(&q.lang.as_str()) {
         return Err(Error("invalid"));
+    }
+    // Clients keep at most 32 reports per read story. A full list can be cut,
+    // so the missing ones cannot be told apart from new reports.
+    if q.ids.len() >= 32 {
+        return Err(Error("invalid_evidence"));
     }
     let events = app.db.for_reader(&owner, &q.lang).await?;
     let event = events
@@ -427,6 +433,33 @@ pub async fn changes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn full_read_marker_is_not_reported_as_unchanged() {
+        // Neither the database nor the model is reachable, so only a refusal
+        // before any other work returns this reason.
+        let app = App {
+            db: Database::new("postgres://127.0.0.1:1/none".into(), String::new()),
+            managed: None,
+            connection: None,
+        };
+        let ask = |count| {
+            changes(
+                State(app.clone()),
+                Extension(Reader("reader".into())),
+                Path("story".into()),
+                Json(Changes {
+                    lang: "it".into(),
+                    version: 1,
+                    ids: (0..count).map(|i: i32| i.to_string()).collect(),
+                    token: None,
+                }),
+            )
+        };
+        assert!(matches!(ask(32).await, Err(Error("invalid_evidence"))));
+        assert!(matches!(ask(31).await, Err(Error("database"))));
+    }
+
     #[test]
     fn restrict_comparisons_and_saved_evidence() {
         let old = Source {
@@ -474,7 +507,6 @@ mod tests {
         assert_eq!(new.sources.len(), 1);
         assert_eq!(new.sources[0].id, "f");
         assert_eq!(previous.sources.len(), 1);
-        assert!(pair(&story, &vec!["a".into(); 32]).is_none());
         assert!(snapshot(&story, &json!({"at":0,"version":1,"ids":["a"]}), 0).is_none());
         let item = snapshot(
             &story,
