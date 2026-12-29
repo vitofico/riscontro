@@ -46,15 +46,14 @@ internal fun StoryMenu(reader: Reader, snapshot: Snapshot, story: Story, removin
     val saved = story.saved(profile)
     val followKey = story.followKey(profile)
     val followed = followKey != null
-    fun unsave() = reader.edit(*(story.aliases + story.id).map { Edit("saved", it, false) }.toTypedArray())
     if (removing) ConfirmAction(R.string.discard_archive, R.string.unsave, { confirm(false) }) {
         confirm(false)
-        unsave()
+        reader.unsave(story)
     }
     var show by remember(story.id) { mutableStateOf(false) }
     TextButton({ when {
         saved && archived -> confirm(true)
-        saved -> unsave()
+        saved -> reader.unsave(story)
         else -> reader.edit(Edit("saved", story.id, true))
     } }) { Text(tr(if (saved) R.string.unsave else R.string.save)) }
     Box {

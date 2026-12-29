@@ -49,8 +49,18 @@ internal fun Exception.messageId() = when (this) {
     is javax.net.ssl.SSLException -> R.string.connection_security
     is android.content.ActivityNotFoundException -> R.string.browser_missing
     is Failure -> messageId()
+    is InferenceTimeout -> R.string.inference_timed_out
+    is java.io.InterruptedIOException -> R.string.timed_out
     is java.io.IOException -> R.string.offline
     else -> R.string.invalid
+}
+
+// Enough to trace a failure with adb. Messages can contain addresses, titles or
+// questions, and a server error code is logged only if it looks like one.
+internal fun Throwable.diagnostic(): String {
+    val reply = (this as? Failure)?.let { " " + it.status + " " + (it.code?.takeIf(Regex("[a-z_]{1,40}")::matches) ?: "-") }.orEmpty()
+    val frame = stackTrace.firstOrNull { it.className.startsWith("io.theficos.riscontro.") }
+    return javaClass.name + reply + (if (frame == null) "" else " at $frame")
 }
 
 internal fun Failure.messageId() = when {

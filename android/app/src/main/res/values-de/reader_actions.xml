@@ -56,4 +56,7 @@
     <string name="edition_download">Ihre Ausgabe wird heruntergeladen</string>
     <string name="edition_download_help">Danach ist sie auch offline verfügbar.</string>
     <string name="login_refused">Die Anmeldung wurde abgebrochen oder abgelehnt. Sie können erneut beginnen.</string>
+    <string name="timed_out">Der Server hat zu lange für die Antwort gebraucht. Versuchen Sie es später erneut.</string>
+    <string name="inference_timed_out">Der Server hat zu lange gebraucht. Die Antwort ist vielleicht bald verfügbar, und dieser Versuch kann auf das heutige Limit angerechnet werden.</string>
+    <string name="app_version">Version %1$s (%2$s)</string>
 </resources>

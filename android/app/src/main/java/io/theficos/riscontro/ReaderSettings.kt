@@ -4,17 +4,20 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.pm.PackageInfoCompat
 import java.util.Locale
 
 @Composable
@@ -81,6 +84,9 @@ internal fun ReaderSettings(
         }
     }
 
+    val context = LocalContext.current
+    val installed = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0) }
+    val version = tr(R.string.app_version, installed.versionName.orEmpty(), PackageInfoCompat.getLongVersionCode(installed).toString())
     val title = tr(R.string.settings)
     Dialog(onDismissRequest = ::dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize().semantics { paneTitle = title }) {
@@ -120,7 +126,7 @@ internal fun ReaderSettings(
                             add(R.string.reading_language to (tr(R.string.system_language) + " " + languages.joinToString(" ") { languageName(it) }))
                             add(R.string.reading_order to listOf(tr(R.string.multi_priority), tr(R.string.multi_help), tr(R.string.pause_learning), tr(R.string.chronological),
                                 localCountry("IT"), localCountry("ES"), localCountry("EU"), localCountry("WORLD"),
-                                tr(R.string.pin_help)).joinToString(" "))
+                                tr(R.string.pin_help), tr(R.string.pause_help), tr(R.string.keep_reading), tr(R.string.clear_reading)).joinToString(" "))
                             val labels = listOf(R.string.day_color, R.string.night_color, R.string.compact, R.string.narrow,
                                 R.string.serif, R.string.sans, R.string.look_presets, R.string.defaults, R.string.display_mode) +
                                 TextPreset.entries.map { it.label } + Mode.entries.map { it.label } +
@@ -128,10 +134,11 @@ internal fun ReaderSettings(
                             val resources = LocalReaderResources.current
                             add(R.string.appearance to (tr(R.string.reading_size, LocalAppearance.current.size) + " " +
                                 labels.joinToString(" ") { resources.getString(it) }))
-                            add(R.string.notifications to tr(R.string.quiet))
+                            add(R.string.notifications to listOf(tr(R.string.quiet), tr(R.string.only_corrections), tr(R.string.notification_cadence)).joinToString(" "))
                             if (budget != null) add(R.string.ai_settings to (tr(R.string.limit) + " " + tr(R.string.automatic)))
                             if (sources != null) add(R.string.publishers to sources.outlets.joinToString(" "))
-                            add(R.string.account to listOf(session.name, session.origin, tr(R.string.logout), tr(R.string.sync_now)).joinToString(" "))
+                            add(R.string.account to listOf(session.name, session.origin, tr(R.string.logout), tr(R.string.sync_now),
+                                version, tr(R.string.storage_size)).joinToString(" "))
                         }
                         val term = words(filter)
                         val strings = LocalReaderResources.current
@@ -185,16 +192,16 @@ internal fun ReaderSettings(
                                             R.string.reading_order -> ReadingPreferences(reader, snapshot, !screen.busy)
                                             R.string.notifications -> notifications()
                                             R.string.account -> {
-                                                Text(session.origin)
+                                                SelectionContainer { Column { Text(session.origin); Text(version) } }
                                                 if (edition != null) Text(tr(R.string.cache_hint))
                                                 if (pending > 0) Text(tr(R.string.pending))
                                                 OutlinedButton({ reader.refresh() }, enabled = !screen.busy) { Text(tr(R.string.sync_now)) }
+                                                StorageEstimate(snapshot)
                                                 TextButton({ logout = true }, enabled = !screen.busy) { Text(tr(R.string.logout)) }
                                             }
                                             R.string.ai_settings -> if (budget != null) {
                                                 Text(tr(R.string.ai_help))
                                                 edition?.usage?.let { Text(tr(R.string.cache_hits, it.cacheHits)) }
-                                                StorageEstimate(snapshot)
                                                 NumberSetting(R.string.limit, limit, 1000, !screen.busy) { limitDraft = it; saved = false }
                                                 NumberSetting(R.string.automatic, automatic, 100, !screen.busy) { autoDraft = it; saved = false }
                                                 SaveSettings(budgetDirty, !screen.busy && validSettingNumber(limit, 1000) &&
@@ -325,11 +332,12 @@ private fun StorageEstimate(snapshot: Snapshot) {
     var requested by remember { mutableStateOf(false) }
     TextButton({ requested = !requested }, Modifier.expandedState(requested)) { Text(tr(R.string.storage_size)) }
     if (requested) {
-        Text(tr(R.string.refresh_recoveries) + " · " + recoveryCount.get() + " / " + conditionalCount.get())
+        val context = LocalContext.current
+        if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
+            Text(tr(R.string.refresh_recoveries) + " · " + recoveryCount.get() + " / " + conditionalCount.get())
         val sizes by produceState<List<Long>?>(null, snapshot) {
             value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { snapshot.retainedBytes() }
         }
-        val context = androidx.compose.ui.platform.LocalContext.current
         sizes?.let { values ->
             val labels = listOf(R.string.size_current, R.string.size_archived, R.string.size_preferences)
             values.forEachIndexed { index, count ->

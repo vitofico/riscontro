@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Android keeps saves and follows working while an AI reading is prepared, and says when the server was slow instead of blaming the connection. Working offline no longer raises a warning. Progress floats over the page, dates follow the phone’s region, offline search matches words in any order, every list offers the save menu, and an article reopens where you left it. A waiting digest follows new quiet hours. Settings show the installed version.
 - Android keeps unsent questions when the phone turns, remembers the briefing length, keeps hidden stories hidden until they change, and finds archived saves in offline search and reading history. Back returns to Today first. Slow connections get up to three minutes for an edition. Messages can be closed and say why a search, a sign-in or an AI reading is unavailable. The app has an adaptive, themed icon and a dark launch window.
 - Editions and web files are now compressed in transit, and pages keep responding while the server groups new reports. Headline embeddings also work when the token comes from `SVINCOLO_TOKEN_FILE`.
 - Web and Android readers can start a cited single-source article while a second provider checks for more coverage, then choose when to open the broader version. Brief readings offer a one-search option. Web edition tools can prepare a standard reading using the automatic allowance.

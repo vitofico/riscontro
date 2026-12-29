@@ -56,4 +56,7 @@
     <string name="edition_download">Downloading your edition</string>
     <string name="edition_download_help">It will then be available offline.</string>
     <string name="login_refused">Sign-in was cancelled or refused. You can start again.</string>
+    <string name="timed_out">The server took too long to answer. Try again later.</string>
+    <string name="inference_timed_out">The server took too long. The answer may be ready shortly, and this attempt can count toward today’s allowance.</string>
+    <string name="app_version">Version %1$s (%2$s)</string>
 </resources>

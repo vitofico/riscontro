@@ -616,7 +616,7 @@ class ComparisonReaderTest {
         }.build()
         try {
             vault.write(initial.copy(profile = profile, lastRefresh = 1, followSystem = false))
-            val reader = Reader(app, { vault }) { Api(it.origin, it, http) }
+            val reader = Reader(app, { vault }, http)
             val request = reader.resume()
             try {
                 assertTrue(downloading.await(5, java.util.concurrent.TimeUnit.SECONDS))
@@ -637,7 +637,7 @@ class ComparisonReaderTest {
             assertNull(reader.state.value.held)
             // A fresh launch with no input should reveal a fast result automatically.
             vault.write(initial.copy(profile = profile, lastRefresh = 1, followSystem = false))
-            val fresh = Reader(app, { vault }) { Api(it.origin, it, http) }
+            val fresh = Reader(app, { vault }, http)
             runBlocking { fresh.loadArchive().join() }
             runBlocking { fresh.resume().join() }
             assertEquals("next",fresh.state.value.snapshot.editionTag)
@@ -676,7 +676,7 @@ class ComparisonReaderTest {
         }.build()
         try {
             vault.write(initial.copy(profile = profile))
-            val reader = Reader(app, { vault }) { Api(it.origin, it, http) }
+            val reader = Reader(app, { vault }, http)
             runBlocking { reader.resume().join() }
             assertEquals(1, requests.get())
             assertNull(reader.state.value.problem)
@@ -1642,8 +1642,9 @@ class ComparisonReaderTest {
             assertTrue(awaitText("Gespeicherte Daten lassen sich nicht").isHeading)
             capture("locked")
             for (button in listOf("Lokale Daten erneut öffnen", "Lokale Daten löschen und erneut anmelden")) {
-                repeat(4) {
-                    if (find(button) == null) swipe(true)
+                repeat(6) {
+                    // A fast fling can pass the button, so look above it as well.
+                    if (find(button) == null) swipe(down = it != 2)
                     automation.waitForIdle(300, 3000)
                 }
                 inside(button)
@@ -1696,6 +1697,331 @@ class ComparisonReaderTest {
                     .map { it.config.getOrNull(SemanticsProperties.ContentType) }
                 assertEquals(listOf(null, null, androidx.compose.ui.autofill.ContentType.Username,
                     androidx.compose.ui.autofill.ContentType.Password), types)
+            }
+        }
+    }
+
+    private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Riscontro
+
+    private fun show(scenario: ActivityScenario<MainActivity>, content: @Composable () -> Unit) = scenario.onActivity { activity ->
+        activity.setContent {
+            ReaderLanguage("en") {
+                activity.ReaderTheme {
+                    Surface(Modifier.fillMaxSize()) { Column(Modifier.safeDrawingPadding()) { content() } }
+                }
+            }
+        }
+    }
+
+    private fun bounds(text: String): android.graphics.Rect {
+        var node = awaitText(text)
+        while (!node.isClickable) node = node.parent ?: error("No row for $text")
+        return android.graphics.Rect().also(node::getBoundsInScreen)
+    }
+
+    // Answers like the server. A handler returns null for the default reply or throws.
+    private fun withReader(name: String, start: Snapshot, handle: (okhttp3.Request) -> Pair<Int, String>? = { null }, block: suspend (Reader, Vault) -> Unit) {
+        val vault = Vault(app, "$name.db", "riscontro.test.$name")
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val (code, body) = handle(request) ?: (200 to when {
+                request.method == "PUT" -> {
+                    val sent = okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+                    json.decodeFromString<Revision>(sent).let { json.encodeToString(Revision.serializer(), it.copy(revision = it.revision + 1)) }
+                }
+                request.url.encodedPath.endsWith("/profile") ->
+                    json.encodeToString(Revision.serializer(), payload(Revision(1), start.profile.copy(initialized = true)))
+                request.url.encodedPath.endsWith("/edition") -> json.encodeToString(Edition.serializer(), start.edition!!)
+                else -> "{}"
+            })
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(code).message("Reply").header("ETag", "next").body(body.toResponseBody()).build()
+        }.build()
+        try {
+            vault.write(start.copy(followSystem = false))
+            val reader = Reader(app, { vault }, http)
+            runBlocking {
+                reader.loadArchive().join()
+                block(reader, vault)
+            }
+        } finally { vault.erase() }
+    }
+
+    @Test fun wideListKeepsAReadableWidthInTheCentre() {
+        val pixels = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.widthPixels
+        val scale = pixels / 1280f
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) {
+                CompositionLocalProvider(LocalDensity provides Density(scale, 1f)) { Newspaper(app.reader, sample(park), 0) {} }
+            }
+            val row = bounds(park.title)
+            assertEquals(760 * scale, row.width().toFloat(), 2f)
+            assertEquals((pixels - row.right).toFloat(), row.left.toFloat(), 2f)
+            capture("wide")
+        }
+    }
+
+    @Test fun everyListOffersSavingAndOnlyTodayHides() {
+        val gone = park.copy(id = "gone", title = "The old bridge closes")
+        val base = sample(park).snapshot
+        val screen = Screen(base.copy(archived = listOf(gone), profile = base.profile.copy(saved = listOf(gone.id))), ready = true)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) { Newspaper(app.reader, screen, 0) {} }
+            tap("⋯")
+            awaitText("Save")
+            tap("Hide for now")
+            tap("Saved")
+            awaitText(gone.title)
+            tap("⋯")
+            awaitText("Remove")
+            assertNull(find("Hide for now"))
+            tap("Remove")
+            awaitText("Remove the only saved copy on this device?")
+            tap("Close")
+            tap("More")
+            tap("Search offline")
+            type("riverside park")
+            tap("⋯")
+            awaitText("Save")
+            assertNull(find("Hide for now"))
+        }
+    }
+
+    @Test fun launchIntentIsNotRepeatedWhenTheActivityIsRestored() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        fun problem() = app.reader.state.value.problem
+        val callback = android.net.Uri.parse("riscontro://auth/callback?error=denied")
+        val first = instrumentation.startActivitySync(android.content.Intent(android.content.Intent.ACTION_VIEW, callback, app, MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        await("the sign-in reply") { problem() == R.string.login_here }
+        app.reader.dismissProblem()
+        val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
+        instrumentation.runOnMainSync {
+            // After process death Android restores the activity with the original intent.
+            first.intent.data = callback
+            first.recreate()
+        }
+        val second = checkNotNull(instrumentation.waitForMonitorWithTimeout(monitor, 10_000))
+        try {
+            awaitText("Riscontro")
+            Thread.sleep(1000)
+            assertNull(problem())
+        } finally {
+            instrumentation.runOnMainSync { second.finish() }
+            app.reader.dismissProblem()
+        }
+    }
+
+    @Test fun progressDoesNotMoveThePage() {
+        val base = sample(park)
+        val screen = mutableStateOf(base)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) { ReaderPage(app.reader, screen.value, 0) {} }
+            val before = bounds(park.title)
+            scenario.onActivity { screen.value = base.copy(foreground = true) }
+            automation.waitForIdle(300, 3000)
+            assertEquals(before, bounds(park.title))
+            scenario.onActivity { screen.value = base.copy(foreground = true, progress = 40) }
+            awaitText("Cancel download · 40%")
+            assertEquals(before, bounds(park.title))
+            capture("progress")
+            scenario.onActivity { screen.value = base }
+            awaitGone("Cancel download")
+            assertEquals(before, bounds(park.title))
+        }
+    }
+
+    @Test fun savingDoesNotWaitForAReading() {
+        val asked = java.util.concurrent.Semaphore(0)
+        val release = java.util.concurrent.Semaphore(0)
+        val reply = json.encodeToString(Synthesis.serializer(), Synthesis(listOf(Claim("answer", "Two paths are open.", listOf(source.id))), Budget(1, 10, 0)))
+        withReader("reading", sample(park).snapshot, { request ->
+            if (request.url.encodedPath.endsWith("/ask")) {
+                asked.release()
+                check(release.tryAcquire(20, java.util.concurrent.TimeUnit.SECONDS))
+                200 to reply
+            } else null
+        }) { reader, vault ->
+            fun ask() = reader.ask(park, "Which paths are open?", "").also {
+                assertTrue(asked.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS))
+            }
+            val reading = ask()
+            kotlinx.coroutines.withTimeout(3000) { reader.edit(Edit("saved", park.id, true)).join() }
+            assertTrue(reader.state.value.generating)
+            assertFalse(reader.state.value.foreground)
+            // Only one AI request runs at a time.
+            assertTrue(reader.askAcross("What changed?", "").isCompleted)
+            release.release()
+            reading.join()
+            assertEquals("Two paths are open.", reader.state.value.answer!!.claims.single().text)
+            assertEquals(1, vault.read().edition!!.budget.spent)
+            assertEquals(listOf(park.id), vault.read().profile.saved)
+            assertNull(reader.state.value.problem)
+
+            val late = ask()
+            kotlinx.coroutines.withTimeout(3000) { reader.logout().join() }
+            release.release()
+            late.join()
+            assertNull(reader.state.value.snapshot.session)
+            assertNull(reader.state.value.answer)
+            assertNull(reader.state.value.problem)
+        }
+    }
+
+    @Test fun signOutAsksToRevokeOnlyASessionThatMayStillExist() {
+        withReader("signout", sample(park).snapshot, { 401 to """{"error":"session"}""" }) { reader, _ ->
+            reader.logout().join()
+            assertNull(reader.state.value.snapshot.session)
+            assertNull(reader.state.value.problem)
+        }
+        withReader("signout", sample(park).snapshot, { throw java.io.IOException("offline") }) { reader, _ ->
+            reader.logout().join()
+            assertEquals(R.string.local_only, reader.state.value.problem)
+        }
+    }
+
+    @Test fun choosingALanguageShowsTheDownload() {
+        val downloading = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        withReader("language", sample(park).snapshot, { request ->
+            if (request.url.encodedPath.endsWith("/edition")) {
+                downloading.countDown()
+                check(release.await(20, java.util.concurrent.TimeUnit.SECONDS))
+            }
+            null
+        }) { reader, _ ->
+            val change = reader.edit(Edit("language", "es"))
+            assertTrue(downloading.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(reader.state.value.foreground)
+            assertNotNull(reader.state.value.progress)
+            release.countDown()
+            change.join()
+            assertEquals("es", reader.state.value.snapshot.editionLanguage)
+            assertTrue(reader.state.value.snapshot.edits.isEmpty())
+            assertNull(reader.state.value.progress)
+        }
+    }
+
+    @Test fun savingOfflineStaysQuietAndPending() {
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        for (failure in listOf(java.io.IOException("offline"), java.net.SocketTimeoutException()))
+            withReader("offline", sample(park).snapshot.copy(notifications = true, quiet = QuietHours(false), lastRefresh = 1), {
+                attempts.incrementAndGet()
+                throw failure
+            }) { reader, _ ->
+                val before = attempts.get()
+                reader.edit(Edit("saved", park.id, true)).join()
+                await("the background sync") { attempts.get() > before }
+                assertFalse(reader.flushEdits())
+                assertFalse(reader.background())
+                assertNull(reader.state.value.problem)
+                assertEquals(1, reader.state.value.snapshot.edits.size)
+            }
+    }
+
+    class HeldDigest(context: android.content.Context, params: androidx.work.WorkerParameters) : androidx.work.Worker(context, params) {
+        override fun doWork(): Result {
+            release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+            return Result.success()
+        }
+        companion object { val release = java.util.concurrent.CountDownLatch(1) }
+    }
+
+    @Test fun waitingDigestFollowsNewQuietHoursAndEndsAtSignOut() {
+        val work = androidx.work.WorkManager.getInstance(app)
+        fun waiting() = work.getWorkInfosForUniqueWork("morning-digest").get().filterNot { it.state.isFinished }
+        val hour = java.time.LocalTime.now().hour
+        val quiet = QuietHours(true, hour, (hour + 2) % 24)
+        work.cancelUniqueWork("morning-digest").result.get()
+        withReader("digest", sample(park).snapshot.copy(notifications = true, quiet = quiet)) { reader, _ ->
+            assertTrue(reader.background())
+            val first = waiting().single()
+            reader.quiet(quiet.copy(end = (hour + 4) % 24)).join()
+            val moved = waiting().single()
+            assertEquals(2 * 3600_000.0, (moved.initialDelayMillis - first.initialDelayMillis).toDouble(), 60_000.0)
+
+            // The digest that is running now meets quiet hours again.
+            work.enqueueUniqueWork("morning-digest", androidx.work.ExistingWorkPolicy.REPLACE,
+                androidx.work.OneTimeWorkRequestBuilder<HeldDigest>().build()).result.get()
+            await("a running digest") { waiting().singleOrNull()?.state == androidx.work.WorkInfo.State.RUNNING }
+            repeat(2) { assertTrue(reader.background()) }
+            assertEquals(2, waiting().size)
+            HeldDigest.release.countDown()
+            await("the next digest") { waiting().singleOrNull()?.state == androidx.work.WorkInfo.State.ENQUEUED }
+            assertTrue(waiting().single().initialDelayMillis > 2 * 3600_000L)
+
+            reader.logout().join()
+            assertTrue(waiting().isEmpty())
+        }
+    }
+
+    @Test fun settingsSearchFindsEveryControlAndTheAccountShowsTheVersion() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent { ReaderLanguage("en") { ReaderSettings(app.reader, sample(park), true, {}) {} } }
+            }
+            for ((query, section) in listOf("Keep articles" to "Coverage and order", "Clear reading history" to "Coverage and order",
+                "Corrections only" to "Follow-up notifications", "Estimate local storage" to "Account")) {
+                type(query)
+                awaitText(section)
+                await("only $section") { listOf("Reading language", "Appearance", "AI allowance").none { find(it) != null } }
+            }
+            tap("Account")
+            val installed = app.packageManager.getPackageInfo(app.packageName, 0)
+            awaitText("Version ${installed.versionName} (")
+            awaitText("Estimate local storage")
+            type("AI allowance")
+            tap("AI requests today")
+            awaitText("Daily requests")
+            assertNull(find("Estimate local storage"))
+        }
+    }
+
+    @Test fun leavingAnArticleKeepsTheLastPlace() {
+        val paragraphs = (0..20).map { Claim("overview", "Stage $it. " +
+            "The park reopens to the public today. Work continues on the eastern bank. ".repeat(3), listOf(source.id)) }
+        val base = sample(park).snapshot
+        withReader("place", base.copy(profile = base.profile.copy(paused = false))) { reader, _ ->
+            val answer = Answer(park.id, 1, "en", "Details", paragraphs, article = true, receipt = java.util.UUID.randomUUID().toString())
+            val open = mutableStateOf(true)
+            fun place() = reader.state.value.snapshot.checkpoints[park.id]
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                show(scenario) {
+                    val state by reader.state.collectAsState()
+                    if (open.value) Detail(reader, state.copy(answer = answer), park, false, null, {}, {}, open = {})
+                }
+                awaitText("Stage 0.")
+                await("the first saved place") { place() != null }
+                val first = place()!!
+                swipe(true)
+                Thread.sleep(1600)
+                scenario.onActivity { open.value = false }
+                await("the last place") { place()!!.paragraph > first.paragraph }
+                assertTrue("saved on leaving, not by the timer", place()!!.at - first.at < 3000)
+            }
+        }
+    }
+
+    @Test fun skippingAnEventLowersItsInterest() {
+        val today = java.time.LocalDate.now().toString()
+        val event = (0..1).map { park.copy(id = "event$it", title = "Harbour talks, day $it", date = today, topic = "Transport",
+            episode = Episode("harbour", "step$it", it), sources = listOf(source.copy(id = "e$it", title = "Harbour talks, day $it", date = today, origin = "e$it"))) }
+        val others = (0..12).map { park.copy(id = "other$it", title = "Report number $it", date = today, topic = "Topic $it",
+            sources = listOf(source.copy(id = "o$it", title = "Report number $it", date = today, origin = "o$it"))) }
+        val base = sample(*(event + others).toTypedArray()).snapshot
+        withReader("skips", base.copy(profile = base.profile.copy(paused = false))) { reader, _ ->
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                show(scenario) {
+                    val state by reader.state.collectAsState()
+                    if (state.ready) Newspaper(reader, state, 0) {}
+                }
+                awaitText("Harbour talks")
+                Thread.sleep(3500)
+                swipe(true)
+                awaitGone("Harbour talks")
+                Thread.sleep(500)
+                tap("Report number")
+                await("a lower interest") { (reader.state.value.snapshot.interest[event[0].interestKey()]?.score ?: 0.0) < 0 }
             }
         }
     }

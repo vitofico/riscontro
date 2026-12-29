@@ -56,4 +56,7 @@
     <string name="edition_download">Sto scaricando la tua edizione</string>
     <string name="edition_download_help">Poi sarà disponibile anche offline.</string>
     <string name="login_refused">Accesso annullato o rifiutato. Puoi ricominciare.</string>
+    <string name="timed_out">Il server ha impiegato troppo tempo a rispondere. Riprova più tardi.</string>
+    <string name="inference_timed_out">Il server ha impiegato troppo tempo. La risposta potrebbe essere pronta a breve e questo tentativo può contare nel limite di oggi.</string>
+    <string name="app_version">Versione %1$s (%2$s)</string>
 </resources>

@@ -56,4 +56,7 @@
     <string name="edition_download">Téléchargement de votre édition</string>
     <string name="edition_download_help">Elle sera ensuite disponible hors connexion.</string>
     <string name="login_refused">La connexion a été annulée ou refusée. Vous pouvez recommencer.</string>
+    <string name="timed_out">Le serveur a mis trop de temps à répondre. Réessayez plus tard.</string>
+    <string name="inference_timed_out">Le serveur a mis trop de temps. La réponse sera peut-être bientôt prête, et cette tentative peut compter dans la limite du jour.</string>
+    <string name="app_version">Version %1$s (%2$s)</string>
 </resources>

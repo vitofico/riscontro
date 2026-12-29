@@ -182,8 +182,13 @@ internal fun StoryKicker(story: Story, state: ReadingState) {
 }
 
 @Composable
-internal fun FeedMenu(reader: Reader, story: Story, snapshot: Snapshot, busy: Boolean, hide: () -> Unit) {
+internal fun FeedMenu(reader: Reader, story: Story, snapshot: Snapshot, busy: Boolean, hide: (() -> Unit)?) {
     var open by remember(story.id) { mutableStateOf(false) }
+    var removing by remember(story.id) { mutableStateOf(false) }
+    if (removing) ConfirmAction(R.string.discard_archive, R.string.unsave, { removing = false }) {
+        removing = false
+        reader.unsave(story)
+    }
     val saved = story.saved(snapshot.profile)
     val more = tr(R.string.more_sections) + " · " + story.title
     Box {
@@ -193,10 +198,13 @@ internal fun FeedMenu(reader: Reader, story: Story, snapshot: Snapshot, busy: Bo
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem(text = { Text(tr(if (saved) R.string.unsave else R.string.save)) }, enabled = !busy, onClick = {
                 open = false
-                if (saved) reader.edit(*(story.aliases + story.id).map { Edit("saved", it, false) }.toTypedArray())
-                else reader.edit(Edit("saved", story.id, true))
+                when {
+                    saved && snapshot.archived.any { it.id == story.id } -> removing = true
+                    saved -> reader.unsave(story)
+                    else -> reader.edit(Edit("saved", story.id, true))
+                }
             })
-            DropdownMenuItem(text = { Text(tr(R.string.dismiss_story)) }, onClick = {
+            if (hide != null) DropdownMenuItem(text = { Text(tr(R.string.dismiss_story)) }, onClick = {
                 open = false
                 hide()
             })

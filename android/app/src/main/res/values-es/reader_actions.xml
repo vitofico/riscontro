@@ -56,4 +56,7 @@
     <string name="edition_download">Descargando tu edición</string>
     <string name="edition_download_help">Después estará disponible sin conexión.</string>
     <string name="login_refused">El inicio de sesión se canceló o se rechazó. Puedes empezar de nuevo.</string>
+    <string name="timed_out">El servidor ha tardado demasiado en responder. Inténtalo más tarde.</string>
+    <string name="inference_timed_out">El servidor ha tardado demasiado. La respuesta puede estar lista en breve y este intento puede contar para el límite de hoy.</string>
+    <string name="app_version">Versión %1$s (%2$s)</string>
 </resources>

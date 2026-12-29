@@ -406,12 +406,20 @@ private fun Snapshot.ordered(items: List<Story>, diversify: Boolean = false): Li
 }
 
 internal fun Snapshot.searchLocal(query: String): List<Story> {
-    val term = words(query)
-    if (term.isEmpty()) return emptyList()
+    val terms = searchTerms(query)
+    if (terms.isEmpty()) return emptyList()
     return (edition?.events.orEmpty() + archived).distinctBy { it.id }.filter { story ->
-        story.passages.any { term in it } || story.sources.any { term in words(it.outlet) }
+        val outlets by lazy { story.sources.map { words(it.outlet) } }
+        terms.all { term -> story.passages.any { term in it } || outlets.any { term in it } }
     }
 }
+
+private val phrases = Regex("[\"“”„«»]([^\"“”„«»]+)[\"“”„«»]")
+
+// Every word has to appear somewhere in the story. Quoted words stay together.
+private fun searchTerms(query: String): List<String> =
+    (phrases.findAll(query).map { words(it.groupValues[1]) } + words(query.replace(phrases, " ")).split(" "))
+        .filter(String::isNotEmpty).toList()
 
 // Saved stories keep their history after they leave the edition.
 internal fun Snapshot.recentlyRead(): List<Story> =

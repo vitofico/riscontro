@@ -45,4 +45,11 @@ class LanguageSettingsTest {
             assertFalse(validSettingNumber(it, 100))
         }
     }
+
+    @Test fun chosenLanguageKeepsThePhoneRegion() {
+        val device = listOf("it-IT", "en-GB", "de-CH").map(java.util.Locale::forLanguageTag)
+        assertEquals("en-GB", regionalLocale("en", device).toLanguageTag())
+        assertEquals("de-CH", regionalLocale("de", device).toLanguageTag())
+        assertEquals("fr", regionalLocale("fr", device).toLanguageTag())
+    }
 }

@@ -281,4 +281,20 @@ class RecoveryTest {
         assertNull(recovered.editionTag)
         assertTrue(recovered.archived.isEmpty())
     }
+
+    @Test fun aSlowServerIsNotReportedAsOffline() {
+        assertEquals(R.string.timed_out, java.net.SocketTimeoutException().messageId())
+        assertEquals(R.string.timed_out, java.io.InterruptedIOException("timeout").messageId())
+        assertEquals(R.string.inference_timed_out, InferenceTimeout().messageId())
+        assertEquals(R.string.offline, java.net.UnknownHostException().messageId())
+    }
+
+    @Test fun failureLogNamesTheCauseWithoutContent() {
+        val reply = Failure(503, "database").diagnostic()
+        assertTrue(reply, reply.startsWith("io.theficos.riscontro.Failure 503 database at io.theficos.riscontro.RecoveryTest."))
+        assertFalse("private" in Failure(400, "A private question").diagnostic())
+        val local = IllegalStateException("A private question").diagnostic()
+        assertTrue(local, local.startsWith("java.lang.IllegalStateException at io.theficos.riscontro.RecoveryTest."))
+        assertFalse("private" in local)
+    }
 }

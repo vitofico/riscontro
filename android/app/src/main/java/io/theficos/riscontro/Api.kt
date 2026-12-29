@@ -48,6 +48,8 @@ internal fun Pending.url(): String {
 }
 
 internal class Failure(val status: Int, val code: String?) : IOException()
+// The request may have reached the model, so it can count even without a reply.
+internal class InferenceTimeout : IOException()
 internal class ResponseTooLarge(val limit: Long) : IOException()
 internal const val EDITION_BYTES = 12L * 1024 * 1024
 internal val defaultHttp = OkHttpClient.Builder()
@@ -153,7 +155,8 @@ internal class Api(
             return Reply(text, cookie, etag)
         }
         } catch (e: IOException) {
-            if (call.isCanceled()) throw kotlinx.coroutines.CancellationException("Edition cancelled")
+            // A call deadline cancels the call as well, but nobody asked to stop it.
+            if (call.isCanceled() && e !is java.io.InterruptedIOException) throw kotlinx.coroutines.CancellationException("Edition cancelled")
             throw e
         } finally {
             if (editionRequest) active(null)

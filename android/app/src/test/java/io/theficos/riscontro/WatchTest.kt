@@ -138,4 +138,14 @@ class WatchTest {
             assertEquals(expected, snap.ranked(0L))
         }
     }
+
+    @Test fun localSearchMatchesEveryWordInAnyOrder() {
+        val strike = report.copy(id = "strike", title = "Strike in Rome", summary = "",
+            sources = listOf(source.copy(title = "Strike in Rome", text = "Buses stop at noon.", outlet = "Chronicle")))
+        val snapshot = Snapshot(edition = Edition(listOf(strike), Budget(0, 0, 0)))
+        for (query in listOf("rome strike", "rome noon", "chronicle buses", "\"strike in rome\"", "noon «in Rome»", "\"rome strike"))
+            assertEquals(query, listOf(strike), snapshot.searchLocal(query))
+        for (query in listOf("rome ferry", "\"rome strike\"", "“rome strike” noon", "\"\""))
+            assertTrue(query, snapshot.searchLocal(query).isEmpty())
+    }
 }

@@ -397,4 +397,17 @@ class ApiTest {
         assertTrue(overridden.followSystem)
         assertEquals("de", overridden.profile.language)
     }
+
+    @Test fun aCallDeadlineIsAnErrorWhileAStopIsNot() {
+        fun waiting(client: OkHttpClient.Builder, stop: Boolean) = client.addInterceptor { chain ->
+            if (stop) chain.call().cancel()
+            while (!chain.call().isCanceled()) Thread.sleep(5)
+            throw java.io.IOException("Canceled")
+        }.build()
+        val slow = waiting(OkHttpClient.Builder().callTimeout(50, java.util.concurrent.TimeUnit.MILLISECONDS), false)
+        assertThrows(java.io.InterruptedIOException::class.java) { Api("https://news.example.org", http = slow).profile() }
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            Api("https://news.example.org", http = waiting(OkHttpClient.Builder(), true)).profile()
+        }
+    }
 }
