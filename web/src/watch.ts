@@ -30,11 +30,13 @@ export function watched(value: unknown, limit = watchLimit) {
 
 // Story objects are replaced on refresh. Keep each field separate so that
 // the end of one headline cannot match the beginning of another.
-const index = new WeakMap<Story, string>();
+const index = new WeakMap<Story, Map<string, string>>();
 function corpus(story: Story,rule?:WatchRule) {
-  const scoped=rule?.titles||rule?.accents;
-  const found = index.get(story);
-  if (!scoped && found !== undefined) return found;
+  let texts = index.get(story);
+  if (!texts) index.set(story, texts = new Map());
+  const scope = `${!!rule?.titles} ${!!rule?.accents}`;
+  const found = texts.get(scope);
+  if (found !== undefined) return found;
   const text = (rule?.titles?[story.title,...story.sources.filter(s=>!s.social).map(s=>s.title)]:[
     story.topic,
     ...(story.tags ?? []),
@@ -48,7 +50,7 @@ function corpus(story: Story,rule?:WatchRule) {
   ])
     .map((field) => " " + literal(field,rule) + " ")
     .join("\n");
-  if(!scoped) index.set(story, text);
+  texts.set(scope, text);
   return text;
 }
 const patterns = new WeakMap<string[], { phrase: string; key: string }[]>();
