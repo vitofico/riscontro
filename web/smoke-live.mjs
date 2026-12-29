@@ -1653,6 +1653,153 @@ try {
     console.log("passed returning readers", width);
     await context.close();
   }
+  // Listening: the queue, its times, and what a device remembers.
+  // The second pass has a browser whose default text size is 24 pixels.
+  for (const size of [16, 24]) {
+    const large = await chromium.launch({
+      channel: process.env.CHROME_CHANNEL || "chrome",
+      args: ["--blink-settings=defaultFontSize=" + size],
+    });
+    try {
+      const page = await large.newPage({ viewport: { width: 390, height: 830 }, locale: "en-US" });
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      page.setDefaultTimeout(4000);
+      const day = new Date().toISOString().slice(0, 10);
+      const long = (id, i, words = 20) => ({
+        id, country: "IT", date: day, version: 1, title: "Budget vote number " + id, topic: "Politics", topic_key: "Politics",
+        summary: ["First", "Second", "Third"].map((n) => n + " part of " + id + " " + "word ".repeat(words).trim() + ".").join(" "),
+        timeline: [], claims: [], display_lang: "en",
+        sources: [{ id: id + "-a", origin: "Desk", outlet: "Desk", lang: "en", title: "Report " + id, text: "", date: day,
+          url: "https://example.org/" + id, published_at: new Date(Date.now() - (i + 1) * 60000).toISOString() }],
+      });
+      const budget = { limit: 15, spent: 0, prepared: 0, automatic: 60, reset: "2026-12-22T00:00:00Z" };
+      const edition = { live: true, route: "middle", managed: true, defaultCountries: [], budget, social: [], schedule: null,
+        sources: { outlets: ["Desk"], muted: [] }, events: ["one", "two", "three"].map((id, i) => long(id, i)) };
+      await page.route("**/auth/session", (route) =>
+        route.fulfill({ json: { enabled: false, user: null, oidc: false, local: false, signup: false } }));
+      await page.route("**/api/v1/**", (route) =>
+        route.fulfill({ json: route.request().url().includes("/edition") ? edition : null }));
+      await page.addInitScript(() => {
+        const real = Date.now;
+        Date.now = () => real() + (window.skipped ?? 0);
+        const voices = ["a", "b"].map((voiceURI) => ({ lang: "en-US", localService: true, voiceURI, name: voiceURI }));
+        window.spoken = [];
+        Object.defineProperty(window, "speechSynthesis", { value: Object.assign(new EventTarget(), {
+          getVoices: () => voices, cancel: () => {}, speak: (item) => window.spoken.push(item) }) });
+        Object.defineProperty(window, "SpeechSynthesisUtterance", { value: class { constructor(text) { this.text = text; } } });
+      });
+      const listen = page.locator(".listen");
+      const toggle = listen.locator(":scope > button").first();
+      const stop = listen.locator(":scope > button").last();
+      const speed = listen.locator(":scope > select");
+      const limit = listen.locator('select:has(option[value="0"]):not(:has(option[value="60"]))');
+      const sleep = listen.locator('select:has(option[value="60"])');
+      const at = (title, part) => page.waitForFunction(([title, part]) =>
+        document.querySelector(".listen li[aria-current=step] summary span")?.textContent === title &&
+        document.querySelector(".listen progress").value === part, [title, part]);
+      const spoken = () => page.evaluate(() => window.spoken.length);
+      const finish = async () => {
+        const before = await spoken();
+        await page.evaluate(() => window.spoken.at(-1).onend());
+        await page.waitForFunction((n) => window.spoken.length > n, before);
+      };
+      const seconds = (text) => { const [, m, s] = /≈? ?(\d+):(\d\d)/.exec(text); return m * 60 + +s; };
+      const open = async () => {
+        await page.goto(server.resolvedUrls.local[0]);
+        await page.locator(".card").first().waitFor();
+        await page.locator(".scope-picker select").selectOption("briefing");
+        await page.getByRole("button", { name: "20 min", exact: true }).click();
+        await toggle.waitFor();
+        await listen.locator(":scope > details > summary").click();
+      };
+      const fits = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "overflow at " + size);
+      await open();
+      assert.equal(await page.locator("small").first().evaluate((e) => getComputedStyle(e).fontSize), size * .75 + "px");
+      await fits();
+
+      // The total is the sum of the stories that are left.
+      const rows = await listen.locator("li summary small").allInnerTexts();
+      const total = listen.locator(":scope > small").filter({ hasText: "≈" });
+      assert.equal(seconds(await total.innerText()), rows.reduce((sum, row) => sum + seconds(row), 0));
+
+      // Stopping in the second story and listening again goes on from there.
+      await listen.locator("li").nth(1).locator("summary").click();
+      await listen.locator("li").nth(1).locator("button").first().click();
+      const title = await listen.locator("li[aria-current=step] summary span").innerText();
+      await finish();
+      await finish();
+      await at(title, 3);
+      await stop.click();
+      await toggle.click();
+      await at(title, 3);
+
+      // Another speed keeps the place, even when more stories fit the limit.
+      await stop.click();
+      edition.events = [0, 1, 2].map((i) => long("n" + i, i, 100));
+      await open();
+      await limit.selectOption("5");
+      assert.equal(await listen.locator("li").count(), 2);
+      await listen.locator("li").nth(1).locator("summary").click();
+      await listen.locator("li").nth(1).locator("button").first().click();
+      await finish();
+      await at("Budget vote number n1", 2);
+      await toggle.click();
+      await speed.selectOption("2");
+      await page.waitForFunction(() => document.querySelector(".listen > select").value === "2");
+      await page.waitForTimeout(100);
+      await at("Budget vote number n1", 2);
+      assert.equal(await listen.locator("li").count(), 2);
+      await toggle.click();
+      assert.equal(await page.evaluate(() => window.spoken.at(-1).rate), 2);
+      await at("Budget vote number n1", 2);
+      await stop.click();
+      await page.waitForFunction(() => document.querySelectorAll(".voice-queue > li").length === 3);
+
+      // A sleep timer that ran out while nothing played does not end the next listening.
+      await sleep.selectOption("5");
+      await toggle.click();
+      await stop.click();
+      await page.evaluate(() => { window.skipped = 6 * 60000; });
+      await toggle.click();
+      assert.equal(await sleep.inputValue(), "0");
+      await finish();
+      await sleep.selectOption("5");
+      const heard = await spoken();
+      await page.evaluate(() => { window.skipped = 12 * 60000; window.spoken.at(-1).onend(); });
+      await page.waitForFunction(() => document.querySelector('.listen select:has(option[value="60"])').value === "0");
+      assert.equal(await spoken(), heard);
+      await stop.click();
+
+      // Voice and speed survive a story and a reload. Damaged values do not matter.
+      await listen.locator(".voice-choice select").selectOption("b");
+      await page.locator(".front-grid button").first().click();
+      await page.locator(".back").click();
+      await toggle.waitFor();
+      assert.equal(await speed.inputValue(), "2");
+      await open();
+      assert.equal(await listen.locator(".voice-choice select").inputValue(), "b");
+      assert.equal(await speed.inputValue(), "2");
+      await page.evaluate(() => localStorage.setItem("riscontro.listen.options.1", "{"));
+
+      // A first story above the limit is not a missing voice.
+      edition.events = [long("n0", 0, 400)];
+      await open();
+      assert.equal(await speed.inputValue(), "1");
+      await limit.selectOption("5");
+      await listen.getByText("No complete story fits this limit.").waitFor();
+      await stop.click();
+      assert.equal(await listen.locator("li").count(), 1);
+      await fits();
+      await page.locator(".front-grid button").first().click();
+      await page.locator("#story-title").waitFor();
+      await fits();
+      assert.deepEqual(errors, []);
+      console.log("passed listening with text at", size);
+    } finally {
+      await large.close();
+    }
+  }
 } finally {
   await browser?.close();
   server.httpServer.close();

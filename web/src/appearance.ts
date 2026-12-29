@@ -124,9 +124,8 @@ export function applyAppearance(
   };
   for (const [role, value] of Object.entries(tokens))
     root.style.setProperty("--" + role, value);
-  doc
-    .querySelector('meta[name="theme-color"]')
-    ?.setAttribute("content", p.paper);
+  for (const meta of doc.querySelectorAll('meta[name="theme-color"]'))
+    meta.setAttribute("content", p.paper);
 }
 
 export function typography({ typeface, scale, measure, density }: Appearance) {

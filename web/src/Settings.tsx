@@ -6,7 +6,7 @@ import { authText } from "./authCopy";
 import { translate } from "./i18n";
 import { settingsText } from "./settingsCopy";
 import { toggle, type Profile } from "./profile";
-import type { Budget, Edition, Language } from "./data";
+import { dateTime, type Budget, type Edition, type Language } from "./data";
 import type { Requester } from "./session";
 import "./settings.css";
 
@@ -273,7 +273,7 @@ export function Settings({
                   aria-describedby="budget-usage"
                 />
                 <small>
-                  {t("reset")} · {new Date(budget.reset).toLocaleString(lang)}
+                  {t("reset")} · {dateTime(budget.reset, lang)}
                 </small>
                 <Usage budget={budget} hits={edition.usage?.cacheHits} t={t} />
               </div>

@@ -59,16 +59,16 @@
   line-height: 1.16;
 }
 .layout :is(.card, .event) strong {
-  font-size: calc(21px * var(--reading-scale));
+  font-size: calc(1.3125rem * var(--reading-scale));
 }
 .layout article h1 {
-  font-size: calc(clamp(36px, 3.55vw, 52px) * var(--reading-scale));
+  font-size: calc(clamp(2.25rem, 3.55vw, 3.25rem) * var(--reading-scale));
 }
 .layout article h2 {
-  font-size: calc(24px * var(--reading-scale));
+  font-size: calc(1.5rem * var(--reading-scale));
 }
 .layout article .dek {
-  font-size: calc(22px * var(--reading-scale));
+  font-size: calc(1.375rem * var(--reading-scale));
 }
 .layout article section p,
 .layout article .ask p {
@@ -128,7 +128,7 @@ dialog {
   max-height: 92dvh;
   overscroll-behavior: contain;
   padding: clamp(16px, 5vw, 26px);
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 .appearance-dialog .line button {
   justify-content: center;
@@ -164,7 +164,7 @@ dialog {
   justify-content: center;
   border-radius: 10px;
   padding: 7px 4px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   min-height: 39px;
   background: var(--raised);
   border: 1px solid var(--rule-strong);
@@ -209,7 +209,7 @@ dialog {
   padding: 7px;
   width: 100%;
   border-radius: 6px;
-  font: 570 23px/1 var(--serif);
+  font: 570 1.4375rem/1 var(--serif);
   border-bottom: 3px solid transparent;
 }
 .palette-sample span {
@@ -227,7 +227,7 @@ dialog {
 .look-actions button, .look-reset {
   min-height: 42px;
   overflow-wrap: anywhere;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 .look-actions button {
   justify-content: center;
@@ -246,7 +246,7 @@ dialog {
   margin-top: 16px;
 }
 .look-current {
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 650;
   color: var(--green);
 }
@@ -278,7 +278,7 @@ dialog {
 }
 @media (max-width: 800px) {
   .layout article .dek {
-    font-size: calc(20px * var(--reading-scale));
+    font-size: calc(1.25rem * var(--reading-scale));
   }
   .bar > .appearance-open {
     margin-right: 0;
@@ -295,7 +295,7 @@ dialog {
 }
 @media (max-width: 490px) {
   .layout article h1 {
-    font-size: calc(33px * var(--reading-scale));
+    font-size: calc(2.0625rem * var(--reading-scale));
   }
   .bar .tools {
     gap: 2px;
@@ -337,7 +337,7 @@ dialog {
 .appearance-pair {
   color: var(--green);
   font-weight: 600;
-  font-size: 13px;
+  font-size: 0.8125rem;
   min-height: 32px;
   margin-top: 4px;
 }

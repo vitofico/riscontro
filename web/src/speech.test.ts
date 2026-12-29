@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { passages, chosenVoices, duration, narrationSeconds, remainingPassage, voiceGroups } from "./speech";
+import { listenOptions, passages, chosenVoices, duration, narrationSeconds, remainingPassage, voiceGroups } from "./speech";
 
 it("honors per-language preferences only while that local voice is installed", () => {
   const voice = (lang: string, voiceURI: string, localService = true) =>
@@ -62,4 +62,12 @@ it("learns only from plausible complete passages and rejects stale positions",()
 import {paragraphEnds} from "./speech";
 it("pauses only after a paragraph even with duplicate sentences",()=>{
   expect([...paragraphEnds("First. Same.\nSame. Final.")]).toEqual([1,3]);
+});
+
+it("restores the listening choices of the device and ignores damaged ones",()=>{
+  const defaults={rate:1,quiet:false,stopAfter:false,extended:false,voices:{}};
+  for(const raw of [null,"","{","null","5","[]",'{"rate":9,"quiet":"yes","voices":{"it":3}}',"{\"voices\":null}"])
+    expect(listenOptions(raw)).toEqual(defaults);
+  const chosen={rate:1.5,quiet:true,stopAfter:true,extended:true,voices:{it:"second"}};
+  expect(listenOptions(JSON.stringify(chosen))).toEqual(chosen);
 });

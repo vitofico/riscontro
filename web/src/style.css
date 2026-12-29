@@ -9,8 +9,15 @@
   color: var(--ink);
   background: var(--paper);
   font:
-    16px "DM Sans Variable",
+    100% "DM Sans Variable",
     sans-serif;
+}
+/* Shown until the script applies the chosen palette. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #f5e9dd;
+    --paper: #211d27;
+  }
 }
 * {
   box-sizing: border-box;
@@ -102,7 +109,7 @@ header {
 nav,
 .primary,
 .back {
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 .tools {
@@ -115,7 +122,7 @@ nav,
 }
 b,
 .ref {
-  font-size: 12px;
+  font-size: 0.75rem;
   background: var(--mint);
   color: var(--green);
   padding: 3px 7px;
@@ -138,7 +145,7 @@ button:is([aria-pressed="true"], [data-saved="true"]) {
 small,
 .meta,
 time {
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.4;
   color: var(--fade);
@@ -157,7 +164,7 @@ article {
   outline: none;
 }
 h2 {
-  font: 600 24px/1.1 var(--serif);
+  font: 600 1.5rem/1.1 var(--serif);
   letter-spacing: -0.6px;
 }
 h2 svg {
@@ -169,7 +176,7 @@ aside .line {
   flex-wrap: wrap;
 }
 .prep {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--green);
   font-weight: 650;
   gap: 5px;
@@ -198,13 +205,13 @@ aside .line {
   background: var(--sunken);
 }
 strong {
-  font: 590 21px/1.1 var(--serif);
+  font: 590 1.3125rem/1.1 var(--serif);
   letter-spacing: -0.45px;
   display: block;
   margin: 10px 0 6px;
 }
 .kicker {
-  font-size: 11px;
+  font-size: 0.6875rem;
   letter-spacing: 1.25px;
   text-transform: uppercase;
   font-weight: 750;
@@ -224,7 +231,7 @@ i {
   border-radius: 4px;
 }
 article .kicker {
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 time {
   letter-spacing: normal;
@@ -232,13 +239,13 @@ time {
   margin-left: auto;
 }
 h1 {
-  font: 575 clamp(36px, 3.55vw, 52px)/1.04 var(--serif);
+  font: 575 clamp(2.25rem, 3.55vw, 3.25rem)/1.04 var(--serif);
   letter-spacing: -0.032em;
   margin: 19px 0 10px;
   text-wrap: pretty;
 }
 .dek {
-  font: 420 22px/1.34 var(--serif);
+  font: 420 1.375rem/1.34 var(--serif);
   color: var(--fade);
   text-wrap: pretty;
 }
@@ -251,7 +258,7 @@ h1 {
 .tabs {
   gap: clamp(20px, 3vw, 45px);
   border-bottom: 1px solid var(--rule);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 650;
 }
 .tabs button {
@@ -272,7 +279,7 @@ section h2 {
   margin-top: 16px;
 }
 h3 {
-  font-size: 17px;
+  font-size: 1.0625rem;
   font-weight: 700;
   letter-spacing: -0.35px;
 }
@@ -320,7 +327,7 @@ section p {
 .alert {
   margin: 10px 0;
   color: var(--danger);
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 .back {
   display: none;
@@ -345,7 +352,7 @@ form label {
   display: block;
   margin: 16px 0 5px;
   font-weight: 600;
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 input {
   display: block;
@@ -378,7 +385,7 @@ input {
   }
   .tabs {
     gap: 14px;
-    font-size: 14px;
+    font-size: 0.875rem;
   }
   nav {
     gap: 18px;
@@ -431,7 +438,7 @@ input {
   }
   .tools {
     gap: 12px;
-    font-size: 13px;
+    font-size: 0.8125rem;
   }
   .tools label svg {
     display: none;
@@ -458,7 +465,7 @@ input {
     gap: 5px;
   }
   .dek {
-    font-size: 20px;
+    font-size: 1.25rem;
   }
 }
 @media (max-width: 490px) {
@@ -467,20 +474,20 @@ input {
   }
   .tabs,
   nav {
-    font-size: 13px;
+    font-size: 0.8125rem;
   }
   .tools b {
     display: none;
   }
   h1 {
-    font-size: 33px;
+    font-size: 2.0625rem;
   }
   .meta {
-    font-size: 11px;
+    font-size: 0.6875rem;
   }
 }
 .notice {
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--green);
   margin: 10px 0;
 }
@@ -496,7 +503,7 @@ input {
   padding: 15px 0;
   border-bottom: 1px solid var(--rule);
   justify-content: space-between;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   flex-wrap: wrap;
 }
@@ -528,7 +535,7 @@ input {
   margin: 0;
   padding: 9px 0;
   border: none;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 400;
   min-width: 0;
 }
@@ -539,7 +546,7 @@ input {
   outline: 2px solid var(--green);
 }
 .actions {
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   margin: 12px 0 6px;
 }
@@ -575,7 +582,7 @@ input {
   display: inline-flex;
   align-items: center;
   margin-top: 12px;
-  font-size: 14px;
+  font-size: 0.875rem;
   gap: 5px;
   color: var(--green);
   font-weight: 550;
@@ -589,7 +596,7 @@ form label:has(input[type="checkbox"]) {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: 0.875rem;
   margin: 12px 0;
 }
 input[type="checkbox"] {
@@ -599,7 +606,7 @@ input[type="checkbox"] {
   margin: 0;
 }
 .preferences button {
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 aside,
 article,
@@ -615,7 +622,7 @@ aside,
 }
 summary {
   cursor: pointer;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 600;
   color: var(--green);
 }
@@ -624,7 +631,7 @@ aside details,
   padding: 20px 0;
 }
 .why summary {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--fade);
   padding: 4px 0;
 }
@@ -640,10 +647,10 @@ aside details,
     flex: 1;
   }
   .find input {
-    font-size: 16px;
+    font-size: 1rem;
   }
   .actions {
-    font-size: 12px;
+    font-size: 0.75rem;
   }
   .actions button {
     padding: 7px;
@@ -694,7 +701,7 @@ summary:focus-visible {
   align-items: center;
   gap: 8px;
   margin: 0;
-  font: 600 24px/1.1 var(--serif);
+  font: 600 1.5rem/1.1 var(--serif);
   letter-spacing: -0.6px;
 }
 .reader-list {
@@ -711,7 +718,7 @@ summary:focus-visible {
 }
 .source-heading span:first-child {
   font:
-    700 16px/1.4 "DM Sans Variable",
+    700 1rem/1.4 "DM Sans Variable",
     sans-serif;
   letter-spacing: normal;
   margin-bottom: 8px;
@@ -754,7 +761,7 @@ summary:focus-visible {
   min-width: 0;
 }
 .prep-tools summary {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--fade);
   cursor: pointer;
 }

@@ -14,6 +14,7 @@ const copy = {
   prevPassage: ["Passaggio precedente", "Previous passage", "Fragmento anterior", "Passage précédent", "Vorheriger Abschnitt"],
   nextPassage: ["Passaggio successivo", "Next passage", "Fragmento siguiente", "Passage suivant", "Nächster Abschnitt"],
   replayStory: ["Riascolta la notizia", "Replay story", "Repetir noticia", "Réécouter l’article", "Beitrag wiederholen"],
+  noneFits: ["Nessuna notizia completa rientra in questo limite.", "No complete story fits this limit.", "Ninguna noticia completa cabe en este límite.", "Aucun article complet ne tient dans cette limite.", "Kein vollständiger Beitrag passt in dieses Zeitlimit."],
   playPassage: ["Ascolta il passaggio", "Play passage", "Escuchar fragmento", "Écouter le passage", "Abschnitt abspielen"],
 
   privatePapers: [

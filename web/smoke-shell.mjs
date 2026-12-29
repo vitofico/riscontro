@@ -39,6 +39,7 @@ try {
           "/app.webmanifest",
           "/riscontro-192.png",
           "/riscontro-512.png",
+          "/riscontro-maskable-512.png",
         ].includes(k),
     ),
   );

@@ -131,6 +131,31 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
+  // Before the script runs, and on the offline page, the system theme decides.
+  for (const colorScheme of ["light", "dark"]) {
+    const page = await browser.newPage({ serviceWorkers: "block", colorScheme });
+    await page.route("**/*.js", (route) => route.abort());
+    const luminance = (role) => page.evaluate((role) => {
+      const node = role === "color" ? document.body : [document.body, document.documentElement]
+        .find((e) => getComputedStyle(e).backgroundColor !== "rgba(0, 0, 0, 0)");
+      const [r, g, b] = getComputedStyle(node)[role].match(/\d+/g).map((v) => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+      return .2126 * r + .7152 * g + .0722 * b;
+    }, role);
+    for (const path of ["", "offline.html"]) {
+      await page.goto(server.resolvedUrls.local[0] + path);
+      const paper = await luminance("backgroundColor"), ink = await luminance("color");
+      assert.equal(paper < .1, colorScheme === "dark", path + " paper in " + colorScheme);
+      assert.ok((Math.max(paper, ink) + .05) / (Math.min(paper, ink) + .05) >= 4.5);
+    }
+    // A forced mode also colours the browser bar, whatever the system prefers.
+    await page.unroute("**/*.js");
+    await page.route("**/auth/session", (route) => route.fulfill({ json: { enabled: true, local: true, oidc: false, signup: false, user: null } }));
+    await page.addInitScript(() => localStorage.setItem("riscontro.appearance.1", '{"mode":"oled"}'));
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.locator("html[data-theme=dark]").waitFor();
+    assert.deepEqual(await page.locator("meta[name=theme-color]").evaluateAll((all) => all.map((e) => e.content)), ["#000000", "#000000"]);
+    await page.close();
+  }
 } finally {
   await browser?.close();
   server.httpServer.close();

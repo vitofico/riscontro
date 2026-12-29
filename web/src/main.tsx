@@ -4,7 +4,7 @@ import { FollowUntil } from "./FollowUntil";
 import { Recovery } from "./Recovery";
 import { failureLabel, temporary } from "./failure";
 import {coveredBy} from "./profile";
-import {elapsedUpdates} from "./data";
+import {elapsedUpdates, dateTime} from "./data";
 import { diagnostics, suggestions, suggestOrigins, withOrigin, searchHit } from "./query";
 import { ReadingBar } from "./ReadingBar";
 import { focusRegion, moveFocus } from "./navigation";
@@ -1179,7 +1179,7 @@ function App({ access }: { access: Access }) {
                 lang={lang}
                 access={access}
                 syncing={sync.syncing} acknowledged={sync.acknowledged}
-                failed={sync.failed}
+                failed={sync.failed} unsaved={sync.unsaved} retry={sync.retry}
                 importData={guest ? importPrevious : undefined}
               />
             )}
@@ -1400,7 +1400,7 @@ function App({ access }: { access: Access }) {
                     <Clock3 size={17} />
                   </button>
                   <button
-                    title={checked ? ux("checked") + " · " + checked.toLocaleString(lang) : t("refresh")}
+                    title={checked ? ux("checked") + " · " + dateTime(checked, lang) : t("refresh")}
                     aria-label={t("refresh")}
                     aria-describedby="refresh-time"
                     disabled={busy}

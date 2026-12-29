@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  calendarDay, cardDate, date, dateLabel, reportingDate, sensitive, storyDate,
+  calendarDay, cardDate, date, dateLabel, dateTime, reportingDate, sensitive, storyDate,
   filterStories, elapsedUpdates,
   timeline,
   originCount,
@@ -73,6 +73,15 @@ it("keeps UTC date boundaries across formatter reuse and language switches", () 
     }
   }
   expect(filterStories(events, "all")).toBe(events);
+});
+
+it("shows the hour of a moment without its seconds", () => {
+  for (const lang of ["it", "es", "en", "fr", "de"] as const) {
+    const text = dateTime(new Date(2026, 11, 29, 14, 3, 27), lang);
+    expect(text).toMatch(/2026/);
+    expect(text).toMatch(/(14|2):03/);
+    expect(text).not.toMatch(/27/);
+  }
 });
 
 it("only shows elapsed time between known publication instants",()=>{

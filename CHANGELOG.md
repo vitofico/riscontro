@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A dropped connection no longer signs a web reader out of the page, and a first visit without a network loads by itself when the network returns. The account panel shows each result beside the form that caused it, keeps what you typed after a mistake and asks before signing out while changes are unsaved. A refused sign-in returns to the password field. Account, budget and answer times drop their seconds.
+- Listening goes on with the story you were hearing, remembers voice, speed and options on the device, and keeps its place when you change speed. An expired sleep timer no longer stops a new session, the time left follows the measured voice speed, and a limit that is too short says so.
+- The web reader follows the text size of the browser, opens dark on a dark system and has an icon that fits Android launchers. The page shown when Riscontro cannot be reached has a dark version and no longer blames your connection alone. Sorting by title and search explanations count partial words, hyphenated terms and quoted phrases.
 - The web edition refreshes by itself when you come back after more than 15 minutes, once no story or panel is open. A refresh tries again before it reports a failure, and messages now tell a missing connection, a busy model and an unavailable service apart. A page that cannot be drawn offers a way back instead of staying blank.
 - Today’s cards show the publication time. Going back lands near the story you opened, even when it left the list. An empty list suggests the one filter to drop, including region and multiple sources, or shows how many top stories match your search. Long headline words are hyphenated.
 - Two tabs without an account no longer overwrite each other’s saves, and a browser that cannot store them says so. Clearing the history changes the order at once. A question you are typing survives an update of its story. A follow cannot end on a past date.

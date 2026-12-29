@@ -278,6 +278,150 @@ try {
     console.log("passed language change during requests");
     await page.close();
   }
+  // A dropped connection keeps the page. Account forms keep what was typed.
+  {
+    const page = await browser.newPage({ viewport: { width: 320, height: 640 }, serviceWorkers: "block", locale: "en-US" });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    const user = { id: "reader", name: "Reader", username: "reader", linked: false, hasPassword: true, owner: false, session: "current" };
+    const day = new Date().toISOString().slice(0, 10);
+    const edition = { live: true, managed: false, route: null, social: [], schedule: null,
+      budget: { limit: 0, spent: 0, prepared: 0, automatic: 0, reset: "2027-01-01T00:00:00Z" },
+      events: [{ id: "park", version: 1, date: day, title: "The park opens", country: "IT", topic: "Nature", timeline: [], summary: "", claims: [],
+        display_lang: "en", sources: [{ id: "s1", outlet: "Desk", origin: "Desk", lang: "en", date: day, title: "The park opens",
+          text: "The park opens.", url: "https://example.org/park" }] }] };
+    let signedIn = null, down = true, checks = 0, saving = true, revision = 0, profile = null;
+    let login = { status: 401, json: { error: "credentials" } }, change = login, logouts = 0;
+    await page.route(/\/(auth|api)\//, async (route) => {
+      const request = route.request(), path = new URL(request.url()).pathname;
+      if (path === "/auth/session") {
+        checks++;
+        if (down === "server") return route.fulfill({ status: 503, body: "<html>" });
+        return down ? route.abort() : route.fulfill({ json: { enabled: true, local: true, oidc: true, signup: true, user: signedIn } });
+      }
+      if (path === "/auth/login" || path === "/auth/register") return route.fulfill(login);
+      if (path === "/auth/password" || path === "/auth/link") return route.fulfill(change);
+      if (path === "/auth/logout") { logouts++; signedIn = null; return route.fulfill({ json: {} }); }
+      if (path === "/auth/sessions") return route.fulfill({ json: { sessions: Array.from({ length: 6 }, (_, i) => ({
+        id: i ? "other" + i : "current", method: "local", created: "2026-12-01T10:00:27Z", expires: "2027-01-01T00:00:27Z" })) } });
+      if (path === "/api/v1/me/profile") {
+        if (request.method() === "PUT") {
+          if (!saving) return route.fulfill({ status: 503, json: { error: "database" } });
+          profile = request.postDataJSON().profile;
+          revision++;
+        }
+        return route.fulfill({ json: { revision, profile } });
+      }
+      return route.fulfill({ json: path === "/api/v1/edition" ? edition : null });
+    });
+    const wake = (name) => page.evaluate((name) => window.dispatchEvent(new Event(name)), name);
+    const focus = () => page.evaluate(() => document.activeElement.getAttribute("name"));
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.locator(".signin [role=alert]").waitFor();
+    down = false;
+    await wake("online");
+    const password = page.locator(".signin [name=password]");
+    await password.waitFor();
+
+    // A refused sign-in returns to the field to correct.
+    await page.locator("[name=username]").fill("reader");
+    await password.fill("wrong password");
+    await page.locator(".signin .primary").click();
+    await page.locator("#login-error").waitFor();
+    assert.equal(await focus(), "password");
+    assert.equal(await password.getAttribute("aria-invalid"), "true");
+    assert.equal(await password.getAttribute("aria-describedby"), "login-error");
+    assert.equal(await page.evaluate(() => String(getSelection())), "wrong password".replace(/./g, "•"));
+    await page.locator(".signin .switch").click();
+    login = { status: 409, json: { error: "taken" } };
+    await page.locator("[name=password]").fill("a long password");
+    await page.locator("[name=confirm]").fill("a long password");
+    await page.locator(".signin .primary").click();
+    await page.locator("#login-error").waitFor();
+    assert.equal(await focus(), "username");
+    await page.locator(".signin .switch").click();
+    signedIn = user;
+    login = { json: { enabled: true, local: true, oidc: true, signup: true, user } };
+    await password.fill("a long password");
+    await page.locator(".signin .primary").click();
+    await page.locator(".card").click();
+    const title = page.locator("#story-title");
+    await title.waitFor();
+
+    // An unreachable server says nothing about the session.
+    for (const state of ["server", true]) {
+      down = state;
+      const before = checks;
+      await wake("focus");
+      while (checks === before) await page.waitForTimeout(20);
+      await page.waitForTimeout(100);
+      assert.ok(await title.isVisible());
+    }
+    down = false;
+
+    const sheet = page.locator(".account-sheet");
+    const inView = (locator) => locator.evaluate((e) => {
+      const box = e.getBoundingClientRect(), frame = e.closest("dialog").getBoundingClientRect();
+      return box.top >= frame.top && box.bottom <= frame.bottom && frame.bottom <= innerHeight;
+    });
+    await page.locator(".back").click();
+    await page.locator(".account-open").click();
+    assert.doesNotMatch(await sheet.innerText(), /:27/);
+    const submit = async (form, values) => {
+      for (const [name, value] of Object.entries(values)) await form.locator(`[name=${name}]`).fill(value);
+      await form.locator(".primary").click();
+      await form.locator("[role=alert], [role=status]").waitFor();
+    };
+    const details = sheet.locator("details");
+    for (const [i, name] of [[0, "password"], [1, "current"]]) {
+      await details.nth(i).locator("summary").click();
+      const form = details.nth(i).locator("form");
+      const values = i ? { current: "wrong", password: "a new password", confirm: "a new password" } : { password: "wrong" };
+      change = { status: 503, json: { error: "database" } };
+      await submit(form, values);
+      for (const key of Object.keys(values)) assert.equal(await form.locator(`[name=${key}]`).inputValue(), values[key]);
+      change = { status: 401, json: { error: "credentials" } };
+      await submit(form, values);
+      await page.waitForFunction((name) => document.activeElement.getAttribute("name") === name, name);
+      for (const key of Object.keys(values)) assert.equal(await form.locator(`[name=${key}]`).inputValue(), key === name ? "" : values[key]);
+      assert.equal(await form.locator(`[name=${name}]`).getAttribute("aria-invalid"), "true");
+      assert.ok(await inView(form.locator("#account-error")));
+      assert.ok(await inView(form.locator(`[name=${name}]`)));
+      assert.equal(await sheet.locator("#account-error").count(), 1);
+    }
+    const form = details.nth(1).locator("form");
+    change = { json: {} };
+    await submit(form, { current: "right" });
+    await sheet.locator(".exit:enabled").waitFor();
+    assert.ok(await inView(form.locator(".notice")));
+    assert.deepEqual(await form.locator("input").evaluateAll((all) => all.map((e) => e.value)), ["", "", ""]);
+
+    // Signing out asks only while a change has not reached the account.
+    await sheet.locator("button").first().click();
+    saving = false;
+    await page.locator(".card").click();
+    await page.locator("article .actions button").first().click();
+    await page.locator("div.sync-warning").waitFor();
+    await page.locator(".back").click();
+    await page.locator(".account-open").click();
+    const questions = [];
+    page.on("dialog", (dialog) => { questions.push(dialog.message()); return dialog.dismiss(); });
+    await sheet.locator(".exit:enabled").click();
+    assert.match(questions[0], /not in your account yet/);
+    assert.equal(logouts, 0);
+    saving = true;
+    await sheet.locator(".sync-warning button").click();
+    await sheet.locator(".sync-warning").waitFor({ state: "detached" });
+    assert.deepEqual(profile.saved, ["park"]);
+    await sheet.locator(".exit:enabled").click();
+    await password.waitFor();
+    assert.equal(questions.length, 1);
+    assert.equal(logouts, 1);
+    assert.deepEqual(errors, []);
+    console.log("passed dropped connections and account forms");
+    await page.close();
+  }
 } finally {
   await browser?.close();
   server.httpServer.close();

@@ -237,10 +237,37 @@ export function withOrigin(query:string, origin:string) {
   return [query.slice(0,term?.index).trimEnd(),(term?.[1]??"")+'origin:"'+origin+'"'].filter(Boolean).join(" ");
 }
 
+// Find a normalised text and return it in its original spelling.
+function locate(text:string, part:string) {
+  if(!part||!normalize(text).includes(part))return;
+  let plain="";
+  const spans:[number,number][]=[];
+  for(const {0:piece,index} of text.matchAll(/\s+|\S\p{M}*/gu)){
+    const key=normalize(piece);
+    plain+=key;
+    for(let i=0;i<key.length;i++)spans.push([index,index+piece.length]);
+  }
+  const at=plain.indexOf(part);
+  if(at<0)return;
+  const start=spans[at][0];
+  return {at:start, word:text.slice(start,spans[at+part.length-1][1])};
+}
+
+// The text a search term looks for. Origins, hosts and dates name no words.
+function wanted(input:string) {
+  const key=normalize(input);
+  const prefix=/^(?:word|headline|origin|host|date):/.exec(key)?.[0];
+  if(prefix&&!["word:","headline:"].includes(prefix))return [];
+  const value=key.slice(prefix?.length??0);
+  const phrase=prefix==="headline:"||value.startsWith('"')?value.replace(/^"|"$/g,"").trim():undefined;
+  const parts=/^\d{4}-\d{2}-\d{2}$/.test(value)?[value]:[value,...value.split(/\p{Pd}+/u)];
+  return [{input, prefix, value, phrase, parts}];
+}
+
 // Show an actual contributing term, preserving the publisher’s spelling.
 // Do not display private excerpts or social leads in search explanations.
 export function searchHit(story:Story,query:string) {
-  const values=tokenize(query).filter(w=>!alternative.has(w)&&!w.startsWith("-")&&!["(",")"].includes(w));
+  const values=tokenize(query).filter(w=>!alternative.has(w)&&!w.startsWith("-")&&!["(",")"].includes(w)).flatMap(wanted);
   const articles=story.sources.filter(a=>!a.social&&!a.local_only);
   const fields=[
     ...(!story.sources.some(a=>a.local_only)?[{text:story.title,title:true},{text:story.summary,title:false}]:[]),
@@ -249,19 +276,23 @@ export function searchHit(story:Story,query:string) {
   ].sort((a,b)=>Number(b.title)-Number(a.title));
   for(const field of fields){
     if(!field.text)continue;
-    const tokens=[...field.text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)];
-    for(const input of values){
-      if(input.includes(":")||input.startsWith('"'))continue;
-      const key=normalize(input);
-      const matched=tokens.find(m=>normalize(m[0])===key) ??
-        tokens.find(m=>equivalents.get(key)?.includes(normalize(m[0])));
-      if(!matched)continue;
-      const at=matched.index!;
+    const tokens=[...field.text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].map(m=>({at:m.index,word:m[0],key:normalize(m[0])}));
+    for(const {input,prefix,value,phrase,parts} of values){
+      if(prefix==="headline:"&&!(field.title&&"outlet" in field))continue;
+      let synonym="";
+      let found=phrase!==undefined?locate(field.text,phrase):tokens.find(t=>t.key===value);
+      if(!found&&phrase===undefined&&prefix!=="word:"){
+        found=tokens.find(t=>equivalents.get(value)?.includes(t.key));
+        if(found)synonym=input;
+        else for(const part of parts)
+          found??=tokens.find(t=>t.key===part)??(part.length>2&&!/^\d+$/.test(part)?locate(field.text,part):undefined);
+      }
+      if(!found)continue;
+      const {at,word}=found, end=at+word.length;
       return {
-        title:field.title, label:"outlet" in field?String(field.outlet):"",
-        synonym:normalize(matched[0])!==key?input:"",
+        title:field.title, label:"outlet" in field?String(field.outlet):"", synonym,
         before:(at>36?"…":"")+field.text.slice(Math.max(0,at-36),at),
-        word:matched[0], after:field.text.slice(at+matched[0].length,at+matched[0].length+48)
+        word, after:field.text.slice(end,end+48)
       };
     }
   }

@@ -158,6 +158,10 @@ export function date(text: string, lang: Language) {
   }
   return format.format(instant);
 }
+/** A moment with its date and time, without seconds. */
+export function dateTime(at: string | number | Date, lang: Language) {
+  return new Date(at).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" });
+}
 /** Show a stored date in the reading language, or as it is when unreadable. */
 export function dateLabel(text: string, lang: Language) {
   return Number.isFinite(Date.parse(text)) ? date(text, lang) : text;

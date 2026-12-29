@@ -155,6 +155,26 @@ it("identifies body matches, expansions and hidden material",()=>{
   expect(searchHit(story,"rent")?.synonym).toBe("rent");
   expect(searchHit({...story,sources:[{...report,local_only:true}]},"banco")).toBeUndefined();
 });
+it("explains partial words, hyphens and phrases in the original spelling",()=>{
+  const event={...story,title:"Elezioni regionali e COVID-19",summary:"Ecco  perché l’oﬃcina di Forlì chiude",
+    sources:[{...report,title:"Voto, ecco perche\u0301 slitta"}]};
+  const hit=(query:string)=>{const found=searchHit(event,query);return found&&[found.title,found.word];};
+  expect(hit("elezion")).toEqual([true,"Elezion"]);
+  expect(hit("covid-19")).toEqual([true,"COVID-19"]);
+  expect(hit('"elezioni regionali"')).toEqual([true,"Elezioni regionali"]);
+  expect(hit("“regionali e covid”")).toEqual([true,"regionali e COVID"]);
+  expect(hit("word:regionali")).toEqual([true,"regionali"]);
+  expect(hit("word:regional")).toBeUndefined();
+  expect(hit("headline:elezioni")).toBeUndefined();
+  expect(hit('headline:"ecco perche"')).toEqual([true,"ecco perche\u0301"]);
+  expect(hit('"l\'officina di forli"')).toEqual([false,"l’oﬃcina di Forlì"]);
+  expect(searchHit({...event,sources:[]},"perch")).toMatchObject({title:false,word:"perch",before:"Ecco  ",after:"é l’oﬃcina di Forlì chiude"});
+  expect(hit("or")).toBeUndefined();
+  expect(hit("origin:ansa")).toBeUndefined();
+  expect(hit('"')).toBeUndefined();
+  for(const query of ["elezion",'"elezioni regionali"',"cease"])
+    expect(searchHit({...event,sources:[{...report,local_only:true}]},query)).toBeUndefined();
+});
 
 it.runIf(import.meta.env.VITE_SEARCH_BENCH==="1")("times 5000 stories across typing prefixes",()=>{
   const rows=Array.from({length:5000},(_,i)=>({...story,id:String(i),title:story.title+" "+i}));

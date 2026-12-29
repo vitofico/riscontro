@@ -390,7 +390,7 @@ export function useSync(
     accept(conflict.next, selected,picked);
     void flush();
   }
-  return { acknowledged, conflict, resolve, failure, failed:!!failure, syncing, retry: () => void flush(true) };
+  return { acknowledged, conflict, resolve, failure, failed:!!failure, unsaved:!!failure && !same(base.current, pref), syncing, retry: () => void flush(true) };
 }
 
 // Store only the time and revision. A tab with an older revision must still

@@ -256,6 +256,17 @@ export function pronounce(text:string,lang:string){
   const initials:Record<string,string[]>={en:["EU","US","UK","GDP","ECB","IMF"],it:["UE","BCE","FMI"],es:["UE","BCE","FMI"],fr:["UE","BCE","FMI"],de:["EU","EZB","IWF"]};
   return text.replace(/(?<![\p{L}\p{N}])[A-Z]{2,3}(?![\p{L}\p{N}])/gu,s=>initials[code]?.includes(s)?[...s].join(" "):s);
 }
+export const listenRates=[0.75,1,1.25,1.5,2];
+// The choices of this device. The queue limit and the sleep timer last for one visit.
+export function listenOptions(raw:string|null) {
+  let saved:Record<string,unknown>={};
+  try{saved=Object(JSON.parse(raw??"null"));}catch{ /* unreadable: use the defaults */ }
+  return {
+    rate:listenRates.find(n=>n===saved.rate)??1,
+    quiet:saved.quiet===true, stopAfter:saved.stopAfter===true, extended:saved.extended===true,
+    voices:Object.fromEntries(Object.entries(Object(saved.voices)).filter((v):v is [string,string]=>typeof v[1]==="string")),
+  };
+}
 export function measuredRate(old:number,text:string,seconds:number,rate:number){
   const count=text.trim().split(/\s+/).length;
   const wpm=60*count/seconds/rate;

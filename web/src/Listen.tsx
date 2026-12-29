@@ -14,7 +14,7 @@ import type { Language, Story } from "./data";
 import { translate } from "./i18n";
 import { readerCopy } from "./readerCopy";
 import {
-  pronounce,measuredRate,positionKey,narration, narrationSeconds, remainingPassage, duration, fitQueue, chosenVoices, voiceGroups,
+  pronounce,measuredRate,positionKey,listenOptions,listenRates,narration, narrationSeconds, remainingPassage, duration, fitQueue, chosenVoices, voiceGroups,
 } from "./speech";
 import "./listen.css";
 
@@ -25,6 +25,11 @@ const controls = {
   fr: ["Voix locale", "Temps restant", "Sélectionnez un passage pour commencer l’écoute à cet endroit."],
   de: ["Lokale Stimme", "Verbleibende Zeit", "Wähle einen Abschnitt, um dort mit dem Hören zu beginnen."],
 };
+
+const optionsKey = "riscontro.listen.options.1";
+function storedOptions() {
+  try { return listenOptions(localStorage.getItem(optionsKey)); } catch { return listenOptions(null); }
+}
 
 export function Listen({
   reader,
@@ -41,11 +46,14 @@ export function Listen({
   const [voices, updateVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [waiting, wait] = useState(true);
   const [single, only] = useState(false);
-  const [extended, extend] = useState(false);
-  const [quiet, silence] = useState(false);
-  const [stopAfter, setStopAfter] = useState(false);
-  const stopAtEnd = useRef(false);
-  const [rate, setRate] = useState(1);
+  const [options, setOptions] = useState(storedOptions);
+  const { rate, quiet, stopAfter, extended, voices: preferences } = options;
+  function choose(change: Partial<typeof options>) {
+    const next = { ...options, ...change };
+    setOptions(next);
+    try { localStorage.setItem(optionsKey, JSON.stringify(next)); } catch { /* this visit only */ }
+  }
+  const stopAtEnd = useRef(stopAfter);
   const [index, show] = useState(-1);
   const [part, select] = useState(0);
   const [paused, pause] = useState(false);
@@ -67,7 +75,6 @@ export function Listen({
   const active = useRef<SpeechSynthesisUtterance | null>(null);
   const synth = window.speechSynthesis;
   const supported = !!synth && !!window.SpeechSynthesisUtterance;
-  const [preferences, prefer] = useState<Record<string, string>>({});
   const groups = useMemo(() => voiceGroups(voices), [voices]);
   const selected = useMemo(() => chosenVoices(groups, preferences), [groups, preferences]);
   const [minutes, setMinutes] = useState(0);
@@ -85,7 +92,10 @@ export function Listen({
     () => narration(stories, lang, [...selected,...voices.filter(v=>!preferences[v.lang.toLowerCase().split(/[-_]/)[0]])], single, extended),
     [stories, lang, selected, voices, preferences, single, extended],
   );
-  const items=useMemo(()=>fitQueue(playable,minutes,rate),[playable,minutes,rate]);
+  // A new speed refits the queue only once nothing is playing or paused.
+  const [fitRate,refit]=useState(rate);
+  if(index<0&&fitRate!==rate)refit(rate);
+  const items=useMemo(()=>fitQueue(playable,minutes,fitRate),[playable,minutes,fitRate]);
   const content = useMemo(
     () => JSON.stringify(items.map((i) => [i.id, i.text, i.voice.voiceURI])),
     [items],
@@ -97,6 +107,7 @@ export function Listen({
   const current = items[index];
   const [speeds,setSpeeds]=useState<Record<string,number>>({});
   const speed=(voice:SpeechSynthesisVoice)=>rate*(speeds[voice.voiceURI]??150)/150;
+  const seconds=(item:{text:string},voice:SpeechSynthesisVoice)=>narrationSeconds([item],speed(voice));
   const storage=reader?"riscontro.listen."+reader+"."+lang:"";
   const mark=(item:typeof items[number])=>positionKey(item.id,stories.find(s=>s.id===item.id)!.version,item.voice.lang,item.chunks);
   function resume(item:typeof items[number]){
@@ -153,6 +164,20 @@ export function Listen({
     return cancel;
   }, [content]);
   function play(position: number, passage = 0, hold = false) {
+    // A timer that ran out while nothing was playing must not end the new playback.
+    if((!current||paused)&&until.current&&Date.now()>=until.current){
+      until.current=0;
+      setSleep(0);
+    }
+    speak(position, passage, hold);
+  }
+  // Start with the story that was being heard.
+  function start() {
+    const position=items.findIndex(item=>resume(item)>0);
+    if(position<0)play(0);
+    else play(position,resume(items[position]));
+  }
+  function speak(position: number, passage = 0, hold = false) {
     stop();
     const item = items[position];
     if (!item || !item.voice.localService || !item.chunks[passage]) return;
@@ -188,8 +213,8 @@ export function Listen({
         active.current = null;
         window.clearInterval(tick.current);
         if(started){
-          const seconds=(performance.now()-started)/1000;
-          setSpeeds(old=>({...old,[item.voice.voiceURI]:measuredRate(old[item.voice.voiceURI]??150,item.chunks[passage],seconds,rate)}));
+          const elapsed=(performance.now()-started)/1000;
+          setSpeeds(old=>({...old,[item.voice.voiceURI]:measuredRate(old[item.voice.voiceURI]??150,item.chunks[passage],elapsed,rate)}));
         }
         if(storage)try{
           if(passage+1<item.chunks.length) sessionStorage.setItem(storage,JSON.stringify({key:mark(item),part:passage+1}));
@@ -198,18 +223,18 @@ export function Listen({
         if(until.current && Date.now()>=until.current){
           until.current=0;
           setSleep(0);
-          if(passage+1<item.chunks.length)play(position,passage+1,true);
-          else if(!stopAtEnd.current)play(position+1,0,true);
+          if(passage+1<item.chunks.length)speak(position,passage+1,true);
+          else if(!stopAtEnd.current)speak(position+1,0,true);
           else stop();
           return;
         }
         if (passage + 1 < item.chunks.length) {
           if(item.paragraphEnds.has(passage)){
-            timer.current=window.setTimeout(()=>{if(id===generation.current)play(position,passage+1)},350);
-          }else play(position, passage + 1);
+            timer.current=window.setTimeout(()=>{if(id===generation.current)speak(position,passage+1)},350);
+          }else speak(position, passage + 1);
         }
         else if (stopAtEnd.current) stop();
-        else play(position + 1);
+        else speak(position + 1);
       };
       utterance.onerror = failed;
       utterance.onstart = () => {
@@ -219,7 +244,7 @@ export function Listen({
         // Engines without boundary events still expose a running time estimate.
         window.clearInterval(tick.current);
         const length=item.chunks[passage].length;
-        const estimated=Math.max(1,narrationSeconds([{text:item.chunks[passage]}],speed(item.voice)));
+        const estimated=Math.max(1,seconds({text:item.chunks[passage]},item.voice));
         tick.current=window.setInterval(()=>{
           if(!boundaries && id===generation.current){
             setOffset(Math.min(length-1,Math.floor(length*(performance.now()-started)/(1000*estimated))));
@@ -245,14 +270,16 @@ export function Listen({
         {waiting ? t("loading") : t("voiceUnavailable")+" "+missing}
       </small>
     );
-  const remainingItems = current ? [remainingPassage(current.chunks, part, offset)] : [];
+  const currentSeconds = current ? seconds(remainingPassage(current.chunks, part, offset), current.voice) : 0;
+  const ahead = stopAfter ? items.slice(0, current ? 0 : 1) : items.slice(index + 1);
+  const totalSeconds = ahead.reduce((sum, item) => sum + seconds(item, item.voice), currentSeconds);
   return (
     <div className="listen">
       {items.length>0&&missing&&<small>{t("voiceUnavailable")} · {missing}</small>}
       <button
         disabled={!items.length}
         onClick={() => {
-          if (!current && items.length) play(0,resume(items[0]));
+          if (!current) start();
           else if (paused) play(index, part);
           else {
             cancel();
@@ -322,9 +349,9 @@ export function Listen({
         aria-label={t("listenRate")}
         disabled={!!current && !paused}
         value={rate}
-        onChange={(e) => setRate(Number(e.target.value))}
+        onChange={(e) => choose({ rate: Number(e.target.value) })}
       >
-        {[0.75, 1, 1.25, 1.5, 2].map((n) => (
+        {listenRates.map((n) => (
           <option key={n} value={n}>
             {n}×
           </option>
@@ -332,11 +359,9 @@ export function Listen({
       </select>
       <small>
         {current ? remaining : t("audioLength")} · ≈{" "}
-        {duration(current
-          ? narrationSeconds(stopAfter?remainingItems:[...remainingItems,...items.slice(index+1)],rate)
-          : narrationSeconds(stopAfter ? items.slice(0, 1) : items, rate))}
+        {duration(totalSeconds)}
       </small>
-      {!items.length && <small role="status">{waiting ? t("loading") : t("voiceUnavailable")+" "+missing}</small>}
+      {!items.length && <small role="status">{waiting ? t("loading") : playable.length ? r("noneFits") : t("voiceUnavailable")+" "+missing}</small>}
       {error ? (
         <small role="alert">{t("voiceError")}</small>
       ) : (
@@ -344,7 +369,7 @@ export function Listen({
           {t("localAudio")} · {items.length}/{stories.length}
         </small>
       )}
-      {current&&<small>{t("listen")} · {duration(narrationSeconds(remainingItems,speed(current.voice)))}</small>}
+      {current&&<small>{t("listen")} · {duration(currentSeconds)}</small>}
       {minutes>0&&!items.length&&<button onClick={()=>setMinutes(0)}>{limit} ×</button>}
       <details>
         <summary>
@@ -354,7 +379,7 @@ export function Listen({
           <input
             type="checkbox"
             checked={quiet}
-            onChange={(e) => silence(e.target.checked)}
+            onChange={(e) => choose({ quiet: e.target.checked })}
           />
           {r("quiet")}
         </label>
@@ -364,7 +389,7 @@ export function Listen({
             checked={stopAfter}
             onChange={(e) => {
               stopAtEnd.current = e.target.checked;
-              setStopAfter(e.target.checked);
+              choose({ stopAfter: e.target.checked });
             }}
           />
           {r("stopAfter")}
@@ -383,7 +408,7 @@ export function Listen({
             type="checkbox"
             disabled={!!current}
             checked={extended}
-            onChange={(e) => extend(e.target.checked)}
+            onChange={(e) => choose({ extended: e.target.checked })}
           />
           {r("extended")}
         </label>
@@ -410,7 +435,7 @@ export function Listen({
               <select
                 disabled={!!current}
                 value={item.voice.voiceURI}
-                onChange={(e) => prefer({ ...preferences, [key]: e.target.value })}
+                onChange={(e) => choose({ voices: { ...preferences, [key]: e.target.value } })}
               >
                 {group.map((voice) => (
                   <option key={voice.voiceURI} value={voice.voiceURI}>
@@ -443,7 +468,7 @@ export function Listen({
               <details open={i === index}>
                 <summary>
                   <span lang={item.titleLang}>{item.title}</span>{" "}
-                  <small>{item.voice.lang.toUpperCase()} · ≈ {duration(narrationSeconds([item], speed(item.voice)))}</small>
+                  <small>{item.voice.lang.toUpperCase()} · ≈ {duration(seconds(item, item.voice))}</small>
                 </summary>
                 <button type="button" onClick={() => play(i)}>
                   <Headphones size={16} /> {t("listen")}

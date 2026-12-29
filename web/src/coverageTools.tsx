@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { BellPlus, Send, Sparkles, X } from "lucide-react";
 import {
   date,
+  dateTime,
   published,
   leadSource,
   type Story,
@@ -560,7 +561,7 @@ export function AskEdition({
             <h2 ref={heading} tabIndex={-1}>{answer.question}</h2>
             {pending && <small>{r("hold")}</small>}
             <small>
-              {answer.receipt} · {answer.at.toLocaleString(lang)}
+              {answer.receipt} · {dateTime(answer.at, lang)}
             </small>
             {!!answer.selected?.length && (
               <details>

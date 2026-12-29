@@ -177,6 +177,13 @@ const words = {
     "Échec de la synchronisation. Réessayez avant de partir pour ne pas perdre vos modifications.",
     "Synchronisierung fehlgeschlagen. Versuchen Sie es vor dem Verlassen erneut, um Änderungen zu behalten.",
   ],
+  unsaved: [
+    "Le ultime modifiche a salvati, seguiti o preferenze non sono ancora nel tuo account. Se esci ora le perdi. Uscire comunque?",
+    "Your latest changes to saved stories, follows or preferences are not in your account yet. Signing out now loses them. Sign out anyway?",
+    "Los últimos cambios en guardados, seguimientos o preferencias aún no están en tu cuenta. Si cierras sesión ahora, los perderás. ¿Cerrar sesión de todos modos?",
+    "Vos derniers changements de favoris, de suivis ou de préférences ne sont pas encore dans votre compte. Vous les perdrez en vous déconnectant. Se déconnecter quand même ?",
+    "Ihre letzten Änderungen an Lesezeichen, verfolgten Themen oder Einstellungen sind noch nicht in Ihrem Konto. Beim Abmelden gehen sie verloren. Trotzdem abmelden?",
+  ],
   syncing: [
     "Sincronizzazione…",
     "Syncing…",
