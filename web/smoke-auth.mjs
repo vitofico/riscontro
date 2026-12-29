@@ -187,6 +187,97 @@ try {
     console.log("passed account flow", width, lang);
     await page.close();
   }
+  // Another device changes the language while an AI request runs. The late
+  // result belongs to the old edition and must not replace the new one.
+  {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 890 }, serviceWorkers: "block" });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    const user = { id: "reader", name: "Reader", username: "reader", linked: false, hasPassword: true, owner: false, session: "current" };
+    const now = new Date();
+    const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+    const budget = { limit: 10, spent: 0, prepared: 0, automatic: 60, reset: "2027-01-01T00:00:00Z" };
+    const titles = { it: "Il parco riapre", de: "Der Park öffnet wieder" };
+    const edition = (lang, claims = []) => ({ live: true, managed: true, route: "fixture", social: [], schedule: null, budget,
+      sources: { outlets: ["Uno", "Due", "Tre"], muted: [] },
+      events: [{ id: "park", version: 1, date: day, title: titles[lang], country: "IT", topic: "Natura", timeline: [], summary: "", claims,
+        display_lang: lang, sources: ["Uno", "Due"].map((outlet) => ({ id: outlet, outlet, origin: outlet, lang: "it", date: day,
+          title: "Il parco riapre al pubblico", text: "Il parco riapre.", url: "https://example.org/" + outlet })) }] });
+    const claim = { kind: "agreement", text: "Il parco riapre oggi.", sources: ["Uno", "Due"] };
+    let snapshot = { revision: 1, profile: { language: "it", initialized: true } };
+    let release, held;
+    const hold = () => { held = new Promise((resolve) => { release = resolve; }); };
+    await page.route(/\/(auth|api)\//, async (route) => {
+      const url = new URL(route.request().url());
+      const path = url.pathname.split("/").pop();
+      if (path === "session") return route.fulfill({ json: { enabled: true, local: true, oidc: false, signup: false, user } });
+      if (path === "profile") {
+        if (route.request().method() === "PUT") {
+          const body = route.request().postDataJSON();
+          if (body.revision !== snapshot.revision) return route.fulfill({ status: 409, json: { error: "conflict" } });
+          snapshot = { revision: body.revision + 1, profile: body.profile };
+        }
+        return route.fulfill({ json: snapshot });
+      }
+      if (path === "edition") return route.fulfill({ json: edition(url.searchParams.get("lang")) });
+      if (path === "prepare" || path === "syntheses" || path === "sources") {
+        await held;
+        return route.fulfill({ json: path === "prepare" ? edition("it", [claim]) : { claims: [claim], budget } });
+      }
+      return route.fulfill({ contentType: "application/json", body: "null" });
+    });
+    const changeElsewhere = async (language) => {
+      snapshot = { revision: snapshot.revision + 1, profile: { ...snapshot.profile, language } };
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.locator(".card").getByText(titles[language]).waitFor({ state: "attached" });
+    };
+    const late = async (language, path) => {
+      const answered = page.waitForResponse((response) => response.url().endsWith(path));
+      release();
+      await answered;
+      await page.waitForTimeout(100);
+      assert.equal(await page.locator("html").getAttribute("lang"), language);
+      assert.equal(await page.locator(".card strong").textContent(), titles[language]);
+      assert.equal(await page.getByText(claim.text).count(), 0);
+    };
+    const tools = page.locator(".open-more");
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.locator(".card").waitFor();
+    hold();
+    await tools.click();
+    await page.locator(".prep-tools > .prep").click();
+    await changeElsewhere("de");
+    await late("de", "/prepare");
+    assert.equal(await page.locator(".notice").count(), 0);
+    await page.locator(".prep-tools > .prep:enabled").waitFor();
+    await tools.click();
+
+    await changeElsewhere("it");
+    await page.locator(".card").click();
+    await page.locator("article .sources-drawer > summary").click();
+    hold();
+    await page.locator("#story-panel .primary").click();
+    await changeElsewhere("de");
+    await late("de", "/syntheses");
+    await page.locator("#story-panel .primary:enabled").waitFor({ state: "attached" });
+    await page.locator(".back").click();
+
+    // Muting an outlet then reloads the list in the new language.
+    await changeElsewhere("it");
+    hold();
+    await tools.click();
+    await page.locator(".source-settings").click();
+    await page.locator(".outlets input[type=checkbox]").last().uncheck();
+    await page.locator(".outlets .primary").click();
+    await changeElsewhere("de");
+    await late("de", "/me/sources");
+    await page.locator(".outlets").waitFor({ state: "detached" });
+    await page.locator(".card").getByText(titles.de).waitFor();
+    assert.deepEqual(errors, []);
+    console.log("passed language change during requests");
+    await page.close();
+  }
 } finally {
   await browser?.close();
   server.httpServer.close();

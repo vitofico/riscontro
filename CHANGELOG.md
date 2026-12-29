@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The web edition refreshes by itself when you come back after more than 15 minutes, once no story or panel is open. A refresh tries again before it reports a failure, and messages now tell a missing connection, a busy model and an unavailable service apart. A page that cannot be drawn offers a way back instead of staying blank.
+- Today’s cards show the publication time. Going back lands near the story you opened, even when it left the list. An empty list suggests the one filter to drop, including region and multiple sources, or shows how many top stories match your search. Long headline words are hyphenated.
+- Two tabs without an account no longer overwrite each other’s saves, and a browser that cannot store them says so. Clearing the history changes the order at once. A question you are typing survives an update of its story. A follow cannot end on a past date.
+- On a keyboard, / opens search on every layout and Escape closes the open panel. Save and chronological order announce their state correctly to screen readers.
 - The web reader says which story an AI request is preparing while you read another one, and tells you when it is ready. A failed request explains itself beside the button that sent it. The Riscontro logo returns to the top stories without losing answers, filters or the session token. The first visit uses the browser language.
 - Saved and followed stories that left the edition are listed with their dates and can be removed. A follow that reached its end date says so, and one tap starts it again. Copying a search confirms it, and origin suggestions work with quotes and accents. Softened headlines also cover French and German sources.
 - Screen readers hear what changed on each card, the name of every progress bar and which links open a new tab. All dates follow the reading language.

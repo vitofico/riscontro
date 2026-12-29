@@ -40,7 +40,7 @@ export async function checkBrowser(origin, credentials) {
     const second = await login();
     await second.locator(`.card[data-story="${id}"]`).click();
     assert.equal(
-      await second.locator("article .actions button").first().getAttribute("aria-pressed"),
+      await second.locator("article .actions button").first().getAttribute("data-saved"),
       "true",
     );
     await second.locator(".account-open").click();

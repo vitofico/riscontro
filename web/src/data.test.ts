@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  date, dateLabel, reportingDate, sensitive, storyDate,
+  calendarDay, cardDate, date, dateLabel, reportingDate, sensitive, storyDate,
   filterStories, elapsedUpdates,
   timeline,
   originCount,
@@ -108,4 +108,21 @@ it("softens headlines about harmed children in every catalogue language", () => 
     ["it", "Bambino morto a Roma", true],
   ] as const)
     expect(sensitive({ ...lead, sources: [{ ...lead.sources[0], lang, title }] }), title).toBe(expected);
+});
+it("shows the hour only for a report published today", () => {
+  const now = new Date(2026, 11, 29, 18, 0).getTime();
+  const at = new Date(2026, 11, 29, 14, 35);
+  const source = { id: "a", outlet: "Rai", origin: "Rai", lang: "it", social: false, title: "Parco", text: "", url: "",
+    date: "2026-12-29", published_at: at.toISOString() };
+  const story = { id: "a", country: "IT", topic: "News", version: 1, title: "Parco", summary: "", date: "2026-12-29",
+    timeline: [], claims: [], sources: [source] } as Story;
+  const card = (sources: object[], when = now) => cardDate({ ...story, sources: sources as Story["sources"] }, "it", when);
+  expect(card([source])).toEqual({ instant: at.toISOString(), text: "14:35" });
+  // A later update does not make the publication look newer.
+  expect(card([source, { ...source, update_only: true, published_at: new Date(2026, 11, 29, 17, 0).toISOString() }]).text).toBe("14:35");
+  expect(card([{ ...source, published_at: undefined }])).toEqual({ instant: "2026-12-29", text: storyDate(story, "it") });
+  expect(card([source], now + 86400000)).toEqual({ instant: calendarDay(at.getTime()), text: storyDate(story, "it") });
+  expect(card([source], at.getTime() - 60000).text).toBe(storyDate(story, "it"));
+  expect(card([{ ...source, retrospective: true }]).text).toMatch(/^Retrospettiva/);
+  expect(card([{ ...source, update_only: true }]).text).toMatch(/^Articolo aggiornato/);
 });

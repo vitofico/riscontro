@@ -7,7 +7,7 @@ import { it, expect } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CardStatus } from "./EditionFilters";
-import { followEnd, toggleFollow, withSaved, successors, linkedStory, empty, learn, rank, record, updated, search } from "./profile";
+import { mergeGuest, followEnd, toggleFollow, withSaved, successors, linkedStory, empty, learn, rank, record, updated, search } from "./profile";
 import { originLink, type Story } from "./data";
 const fixtures = Array.from(
   { length: 20 },
@@ -212,4 +212,25 @@ it("drops everything kept for a story that is no longer saved", () => {
     savedVersions: { a: 1, b: 2 }, exports: { a: { it: 1 } } };
   expect(withSaved(profile, ["b"])).toEqual(
     { saved: ["b"], savedDays: { b: "2026-01-02" }, savedVersions: { b: 2 }, exports: {} });
+});
+
+it("combines what two guest tabs changed, and never restores an erased history", () => {
+  const cursor = { at: 10, version: 1, date: "2026-12-01", ids: ["r"] };
+  const base = { ...empty, saved: ["old"], savedDays: { old: "2026-12-01" }, savedVersions: { old: 1 },
+    signals: { "topic:A": { score: 1, at: 1 } }, positions: {}, corrections: {}, exports: {} };
+  const other = { ...base, saved: ["old", "x"], savedDays: { old: "2026-12-01", x: "2026-12-02" }, watch: ["rent"] };
+  const mine = { ...base, saved: [], savedDays: {}, savedVersions: {}, read: { s: cursor },
+    signals: { ...base.signals, "topic:B": { score: 2, at: 2 } } };
+  const merged = mergeGuest(base, mine, other);
+  expect(merged).toMatchObject({ saved: ["x"], savedDays: { x: "2026-12-02" }, watch: ["rent"], read: { s: cursor } });
+  expect(merged.savedVersions).toEqual({});
+  expect(Object.keys(merged.signals).sort()).toEqual(["topic:A", "topic:B"]);
+  const erased = { ...other, clearAt: 20, signals: {}, corrections: {} };
+  expect(mergeGuest(base, mine, erased)).toMatchObject({ saved: ["x"], read: {}, signals: {}, clearAt: 20 });
+  expect(mergeGuest(base, erased, mine)).toMatchObject({ read: {}, signals: {}, clearAt: 20 });
+  // Together the tabs exceed the limit. Nothing else is lost.
+  const phrases = (name: string) => Array.from({ length: 20 }, (_, i) => name + " " + i);
+  const full = mergeGuest(base, { ...mine, watch: phrases("mine") }, { ...other, watch: phrases("other") });
+  expect(full.watch).toEqual(phrases("mine"));
+  expect(full.saved).toEqual(["x"]);
 });

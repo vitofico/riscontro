@@ -1,5 +1,5 @@
 import { unfinished } from "./progress";
-import { published, type Story } from "./data";
+import { coverageSelection, filterStories, published, type Story } from "./data";
 import { evidenceFor, indexReports } from "./readerEvidence";
 import { seconds } from "./desk";
 import { bookmarked, followsThread, lastRead, type Profile } from "./profile";
@@ -76,6 +76,31 @@ export function choiceCounts(stories: Story[], field: "topic" | "language") {
     for (const value of values) if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
   }
   return counts;
+}
+
+export type Constraints = { country: string; multiOnly: boolean; refinements: Refinements };
+const removable = ["saved","updated","unread","followed","short","corrections","multilingual","primary","language","topic"] as const;
+
+export function constrain(stories: Story[], profile: Profile, c: Constraints) {
+  return refineEdition(
+    coverageSelection(filterStories(stories, c.country), c.multiOnly ? "only" : "all").stories,
+    profile, c.refinements);
+}
+
+/** The single filters to drop so that stories appear again, best first. */
+export function relaxations(stories: Story[], profile: Profile, c: Constraints) {
+  const choices: {field: "country" | "multiOnly" | typeof removable[number]; next: Constraints}[] = [];
+  if (c.country !== "all") choices.push({ field: "country", next: {...c, country: "all"} });
+  if (c.multiOnly) choices.push({ field: "multiOnly", next: {...c, multiOnly: false} });
+  for (const field of removable) {
+    // Several topics widen each other, so together they are one filter.
+    const extra = field === "topic" && c.refinements.extraTopics.length > 0;
+    if (!c.refinements[field] && !extra) continue;
+    choices.push({ field, next: {...c, refinements: {...c.refinements, [field]: initialRefinements[field],
+      ...(field === "topic" && {extraTopics: []})}} });
+  }
+  return choices.map(choice => ({...choice, count: constrain(stories, profile, choice.next).length}))
+    .filter(choice => choice.count).sort((a,b) => b.count - a.count);
 }
 
 export function refineEdition(base: Story[], profile: Profile, f: Refinements) {

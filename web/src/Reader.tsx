@@ -563,6 +563,8 @@ type AskProps = References & {
   onClearAnswer?: () => void;
   restore?: import("./progress").Checkpoint | true;
   conversations?: Map<string, ReadingTurn[]>;
+  // The unsent question of the open story. It outlives a new version of it.
+  drafts?: Map<string, string>;
   learnKey?: string;
 };
 export function Ask({
@@ -575,7 +577,7 @@ export function Ask({
   run,
   failure, pending,
   onBudget,
-  conversations, restore,
+  conversations, drafts, restore,
   onClearAnswer,
   learnKey,
   prefix = "",
@@ -597,7 +599,13 @@ export function Ask({
     input.current?.focus();
     input.current?.scrollIntoView({block:"center"});
   }
-  const [question, edit] = useState("");
+  const [unsent] = useState(() => drafts?.get(event.id) ?? "");
+  const [question, setQuestion] = useState(unsent);
+  function edit(text: string) {
+    setQuestion(text);
+    if (text) drafts?.set(event.id, text);
+    else drafts?.delete(event.id);
+  }
   // Only public story answers survive a story switch. The parent owns this
   // bounded in-memory cache for the current account, locale and privacy mode.
   const key = JSON.stringify([event.id, event.version]);
@@ -927,7 +935,7 @@ export function Ask({
         </>
       )}
       {!early && answer && !canAsk && !insufficient && <>{!failure && <small>{t("exhausted")}</small>}{reset}</>}
-      {!early && canAsk && <details className="ask-question" ref={composer}>
+      {!early && canAsk && <details className="ask-question" ref={composer} open={!!unsent}>
         <summary>{ui.ask}</summary>
         {found && !answer && consent}
         {answer && <>
@@ -1022,7 +1030,7 @@ export function Ask({
 
 import { discovery } from "./discovery";
 
-type PrimaryStory = Pick<AskProps, "event" | "sources" | "jump" | "restore" | "learnKey" | "conversations" | "onClearAnswer">;
+type PrimaryStory = Pick<AskProps, "event" | "sources" | "jump" | "restore" | "learnKey" | "conversations" | "drafts" | "onClearAnswer">;
 
 export function Discovery({post, available, fallback, privateOnly, primary, children, ...props}: Omit<AskProps, keyof PrimaryStory> & {
   post?: Article;

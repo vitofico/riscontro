@@ -292,6 +292,18 @@ export function elapsedUpdates(a:Story,b:Story,lang:Language){
   return new Intl.NumberFormat(lang,{style:"unit",unit,maximumFractionDigits:1}).format(difference/scale);
 }
 
+/** The hour of a report published today. Otherwise the reporting date. */
+export function cardDate(story: Story, lang: Language, now = Date.now()) {
+  const today = calendarDay(now);
+  const at = Math.max(...story.sources
+    .filter((s) => !s.social && !s.update_only && !s.retrospective && s.date === story.date)
+    .map((s) => Date.parse(s.published_at ?? ""))
+    .filter((time) => time <= now && calendarDay(time) === today));
+  return Number.isFinite(at) && storyDay(story) === today
+    ? { instant: new Date(at).toISOString(), text: new Date(at).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" }) }
+    : { instant: storyDay(story), text: reportingDate(story, lang) };
+}
+
 export function reportingDate(story:Story, lang:Language) {
   const sources=story.sources.filter(s=>!s.social && s.date===story.date);
   const day=storyDate(story,lang);

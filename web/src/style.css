@@ -131,7 +131,7 @@ nav button,
   border-bottom: 3px solid transparent;
   margin-bottom: -1px;
 }
-button[aria-pressed="true"] {
+button:is([aria-pressed="true"], [data-saved="true"]) {
   color: var(--green);
   border-bottom-color: currentColor;
 }
@@ -510,7 +510,7 @@ input {
   border-radius: 20px;
   gap: 6px;
 }
-.actions button[aria-pressed="true"] {
+.actions button:is([aria-pressed="true"], [data-saved="true"]) {
   background: var(--mint);
   color: var(--green);
 }
@@ -733,7 +733,7 @@ summary:focus-visible {
   display: block;
   overflow-wrap: anywhere;
 }
-.actions button[aria-pressed="true"] {
+.actions button:is([aria-pressed="true"], [data-saved="true"]) {
   text-decoration: underline;
   text-underline-offset: 3px;
 }

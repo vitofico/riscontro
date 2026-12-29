@@ -16,6 +16,7 @@ import {
   signalKey,
 } from "./sync";
 import { empty, restore } from "./profile";
+import { failureLabel, temporary } from "./failure";
 
 const user: User = {
   id: "a",
@@ -217,4 +218,25 @@ it("starts in the first supported browser language unless one was chosen", () =>
   expect(readingLanguage(null, ["pt", "es-MX"])).toBe("es");
   expect(readingLanguage(null, ["pt"])).toBe("it");
   expect(readingLanguage("fr", ["de-AT", "en"])).toBe("fr");
+});
+
+it.each<[unknown, string, boolean]>([
+  [new Error("rate_limited"), "rateLimited", false],
+  [new Error("model_rate_limited"), "rateLimited", false],
+  [new Error("unavailable"), "serviceDown", true],
+  [new Error("database"), "serviceDown", true],
+  [new SyntaxError("<html>"), "serviceDown", true],
+  [new TypeError("Failed to fetch"), "noConnection", true],
+  [new Error("exhausted"), "exhausted", false],
+  [new Error("token"), "token", false],
+  [new Error("model"), "error", false],
+  [new Error("toString"), "error", false],
+])("names the failure %s and decides whether to try again", (error, label, again) => {
+  expect(failureLabel(error, false, true)).toBe(label);
+  expect(temporary(error)).toBe(again);
+});
+it("blames the connection only when the server did not answer", () => {
+  expect(failureLabel(new Error("error"), false, false)).toBe("noConnection");
+  expect(failureLabel(new Error("exhausted"), false, false)).toBe("exhausted");
+  expect(failureLabel(new Error("token"), true, true)).toBe("managedError");
 });

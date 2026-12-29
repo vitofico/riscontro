@@ -88,7 +88,7 @@ The browser stores public interface files for reconnecting. Opening a story with
 
 ## Web reader tools
 
-- **On a phone**, use the collection menu above search to switch between top stories, saves, the briefing and other collections. On a keyboard, press **Alt + /** outside a text field to focus search, **Enter** to move to the first match and **Escape** to clear the query. The question mark shows examples you can insert.
+- **On a phone**, use the collection menu above search to switch between top stories, saves, the briefing and other collections. On a keyboard, press **/** outside a text field to focus search, **Enter** to move to the first match and **Escape** to clear the query or close the open panel. The question mark shows examples you can insert.
 - **Refine edition** brings together topic, language, reading state, corrections, short reads, reporting origins and feed health. Remove one active filter at a time or reset them together. Long lists show 40 stories initially. Search still covers all matching stories.
 - **Inside a story**, use the footer to move within your current results. Follow timeline links for related reporting instead.
 - **Saved** opens with every visible story selected for download. Expand **Choose stories** to search titles and publications, then include or exclude the matches. **Only new or updated stories** replaces the selection across the full list using export history on this device. The browser records versions when a download starts. Check the selection again after changing the edition or filters.

@@ -121,6 +121,7 @@
 .layout article .dek { line-height:1.55; margin: .55rem 0 1rem; color:var(--ink); }
 .layout article .byline { line-height:1.6; font-size:.84rem; }
 .layout article .byline a { text-decoration-thickness:1px; }
+#story-title, .card strong, .dek { hyphens:auto; hyphenate-limit-chars:12 4 4; }
 .layout article #story-title { line-height:1.1; text-wrap:balance; overflow-wrap:anywhere; }
 .layout .story-footer .next-story:enabled {
   background:var(--green); color:var(--on-accent); border-color:transparent;

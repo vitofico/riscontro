@@ -3,6 +3,7 @@ import { compileQuery } from "./query";
 import { matchWatch } from "./watch";
 import {
   followRules,
+  merge,
   preferences,
   guestKey,
   signalKey,
@@ -535,11 +536,9 @@ export function search(
     : found;
 }
 const localChoicesKey = (id: string) => "riscontro.reader.1." + id;
-function localChoices(id?: string) {
+function localChoices(raw: string | null) {
   try {
-    const saved = JSON.parse(
-      local(id === undefined ? guestKey : localChoicesKey(id)) ?? "{}",
-    );
+    const saved = JSON.parse(raw ?? "{}");
     const corrections = Object.fromEntries(
       Object.entries(saved.corrections ?? {}).filter(
         ([key, v]) =>
@@ -573,12 +572,12 @@ function localChoices(id?: string) {
     return {};
   }
 }
-export function restore(account?: AccountSync): Profile {
+export function restore(account?: AccountSync, guest = local(guestKey)): Profile {
   const signals: Profile["signals"] = {};
   const server = account?.initial.profile ?? empty;
   try {
     const saved = JSON.parse(
-      local(account ? signalKey(account.id) : guestKey) ?? "{}",
+      (account ? local(signalKey(account.id)) : guest) ?? "{}",
     );
     const cached = account ? saved : saved?.signals;
     for (const [k, v] of Object.entries((cached ?? {}) as Profile["signals"])) {
@@ -591,13 +590,56 @@ export function restore(account?: AccountSync): Profile {
         signals[k] = { at: v.at, score: v.score };
     }
     if (!account) {
-      const { language: _, ...guest } = preferences(saved, "it");
-      return { ...guest, signals, ...localChoices() };
+      const { language: _, ...choices } = preferences(saved, "it");
+      return { ...choices, signals, ...localChoices(guest) };
     }
   } catch {
     // Invalid local storage must never hide an authenticated profile.
   }
-  return { ...server, signals, ...localChoices(account?.id) };
+  return { ...server, signals, ...localChoices(account ? local(localChoicesKey(account.id)) : guest) };
+}
+/** Compare stored values. The order of the keys carries no meaning. */
+function sameValue(a: unknown, b: unknown) {
+  const text = (value: unknown) => JSON.stringify(value, (_, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : 1)))
+      : v);
+  return text(a) === text(b);
+}
+function mergeRecords<T>(before: Record<string, T> = {}, mine: Record<string, T> = {}, theirs: Record<string, T> = {}) {
+  const merged = { ...theirs };
+  for (const id of new Set([...Object.keys(before), ...Object.keys(mine)])) {
+    if (sameValue(before[id], mine[id])) continue;
+    if (Object.hasOwn(mine, id)) merged[id] = mine[id];
+    else delete merged[id];
+  }
+  return merged;
+}
+/** Combine this tab's changes since "before" with what another guest tab stored. */
+export function mergeGuest(before: Profile, mine: Profile, theirs: Profile): Profile {
+  const [a, b, c] = [before, mine, theirs].map((p) => preferences(p, "it"));
+  let merged: ReturnType<typeof merge>;
+  try {
+    merged = merge(a, b, c);
+  } catch {
+    // Too many watch phrases together. Keep the ones of this tab.
+    merged = merge(a, b, { ...c, watch: b.watch });
+  }
+  const { language: _, ...choices } = merged;
+  // History erased in one tab must not come back from the other.
+  const erased = (theirs.clearAt ?? 0) - (mine.clearAt ?? 0);
+  const learned = <T,>(field: (p: Profile) => Record<string, T> | undefined) =>
+    erased ? field(erased > 0 ? theirs : mine) ?? {} : mergeRecords(field(before), field(mine), field(theirs));
+  return {
+    ...choices,
+    signals: learned((p) => p.signals),
+    positions: learned((p) => p.positions),
+    corrections: learned((p) => p.corrections),
+    soften: mine.soften === before.soften ? theirs.soften : mine.soften,
+    exports: mergeRecords(before.exports, mine.exports, theirs.exports),
+    savedDays: mergeRecords(before.savedDays, mine.savedDays, theirs.savedDays),
+    savedVersions: mergeRecords(before.savedVersions, mine.savedVersions, theirs.savedVersions),
+  };
 }
 
 const revision = (story: Story) => JSON.stringify([story.id, story.version]);
@@ -610,8 +652,39 @@ export function canSkip(p: Profile, story: Story) {
   );
 }
 export function useProfile(account?: AccountSync) {
-  const [profile, setProfile] = useState(() => restore(account));
+  const [profile, showProfile] = useState(() => restore(account));
   const [snapshot, snapshotProfile] = useState(profile);
+  // Handlers can run after a request, when the profile they rendered is old.
+  const latest = useRef(profile);
+  function setProfile(change: Profile | ((p: Profile) => Profile)) {
+    latest.current = typeof change === "function" ? change(latest.current) : change;
+    showProfile(latest.current);
+    return latest.current;
+  }
+  const [storageFailed, failStorage] = useState(false);
+  // What this guest tab last wrote or read. Another tab may have saved since.
+  const stored = useRef({ raw: account ? null : local(guestKey), profile });
+  function readGuest() {
+    const raw = localStorage.getItem(guestKey);
+    if (raw === null || raw === stored.current.raw) return;
+    try { JSON.parse(raw); } catch { return; }
+    const theirs = restore(undefined, raw);
+    const merged = mergeGuest(stored.current.profile, latest.current, theirs);
+    stored.current = { raw, profile: theirs };
+    if (sameValue(merged, latest.current)) return;
+    const erased = merged.clearAt !== latest.current.clearAt;
+    setProfile(merged);
+    if (erased) snapshotProfile(merged);
+  }
+  useEffect(() => {
+    if (account) return;
+    const changed = (event: StorageEvent) => {
+      if (event.key !== guestKey) return;
+      try { readGuest(); } catch { /* Keep this tab's profile. */ }
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, []);
   const impressions = useRef(new Set<string>());
   const opened = useRef(new Set<string>());
   useEffect(() => {
@@ -632,15 +705,23 @@ export function useProfile(account?: AccountSync) {
           signalKey(account.id),
           JSON.stringify(profile.signals),
         );
-      } else localStorage.setItem(guestKey, JSON.stringify(profile));
+      } else {
+        readGuest();
+        // Writing an unchanged profile would make two tabs answer each other.
+        if (!sameValue(latest.current, stored.current.profile)) {
+          const raw = JSON.stringify(latest.current);
+          localStorage.setItem(guestKey, raw);
+          stored.current = { raw, profile: latest.current };
+        }
+      }
+      failStorage(false);
     } catch {
-      /* In-memory fallback */
+      // The profile lives in memory only.
+      failStorage(true);
     }
   }, [profile]);
-  const patch = (changes: Partial<Profile>) => {
-    const next = { ...profile, ...changes };
-    setProfile(next);
-    snapshotProfile(next);
+  const patch = (changes: Partial<Profile> | ((p: Profile) => Partial<Profile>)) => {
+    snapshotProfile(setProfile((p) => ({ ...p, ...(typeof changes === "function" ? changes(p) : changes) })));
   };
   function forget() {
     opened.current.clear();
@@ -648,7 +729,7 @@ export function useProfile(account?: AccountSync) {
     patch({ signals: {}, read: {}, positions:{}, places:{}, clearAt:Date.now(), corrections: {} });
   }
   function open(event: Story) {
-    if (!profile.paused) opened.current.add(revision(event));
+    if (!latest.current.paused) opened.current.add(revision(event));
   }
   function progress(event:Story, pos:Checkpoint|null) {
     setProfile(p=>{
@@ -673,14 +754,14 @@ export function useProfile(account?: AccountSync) {
     setProfile((p) => learn(p, event, score));
   }
   function original(event: Story) {
-    if (profile.paused || opened.current.has("out:" + event.id)) return;
+    if (latest.current.paused || opened.current.has("out:" + event.id)) return;
     opened.current.add("out:" + event.id);
     engage(event, 0.5);
   }
   function pass(event: Story) {
     const key = revision(event);
     if (
-      canSkip(profile, event) &&
+      canSkip(latest.current, event) &&
       !opened.current.has(key) &&
       !impressions.current.has(key)
     ) {
@@ -692,7 +773,8 @@ export function useProfile(account?: AccountSync) {
     profile,
     setProfile,
     snapshot,
-    rerank: () => snapshotProfile(profile),
+    storageFailed,
+    rerank: () => snapshotProfile(latest.current),
     patch,
     forget,
     progress,
