@@ -969,6 +969,79 @@ fn database(adapter: String) -> std::result::Result<Database, &'static str> {
     Ok(db)
 }
 
+/// The public files of the web app. Names under /assets/ contain a digest of
+/// their content. Browsers keep those and ask about every other file, so that
+/// a new release is picked up at once. The service worker refuses to store
+/// files marked no-cache, no-store or private.
+fn web_app(dir: &str) -> Router {
+    async fn cache(req: axum::extract::Request, next: axum::middleware::Next) -> impl IntoResponse {
+        let hashed = req.uri().path().starts_with("/assets/");
+        let mut res = next.run(req).await;
+        if res.status().is_success() || res.status() == StatusCode::NOT_MODIFIED {
+            let value = if hashed {
+                "public, max-age=31536000, immutable"
+            } else {
+                "public, max-age=0, must-revalidate"
+            };
+            res.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static(value),
+            );
+        }
+        res
+    }
+    Router::new()
+        .fallback_service(Compression::new(ServeDir::new(dir)))
+        .layer(axum::middleware::from_fn(cache))
+}
+
+#[tokio::test]
+async fn browsers_keep_only_files_named_after_their_content() {
+    let dir = env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    for name in ["index.html", "sw.js", "assets/index-abc.js"] {
+        std::fs::write(dir.join(name), "content").unwrap();
+    }
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", socket.local_addr().unwrap());
+    let app = web_app(dir.to_str().unwrap());
+    let server = tokio::spawn(async move { axum::serve(socket, app).await.unwrap() });
+    let get = |path: &str| {
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("{base}{path}"))
+    };
+    let policy = |res: &reqwest::Response| {
+        let value = res.headers().get("cache-control")?;
+        Some(value.to_str().unwrap().to_owned())
+    };
+    let checked = "public, max-age=0, must-revalidate";
+    for (path, expected) in [
+        ("/", Some(checked)),
+        ("/sw.js", Some(checked)),
+        (
+            "/assets/index-abc.js",
+            Some("public, max-age=31536000, immutable"),
+        ),
+        ("/assets/index-gone.js", None),
+    ] {
+        let res = get(path).send().await.unwrap();
+        assert_eq!(policy(&res).as_deref(), expected, "{path}");
+    }
+    let page = get("/").send().await.unwrap();
+    let again = get("/")
+        .header("if-modified-since", &page.headers()["last-modified"])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(again.status(), 304);
+    assert_eq!(policy(&again).as_deref(), Some(checked));
+    server.abort();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 type ManagedToken = std::result::Result<Option<Arc<String>>, &'static str>;
 
 // Read the file once. A later rotation or remount must not look like a missing
@@ -1189,7 +1262,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .with_state(app);
     let router = access
         .routes(api)
-        .fallback_service(Compression::new(ServeDir::new("web/dist")))
+        .fallback_service(web_app("web/dist"))
         .layer(axum::middleware::from_fn_with_state(
             access.secure(),
             access::security_headers,
