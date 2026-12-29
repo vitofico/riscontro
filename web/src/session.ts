@@ -56,11 +56,17 @@ export function client(
   signal?: AbortSignal,
   expired?: () => void,
 ): Requester {
+  // The last edition of this session. The server compares its tag with the
+  // reader, the language and the full content before it answers 304.
+  let kept: { path: string; tag: string; edition: unknown } | undefined;
   return async <T>(path: string, body?: object): Promise<T> => {
     const auth = path.startsWith("auth/");
     const headers: Record<string, string> = {};
     if (user) headers["X-Riscontro-Session"] = user.session;
     if (body) headers["Content-Type"] = "application/json";
+    const edition = !body && path.startsWith("edition?");
+    const known = edition && kept?.path === path ? kept : undefined;
+    if (known) headers["If-None-Match"] = known.tag;
     const content = body && JSON.stringify(body);
     const request = new AbortController();
     const stop = () => request.abort(signal?.reason);
@@ -91,6 +97,7 @@ export function client(
       signal?.removeEventListener("abort", stop);
     }
     signal?.throwIfAborted();
+    if (known && response.status === 304) return known.edition as T;
     const result = text ? JSON.parse(text) : null;
     if (!response.ok) {
       if (
@@ -100,6 +107,10 @@ export function client(
       )
         expired?.();
       throw new Error(result?.error ?? "error");
+    }
+    if (edition) {
+      const tag = response.headers.get("ETag");
+      kept = tag ? { path, tag, edition: result } : undefined;
     }
     return result as T;
   };
