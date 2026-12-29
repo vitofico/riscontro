@@ -102,7 +102,11 @@ async function request(client, path, body, expected = [200], extra = {}) {
   if (path === edition && response.ok && client !== anonymous) {
     client.tag = response.headers.get("etag");
     assert.ok(client.tag);
+    assert.equal(response.headers.get("content-encoding"), "gzip");
   }
+  // Compressed responses must never carry session secrets.
+  if (path.startsWith("/auth/"))
+    assert.equal(response.headers.get("content-encoding"), null);
   const raw = await response.text();
   // Never emit credentials, cookies, session IDs or raw response payloads.
   assert.ok(

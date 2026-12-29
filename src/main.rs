@@ -39,7 +39,11 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use std::{env, sync::Arc};
 use store::{Database, Limits, Mode};
-use tower_http::services::ServeDir;
+use tower_http::{
+    CompressionLevel,
+    compression::{Compression, CompressionLayer},
+    services::ServeDir,
+};
 use types::{Claim, Event};
 
 #[derive(Clone)]
@@ -1074,7 +1078,12 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/reading-preview/{id}", get(native::preview))
         .route("/events/{id}/prepare-article", post(prepare_article))
         .route("/ask", post(survey::ask))
-        .route("/edition", get(edition))
+        // Session responses stay uncompressed. An edition is several megabytes
+        // of repetitive text, so the fastest level already saves most of it.
+        .route(
+            "/edition",
+            get(edition).layer(CompressionLayer::new().quality(CompressionLevel::Fastest)),
+        )
         .route("/leads", get(more_leads))
         .route("/prepare", post(prepare))
         .route("/me/budget", put(budget))
@@ -1083,7 +1092,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .with_state(app);
     let router = access
         .routes(api)
-        .fallback_service(ServeDir::new("web/dist"))
+        .fallback_service(Compression::new(ServeDir::new("web/dist")))
         .layer(axum::middleware::from_fn(access::security_headers))
         .route(
             "/revision",
