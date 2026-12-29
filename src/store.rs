@@ -313,9 +313,10 @@ impl Database {
             .into_iter()
             .map(|r| serde_json::from_value(r.get(0)).map_err(|_| Error("database")))
             .collect::<Result<Vec<Event>>>()?;
-        let catalogue = last
-            .days
-            .build_with_pivot(&sources, vectors, &previous, &pivot);
+        let catalogue = refresh::busy(|| {
+            last.days
+                .build_with_pivot(&sources, vectors, &previous, &pivot)
+        });
         let count = last
             .publish(&mut db, basis, |lang| catalogue.edition(lang))
             .await?;
