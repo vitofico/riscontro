@@ -100,6 +100,9 @@ internal class Reader(
     private val cleanup by lazy { app.getSharedPreferences("reader_cleanup", Context.MODE_PRIVATE) }
     private var cleanupPending = false
     private var debounce: Job? = null
+    private var debounceDue = 0L
+    // The snapshot holds places or interests that the vault does not have yet.
+    private var unsaved = false
 
     private val ready = scope.async { restore() }
 
@@ -167,6 +170,7 @@ internal class Reader(
         ui.value = Screen(ready = true, problem = reason)
         debounce?.cancel()
         debounce = null
+        unsaved = false
         // Persist only a cleanup marker. Do not recover a signed-out account
         // after a process restart if the vault could not be erased.
         cleanupPending = true
@@ -194,6 +198,10 @@ internal class Reader(
         val current = if (cleared) value.copy(checkpoints = value.checkpoints.filterValues { it.at > (value.profile.clearAt ?: 0L) },
             interest = emptyMap()) else value
         vault.write(current)
+        if (unsaved) {
+            unsaved = false
+            if (current.edits.isNotEmpty()) scheduleEdits()
+        }
         current.warmTopics()
         if (cleared || old.profile.retention != current.profile.retention || old.profile.paused != current.profile.paused)
             ui.update { it.copy(answer = null, preview = null, previewId = null, across = null) }
@@ -211,6 +219,22 @@ internal class Reader(
             }
         }
     }
+
+    // Reading changes the place and the interests every few seconds, and a write
+    // encrypts the whole edition. Show them at once and write them with the next
+    // save, before a request, on leaving the app or after 15 seconds.
+    private fun hold(value: Snapshot) {
+        check(!ui.value.archiveDeferred)
+        ui.update { it.copy(snapshot = value) }
+        unsaved = true
+        if (visible) enqueueSync(15_000L)
+        else {
+            store()
+            enqueueSync()
+        }
+    }
+
+    private fun store() { if (unsaved) persist(data) }
 
     fun loadArchive() = action(foreground = false) {}
 
@@ -337,6 +361,12 @@ internal class Reader(
     fun leave() {
         visible = false
         if (!reading) showUpdates()
+        scope.launch {
+            guarded(foreground = false, hydrateFirst = false) {
+                store()
+                if (debounce?.isActive == true) enqueueSync(0L)
+            }
+        }
     }
 
     fun resume(): Job {
@@ -495,19 +525,17 @@ internal class Reader(
         val updated = data.checkpoint(story, point)
         if (updated === data) return@action
         if (updated.profile.retention == 0 || point.article != null && point.receipt == null) {
-            persist(updated)
+            hold(updated)
             return@action
         }
         val place = Place(point.at, point.version, point.paragraph, point.receipt)
-        persist(updated.edit(Edit("place", story.id, place = place)))
-        enqueueSync()
-        scheduleEdits()
+        hold(updated.edit(Edit("place", story.id, place = place)))
     }
 
     fun skipped(session: String?, ids: Set<String>) = action(foreground = false) {
         if (session == null || data.session?.id != session) return@action
         val learned = data.learnFromSkips(ids, System.currentTimeMillis())
-        if (learned !== data) persist(learned)
+        if (learned !== data) hold(learned)
     }
 
     fun dwell(session: String?, topic: String, seconds: Long) = action(foreground = false) {
@@ -516,7 +544,7 @@ internal class Reader(
         val now = System.currentTimeMillis()
         val score = (data.interest[topic]?.value(now) ?: 0.0) + seconds.coerceAtMost(90) / 30.0
         val next = data.interest + (topic to Interest(score.coerceAtMost(6.0), now))
-        persist(data.copy(interest = next.entries.sortedByDescending { it.value.time }
+        hold(data.copy(interest = next.entries.sortedByDescending { it.value.time }
             .take(100).associate { it.key to it.value }))
     }
     // A connected worker survives process death, independently of digest consent.
@@ -531,14 +559,18 @@ internal class Reader(
         if (data.session != null && data.edits.isNotEmpty()) synchronize(editsOnly = true)
     }
 
-    private fun enqueueSync() {
-        if (debounce?.isActive == true) return
+    private fun enqueueSync(wait: Long = 700L) {
+        val due = android.os.SystemClock.elapsedRealtime() + wait
+        if (debounce?.isActive == true && debounceDue <= due) return
         val expectedSession = data.session?.id ?: return
+        debounce?.cancel()
+        debounceDue = due
         debounce = scope.launch {
-            delay(700)
+            delay(wait)
             guarded(foreground = false, quietOffline = true) {
                 if (data.session?.id == expectedSession) {
                     debounce = null
+                    store()
                     if (data.edits.isNotEmpty()) synchronize(editsOnly = true)
                 }
             }
@@ -547,6 +579,7 @@ internal class Reader(
 
     private fun synchronize(editsOnly: Boolean = false, quiet: Boolean = editsOnly) {
         val session = data.session ?: return
+        store()
         val api = if (quiet) api(session) else Api(session.origin, session, http,
             progress = { value -> ui.update { it.copy(progress = value) } },
             active = { call ->
@@ -592,11 +625,13 @@ internal class Reader(
     fun budget(limit: Int, automatic: Int) = action {
         val session = data.session ?: return@action
         val edition = data.edition ?: return@action
+        store()
         val result = api(session).budget(limit, automatic)
         persist(data.withLocalEdition(edition.copy(budget = result)))
     }
     fun sources(muted: List<String>) = action {
         val session = data.session ?: return@action
+        store()
         check(cleanup.edit().putBoolean("sources_pending", true).commit())
         val before = data
         val filtered = before.excluding(muted)
