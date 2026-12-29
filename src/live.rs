@@ -1648,72 +1648,13 @@ fn cluster(sources: &[Source], vectors: &Vectors, previous: &[Event]) -> Catalog
     DayCache::default().build(sources, vectors, previous)
 }
 
-// Only complete days in documented tenures. Never guess a successor or
-// resolve an ambiguous handover day. See docs/dated-matching.md.
-fn dated_terms(s: &Source) -> Terms {
-    let mut keys = pairing::headline(&s.title);
-    let title = s.title.to_lowercase();
-    if let Some(person) = if title.contains("jeremy hunt") {
-        Some("hunt")
-    } else if title.contains("nadhim zahawi") && title.contains("chancellor") {
-        Some("zahawi")
-    } else if title.contains("rishi sunak") && title.contains("chancellor") {
-        Some("sunak")
-    } else if title.contains("kwasi kwarteng") {
-        Some("kwarteng")
-    } else {
-        None
-    } {
-        keys.insert(format!("chancellor:{person}"));
-    } else if (title.contains("chancellor of the exchequer") || title.contains("uk chancellor"))
-        && !retrospective(&title)
-        && !["former", "previous", "next", "incoming", "ex-", "outgoing"]
-            .iter()
-            .any(|w| title.contains(w))
-        && let Ok(day) = chrono::NaiveDate::parse_from_str(&s.date, "%Y-%m-%d")
-    {
-        for (start, end, name) in [
-            ("2020-02-13", "2022-07-05", "sunak"),
-            ("2022-07-05", "2022-09-06", "zahawi"),
-            ("2022-09-06", "2022-10-14", "kwarteng"),
-            ("2022-10-14", "2024-07-05", "hunt"),
-        ] {
-            if day > start.parse().unwrap() && day < end.parse().unwrap() {
-                keys.insert(format!("chancellor:{name}"));
-            }
-        }
-    }
-    keys
-}
-#[test]
-fn transition_does_not_transfer_an_office_alias() {
-    let keys = |date: &str| {
-        dated_terms(&Source {
-            title: "UK Chancellor proposes tax reform".into(),
-            date: date.into(),
-            ..Default::default()
-        })
-    };
-    assert!(matching::conflict(&keys("2022-07-04"), &keys("2022-07-06")));
-    assert!(
-        !keys("2022-07-05")
-            .iter()
-            .any(|k| k.starts_with("chancellor:"))
-    );
-    assert!(keys("2022-10-13").contains("chancellor:kwarteng"));
-    assert!(keys("2022-10-15").contains("chancellor:hunt"));
-    assert!(matching::conflict(&keys("2022-10-13"), &keys("2022-10-15")));
-    assert!(
-        !keys("2022-10-14")
-            .iter()
-            .any(|k| k.starts_with("chancellor:"))
-    );
-}
-
 fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
     let mut groups: Vec<(Vec<Terms>, Vec<Source>)> = vec![];
     let mut index = Index::default();
-    let mut prepared: Vec<_> = articles.into_iter().map(|s| (s, dated_terms(s))).collect();
+    let mut prepared: Vec<_> = articles
+        .into_iter()
+        .map(|s| (s, pairing::headline(&s.title)))
+        .collect();
     // Form named incident groups before a vague report can attach to one
     // newsroom and prevent the other reports passing the all-member check.
     let named_incident = |terms: &Terms| terms.iter().any(|t| t.starts_with("incident:"));
