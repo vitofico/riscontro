@@ -152,7 +152,7 @@ function edits(before: string[], mine: string[], remote: string[]) {
     ]),
   );
 }
-export function watchChoices(before: Preferences, mine: Preferences, remote: Preferences) {
+function watchChoices(before: Preferences, mine: Preferences, remote: Preferences) {
   return watched(edits(before.watch, mine.watch, remote.watch), 2 * watchLimit);
 }
 
@@ -260,11 +260,11 @@ export function useSync(
   const [syncing, status] = useState(false);
   const base = useRef(account?.initial.profile ?? preferences(null, lang));
   const revision = useRef(account?.initial.revision ?? 0);
-  const current = useRef(preferences(profile, lang));
+  const pref = preferences(profile, lang);
+  const current = useRef(pref);
   const pending = useRef<Promise<void> | null>(null);
   const latest = useRef(apply);
   latest.current = apply;
-  const pref = preferences(profile, lang);
   const key = JSON.stringify(pref);
   useEffect(() => {
     current.current = pref;

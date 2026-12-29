@@ -19,7 +19,6 @@ const labels = {
   day_seven: ["7 days", "7 giorni", "7 días", "7 jours", "7 Tage"],
   day_month: ["30 days", "30 giorni", "30 días", "30 jours", "30 Tage"],
   new_stories: ["New", "Nuove", "Nuevas", "Nouveaux", "Neu"],
-  also_covered: ["Similar coverage", "Altre notizie simili", "Cobertura similar", "Articles similaires", "Ähnliche Berichte"],
 
   storyTools: ["More story actions", "Altre azioni", "Más acciones", "Autres actions", "Weitere Aktionen"],
   tools: ["Edition tools", "Strumenti", "Herramientas", "Outils", "Werkzeuge"],

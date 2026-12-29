@@ -1,6 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  api,
   date,
   filterStories, elapsedUpdates,
   timeline,
@@ -8,6 +7,7 @@ import {
   type Story,
 } from "./data";
 import { translate } from "./i18n";
+import { client } from "./session";
 
 const lead = {
   id: "vote",
@@ -51,7 +51,7 @@ it("passes credentials in the generation body and propagates budget rejection wi
     .fn()
     .mockResolvedValue(Response.json({ error: "exhausted" }, { status: 429 }));
   vi.stubGlobal("fetch", fetch);
-  await expect(api("prepare", { token: "sample", lang: "it" })).rejects.toThrow(
+  await expect(client(null)("prepare", { token: "sample", lang: "it" })).rejects.toThrow(
     "exhausted",
   );
   expect(fetch).toHaveBeenCalledTimes(1);

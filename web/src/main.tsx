@@ -330,12 +330,14 @@ function App({ access }: { access: Access }) {
       ? "today"
       : windowMode;
   // Apply the active filters before selecting the time-limited briefing.
-  const candidates =
+  // The minute lets a story appear once its publication time has passed.
+  const minute = Math.floor(Date.now() / 60_000);
+  const candidates = useMemo(() =>
     scope === "briefing"
       ? selectWindow(events, snapshot, mode)
       : edition?.live
         ? ordered
-        : events;
+        : events, [scope, events, snapshot, mode, edition?.live, ordered, minute]);
   const [multiOnly, onlyMultiple] = useState(false);
   const [preferMulti, prioritize] = useState(
     () => local("riscontro.multiple.first") === "on",
@@ -360,8 +362,9 @@ function App({ access }: { access: Access }) {
           : "all",
   );
   const filtered = coverage.stories;
-  const daily =
-    scope === "briefing" ? timedBriefing(filtered, snapshot, minutes) : null;
+  const daily = useMemo(() =>
+    scope === "briefing" ? timedBriefing(filtered, snapshot, minutes) : null,
+    [scope, filtered, snapshot, minutes, day]);
   const grouping = scope === "all" && !query.trim();
   const matchingReports = daily ? daily.stories : scope === "all" ? refineEdition(filtered, profile,
     grouping ? {...refinements,unread:false} : refinements) : filtered;

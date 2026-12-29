@@ -1,6 +1,5 @@
 export const studio = {
   "it": {
-    "words": "parole",
     "tools": "Strumenti di lettura",
     "find": "Cerca nel testo",
     "paragraph": "Paragrafo",
@@ -38,7 +37,6 @@ export const studio = {
     "one": "Seleziona almeno una fonte"
   },
   "en": {
-    "words": "words",
     "tools": "Reading tools",
     "find": "Find in text",
     "paragraph": "Paragraph",
@@ -76,7 +74,6 @@ export const studio = {
     "one": "Select at least one source"
   },
   "es": {
-    "words": "palabras",
     "tools": "Herramientas de lectura",
     "find": "Buscar en el texto",
     "paragraph": "Párrafo",
@@ -114,7 +111,6 @@ export const studio = {
     "one": "Selecciona al menos una fuente"
   },
   "fr": {
-    "words": "mots",
     "tools": "Outils de lecture",
     "find": "Chercher dans le texte",
     "paragraph": "Paragraphe",
@@ -152,7 +148,6 @@ export const studio = {
     "one": "Choisissez au moins une source"
   },
   "de": {
-    "words": "Wörter",
     "tools": "Lesewerkzeuge",
     "find": "Im Text suchen",
     "paragraph": "Absatz",

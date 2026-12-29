@@ -74,9 +74,6 @@
 .layout article .ask p {
   font-size: calc(1rem * var(--reading-scale));
 }
-.layout .brief-summary {
-  font-size: calc(14px * var(--reading-scale));
-}
 :root[data-density="compact"] .layout .card {
   padding-block: 10px;
 }
@@ -85,9 +82,6 @@
 }
 :root[data-density="compact"] .layout .thumb {
   width: 18%;
-}
-:root[data-density="compact"] .layout .brief-summary {
-  -webkit-line-clamp: 2;
 }
 input:not([type="checkbox"], [type="radio"]),
 form select,
@@ -350,8 +344,7 @@ dialog {
 .appearance-pair:hover:not(:disabled) {
   text-decoration: underline;
 }
-.kicker,
-.brief-note time {
+.kicker {
   color: var(--secondary-accent);
 }
 .card[aria-current="true"],

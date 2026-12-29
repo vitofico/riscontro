@@ -8,7 +8,7 @@ import {BookOpen, Check, Copy, Bookmark, ChevronRight, ChevronLeft} from "lucide
 
 export const filters = ["all","figures","measure","disputed","single","multi","independent","marked"] as const;
 
-export function copyIssue(claims:Claim[],sources:Article[]) {
+function copyIssue(claims:Claim[],sources:Article[]) {
   const refs=claims.flatMap(c=>c.sources.map(id=>sources.find(s=>s.id===id)));
   if(claims.some(c=>!c.sources.length)||refs.some(s=>!s)) return "missing";
   return refs.some(s=>s?.social || s?.local_only) ? "restricted" : undefined;

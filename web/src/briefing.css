@@ -5,26 +5,11 @@
   gap: 6px;
   border-bottom: 1px solid var(--rule);
 }
-.brief-note time,
 .download-saved,
 .thread-links button {
   font-size: 13px;
   color: var(--green);
   font-weight: 650;
-}
-.brief-note time {
-  text-transform: capitalize;
-}
-.brief-summary {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  font:
-    400 14px/1.5 "DM Sans Variable",
-    sans-serif;
-  margin-bottom: 6px;
-  color: var(--fade);
 }
 .thread-links,
 .why div,
@@ -140,7 +125,4 @@
 }
 .question-shortcuts {
   flex-wrap: wrap;
-}
-.question-shortcuts:empty {
-  display: none;
 }
