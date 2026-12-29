@@ -126,3 +126,7 @@
 .question-shortcuts {
   flex-wrap: wrap;
 }
+.absent-stories ol { margin:0; padding-inline-start:1.4rem; }
+.absent-stories li { padding-block:.3rem; }
+.absent-stories button { min-height:44px; padding-inline:.6rem; color:var(--green); font-weight:650; text-align:start; }
+.absent-stories summary { cursor:pointer; min-height:44px; align-content:center; }

@@ -12,6 +12,8 @@ mod refresh;
 
 const SLOTS: usize = 32;
 const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a shutdown waits for open requests and their transactions.
+pub(crate) const DRAIN: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[derive(Clone)]
 pub struct Database {
@@ -270,36 +272,11 @@ impl Database {
         Ok(())
     }
     pub async fn prune(&self) -> Result<()> {
-        let db = self.connect().await?;
-        for statement in [
-            "WITH expired AS (
-                SELECT reader, (extract(epoch from now())-86400*COALESCE((profile->>'retention')::int,7))*1000 AS cutoff
-                FROM accounts WHERE jsonb_typeof(profile->'places')='object' AND EXISTS (
-                    SELECT FROM jsonb_each(profile->'places') p
-                    WHERE (p.value->>'at')::bigint < (extract(epoch from now())-86400*COALESCE((profile->>'retention')::int,7))*1000
-                ) LIMIT 1000 FOR UPDATE SKIP LOCKED)
-            UPDATE accounts AS a SET revision=revision+1, profile=jsonb_set(profile,'{places}',COALESCE((
-                SELECT jsonb_object_agg(key,value) FROM jsonb_each(profile->'places')
-                WHERE (value->>'at')::bigint>=cutoff),'{}'))
-            FROM expired AS e WHERE a.reader=e.reader",
-            "WITH expired AS (SELECT reader, ((extract(epoch from now())-86400*COALESCE((profile->>'retention')::int,7))*1000)::bigint AS cutoff
-        FROM accounts WHERE profile ? '_library' AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(profile#>'{_library,history}','[]') || COALESCE(profile#>'{_library,articles}','[]')) AS x WHERE (x->>'at')::bigint < (extract(epoch from now())-86400*COALESCE((profile->>'retention')::int,7))*1000)
-        LIMIT 1000 FOR UPDATE SKIP LOCKED)
-        UPDATE accounts AS a SET profile=jsonb_set(profile,'{_library}',jsonb_build_object(
-        'history',COALESCE((SELECT jsonb_agg(x) FROM jsonb_array_elements(profile#>'{_library,history}') x WHERE (x->>'at')::bigint >= cutoff),'[]'),
-        'articles',COALESCE((SELECT jsonb_agg(x) FROM jsonb_array_elements(profile#>'{_library,articles}') x WHERE (x->>'at')::bigint >= cutoff),'[]')))
-        FROM expired AS e WHERE a.reader=e.reader",
-            "DELETE FROM attempts WHERE id IN (SELECT id FROM attempts WHERE started < now()-interval '7 days' ORDER BY started LIMIT 1000 FOR UPDATE SKIP LOCKED)",
-            "DELETE FROM articles WHERE id IN (SELECT id FROM articles WHERE seen_at < now()-interval '7 days' ORDER BY seen_at LIMIT 1000 FOR UPDATE SKIP LOCKED)",
-        ] {
-            // Bound each transaction and each pass even with continuous writes.
-            for _ in 0..32 {
-                if db.execute(statement, &[]).await? < 1000 {
-                    break;
-                }
-            }
+        if expire(&self.connect().await?).await.is_empty() {
+            Ok(())
+        } else {
+            Err(Error("database"))
         }
-        Ok(())
     }
     pub async fn refresh(
         &self,
@@ -307,12 +284,11 @@ impl Database {
     ) -> Result<()> {
         let mut last = self.last_edition.lock().await;
         let mut db = self.connect().await?;
-        let mut fetched = crate::live::fetch(Some(&db))
+        let (mut fetched, polled) = crate::live::fetch(Some(&db))
             .await
             .map_err(|_| Error("feeds"))?;
         let tx = db.transaction().await?;
-        tx.execute("DELETE FROM articles WHERE data->>'social'='true'", &[])
-            .await?;
+        clear_leads(&tx, &polled).await?;
         crate::catalogue::save_articles(&tx, &mut fetched).await?;
         let rows = crate::catalogue::recent_articles(&tx).await?;
         let total = rows.len();
@@ -667,7 +643,17 @@ impl Database {
     pub async fn finish(&self, id: i64, result: Option<&Vec<Claim>>) -> Result<()> {
         let state = if result.is_some() { "done" } else { "failed" };
         let payload = result.map(|v| serde_json::json!(v));
-        for retry in [false, true] {
+        // An answer is already paid for, so outlast a database restart. Keep
+        // the last try within the time that a shutdown waits for requests.
+        let start = std::time::Instant::now();
+        let mut pauses = match result {
+            Some(_) => &[100, 500, 1000, 2000, 4000][..],
+            None => &[100],
+        }
+        .iter()
+        .map(|ms| std::time::Duration::from_millis(*ms));
+        let mut retry = false;
+        loop {
             let write = async {
                 let db = self.connect().await?;
                 let affected = db.execute(
@@ -682,15 +668,85 @@ impl Database {
                     Ok(())
                 } else { Err(Error("conflict")) }
             }.await;
-            match write {
-                Err(Error("database" | "unavailable")) if !retry => {
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await
+            if !matches!(write, Err(Error("database" | "unavailable"))) {
+                return write;
+            }
+            match pauses.next() {
+                Some(pause) if start.elapsed() + pause + WAIT < DRAIN => {
+                    tokio::time::sleep(pause).await;
+                    retry = true;
                 }
-                other => return other,
+                _ => return write,
             }
         }
-        unreachable!()
     }
+}
+
+/// Run every retention step and name those that failed. One unreadable
+/// profile must not keep old attempts and articles.
+async fn expire(db: &Client) -> Vec<&'static str> {
+    let mut failed = vec![];
+    for (name, statement) in [
+        (
+            "reading places",
+            "WITH expired AS (
+                SELECT reader, (extract(epoch from now())-86400*COALESCE((profile->>'retention')::int,7))*1000 AS cutoff
+                FROM accounts WHERE jsonb_typeof(profile->'places')='object' AND EXISTS (
+                    SELECT FROM jsonb_each(profile->'places') p
+                    WHERE (p.value->>'at')::bigint < (extract(epoch from now())-86400*COALESCE((profile->>'retention')::int,7))*1000
+                ) LIMIT 1000 FOR UPDATE SKIP LOCKED)
+            UPDATE accounts AS a SET revision=revision+1, profile=jsonb_set(profile,'{places}',COALESCE((
+                SELECT jsonb_object_agg(key,value) FROM jsonb_each(profile->'places')
+                WHERE (value->>'at')::bigint>=cutoff),'{}'))
+            FROM expired AS e WHERE a.reader=e.reader",
+        ),
+        (
+            "library",
+            "WITH expired AS (SELECT reader, ((extract(epoch from now())-86400*COALESCE((profile->>'retention')::int,7))*1000)::bigint AS cutoff
+        FROM accounts WHERE profile ? '_library' AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(profile#>'{_library,history}','[]') || COALESCE(profile#>'{_library,articles}','[]')) AS x WHERE (x->>'at')::bigint < (extract(epoch from now())-86400*COALESCE((profile->>'retention')::int,7))*1000)
+        LIMIT 1000 FOR UPDATE SKIP LOCKED)
+        UPDATE accounts AS a SET profile=jsonb_set(profile,'{_library}',jsonb_build_object(
+        'history',COALESCE((SELECT jsonb_agg(x) FROM jsonb_array_elements(profile#>'{_library,history}') x WHERE (x->>'at')::bigint >= cutoff),'[]'),
+        'articles',COALESCE((SELECT jsonb_agg(x) FROM jsonb_array_elements(profile#>'{_library,articles}') x WHERE (x->>'at')::bigint >= cutoff),'[]')))
+        FROM expired AS e WHERE a.reader=e.reader",
+        ),
+        (
+            "attempts",
+            "DELETE FROM attempts WHERE id IN (SELECT id FROM attempts WHERE started < now()-interval '7 days' ORDER BY started LIMIT 1000 FOR UPDATE SKIP LOCKED)",
+        ),
+        (
+            "articles",
+            "DELETE FROM articles WHERE id IN (SELECT id FROM articles WHERE seen_at < now()-interval '7 days' ORDER BY seen_at LIMIT 1000 FOR UPDATE SKIP LOCKED)",
+        ),
+    ] {
+        // Bound each transaction and each pass even with continuous writes.
+        for _ in 0..32 {
+            match db.execute(statement, &[]).await {
+                Ok(1000..) => {}
+                Ok(_) => break,
+                Err(error) => {
+                    eprintln!("Retention step failed for {name}: {}", failure(&error));
+                    failed.push(name);
+                    break;
+                }
+            }
+        }
+    }
+    failed
+}
+
+/// Replace the posts of the accounts that answered. An account that could not
+/// be polled keeps its posts for the hour in which they are still shown.
+async fn clear_leads(
+    tx: &tokio_postgres::Transaction<'_>,
+    polled: &[String],
+) -> std::result::Result<u64, tokio_postgres::Error> {
+    tx.execute(
+        "DELETE FROM articles WHERE data->>'social'='true'
+         AND (data->>'outlet'=ANY($1) OR seen_at<=now()-interval '1 hour')",
+        &[&polled],
+    )
+    .await
 }
 
 async fn cached(
@@ -896,6 +952,58 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires local Riscontro database with initialized schema"]
+    async fn ledger_keeps_a_paid_answer_through_a_restart() {
+        let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL");
+        let db = Database::new(url.clone(), "test".into());
+        let owner = Uuid::new_v4().to_string();
+        let event = ingest::events("it").remove(0);
+        let mut list = vec![event.clone()];
+        db.hydrate(&owner, &mut list, "it").await.unwrap();
+        let Reservation::New(id) = db.reserve(&owner, &event, "it", false, true).await.unwrap()
+        else {
+            panic!()
+        };
+        // Refuse connections for a while, then forward them to the database.
+        let mut address = reqwest::Url::parse(&url).unwrap();
+        let target = format!(
+            "{}:{}",
+            address.host_str().unwrap(),
+            address.port().unwrap_or(5432)
+        );
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let door = free.local_addr().unwrap();
+        drop(free);
+        address.set_host(Some("127.0.0.1")).unwrap();
+        address.set_port(Some(door.port())).unwrap();
+        let restart = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let listener = tokio::net::TcpListener::bind(door).await.unwrap();
+            loop {
+                let (mut from, _) = listener.accept().await.unwrap();
+                let mut to = tokio::net::TcpStream::connect(&target).await.unwrap();
+                tokio::spawn(async move {
+                    let _ = tokio::io::copy_bidirectional(&mut from, &mut to).await;
+                });
+            }
+        });
+        let restarting = Database::new(address.into(), "test".into());
+        restarting.finish(id, Some(&event.claims)).await.unwrap();
+        restart.abort();
+        let Reservation::Cached(claims) =
+            db.reserve(&owner, &event, "it", false, true).await.unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(json!(claims), json!(event.claims));
+        let client = db.connect().await.unwrap();
+        client
+            .execute("DELETE FROM readers WHERE id=$1", &[&owner])
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires local Riscontro database with initialized schema"]
     async fn ledger() {
         let db = Database::new(
             std::env::var("DATABASE_URL").expect("set DATABASE_URL"),
@@ -1068,7 +1176,7 @@ async fn social_page(
         FROM articles WHERE data->>'social'='true' AND seen_at>now()-interval '1 hour' AND data->>'outlet'=ANY($1)
     ), ordered AS (
         SELECT id,data,row_number() OVER (ORDER BY turn,data->>'published_at' DESC,id) AS pos FROM pool
-    ) SELECT id,data FROM ordered WHERE $2::text IS NULL OR pos>(SELECT pos FROM ordered WHERE id=$2)
+    ) SELECT id,data FROM ordered WHERE $2::text IS NULL OR pos>COALESCE((SELECT pos FROM ordered WHERE id=$2),0)
       ORDER BY pos LIMIT 61",&[&outlets,&after]).await?;
     let next = (rows.len() > 60).then(|| rows[59].get(0));
     Ok((
@@ -1088,6 +1196,9 @@ async fn refresh_cache_lead_rounds() {
     let (a, cursor) = social_page(&db, &outlets, None).await.unwrap();
     assert_eq!(a.len(), 60);
     assert_ne!(a[0]["outlet"], a[1]["outlet"]);
+    // A refresh can remove the last loaded post. Start again, never stop.
+    let (again, _) = social_page(&db, &outlets, Some("removed")).await.unwrap();
+    assert_eq!(again, a);
     let (b, last) = social_page(&db, &outlets, cursor.as_deref()).await.unwrap();
     assert_eq!(b.len(), 25);
     assert!(last.is_none() && b.iter().all(|v| !a.contains(v)));
@@ -1096,4 +1207,52 @@ async fn refresh_cache_lead_rounds() {
         6
     );
     db.batch_execute("ROLLBACK").await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires initialized disposable catalogue database"]
+async fn refresh_cache_leads_outlive_a_failed_poll() {
+    let mut db = cache_test_db().await;
+    db.batch_execute(
+        "CREATE TEMP TABLE articles (LIKE riscontro_live.articles INCLUDING ALL);
+        INSERT INTO articles(id,data,seen_at)
+        SELECT id,jsonb_build_object('id',id,'social',social,'outlet',outlet),now()-age
+        FROM (VALUES ('answered',true,'desk-a',interval '5 minutes'),
+            ('missed',true,'desk-b','30 minutes'),('expired',true,'desk-b','61 minutes'),
+            ('news',false,'desk-a','2 hours')) v(id,social,outlet,age)",
+    )
+    .await
+    .unwrap();
+    let tx = db.transaction().await.unwrap();
+    clear_leads(&tx, &["desk-a".into()]).await.unwrap();
+    let left = tx.query("SELECT id FROM articles ORDER BY id", &[]).await;
+    let left: Vec<String> = left.unwrap().iter().map(|row| row.get(0)).collect();
+    assert_eq!(left, ["missed", "news"]);
+}
+
+#[tokio::test]
+#[ignore = "requires initialized disposable catalogue database"]
+async fn refresh_cache_retention_continues_after_a_fault() {
+    let db = cache_test_db().await;
+    db.batch_execute(
+        r#"CREATE TEMP TABLE accounts (LIKE riscontro_live.accounts INCLUDING DEFAULTS);
+        CREATE TEMP TABLE attempts (LIKE riscontro_live.attempts INCLUDING DEFAULTS);
+        CREATE TEMP TABLE articles (LIKE riscontro_live.articles INCLUDING ALL);
+        INSERT INTO accounts(reader,display_name,profile) VALUES ('r','Reader','{"places":{"a":{"at":"unknown"}}}');
+        INSERT INTO attempts(id,reader,started,automatic,fingerprint) VALUES
+            (1,'r',now()-interval '8 days',false,'old'),(2,'r',now(),false,'new');
+        INSERT INTO articles(id,data,seen_at) VALUES ('old','{}',now()-interval '8 days')"#,
+    )
+    .await
+    .unwrap();
+    assert_eq!(expire(&db).await, ["reading places"]);
+    let left = db.query("SELECT id FROM attempts", &[]).await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].get::<_, i64>(0), 2);
+    assert!(
+        db.query("SELECT 1 FROM articles", &[])
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

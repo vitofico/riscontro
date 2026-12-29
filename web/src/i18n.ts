@@ -1251,11 +1251,11 @@ const copy = {
     "Anfrage läuft. Versuchen Sie es gleich erneut.",
   ],
   stale: [
-    "Storia aggiornata. Ricarica la pagina.",
-    "Story updated. Reload the page.",
-    "Historia actualizada. Recarga la página.",
-    "Article mis à jour. Rechargez la page.",
-    "Artikel aktualisiert. Laden Sie die Seite neu.",
+    "Notizie aggiornate. Controlla e riprova.",
+    "Stories updated. Check and try again.",
+    "Noticias actualizadas. Revísalas y vuelve a intentarlo.",
+    "Articles mis à jour. Vérifiez et réessayez.",
+    "Artikel aktualisiert. Bitte prüfen und erneut versuchen.",
   ],
   token: [
     "Imposta il token Svincolo in Budget IA.",

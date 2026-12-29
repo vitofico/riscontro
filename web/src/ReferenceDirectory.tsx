@@ -1,4 +1,5 @@
 import type { Language, Story } from "./data";
+import { SourceLink } from "./SourceLink";
 
 const directories = new Map([
   ["camera", ["Camera dei deputati", "https://www.camera.it/leg19/410"]],
@@ -48,9 +49,7 @@ export function ReferenceDirectory({
   return (
     <section className="lens">
       <small>{notice[lang]}</small>{" "}
-      <a target="_blank" rel="noopener noreferrer" href={match[1]}>
-        {match[0]} ↗
-      </a>
+      <SourceLink href={match[1]} lang={lang} label={match[0]} />
     </section>
   );
 }

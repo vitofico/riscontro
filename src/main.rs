@@ -1211,7 +1211,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let _ = closing.send(true);
     workers.abort_all();
     let _ = stop.send(());
-    let (http, job) = tokio::time::timeout(Duration::from_secs(20), async {
+    let (http, job) = tokio::time::timeout(store::DRAIN, async {
         tokio::join!(&mut server, scheduled.join_next())
     })
     .await

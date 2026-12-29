@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import {originLink,type Article,type Language} from "./data";
+import {dateLabel,originLink,type Article,type Language} from "./data";
+import { SourceLink } from "./SourceLink";
 import { reportCopy } from "./reportCopy";
 import { indexReports } from "./readerEvidence";
 import { normalize } from "./signals";
@@ -101,11 +102,11 @@ export function ReportList({ refs, count, citation, lang, children,used=[] }: {
             {originals.map(a=><option key={a.id} disabled={a.id===pair[1-i]} value={a.id}>{a.outlet} · {a.title}</option>)}
           </select>
           {source&&<div lang={source.lang}>
-            <small>{source.lang.toUpperCase()} · {source.date}</small>
+            <small lang={lang}>{[source.lang.toUpperCase(),dateLabel(source.date,lang)].filter(Boolean).join(" · ")}</small>
             <strong>{source.title}</strong>
             <p>{source.text}</p>
             {pair.every(Boolean)&&<DistinctFigures source={source} other={originals.find(a=>a.id===pair[1-i])} lang={lang}/>}
-            {url&&<a href={url} target="_blank" rel="noopener noreferrer">{source.outlet} ↗</a>}
+            {url&&<SourceLink href={url} lang={lang} source={source}/>}
           </div>}
         </section>;
       })}</div>

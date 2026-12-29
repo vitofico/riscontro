@@ -18,6 +18,15 @@ export const isLanguage = (lang: unknown): lang is Language =>
   lang === "es" ||
   lang === "fr" ||
   lang === "de";
+/** The stored choice, else the first browser language that the app speaks. */
+export function readingLanguage(
+  stored: unknown,
+  browser: readonly string[] = navigator.languages ?? [],
+): Language {
+  return (
+    [stored, ...browser.map((tag) => tag.toLowerCase().split("-")[0])].find(isLanguage) ?? "it"
+  );
+}
 export function local(key: string) {
   try {
     return localStorage.getItem(key);

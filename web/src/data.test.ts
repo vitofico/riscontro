@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  date,
+  date, dateLabel, reportingDate, sensitive, storyDate,
   filterStories, elapsedUpdates,
   timeline,
   originCount,
@@ -83,4 +83,29 @@ it("only shows elapsed time between known publication instants",()=>{
   expect(elapsedUpdates(first,lead,"en")).toBe("");
   first.sources[0].update_only=true;
   expect(elapsedUpdates(first,next,"en")).toBe("");
+});
+
+it("reads stored dates in the edition language and keeps unreadable ones", () => {
+  expect(dateLabel("2026-12-20", "it")).toBe("20 dic 2026");
+  expect(dateLabel("", "it")).toBe("");
+  expect(dateLabel("last spring", "it")).toBe("last spring");
+  expect(storyDate({ ...lead, date: "" }, "it")).toBe("");
+  const past = { ...lead, sources: [{ ...lead.sources[0], date: lead.date, retrospective: true, occurrence_date: "2020-02-01" }] };
+  expect(reportingDate(past, "it")).toBe("Evento · 1 feb 2020 · Retrospettiva pubblicata · 21 dic 2026");
+});
+
+it("softens headlines about harmed children in every catalogue language", () => {
+  for (const [lang, title, expected] of [
+    ["fr", "Bébé tué dans un accident", true],
+    ["fr", "Enfant mort à Lyon", true],
+    ["de", "Kind getötet in Berlin", true],
+    ["de", "Zwei Kinder sterben bei Brand", true],
+    ["fr", "Enfants : les vacances", false],
+    ["fr", "Enfants : l’étude sur le sommeil", false],
+    ["de", "Kindergarten öffnet", false],
+    ["de", "Totale Sonnenfinsternis über Kindern", false],
+    ["en", "A kind of death in the arts", false],
+    ["it", "Bambino morto a Roma", true],
+  ] as const)
+    expect(sensitive({ ...lead, sources: [{ ...lead.sources[0], lang, title }] }), title).toBe(expected);
 });

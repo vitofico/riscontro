@@ -1,5 +1,6 @@
 import { coverageSelection } from "./data";
 import { expect, it, vi } from "vitest";
+import { suggestOrigins, withOrigin } from "./query";
 import { canSkip, empty, restore, search } from "./profile";
 import type { Story } from "./data";
 
@@ -168,3 +169,15 @@ it.runIf(import.meta.env.VITE_SEARCH_BENCH==="1")("times 5000 stories across typ
   }
   console.info("5000 stories, filter p95 ms",samples.sort((a,b)=>a-b)[56]);
 },60000);
+
+it("suggests origins for quoted and accented fragments and completes them", () => {
+  const origins: [string, number][] = [["europa press", 4], ["elpais", 3], ["euronews", 2]];
+  const names = (query: string) => suggestOrigins(query, origins).map(([name]) => name);
+  expect(names("vote")).toHaveLength(3);
+  expect(names('vote origin:"Euro')).toEqual(["europa press", "euronews"]);
+  expect(names('origin:"europa pr')).toEqual(["europa press"]);
+  expect(names("origin:él")).toEqual(["elpais"]);
+  expect(withOrigin('vote origin:"europa pr', "europa press")).toBe('vote origin:"europa press"');
+  expect(withOrigin("vote -origin:eur", "euronews")).toBe('vote -origin:"euronews"');
+  expect(withOrigin('origin:"elpais"', "euronews")).toBe('origin:"elpais" origin:"euronews"');
+});

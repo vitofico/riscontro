@@ -225,6 +225,18 @@ export function suggestions(events:Story[]){
           origins:[...counts].sort((a,b)=>b[1]-a[1])};
 }
 
+// An unfinished origin: term at the end of the search, with or without quotes.
+const originTerm=/(-?)origin:(?:["“”«»]([^"“”«»]*)|([^\s"“”«»]*))$/iu;
+export function suggestOrigins(query:string, origins:[string,number][]) {
+  const term=originTerm.exec(query);
+  const start=normalize(term?.[2]??term?.[3]??"").trimStart();
+  return origins.filter(([origin])=>origin.startsWith(start)).slice(0,5);
+}
+export function withOrigin(query:string, origin:string) {
+  const term=originTerm.exec(query);
+  return [query.slice(0,term?.index).trimEnd(),(term?.[1]??"")+'origin:"'+origin+'"'].filter(Boolean).join(" ");
+}
+
 // Show an actual contributing term, preserving the publisher’s spelling.
 // Do not display private excerpts or social leads in search explanations.
 export function searchHit(story:Story,query:string) {

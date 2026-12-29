@@ -4,7 +4,10 @@ import { returnReports } from "./ReturnNews";
 import { refineEdition, initialRefinements } from "./editionFilter";
 
 import { it, expect } from "vitest";
-import { successors, linkedStory, empty, learn, rank, record, updated, search } from "./profile";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { CardStatus } from "./EditionFilters";
+import { followEnd, toggleFollow, withSaved, successors, linkedStory, empty, learn, rank, record, updated, search } from "./profile";
 import { originLink, type Story } from "./data";
 const fixtures = Array.from(
   { length: 20 },
@@ -186,4 +189,27 @@ it("keeps revisions and interrupted stories ahead of finished ones with chronolo
   const stories=[done,unread,partial,{...newer,version:2}];
   expect(rank(stories,p).ordered.map(s=>s.id)).toEqual(["3","2","1","0"]);
   expect(rank(stories,{...p,chronological:true}).ordered).toEqual(stories);
+});
+
+it("shows an ended follow and starts it again without the old rule", () => {
+  const now = Date.UTC(2026, 5, 10, 12);
+  const story = { ...fixtures[3], version: 2, timeline: ["older"] };
+  const profile = { ...empty, following: ["older", "x"], rules: { older: { until: "2026-06-09" }, x: { confirm: true } } };
+  expect(followEnd(profile, story, now)).toBe("2026-06-09");
+  expect(followEnd(profile, story, now - 86400000)).toBeUndefined();
+  const status = (reader?: boolean) =>
+    renderToStaticMarkup(createElement(CardStatus, { lang: "en", story, profile, state: undefined, reader }));
+  expect(status()).toContain("Follow ended on Jun 9, 2026");
+  expect(status()).not.toContain("Followed");
+  const again = { ...profile, ...toggleFollow(profile, story, now) };
+  expect(again.following).toEqual(["x", "3"]);
+  expect(again.rules).toEqual({ x: { confirm: true } });
+  expect(updated(again, story, now)).toBe(true);
+  expect(toggleFollow(again, story, now)).toEqual({ following: ["x"], rules: { x: { confirm: true } } });
+});
+it("drops everything kept for a story that is no longer saved", () => {
+  const profile = { ...empty, saved: ["a", "b"], savedDays: { a: "2026-01-01", b: "2026-01-02" },
+    savedVersions: { a: 1, b: 2 }, exports: { a: { it: 1 } } };
+  expect(withSaved(profile, ["b"])).toEqual(
+    { saved: ["b"], savedDays: { b: "2026-01-02" }, savedVersions: { b: 2 }, exports: {} });
 });

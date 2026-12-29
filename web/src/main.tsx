@@ -2,7 +2,7 @@ import { unfinished, useProgress } from "./progress";
 import { ReturnNews } from "./ReturnNews";
 import {coveredBy} from "./profile";
 import {elapsedUpdates} from "./data";
-import { diagnostics, suggestions, searchHit } from "./query";
+import { diagnostics, suggestions, suggestOrigins, withOrigin, searchHit } from "./query";
 import { ReadingBar } from "./ReadingBar";
 import { focusRegion, moveFocus } from "./navigation";
 import { EditionFilters, CardStatus, ReadCheck, readingState } from "./EditionFilters";
@@ -48,6 +48,8 @@ import {
 } from "./evidence";
 import { ReferenceDirectory } from "./ReferenceDirectory";
 import { ReportList } from "./ReportList";
+import { AbsentStories } from "./AbsentStories";
+import { studio } from "./studioCopy";
 import { Claims, Discovery, Evidence } from "./Reader";
 import { AppearanceControl } from "./AppearanceControl";
 import { EvidenceLens, Evolution, FrontPage } from "./FrontPage";
@@ -67,10 +69,13 @@ import {
   rank,
   search,
   updated,
-  followsThread,
+  activeThread,
+  followEnd,
+  toggleFollow,
   threadIds,
   bookmarked,
   toggleSaved,
+  withSaved,
   storyIds, successors, linkedStory,
   lastRead,
   useImpressions,
@@ -80,6 +85,7 @@ import {
 import { Artwork } from "./Artwork";
 import {
   calendarDay,
+  dateLabel,
   published,
   preview,
   reportingDate,
@@ -110,8 +116,8 @@ import { authText } from "./authCopy";
 import {
   followRules,
   importedProfile,
-  isLanguage,
   local,
+  readingLanguage,
   useSync,
 } from "./sync";
 
@@ -129,13 +135,26 @@ const linkId = () => new URLSearchParams(location.search).get("story") || "";
 if (import.meta.env.PROD && "serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 const countries = ["all", "IT", "ES", "EU", "WORLD"] as const;
+type AskedFrom = "article" | "question";
+// An AI request for one story. The reader can open another one meanwhile.
+type StoryRequest = { id: string; title: string; preview: boolean; at?: AskedFrom };
+// "at" is set while the message belongs beside the control of that story.
+type Failure = { label: Label; refresh?: boolean; title?: string; id?: string; at?: AskedFrom };
+type RunOptions = { sequence?: number; story?: Story; at?: AskedFrom; quiet?: boolean };
+
+function FailureNotice({ children }: { children: React.ReactNode }) {
+  const node = useRef<HTMLParagraphElement>(null);
+  // The answer area can move when a failure changes the edition.
+  useEffect(() => { node.current?.scrollIntoView({ block: "nearest" }); }, []);
+  return <p ref={node} className="alert" role="alert">{children}</p>;
+}
 
 function App({ access }: { access: Access }) {
   const { account, api } = access;
   const saved = account
     ? (account.initial.profile?.language ?? local("riscontro.login.language"))
     : local("language");
-  const [lang, updateLang] = useState<Language>(isLanguage(saved) ? saved : "it");
+  const [lang, updateLang] = useState<Language>(() => readingLanguage(saved));
   const a = authText(lang);
   const t = translate(lang);
   const [edition, setEdition] = useState<Edition>();
@@ -154,7 +173,9 @@ function App({ access }: { access: Access }) {
     anchor: string;
   }>();
   const [prepared, setPrepared] = useState<string>();
-  const [error, setError] = useState<Label>();
+  const [error, setError] = useState<Failure>();
+  const [running, setRunning] = useState<StoryRequest>();
+  const [ready, setReady] = useState<StoryRequest>();
   const [busy, setBusy] = useState(false);
   const [token, setToken] = useState("");
   const [settings, showSettings] = useState(false);
@@ -376,11 +397,11 @@ function App({ access }: { access: Access }) {
     const scores=new Map(baseFeed.map(s=>[s,Number(!!searchHit(s,query)?.title)]));
     return [...baseFeed].sort((a,b)=>scores.get(b)!-scores.get(a)!);
   },[relevance,query,baseFeed]);
-  function whyMatched(event:Story){
+  function whyMatched(event:Story, id:string){
     if(!query.trim()||profile.soften&&sensitive(event))return;
     const hit=searchHit(event,query);
     if(!hit||hit.title&&!hit.synonym&&!hit.label)return;
-    return <small className="search-hit">
+    return <small className="search-hit" id={id}>
       {hit.label&&hit.label+" · "}{hit.synonym&&hit.synonym+" → "}
       {hit.before}<mark>{hit.word}</mark>{hit.after}
     </small>;
@@ -388,6 +409,20 @@ function App({ access }: { access: Access }) {
   const story = detail
     ? linkedStory(events,selected)
     : feed[0];
+  const view = useRef({ detail, story: story?.id });
+  view.current = { detail, story: story?.id };
+  const here = (item: StoryRequest) =>
+    view.current.story === item.id && (view.current.detail || item.preview);
+  useEffect(() => {
+    setError((old) => old?.at ? undefined : old);
+    setReady((old) => old && here(old) ? undefined : old);
+  }, [selected]);
+  const elsewhere = running ? !here(running) && running : ready;
+  const failure = error && <FailureNotice key={error.label}>
+    {error.title && error.title + " · "}{t(error.label)}
+    {error.refresh && <>{" "}<button disabled={busy} onClick={load}>{t("refresh")}</button></>}
+  </FailureNotice>;
+  const failedAt = error?.at && error.id === story?.id ? error.at : undefined;
   const [watchHidden, setWatchHidden] = useState(false);
   const match =
     !watchHidden && story && matchWatches(profile.watch, story,profile.watchRules).join(" · ");
@@ -462,6 +497,7 @@ function App({ access }: { access: Access }) {
   const followedId =
     story && threadIds(story).find((id) => profile.following.includes(id));
   const rule = followedId ? profile.rules?.[followedId] : undefined;
+  const followEnded = story && followEnd(profile, story);
   const textSource = story?.sources.find(
     (s) => s.format === "article" && !s.social,
   );
@@ -657,12 +693,21 @@ function App({ access }: { access: Access }) {
     return () => window.removeEventListener("popstate", back);
   }, [profile.read, events]);
   const loadSequence = useRef(0);
-  async function run(action: () => Promise<void>, sequence = loadSequence.current) {
+  async function run(action: () => Promise<void>,
+      { sequence = loadSequence.current, story: item, at, quiet }: RunOptions = {}) {
+    const request = item && {
+      id: item.id, preview: !detail, at,
+      title: live && profile.soften && sensitive(item) ? t("clipWatch") : item.title,
+    };
+    let replaced = false;
     setBusy(true);
     setError(undefined);
     setPrepared(undefined);
+    setReady(undefined);
+    setRunning(request);
     try {
       await action();
+      if (request && !quiet && sequence === loadSequence.current && !here(request)) setReady(request);
     } catch (e) {
       if (sequence !== loadSequence.current) return;
       if (edition && !settings) {
@@ -670,13 +715,14 @@ function App({ access }: { access: Access }) {
           const fallback = await api<Edition>("edition?lang=" + lang);
           if (sequence !== loadSequence.current) return;
           setEdition(fallback);
+          replaced = true;
         } catch {
           /* Keep the last edition offline. */
         }
       }
       if (sequence !== loadSequence.current) return;
       const code = e instanceof Error ? e.message : "error";
-      setError(
+      const label =
         code === "token" && edition?.managed
           ? "managedError"
           : code === "token" ||
@@ -684,10 +730,16 @@ function App({ access }: { access: Access }) {
               code === "stale" ||
               code === "busy"
             ? code
-            : "error",
-      );
+            : "error";
+      setError({
+        label, refresh: code === "stale" && !replaced,
+        ...(request && (here(request) ? { id: request.id, at } : { title: request.title })),
+      });
     } finally {
-      if (sequence === loadSequence.current) setBusy(false);
+      if (sequence === loadSequence.current) {
+        setBusy(false);
+        setRunning(undefined);
+      }
     }
   }
   function load() {
@@ -743,7 +795,7 @@ function App({ access }: { access: Access }) {
         const prepared = await api<Edition>("prepare", { lang });
         if (sequence === loadSequence.current) setEdition(prepared);
       }
-    }, sequence).finally(() => {
+    }, { sequence }).finally(() => {
       if (sequence === loadSequence.current) setRefreshing(false);
     });
   }
@@ -805,7 +857,7 @@ function App({ access }: { access: Access }) {
     try {
       setEdition(await api<Edition>("edition?lang=" + lang));
     } catch {
-      setError("error");
+      setError({ label: "error" });
     } finally {
       setBusy(false);
     }
@@ -830,7 +882,7 @@ function App({ access }: { access: Access }) {
       conversations.set(key,[{article:true,question,claims:result.claims,background:result.background,coverage:result.coverage}]);
       if (conversations.size>5) conversations.delete(conversations.keys().next().value!);
       setPrepared(profile.soften && sensitive(event) ? t("clipWatch") : event.title);
-    });
+    }, { story: event, quiet: true });
   }
   function prepare() {
     if (!allowed()) return;
@@ -868,7 +920,7 @@ function App({ access }: { access: Access }) {
             ),
           },
       );
-    });
+    }, { story: event });
   }
   const areas = scopes.filter(s => live || (s !== "discover" && s !== "briefing"));
   const updates = useMemo(() =>
@@ -882,6 +934,16 @@ function App({ access }: { access: Access }) {
     clear();
     setPanel(null);
     setScope(next);
+  }
+  async function copyQuery() {
+    try {
+      await navigator.clipboard.writeText(query);
+      markCopied("search");
+      countCopies((count) => count + 1);
+    } catch {
+      queryInput.current?.focus();
+      queryInput.current?.select();
+    }
   }
   const constrained = !!(country !== "all" || query || (scope === "all" && (multiOnly || refinementCount(refinements))));
   function resetResults() {
@@ -904,7 +966,7 @@ function App({ access }: { access: Access }) {
   const emptyResults = !feed.length && !detail && (
     <div className="empty recovery">
       <p>{!events.length ? t("noFeeds") : constrained ? t("emptyFeed") :
-        scope === "saved" ? ux("noSaves") : scope === "recent" ? (profile.paused ? t("pausedNote") : ux("noHistory")) :
+        scope === "saved" && !profile.saved.length ? ux("noSaves") : scope === "recent" ? (profile.paused ? t("pausedNote") : ux("noHistory")) :
         scope === "updates" ? t(profile.following.length || profile.watch.length ? "caughtUp" : "followPrompt") :
         t("emptyFeed")}</p>
       {relax&&<button onClick={()=>{refine(relax.next);focusRegion("collection-title")}}>× {ux(relax.field)} · {relax.count}</button>}
@@ -929,11 +991,7 @@ function App({ access }: { access: Access }) {
       })}
     </div>
   ) : (
-    error && (
-      <p className="alert" role="alert">
-        {t(error)}
-      </p>
-    )
+    !failedAt && failure
   );
   const prepareAction = !noAI && toPrepare.length > 0 && (
     <div className="prep-tools">
@@ -971,7 +1029,7 @@ function App({ access }: { access: Access }) {
   const discover = (post: import("./data").Article) =>
     <Discovery key={JSON.stringify([sessionKey, post.id])}
       post={post} lang={lang} api={api} t={t} available={!!edition?.route} exhausted={!!budget && budget.spent>=budget.limit}
-      allowed={allowed} busy={busy} run={run} token={needsToken ? token : ""}
+      allowed={allowed} busy={busy} run={action => void run(action)} token={needsToken ? token : ""}
       onBudget={budget=>setEdition(old=>old && {...old,budget})}/>;
   return (
     <>
@@ -997,10 +1055,16 @@ function App({ access }: { access: Access }) {
         {copied && story?.id === copied && (
           <span key={copySequence}>{t("copied")}</span>
         )}
+        {copied === "search" && <span key={copySequence}>{studio[lang].copied}</span>}
       </div>
       <header>
         <div className="bar wrap">
-          <a className="brand" href="/">
+          <a className="brand" href="/" onClick={(event) => {
+            if (!edition || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            switchScope("all");
+            focusRegion("collection-title");
+          }}>
             <img src="/mark.svg" alt="" />
             Riscontro
           </a>
@@ -1151,7 +1215,7 @@ function App({ access }: { access: Access }) {
               <p>{readerCopy(lang)("tipsSearch")}</p>
               <label><input type="checkbox" checked={relevance} onChange={e=>setRelevance(e.target.checked)}/>{titleFirst}</label>
               {query && <div style={{overflowWrap:"anywhere"}}><code>{issues.preview}</code>
-                <button onClick={()=>navigator.clipboard?.writeText(query).catch(()=>queryInput.current?.select())}>{({en:"Copy query",it:"Copia ricerca",es:"Copiar búsqueda",de:"Suche kopieren",fr:"Copier la recherche"})[lang]}</button></div>}
+                <button onClick={copyQuery}>{copied === "search" ? studio[lang].copied : ({en:"Copy query",it:"Copia ricerca",es:"Copiar búsqueda",de:"Suche kopieren",fr:"Copier la recherche"})[lang]}</button></div>}
               <div>{hints?.values.map(value =>
                 <button key={value} onClick={() => {
                   clear();
@@ -1159,11 +1223,11 @@ function App({ access }: { access: Access }) {
                   showTips(false);
                   queryInput.current?.focus();
                 }}><code>{value}</code></button>)}</div>
-              <div>{hints?.origins.filter(([origin])=>origin.startsWith(query.toLowerCase().match(/origin:([^ ]*)$/)?.[1]??"")).slice(0,5).map(([origin,count])=>
-                <button key={origin} onClick={()=>{setQuery(query.replace(/origin:[^ ]*$/i,"").trimEnd()+' origin:"'+origin+'"');queryInput.current?.focus();}}>{origin} · {count}</button>)}</div>
+              <div>{suggestOrigins(query, hints?.origins ?? []).map(([origin,count])=>
+                <button key={origin} onClick={()=>{clear();setQuery(withOrigin(query, origin));queryInput.current?.focus();}}>{origin} · {count}</button>)}</div>
               <small>{ux("keyboard")}</small>
             </div>
-            {issues.quote && <button onClick={()=>{setQuery(query+'"');queryInput.current?.focus()}}>{({en:"Close quotation",it:"Chiudi virgolette",es:"Cerrar comillas",fr:"Fermer les guillemets",de:"Anführungszeichen schließen"})[lang]}</button>}
+            {issues.quote && <button onClick={()=>{clear();setQuery(query+'"');queryInput.current?.focus()}}>{({en:"Close quotation",it:"Chiudi virgolette",es:"Cerrar comillas",fr:"Fermer les guillemets",de:"Anführungszeichen schließen"})[lang]}</button>}
             {issues.host && <small role="alert">{({en:"Enter a domain only",it:"Inserisci solo il dominio",es:"Introduce solo el dominio",fr:"Indiquez le domaine seul",de:"Nur Domain eingeben"})[lang]} · host:example.org</small>}
           </div>
         )}
@@ -1318,6 +1382,14 @@ function App({ access }: { access: Access }) {
             change={(watch,rules) => patch({ watch,watchRules:cleanWatches(watch,rules??profile.watchRules) })}
           />
         )}
+        {!detail && scope === "following" && events.length > 0 &&
+          <AbsentStories kind="following" lang={lang}
+            rows={profile.following.filter(id => !events.some(e => threadIds(e).includes(id)))
+              .map(id => ({ id, date: profile.read[id]?.date }))}
+            remove={ids => {
+              const following = profile.following.filter(id => !ids.includes(id));
+              patch({ following, rules: followRules(following, profile.rules) });
+            }}/>}
         {missing && (
           <p role="alert">
             {t("unknown")}{" "}
@@ -1390,20 +1462,15 @@ function App({ access }: { access: Access }) {
                   </small>
                 </div>
               )}
-              {scope === "saved" && edition && profile.saved.filter(id=>!events.some(e=>storyIds(e).includes(id))).map(id=>{
-                const savedVersion=profile.savedVersions?.[id];
-                const last=typeof savedVersion==="number"
-                  ? {date:profile.savedDays?.[id],version:savedVersion} : profile.read[id];
-                return <div key={id} className="brief-note"><small>{({
-                  it:"Notizia salvata assente da questa edizione. Il titolo precedente potrebbe essere scaduto o escluso dalle fonti selezionate.",
-                  en:"Saved story unavailable in this edition. The previous headline may have expired or a source may be filtered out.",
-                  es:"Noticia guardada no disponible. El titular anterior puede haber caducado o la fuente puede estar filtrada.",
-                  de:"Gespeicherte Meldung fehlt in dieser Ausgabe. Die frühere Überschrift ist eventuell abgelaufen oder die Quelle ausgeblendet.",
-                  fr:"Article enregistré indisponible. Le titre précédent a pu expirer ou la source être filtrée."
-                })[lang]} {last && <span>{last.date} · #{last.version}</span>}</small>
-                  {successors(events,id).map(e=><button key={e.id} onClick={()=>choose(e.id)}>{e.title}</button>)}
-                </div>
-              })}
+              {scope === "saved" && events.length > 0 &&
+                <AbsentStories kind="saved" lang={lang}
+                  rows={profile.saved.filter(id => !events.some(e => storyIds(e).includes(id))).map(id => {
+                    const version = profile.savedVersions?.[id];
+                    const last = version === undefined ? profile.read[id] : { date: profile.savedDays?.[id], version };
+                    return { id, ...last, children: successors(events, id).map(e =>
+                      <button key={e.id} onClick={() => choose(e.id)}>{e.title}</button>) };
+                  })}
+                  remove={ids => setProfile({ ...profile, ...withSaved(profile, profile.saved.filter(id => !ids.includes(id))) })}/>}
               {scope === "saved" && (
                 <div hidden={!feed.length} className="brief-note">
                   <ExportSaved
@@ -1435,6 +1502,12 @@ function App({ access }: { access: Access }) {
                   const hideHeadline = live && profile.soften && (sensitive(headline) || sensitive(e));
                   const state = !group || unfinished(profile,e) ? readingState(profile,e)
                     : group.caughtUp ? "read" : group.updates.length ? "updated" : undefined;
+                  const fresh = scope === "saved" && needsExport(e, profile.exports, lang) &&
+                    storyIds(e).some((id) => {
+                      const history = profile.exports?.[id];
+                      return typeof history === "object" && history[lang] !== undefined && history[lang] !== e.version;
+                    });
+                  const why = whyMatched(e, "card-match-" + index);
                   return <li key={group?.lead.episode?.key ?? e.id}>
                     <button
                       key={e.id}
@@ -1443,8 +1516,9 @@ function App({ access }: { access: Access }) {
                       data-story={e.id}
                       data-finished={state === "read"}
                       aria-labelledby={"card-title-" + index}
-                      aria-describedby={"card-info-" + index + " card-meta-" + index +
-                        (showExtra && !hideHeadline ? " card-extra-" + index : "")}
+                      aria-describedby={[scope === "updates" && "card-update-", fresh && "card-fresh-", "card-info-", "card-meta-",
+                        showExtra && !hideHeadline && "card-extra-", why && "card-match-"]
+                        .filter(Boolean).map((id) => id + String(index)).join(" ")}
                       aria-current={e.id === story?.id}
                       onClick={() => choose(e.id)}
                     >
@@ -1462,15 +1536,9 @@ function App({ access }: { access: Access }) {
                           {countryName(e, lang)} <i /> {e.topic}
                           <time dateTime={storyDay(e)}>{reportingDate(e, lang)}</time>
                         </div>
-                        {scope === "saved" && needsExport(e, profile.exports, lang) &&
-                          storyIds(e).some(
-                            (id) => {
-                              const history = profile.exports?.[id];
-                              return typeof history === "object" && history[lang] !== undefined && history[lang] !== e.version;
-                            },
-                          ) && <b>{t("freshVersion")}</b>}
+                        {fresh && <b id={"card-fresh-" + index}>{t("freshVersion")}</b>}
                         {scope === "updates" && (
-                          <b>
+                          <b id={"card-update-" + index}>
                             {t(development(profile, e).label)}{" "}
                             {development(profile, e).count || ""}
                           </b>
@@ -1500,7 +1568,7 @@ function App({ access }: { access: Access }) {
                               {preview(e.summary)}
                             </span>
                           )}
-                        {whyMatched(e)}
+                        {why}
                         <small id={"card-meta-" + index}>
                           {group ? <CoverageLabel group={group} lang={lang}/> : live ? (
                             <CardFacts story={e} lang={lang} />
@@ -1599,47 +1667,33 @@ function App({ access }: { access: Access }) {
                 {activeGroup && !(profile.soften && activeGroup.members.some(sensitive)) &&
                   <EventCoverage key={JSON.stringify([story.id,profile.clearAt,profile.paused,profile.retention])} group={activeGroup} current={story} lang={lang} open={choose}/>}
                 {detail && !profile.paused && earlier && earlier.version !== (story.read_version ?? story.version) &&
-                  <ReturnNews key={JSON.stringify([story.id,story.version,lang])} ask={edition.route&&!localOnly?{api,allowed,busy,run,token:needsToken?token:"",
+                  <ReturnNews key={JSON.stringify([story.id,story.version,lang])} ask={edition.route&&!localOnly?{api,allowed,busy,run:action=>void run(action,{story}),token:needsToken?token:"",
                   onBudget:budget=>setEdition(old=>old&&{...old,budget})}:undefined} story={story} earlier={earlier} lang={lang} jump={jump}/>}
                 {!live && <Artwork id={story.id} />}
                 <div className="actions">
                   <button
                     aria-pressed={bookmarked(profile, story)}
                     onClick={() => {
-                      const saved = toggleSaved(profile, story);
-                      const exports = Object.fromEntries(
-                        Object.entries(profile.exports ?? {}).filter(([id]) =>
-                          saved.includes(id),
-                        ),
-                      );
-                      const savedDays=Object.fromEntries(Object.entries(profile.savedDays??{}).filter(([id])=>saved.includes(id)));
-                      if(saved.includes(story.id))savedDays[story.id]=calendarDay(Date.now());
-                      const savedVersions=Object.fromEntries(Object.entries(profile.savedVersions??{}).filter(([id])=>saved.includes(id)));
-                      if(saved.includes(story.id))savedVersions[story.id]=story.version;
-                      setProfile({ ...profile, saved, exports, savedDays, savedVersions });
+                      const next = withSaved(profile, toggleSaved(profile, story));
+                      if (next.saved.includes(story.id)) {
+                        next.savedDays[story.id] = calendarDay(Date.now());
+                        next.savedVersions[story.id] = story.version;
+                      }
+                      setProfile({ ...profile, ...next });
                     }}
                   >
                     <Bookmark size={16} />
                     {t(bookmarked(profile, story) ? "unsave" : "saveStory")}
                   </button>
                   <button
-                    aria-pressed={followsThread(profile, story)}
-                    onClick={() => {
-                      const following = followsThread(profile, story)
-                        ? profile.following.filter(
-                            (id) => !threadIds(story).includes(id),
-                          )
-                        : [...profile.following, story.id];
-                      setProfile({
-                        ...profile,
-                        following,
-                        rules: followRules(following, profile.rules),
-                      });
-                    }}
+                    aria-pressed={activeThread(profile, story)}
+                    aria-describedby={followEnded ? "follow-ended" : undefined}
+                    onClick={() => setProfile({ ...profile, ...toggleFollow(profile, story) })}
                   >
                     <Bell size={16} />
                     {t("follow")}
                   </button>
+                  {followEnded && <small id="follow-ended">{ux("followEnded")} {dateLabel(followEnded, lang)}</small>}
                   <button className="story-more" aria-label={ux("storyTools")} title={ux("storyTools")}
                     aria-expanded={moreStory === story.id} aria-controls="story-tools"
                     onClick={() => setMoreStory(moreStory === story.id ? "" : story.id)}>
@@ -1752,7 +1806,9 @@ function App({ access }: { access: Access }) {
                   key={JSON.stringify([story.id, story.version, sessionKey])}
                   api={api} lang={lang} t={t} token={needsToken ? token : ""}
                   managed={live && edition.managed} available={!!edition.route} exhausted={live && !!budget && budget.spent>=budget.limit}
-                  allowed={allowed} busy={busy} run={run}
+                  allowed={allowed} busy={busy} run={(action, at) => void run(action, { story, at })}
+                  pending={!!running?.at && running.id === story.id}
+                  failure={failedAt && { at: failedAt, notice: failure }}
                   onBudget={budget => setEdition(old => old && { ...old, budget })}
                   fallback={live ? story.id : undefined} privateOnly={!!localOnly}
                   primary={{ event: story, sources: refs, jump, conversations,
@@ -2036,6 +2092,17 @@ function App({ access }: { access: Access }) {
             )}
           </div>
         )}
+        <div className="story-request" role="status">
+          {elsewhere && <div>
+            {running && <LoaderCircle className="spin" size={16} aria-hidden />}
+            <span>{ux(running ? "preparing" : "prepared")} · {elsewhere.title}</span>
+            {events.some(e => e.id === elsewhere.id) &&
+              <button type="button" onClick={() => choose(elsewhere.id)}>{ux("openStory")}</button>}
+            {!running && <button type="button" aria-label={t("close")} onClick={() => setReady(undefined)}>
+              <X size={16} aria-hidden />
+            </button>}
+          </div>}
+        </div>
       </main>
       {manage && edition?.sources && (
         <SourcePanel

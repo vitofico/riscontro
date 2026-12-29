@@ -22,7 +22,7 @@ import {
   type Requester,
   type Session,
 } from "./session";
-import { fetchProfile, local, isLanguage, type AccountSync } from "./sync";
+import { fetchProfile, local, readingLanguage, type AccountSync } from "./sync";
 import "./account.css";
 
 type Active = {
@@ -53,8 +53,7 @@ export function AuthGate({
 }: {
   children: (access: Access) => ReactNode;
 }) {
-  const saved = local(publicLanguage);
-  const [lang, change] = useState<Language>(isLanguage(saved) ? saved : "it");
+  const [lang, change] = useState<Language>(() => readingLanguage(local(publicLanguage)));
   const [issue, setIssue] = useState<AuthLabel | undefined>(routeError);
   const [active, setActive] = useState<Active>();
   const [failed, fail] = useState(false);

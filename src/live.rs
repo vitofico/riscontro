@@ -1129,7 +1129,10 @@ fn quarantine_future_publications_until_near_release() {
     assert!(plausible_publication("", now));
 }
 
-pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, String> {
+/// Read every feed. The second list names the social accounts that answered.
+pub async fn fetch(
+    db: Option<&tokio_postgres::Client>,
+) -> Result<(Vec<Source>, Vec<String>), String> {
     let raw = crate::catalogue::feeds().map_err(|_| "invalid catalogue")?;
     let mut feeds: Vec<Feed> = serde_json::from_value(raw).map_err(|_| "invalid catalogue")?;
     feeds.sort_by_key(|feed| feed.social);
@@ -1188,6 +1191,7 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
     batches.sort_unstable_by_key(|batch| batch.0);
     let mut seen = HashSet::new();
     let mut sources = Vec::new();
+    let mut polled = Vec::new();
     let mut health = Vec::new();
     let today_label = today.to_string();
     for (_, feed, mut intake, mut rows) in batches {
@@ -1202,6 +1206,9 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
             fresh
         });
         let success = matches!(intake.status, "ok" | "unchanged");
+        if success && feed.social {
+            polled.push(feed.outlet.clone());
+        }
         if rows.is_empty() {
             if success {
                 intake.status = if intake.expired > 0 { "stale" } else { "empty" };
@@ -1249,7 +1256,7 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
     if !sources.iter().any(|s| !s.social) {
         return Err("no available feeds".to_owned());
     }
-    Ok(sources)
+    Ok((sources, polled))
 }
 
 // Conservative lexical matching for short, multilingual headlines. Distinct
@@ -2578,7 +2585,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "contacts the public feed catalogue"]
     async fn live_probe() {
-        let rows = fetch(None).await.unwrap();
+        let (rows, _) = fetch(None).await.unwrap();
         if let Some(path) = std::env::var_os("RISCONTRO_PROBE_OUTPUT") {
             let articles: Vec<_> = rows.iter().filter(|s| !s.social).collect();
             serde_json::to_writer(std::fs::File::create_new(path).unwrap(), &articles).unwrap();

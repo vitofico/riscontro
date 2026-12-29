@@ -1,4 +1,5 @@
 import {originLink,type FactCheck,type Language,type Article} from "./data";
+import { SourceLink } from "./SourceLink";
 import {verificationCopy} from "./verificationCopy";
 
 export function Verification({check,sources,lang}:{check:FactCheck;sources:Article[];lang:Language}) {
@@ -19,7 +20,7 @@ export function Verification({check,sources,lang}:{check:FactCheck;sources:Artic
         const url=source && originLink(source.url);
         if (!source || !url) return null;
         const basis=Object.hasOwn(t,proof.basis) ? t[proof.basis as keyof typeof t] : t.report;
-        return <p key={proof.source}><a href={url} target="_blank" rel="noopener noreferrer">{source.outlet} ↗</a>
+        return <p key={proof.source}><SourceLink href={url} lang={lang} source={source}/>
           {" · "}{basis}{proof.translated && " · "+t.translated}<br/>{proof.passage}</p>;
       })}
       <small>{check.checked_at.slice(0,16).replace("T"," ")} UTC</small>

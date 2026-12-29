@@ -2,6 +2,7 @@ import { positions, unfinished, type Positions, type Checkpoint } from "./progre
 import { compileQuery } from "./query";
 import { matchWatch } from "./watch";
 import {
+  followRules,
   preferences,
   guestKey,
   signalKey,
@@ -86,6 +87,17 @@ export function toggleSaved(profile: Profile, story: Story) {
     ? profile.saved.filter((id) => !storyIds(story).includes(id))
     : [...profile.saved, story.id];
 }
+/** Change the saved list together with everything kept for its stories. */
+export function withSaved(profile: Profile, saved: string[]) {
+  const keep = <T,>(values: Record<string, T> | undefined) =>
+    Object.fromEntries(Object.entries(values ?? {}).filter(([id]) => saved.includes(id)));
+  return {
+    saved,
+    exports: keep(profile.exports),
+    savedDays: keep(profile.savedDays),
+    savedVersions: keep(profile.savedVersions),
+  };
+}
 export function lastRead(profile: Profile, story: Story) {
   return storyIds(story)
     .map((id) => profile.read[id])
@@ -119,6 +131,24 @@ export function activeThread(profile: Profile, story: Story, now = Date.now()) {
 }
 export function followsThread(profile: Profile, story: Story) {
   return threadIds(story).some((id) => profile.following.includes(id));
+}
+/** The last day of a follow that has ended, if nothing else follows the story. */
+export function followEnd(profile: Profile, story: Story, now = Date.now()) {
+  if (!followsThread(profile, story) || activeThread(profile, story, now)) return;
+  return threadIds(story)
+    .filter((id) => profile.following.includes(id))
+    .map((id) => profile.rules?.[id]?.until ?? "")
+    .sort()
+    .at(-1);
+}
+/** Stop an active follow. Start again, without the old rule, when it ended. */
+export function toggleFollow(profile: Profile, story: Story, now = Date.now()) {
+  const thread = threadIds(story);
+  const others = profile.following.filter((id) => !thread.includes(id));
+  return {
+    following: activeThread(profile, story, now) ? others : [...others, story.id],
+    rules: followRules(others, profile.rules),
+  };
 }
 export function updated(profile: Profile, story: Story, now = Date.now()) {
   const last = lastRead(profile, story);

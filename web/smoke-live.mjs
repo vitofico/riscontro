@@ -1120,6 +1120,215 @@ try {
     console.log("passed live reader", width, lang);
     await page.close();
   }
+  // Requests, follows and saves that outlive the story they belong to.
+  for (const width of [1280, 390]) {
+    const context = await browser.newContext({ viewport: { width, height: 830 }, locale: "es-ES" });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.setDefaultTimeout(4000);
+    const today = new Date();
+    const local = (offset) => {
+      const d = new Date(today);
+      d.setDate(d.getDate() + offset);
+      return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+    };
+    const report = (id, title) => ({ id, origin: id, outlet: "Diario", lang: "es", title, date: local(0),
+      text: "El Parlamento aprueba la ley del alquiler tras un largo debate en la cámara.", url: "https://example.org/" + id });
+    const events = ["uno", "dos", "tres"].map((id) => ({
+      id, country: "ES", date: local(0), version: 1, title: "Noticia " + id, summary: "Un resumen de la votación.",
+      topic: "Política", timeline: [], claims: [], sources: [report(id + "-a", "Votación " + id), report(id + "-b", "Debate " + id)],
+    }));
+    const budget = { limit: 15, spent: 0, prepared: 0, automatic: 60, reset: "2026-12-22T00:00:00Z" };
+    const edition = { live: true, route: "middle", managed: true, defaultCountries: ["ES"], budget, events, social: [],
+      sources: { outlets: ["Diario"], muted: [] }, schedule: null };
+    let answer, failure, editions = 0, offline = false;
+    await page.route("**/auth/session", (route) =>
+      route.fulfill({ json: { enabled: false, user: null, oidc: false, local: false, signup: false } }));
+    await page.route("**/api/v1/**", async (route) => {
+      const path = new URL(route.request().url()).pathname.split("/").pop();
+      if (path === "edition") {
+        editions++;
+        return offline ? route.abort() : route.fulfill({ json: edition });
+      }
+      if (path !== "ask") return route.fulfill({ contentType: "application/json", body: "null" });
+      await answer;
+      if (failure) return route.fulfill({ status: failure === "exhausted" ? 429 : 409, json: { error: failure } });
+      return route.fulfill({ json: { budget, version: 1, claims: [{ kind: "answer", text: "Una respuesta con fuente.", sources: ["uno-a"] }] } });
+    });
+    await page.addInitScript(([yesterday, day]) => {
+      if (window !== window.top || localStorage.getItem("riscontro.profile.1")) return;
+      localStorage.setItem("riscontro.profile.1", JSON.stringify({
+        saved: ["gone-1", "gone-2", "gone-3"], savedDays: { "gone-1": "2026-12-20" }, savedVersions: { "gone-1": 2 },
+        following: ["dos", "tres", "old-1", "old-2"], rules: { dos: { until: yesterday }, "old-1": { confirm: true } },
+        read: { tres: { at: 1, version: 0, date: day, ids: ["tres-a"] }, "old-1": { at: 1, version: 1, date: "2026-12-20", ids: [] } },
+        watch: [], pins: [], signals: {}, paused: false, chronological: false, initialized: true,
+      }));
+    }, [local(-1), local(0)]);
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.locator(".card").first().waitFor();
+    // A first visit starts in the browser language.
+    assert.equal(await page.locator("html").getAttribute("lang"), "es");
+    const profile = () => page.evaluate(() => JSON.parse(localStorage.getItem("riscontro.profile.1")));
+    const show = async (scope) => {
+      const picker = page.locator(".scope-picker select");
+      await picker.focus();
+      await picker.selectOption(scope);
+    };
+    const alerts = page.locator("[role=alert]");
+    const status = page.locator(".story-request");
+    const inView = (locator) => locator.evaluate((e) => {
+      const box = e.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight;
+    });
+    const hold = () => { let done; answer = new Promise((resolve) => { done = resolve; }); return done; };
+
+    // An answer that arrives while another story is open.
+    let release = hold();
+    await page.locator(".card[data-story='uno']").click();
+    await page.locator(".read-article").click();
+    await page.getByRole("progressbar", { name: "Preparando lectura" }).waitFor();
+    assert.equal((await status.innerText()).trim(), "");
+    await page.locator(".story-footer button").last().click();
+    await page.waitForURL((url) => url.searchParams.get("story") !== "uno");
+    assert.match(await status.innerText(), /Preparando · Noticia uno/);
+    assert.ok(await inView(status));
+    await status.locator("button").click();
+    await page.waitForURL("**/?story=uno");
+    assert.equal((await status.innerText()).trim(), "");
+    await page.getByRole("progressbar", { name: "Preparando lectura" }).waitFor();
+    await page.locator(".story-footer button").last().click();
+    await page.waitForURL((url) => url.searchParams.get("story") !== "uno");
+    release();
+    await status.getByText("Listo · Noticia uno").waitFor();
+    assert.ok(await page.locator(".read-article").isEnabled());
+
+    // The logo keeps the answer and asks for no new edition.
+    const before = editions;
+    await page.locator(".brand").click();
+    await page.locator("#collection-title:focus").waitFor();
+    assert.equal(new URL(page.url()).search, "");
+    await page.locator(".card[data-story='uno']").click();
+    await page.getByText("Una respuesta con fuente.").first().waitFor();
+    assert.equal(editions, before);
+    assert.equal((await status.innerText()).trim(), "");
+
+    // A failure appears once, beside the control that was used.
+    failure = "exhausted";
+    answer = undefined;
+    const composer = page.locator(".ask-question");
+    if (!await composer.evaluate((e) => e.open)) await composer.locator("> summary").click();
+    await page.locator(".ask textarea").fill("¿Qué cambia?");
+    await page.locator(".ask form .primary").scrollIntoViewIfNeeded();
+    await page.locator(".ask form .primary").click();
+    await alerts.waitFor();
+    assert.equal(await alerts.count(), 1);
+    assert.ok(await inView(alerts));
+    assert.ok(await page.locator(".ask [role=alert]").isVisible());
+    // The allowance really is spent: the question form goes, the reason stays.
+    budget.spent = 15;
+    await page.locator(".ask form .primary").click();
+    await page.locator(".ask-question").waitFor({ state: "detached" });
+    assert.equal(await alerts.count(), 1);
+    assert.ok(await inView(alerts));
+    budget.spent = 0;
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.locator(".card[data-story='tres']").click();
+    failure = "stale";
+    offline = true;
+    await page.locator(".read-article").click();
+    await alerts.waitFor();
+    assert.doesNotMatch(await alerts.innerText(), /Recarga/);
+    offline = false;
+    failure = undefined;
+    await alerts.getByRole("button", { name: "Actualizar" }).click();
+    await alerts.waitFor({ state: "detached" });
+
+    // An ended follow says so and one tap starts it again.
+    await page.locator(".brand").click();
+    assert.match(await page.locator(".card[data-story='dos'] .card-status").innerText(), /Seguida hasta el \d/);
+    await page.locator(".card[data-story='dos']").click();
+    const follow = page.locator(".actions button[aria-pressed]").nth(1);
+    assert.equal(await follow.getAttribute("aria-pressed"), "false");
+    await page.locator("#follow-ended").waitFor();
+    await follow.click();
+    assert.equal(await follow.getAttribute("aria-pressed"), "true");
+    assert.equal((await profile()).rules.dos, undefined);
+
+    // The originals of one outlet have dates in the reading language.
+    await page.locator(".sources-drawer > summary").click();
+    await page.locator(".tabs button").filter({ hasText: "Fuentes" }).click();
+    const compare = page.locator(".compare-originals");
+    await compare.locator("summary").click();
+    await compare.locator("select").first().selectOption("dos-a");
+    await compare.locator("select").last().selectOption("dos-b");
+    assert.doesNotMatch(await compare.locator("section").first().locator("small").first().innerText(), /\d{4}-\d{2}/);
+    const names = await compare.locator("a").evaluateAll((links) => links.map((a) => a.textContent));
+    assert.equal(new Set(names).size, 2);
+    assert.ok(names.every((name) => name.includes("Se abre en una pestaña nueva")));
+
+    // Updates and search results explain themselves to screen readers.
+    const described = (card) => card.evaluate((e) => e.getAttribute("aria-describedby").split(" ")
+      .map((id) => document.getElementById(id).textContent).join(" "));
+    await show("updates");
+    const update = page.locator(".card[data-story='tres']");
+    assert.ok((await described(update)).startsWith(await update.locator("b").first().textContent()));
+    await show("all");
+    if (!await page.locator(".find input").isVisible()) await page.locator(".open-search").click();
+    const field = page.locator(".find input");
+    await field.fill("cámara");
+    await page.locator(".card mark").first().waitFor();
+    assert.match(await described(page.locator(".card").first()), /cámara/);
+
+    // Search help: copying says so or selects the text, suggestions show the list.
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.locator(".search-tips").click();
+    const copy = page.locator(".search-help code + button");
+    await copy.click();
+    await copy.filter({ hasText: "Copiado" }).waitFor();
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }));
+    await copy.click();
+    assert.deepEqual(await field.evaluate((e) => [e === document.activeElement, e.selectionStart, e.selectionEnd]), [true, 0, 6]);
+    await field.fill('origin:"tres');
+    assert.equal(await page.locator(".search-help button").filter({ hasText: "tres-a" }).count(), 1);
+    await field.fill("origin:tres-a");
+    await page.locator(".card").click();
+    await field.focus();
+    const suggestion = page.locator(".search-help button").filter({ hasText: "tres-a" });
+    await suggestion.click();
+    await page.locator(".card[data-story='tres']").waitFor();
+    assert.equal(await page.locator(".card").count(), 1);
+    assert.equal(await field.inputValue(), 'origin:"tres-a"');
+    await field.press("Escape");
+
+    // Stories that left the edition can be unfollowed and removed.
+    const absent = page.locator(".absent-stories");
+    page.on("dialog", (dialog) => dialog.accept());
+    await show("following");
+    assert.match(await absent.locator("summary").innerText(), /· 2$/);
+    await absent.locator("summary").click();
+    assert.match(await absent.locator("li").first().innerText(), /20 dic 2026/);
+    await absent.locator("> button").click();
+    await absent.waitFor({ state: "detached" });
+    await page.locator("#collection-title:focus").waitFor();
+    assert.deepEqual((await profile()).following.sort(), ["dos", "tres"]);
+    assert.equal((await profile()).rules, undefined);
+    await show("saved");
+    assert.match(await absent.locator("summary").innerText(), /· 3$/);
+    assert.equal(await page.getByText("Guarda una noticia para").count(), 0);
+    await absent.locator("summary").click();
+    assert.match(await absent.locator("li").first().innerText(), /20 dic 2026 · #2/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await absent.locator("li button").first().click();
+    assert.match(await absent.locator("summary").innerText(), /· 2$/);
+    assert.equal((await profile()).savedDays["gone-1"], undefined);
+    await absent.locator("> button").click();
+    await page.getByText("Guarda una noticia para").waitFor();
+    assert.deepEqual((await profile()).saved, []);
+    assert.deepEqual(errors, []);
+    console.log("passed requests and lists", width);
+    await context.close();
+  }
 } finally {
   await browser?.close();
   server.httpServer.close();

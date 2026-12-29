@@ -210,3 +210,11 @@ it("restores a saved edition number after article, title and read history have e
   expect(preferences(a,"it")).not.toHaveProperty("savedVersions");
   expect(restore({id:"b",api:client(user),initial}).savedVersions).toEqual({});
 });
+
+import { readingLanguage } from "./sync";
+it("starts in the first supported browser language unless one was chosen", () => {
+  expect(readingLanguage(null, ["de-AT", "en"])).toBe("de");
+  expect(readingLanguage(null, ["pt", "es-MX"])).toBe("es");
+  expect(readingLanguage(null, ["pt"])).toBe("it");
+  expect(readingLanguage("fr", ["de-AT", "en"])).toBe("fr");
+});

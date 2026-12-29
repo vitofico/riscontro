@@ -4,6 +4,7 @@ import "./socialFilters.css";
 import { Fragment, useState } from "react";
 import { readerCopy } from "./readerCopy";
 import { PreviewTitle } from "./Reader";
+import { SourceLink } from "./SourceLink";
 import { date, originLink, type Article, type Story, type Language } from "./data";
 import { signal, signalCopy, normalize } from "./signals";
 
@@ -107,7 +108,7 @@ export function SocialDesk({posts,events,choose,lang,explore,soften,more}:{
           <small>{credit}</small>
           <p lang={post.lang}>{post.title}</p>
           {url && <a href={url} aria-label={[copy.post, credit, t("newWindow")].join(" · ")} target="_blank" rel="noopener noreferrer">{copy.post} ↗</a>}
-          {others.map(a=><p key={a.id}>{originLink(a.url)?<a href={originLink(a.url)!} target="_blank" rel="noopener noreferrer">{a.outlet} ↗</a>:a.outlet} · <span lang={a.lang}>{a.title}</span></p>)}
+          {others.map(a=><p key={a.id}>{originLink(a.url)?<SourceLink href={originLink(a.url)!} lang={lang} source={a}/>:a.outlet} · <span lang={a.lang}>{a.title}</span></p>)}
           {!!hidden&&<small>{hiddenLabel} · {hidden}</small>}
           <small>{links.length ? copy.related : hidden?"":copy.none}</small>
           {links.map(s=><Fragment key={s.id}>{storyLink(s)}

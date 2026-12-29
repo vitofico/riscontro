@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The web reader says which story an AI request is preparing while you read another one, and tells you when it is ready. A failed request explains itself beside the button that sent it. The Riscontro logo returns to the top stories without losing answers, filters or the session token. The first visit uses the browser language.
+- Saved and followed stories that left the edition are listed with their dates and can be removed. A follow that reached its end date says so, and one tap starts it again. Copying a search confirms it, and origin suggestions work with quotes and accents. Softened headlines also cover French and German sources.
+- Screen readers hear what changed on each card, the name of every progress bar and which links open a new tab. All dates follow the reading language.
+- A paid AI answer survives a database restart of a few seconds. Bluesky posts stay for up to an hour when an account cannot be polled, and the list continues after a refresh. One unreadable profile no longer stops the seven day cleanup. ECB decisions in Spanish, French and German official texts count as documented.
+
 - Answers and comparisons accept more correct figures. Amounts such as €5bn, 5 Mrd. Euro and 25 millions d’euros keep their scale and currency, 10 000 in French, Spanish and German is one number, CO₂ and m³ add no stray figures, areas differ from distances, and more words for people killed or injured match across languages. German and French statements keep their speaker in the evidence.
 - A paid AI answer is stored even when the phone sleeps or the tab closes, so asking again costs nothing. Preparing several stories returns the ones that worked, with a reason for the others. Short bursts of sign-ins, searches and database requests wait a moment instead of failing. Gas explosions and gold medals are no longer filed under commodities, and French headlines find background about the ECB.
 - The sign-in page tells an Authentik outage from a refusal. The server log names the cause of failed Authentik sign-ins, AI requests and database connections without personal data. A rejected model answer returns HTTP 502, and comparing changes is refused when the read marker is full.
