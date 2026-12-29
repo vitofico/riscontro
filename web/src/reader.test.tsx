@@ -8,6 +8,10 @@ import { Ask, Claims, Evidence, SourceReading } from "./Reader";
 import { ExportSaved } from "./ExportSaved";
 import { SocialDesk } from "./SocialDesk";
 import { AskEdition, WatchSettings } from "./coverageTools";
+import { WatchConflict } from "./WatchConflict";
+import { Settings } from "./Settings";
+import { settingsText } from "./settingsCopy";
+import { empty } from "./profile";
 import { readerCopy } from "./readerCopy";
 import { offlineEdition, downloadSaved } from "./offline";
 import { indexReports, evidenceFor, paragraphs } from "./readerEvidence";
@@ -256,7 +260,7 @@ it("chooses a matching local report, removes headline echoes and counts only loc
   expect(narration([current], "it", voices, true)).toHaveLength(0);
 });
 it("splits local passages at sentence boundaries and caps long unbroken words", () => {
-  const chunks = passages("Hello! Why? " + "😃".repeat(421));
+  const chunks = passages("Hello! Why? " + "😃".repeat(421), "en");
   expect(chunks.slice(0, 2)).toEqual(["Hello!", "Why?"]);
   expect(chunks.slice(2).map((chunk) => [...chunk].length)).toEqual([
     180, 180, 61,
@@ -435,4 +439,25 @@ it("shows the original decimal with a warning for rejected source previews",()=>
     expect(html).toContain("Tasa 10,5%");
     expect(html).toContain(lang==="en"?"Translation failed validation":"Traduzione non convalidata");
   }
+});
+
+it("names stories in a follow date conflict, with a date when the title is gone", () => {
+  const html = renderToStaticMarkup(<WatchConflict lang="it" choices={[]} disabled={false} resolve={() => {}}
+    dates={["vote", "gone", "lost"].map(id => ({ id: id + "-id", local: "2027-01-03", server: "" }))}
+    story={id => id === "vote-id" ? { title: "Il voto" } : id === "gone-id" ? { date: "2026-12-20" } : {}} />);
+  const legends = [...html.matchAll(/<legend>([^<]*)<\/legend>/g)].slice(1).map(m => m[1].replace(/^.*? · /, ""));
+  expect(legends).toEqual(["Il voto", "Notizia 2 · 20 dic 2026", "Notizia 3"]);
+});
+
+it("labels the scheduled language and the watch regions in words", () => {
+  const props = { lang: "de" as const, edition: { live: true, managed: true, route: "x", events: [], social: [],
+    schedule: { hour: 5, lang: "it" as const }, budget: { limit: 1, spent: 0, automatic: 0, prepared: 0, reset: "2027-01-01T00:00:00Z" } } };
+  const settings = renderToStaticMarkup(<Settings {...props} {...idle} profile={empty} account={false} patch={() => {}}
+    forget={() => {}} setToken={() => {}} preferMulti={false} prioritize={() => {}} prompt={false} close={() => {}} update={() => {}}
+    changeLanguage={() => {}} appearance={() => {}} openAccount={() => {}} sources={() => {}}
+    sync={{ failed: false, syncing: false, retry: () => {} }} />);
+  expect(settings).toContain("<label>" + settingsText("de")("scheduledLanguage") + "<select");
+  const watch = renderToStaticMarkup(<WatchSettings lang="it" watch={["voto"]} change={() => {}} events={[]} choose={() => {}}
+    hidden={false} hide={() => {}} unseen={() => true} />);
+  expect([...watch.matchAll(/<option[^>]*>([^<]*)</g)].map(m => m[1])).toEqual(["Tutte", "Spagna", "Italia", "Europa", "Mondo"]);
 });

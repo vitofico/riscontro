@@ -1,5 +1,5 @@
 import { editionCopy } from "./editionCopy";
-import { useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { BellPlus, Send, Sparkles, X } from "lucide-react";
 import {
   date,
@@ -48,6 +48,8 @@ export function WatchSettings({
   const [removed, remember] = useState<{ index: number; phrase: string; rule?:WatchRule }>();
   const [notice, announce] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const section = useRef<HTMLElement>(null);
+  const undoButton = useRef<HTMLButtonElement>(null);
   const active = watch.includes(editing) ? editing : "";
   const full = watch.length >= watchLimit && !active;
   const candidate = watched([value])[0];
@@ -96,8 +98,28 @@ export function WatchSettings({
     setValue("");
     requestAnimationFrame(() => input.current?.focus());
   }
+  const undo = removed &&
+    watch.length < watchLimit &&
+    watched([...watch, removed.phrase]).length > watch.length && (
+      <button
+        ref={undoButton}
+        className="prep"
+        type="button"
+        onClick={() => {
+          const next = [...watch];
+          next.splice(removed.index, 0, removed.phrase);
+          change(next,removed.rule?{...rules,[removed.phrase]:removed.rule}:rules);
+          remember(undefined);
+          announce(r("added") + " · " + removed.phrase);
+          requestAnimationFrame(() =>
+            section.current?.querySelectorAll<HTMLElement>(".watch-row summary")[next.indexOf(removed.phrase)]?.focus());
+        }}
+      >
+        {r("undo")} · {removed.phrase}
+      </button>
+    );
   return (
-    <section className="watch-settings">
+    <section className="watch-settings" ref={section}>
       <h3>
         <BellPlus size={17} />
         {t("watchTitle")}{" "}
@@ -193,16 +215,21 @@ export function WatchSettings({
               undefined,
             );
             return (
-              <div key={phrase} className="watch-row">
-                <details>
+              <Fragment key={phrase}>
+              {index === removed?.index && undo}
+              <div className="watch-row">
+                <details onChange={() => announce("")}>
                   <summary>
                     {phrase} · {r("matched")} {hits.length} · {t("updates")}{" "}
                     {hits.filter(unseen).length}{" "}
                     {last && " · " + date(last.date, lang)}
                   </summary>
-                  <WatchOptions key={JSON.stringify(rules?.[phrase])} lang={lang}
+                  <WatchOptions lang={lang}
                     rule={rules&&Object.hasOwn(rules,phrase)?rules[phrase]:{}}
-                    save={rule=>change(watch,{...rules,[phrase]:rule})}/>
+                    save={rule=>{
+                      change(watch,{...rules,[phrase]:rule});
+                      announce(r("optionsSaved") + " · " + phrase);
+                    }}/>
                   {preview(hits,phrase)}
                 </details>
                 <button
@@ -224,33 +251,22 @@ export function WatchSettings({
                     onClick={() => {
                       change(watch.filter((s) => s !== phrase));
                       remember({ phrase,index,rule:rules&&Object.hasOwn(rules,phrase)?rules[phrase]:undefined });
-                      announce("");
-                      reset();
+                      announce(r("removed") + " · " + phrase);
+                      if (active === phrase) {
+                        edit("");
+                        setValue("");
+                      }
+                      requestAnimationFrame(() => undoButton.current?.focus());
                     }}
                   >
                     <X size={15} />
                   </button>
                 </div>
               </div>
+              </Fragment>
             );
           })}
-          {removed &&
-            watch.length < watchLimit &&
-            watched([...watch, removed.phrase]).length > watch.length && (
-              <button
-                className="prep"
-                type="button"
-                onClick={() => {
-                  const next = [...watch];
-                  next.splice(removed.index, 0, removed.phrase);
-                  change(next,removed.rule?{...rules,[removed.phrase]:removed.rule}:rules);
-                  remember(undefined);
-                  reset();
-                }}
-              >
-                {r("undo")} · {removed.phrase}
-              </button>
-            )}
+          {removed && removed.index >= watch.length && undo}
         </>
       )}
     </section>
@@ -674,8 +690,14 @@ export function AskEdition({
 function WatchOptions({lang,rule,save}:{lang:Language;rule:WatchRule;save:(r:WatchRule)=>void}){
   const [value,set]=useState(rule);
   const [text,update]=useState((value.aliases??[]).join("; "));
+  const stored=JSON.stringify(rule);
+  // Take over a change from another device without losing the focus.
+  useEffect(()=>{set(rule);update((rule.aliases??[]).join("; "));},[stored]);
+  const help=useId();
+  const t=translate(lang);
   const names=text.split(";").map(s=>s.trim()).filter(Boolean);
-  const invalid=names.length>5||watched(names,5).length!==names.length;
+  const problem=names.length>5?"aliasLimit":names.some(name=>!watched([name]).length)?"aliasLength":
+    watched(names).length!==names.length?"aliasRepeated":undefined;
   const l={
     en:["Match accents","Headlines only","Region","Resume on (UTC)","Aliases (up to 5, separated by ;)","Save options"],
     es:["Distinguir acentos","Solo titulares","Región","Reanudar (UTC)","Alias (hasta 5, separados por ;)","Guardar opciones"],
@@ -683,13 +705,14 @@ function WatchOptions({lang,rule,save}:{lang:Language;rule:WatchRule;save:(r:Wat
     fr:["Respecter les accents","Titres uniquement","Région","Reprendre le (UTC)","Alias (5 maximum, séparés par ;)","Enregistrer les options"],
     de:["Akzente beachten","Nur Überschriften","Region","Fortsetzen am (UTC)","Aliase (bis zu 5, getrennt durch ;)","Optionen speichern"]
   }[lang];
-  return <form className="watch-options" onSubmit={e=>{e.preventDefault();if(!invalid)save({...value,aliases:names});}}>
+  return <form className="watch-options" onSubmit={e=>{e.preventDefault();if(!problem)save({...value,aliases:names});}}>
     {(["accents","titles"] as const).map((field,i)=><label key={field}><input type="checkbox" checked={!!value[field]} onChange={e=>set({...value,[field]:e.target.checked})}/>{l[i]}</label>)}
     <label>{l[2]} <select value={value.country??""} onChange={e=>set({...value,country:e.target.value})}>
-      {["","ES","IT","EU","WORLD"].map(k=><option key={k} value={k}>{k||"—"}</option>)}
+      {(["","ES","IT","EU","WORLD"] as const).map(k=><option key={k} value={k}>{t(k||"all")}</option>)}
     </select></label>
     <label>{l[3]} <input type="date" value={value.resume??""} onChange={e=>set({...value,resume:e.target.value})}/></label>
-    <label>{l[4]} <input value={text} aria-invalid={invalid} onChange={e=>update(e.target.value)}/></label>
-    <button className="prep" disabled={invalid}>{l[5]}</button>
+    <label>{l[4]} <input value={text} aria-invalid={!!problem} aria-describedby={help} onChange={e=>update(e.target.value)}/></label>
+    <small id={help} role="status">{problem&&readerCopy(lang)(problem)}</small>
+    <button className="prep" disabled={!!problem}>{l[5]}</button>
   </form>
 }

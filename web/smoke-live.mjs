@@ -1325,6 +1325,44 @@ try {
     await absent.locator("> button").click();
     await page.getByText("Guarda una noticia para").waitFor();
     assert.deepEqual((await profile()).saved, []);
+
+    // Watched phrases: saving, undoing and mistakes explain themselves in place.
+    await show("following");
+    const watch = page.locator(".watch-settings");
+    const phrase = watch.locator("form input").first();
+    for (const word of ["alquiler", "debate", "senado"]) {
+      await phrase.fill(word);
+      await phrase.press("Enter");
+    }
+    const rows = watch.locator(".watch-row"), spoken = watch.locator("> [role=status]").last();
+    await rows.nth(1).locator("summary").click();
+    const options = rows.nth(1).locator(".watch-options");
+    const aliases = options.locator("input").last(), save = options.locator("button");
+    for (const [text, cause] of [["a1; b1; c1; d1; e1; f1", /cinco alias/], ["Senado; senado", /repetido/], ["x", /2 a 64/]]) {
+      await aliases.fill(text);
+      assert.match(await options.locator("[role=status]").innerText(), cause);
+      assert.equal(await aliases.getAttribute("aria-describedby"), await options.locator("[role=status]").getAttribute("id"));
+      assert.ok(await save.isDisabled());
+    }
+    await aliases.fill("coloquio");
+    assert.equal(await options.locator("[role=status]").innerText(), "");
+    await options.locator("select").selectOption("EU");
+    await save.click();
+    await options.locator("button:focus").waitFor();
+    assert.equal(await spoken.innerText(), "Opciones guardadas · debate");
+    assert.deepEqual((await profile()).watchRules.debate, { aliases: ["coloquio"], country: "EU" });
+    await rows.nth(1).locator(".watch-tags button").click();
+    const undo = watch.locator(".watch-row + button.prep:focus");
+    await undo.waitFor();
+    assert.equal(await spoken.innerText(), "Quitado · debate");
+    assert.equal(await undo.evaluate((e) => e.nextElementSibling.className), "watch-row");
+    await undo.click();
+    await rows.nth(1).locator("summary:focus").waitFor();
+    assert.deepEqual((await profile()).watch, ["alquiler", "debate", "senado"]);
+    assert.deepEqual((await profile()).watchRules.debate, { aliases: ["coloquio"], country: "EU" });
+    await rows.nth(2).locator(".watch-tags button").click();
+    await watch.locator("button.prep:focus").waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.deepEqual(errors, []);
     console.log("passed requests and lists", width);
     await context.close();

@@ -1,5 +1,5 @@
 import {createPortal} from "react-dom";
-import {useEffect,useState, type ReactNode} from "react";
+import {useEffect,useRef,useState, type ReactNode} from "react";
 import {normalize} from "./query";
 import {originCount,originLink, type Article, type Claim, type Language} from "./data";
 import {readingCopy} from "./reading";
@@ -24,10 +24,22 @@ export function citedText(claims:Claim[], sources:Article[], markdown=false, rev
     +"\n\n"+reports.map((s,i)=>(markdown?"- ":"")+"["+(i+1)+"] "+literal(s!.outlet+" · "+s!.title+(s!.date?" · "+s!.date:""))+" "+(originLink(s!.url)??"")).join("\n");
 }
 
+// Month names as the interface languages write them in a date.
+const months=(langs:Language[])=>langs.flatMap(lang=>{
+  const format=new Intl.DateTimeFormat(lang,{day:"numeric",month:"long",timeZone:"UTC"});
+  return Array.from({length:12},(_,i)=>format.formatToParts(Date.UTC(2026,i,1)).find(p=>p.type==="month")!.value);
+}).flatMap(name=>[name,name[0].toUpperCase()+name.slice(1)]).join("|");
+// A round number that opens a sentence before a noun is a count: 2000 morti.
+const years=/(?!(?<=^|[.!?]\s)\d\d00\s+\p{L}{4,})\b(?:19|20)\d{2}(?:-\d{2}-\d{2})?\b(?!\s*(?:%|€|USD|EUR))/gu;
+const dayMonth=new RegExp(String.raw`(?<![\p{N}.,])(?:\d{1,2}\s*[-–]\s*)?\d{1,2}(?:st|nd|rd|th|er|º|°|\.)?\s+(?:(?:de|of)\s+)?(?:${months(["it","es","en","fr","de"])})(?!\p{L})`,"gu");
+// Only English puts the month first. "In May 12 people" is a count.
+const monthDay=new RegExp(String.raw`(?<!\p{L}|\b[Ii][mn]\s)(?:${months(["en"])})\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*[-–]\s*\d{1,2})?(?![\p{L}\p{N}]|[.,]\p{N}|\s*[%€])`,"gu");
+const measured=(text:string)=>/\p{N}/u.test(text.replace(years,"").replace(dayMonth,"").replace(monthDay,""));
+
 export function matchText(c:Claim, query:string, source:string, filter:typeof filters[number], marked:boolean, sources:Article[]=[]) {
   const count = new Set(c.sources).size;
   return (!source || c.sources.includes(source)) && normalize(c.text).includes(normalize(query.trim())) &&
-    ({all:true,measure:/\p{N}/u.test(c.text.replace(/\b(?:19|20)\d{2}(?:-\d{2}-\d{2})?\b(?!\s*(?:%|€|USD|EUR))/gu,"")),disputed:c.kind==="disputed",figures:/\p{N}/u.test(c.text),single:count===1,multi:count>1,
+    ({all:true,measure:measured(c.text),disputed:c.kind==="disputed",figures:/\p{N}/u.test(c.text),single:count===1,multi:count>1,
       independent:filter==="independent" && originCount({sources:sources.filter(s=>c.sources.includes(s.id) && s.origin && s.outlet && !s.context_only)})>1,marked})[filter];
 }
 
@@ -61,6 +73,11 @@ export function Studio({version,claims,sources,lang,busy,explain,children,toolSl
   const changed=claims.some(c=>marks.has(identity(c)) && !marked(c));
   const [copied,confirm]=useState("");
   const [manual,fallback]=useState("");
+  const manualArea=useRef<HTMLTextAreaElement>(null);
+  async function copy(value:string){
+    try{await navigator.clipboard.writeText(value);confirm(value);fallback("");}
+    catch{confirm("");fallback(value);requestAnimationFrame(()=>manualArea.current?.focus());}
+  }
   const ids=[...new Set(claims.flatMap(c=>c.sources))];
   const matches=claims.filter(c=>matchText(c,query,source,filter,marked(c),sources));
   const pos=Math.max(0,Math.min(matches.length-1,page));
@@ -75,6 +92,7 @@ export function Studio({version,claims,sources,lang,busy,explain,children,toolSl
   const subset=issue?shown.filter(c=>!copyIssue([c],sources)):[];
   const excluded=shown.filter(c=>!subset.includes(c));
   const approved=citedText(subset,sources,markdown,header?l.version+" "+version:"");
+  const blocked=!!manual&&manual===(text||approved);
   const [nextMark,omit]={
     en:["Next mark","Excluded paragraphs"],it:["Segno successivo","Paragrafi esclusi"],
     es:["Siguiente marca","Párrafos excluidos"],fr:["Repère suivant","Paragraphes exclus"],
@@ -86,7 +104,7 @@ export function Studio({version,claims,sources,lang,busy,explain,children,toolSl
     {undo && <button className="prep" onClick={()=>{mark(undo);setUndo(undefined)}}>{l.undo}</button>}
     {!shown.length && <p role="status">{l.empty}</p>}
     {focus && matches.length>0 && <>
-      <small>{l.paragraph} · {claims.indexOf(matches[pos])+1}/{claims.length}</small>
+      <small role="status">{l.paragraph} · {claims.indexOf(matches[pos])+1}/{claims.length}</small>
       <progress value={pos+1} max={matches.length} aria-label={l.paragraph}/>
       <div className="studio-row">
         <button disabled={pos===0} onClick={()=>go(pos-1)} aria-label={l.prev}><ChevronLeft/></button>
@@ -137,20 +155,19 @@ export function Studio({version,claims,sources,lang,busy,explain,children,toolSl
         {(large||space)&&<button onClick={()=>{spread(false);enlarge(false)}}>{l.typography}</button>}
         <button aria-pressed={markdown} onClick={()=>setMarkdown(!markdown)}>Markdown</button>
         <button aria-pressed={header} onClick={()=>setHeader(!header)}>{l.version} {version}</button>
-        <button disabled={!text} onClick={async()=>{
-          try {await navigator.clipboard.writeText(text);confirm(text);fallback("")} catch {fallback(text)}
-        }}>{text && copied===text?<><Check size={16}/>{l.copied}</>:<><Copy size={16}/>{l.copy}</>}</button>
+        <button disabled={!text} onClick={()=>copy(text)}>{text && copied===text?<><Check size={16}/>{l.copied}</>:<><Copy size={16}/>{l.copy}</>}</button>
       </div>
       {issue && <small role="status">{l[issue]}</small>}
       {approved&&<details key={JSON.stringify([shown.map(identity),approved])}>
         <summary>{l.copy} · {subset.length}/{shown.length}</summary>
         <strong>{omit} · {excluded.map(c=>claims.indexOf(c)+1).join(", ")}</strong>
-        <textarea readOnly value={approved} aria-label={l.copy} onFocus={e=>e.target.select()}/>
-        <button onClick={async()=>{try{await navigator.clipboard.writeText(approved);confirm(approved)}catch{fallback(approved)}}}>
+        <textarea ref={manualArea} readOnly value={approved} aria-label={l.copy} onFocus={e=>e.target.select()}/>
+        <button onClick={()=>copy(approved)}>
           {copied===approved?l.copied:l.copy} · {subset.length}
         </button>
       </details>}
-      {text && manual===text && <textarea readOnly aria-label={l.copy} value={text} onFocus={e=>e.target.select()}/>}
+      <small role="status" className={blocked?undefined:"visually-hidden"}>{blocked?l.blocked:copied&&copied===(text||approved)?l.copied:""}</small>
+      {text && blocked && <textarea ref={manualArea} readOnly aria-label={l.copy} value={text} onFocus={e=>e.target.select()}/>}
     </details>, toolSlot)}
   </div>
 }

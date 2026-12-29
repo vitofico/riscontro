@@ -219,6 +219,20 @@ const words = {
     "Vérifiez votre nom d’utilisateur et votre mot de passe.",
     "Prüfen Sie Benutzernamen und Passwort.",
   ],
+  wrongPassword: [
+    "La password attuale non è corretta.",
+    "The current password is not correct.",
+    "La contraseña actual no es correcta.",
+    "Le mot de passe actuel est incorrect.",
+    "Das aktuelle Passwort ist nicht korrekt.",
+  ],
+  requestFailed: [
+    "Richiesta non riuscita. Riprova.",
+    "The request failed. Please try again.",
+    "No se ha podido completar la solicitud. Vuelve a intentarlo.",
+    "La requête a échoué. Réessayez.",
+    "Anfrage fehlgeschlagen. Versuchen Sie es erneut.",
+  ],
   invalid: [
     "Verifica i dati inseriti.",
     "Check your entries.",
@@ -272,11 +286,13 @@ const words = {
 export type AuthLabel = keyof typeof words;
 export const authText = (lang: Language) => (k: AuthLabel) =>
   words[k][{ it: 0, en: 1, es: 2, fr: 3, de: 4 }[lang]];
-export function authFailure(error: unknown): AuthLabel {
+/** Inside the account sheet the reader is signed in and types only a password. */
+export function authFailure(error: unknown, signedIn = false): AuthLabel {
   const message = error instanceof Error ? error.message : "";
   switch (message) {
-    case "invalid":
     case "credentials":
+      return signedIn ? "wrongPassword" : message;
+    case "invalid":
     case "rate_limited":
     case "taken":
     case "expired":
@@ -284,6 +300,6 @@ export function authFailure(error: unknown): AuthLabel {
     case "denied":
       return message;
     default:
-      return "unavailable";
+      return signedIn ? "requestFailed" : "unavailable";
   }
 }

@@ -23,6 +23,11 @@ export function upcomingRuns(hour:number, now=Date.now()) {
   if(first.getTime()<now) first.setUTCDate(first.getUTCDate()+1);
   return [first,new Date(first.getTime()+86400000)];
 }
+/** A stored UTC hour with the local time of its next run first. */
+export function hourLabel(hour:number, lang:Language, now=Date.now()) {
+  const local=upcomingRuns(hour,now)[0].toLocaleTimeString(lang,{hour:"2-digit",minute:"2-digit"});
+  return `${local} (${String(hour).padStart(2,"0")}:00 UTC)`;
+}
 
 export function Settings({
   appearance, openAccount,
@@ -107,9 +112,16 @@ export function Settings({
     draft.limit === "" ||
     draft.automatic === "";
   const dismiss = () => !busy && (!dirty || window.confirm(s("discard")));
+  // The browser can close the dialog itself: it honours only one refused
+  // Escape in a row. Every other close is reported by the code that asks for it.
+  const reported = useRef(false);
+  function shut() {
+    reported.current = true;
+    ref.current?.close();
+  }
   function leave(next?: () => void) {
     if (!dismiss()) return;
-    ref.current?.close();
+    shut();
     close();
     next?.();
   }
@@ -117,7 +129,10 @@ export function Settings({
     const dialog = ref.current!;
     dialog.showModal();
     if (prompt) dialog.querySelector<HTMLInputElement>("[name=token]")?.focus();
-    return () => dialog.close();
+    return () => {
+      reported.current = true;
+      dialog.close();
+    };
   }, []);
   async function save() {
     if (busy) return;
@@ -144,7 +159,7 @@ export function Settings({
         update({ schedule: changed.schedule });
       }
       setToken(draft.token.trim());
-      ref.current?.close();
+      shut();
       const notices = [];
       if (committed)
         notices.push(
@@ -190,7 +205,7 @@ export function Settings({
       "privacy",
       s("privacy"),
       ShieldCheck,
-      [t("hideGraphic"), t("pause"), t("forget"), ...(account ? [a("sync"), a("sessions")] : [])],
+      [t("hideGraphic"), t("pause"), t("forget"), ...(account ? [editionCopy(lang)("keep_reading"), a("sync"), a("sessions")] : [])],
     ],
   ] as const;
   const fold = (v: string) =>
@@ -210,6 +225,9 @@ export function Settings({
       onCancel={(e) => {
         e.preventDefault();
         leave();
+      }}
+      onClose={() => {
+        if (!reported.current) close();
       }}
     >
       <div className="settings-header">
@@ -333,7 +351,7 @@ export function Settings({
                             key={i}
                             disabled={schedule?.active === false}
                           >
-                            {String(i).padStart(2, "0")}:00 UTC
+                            {hourLabel(i, lang)}
                           </option>
                         ))}
                       </select>
@@ -351,8 +369,7 @@ export function Settings({
                           })).join(" · ")}
                         </small>
                         <label>
-                          {s("scheduledLanguage")} · {t("language")}{" "}
-                          {languages[lang]}
+                          {s("scheduledLanguage")}
                           <select
                             disabled={schedule?.active === false}
                             name="scheduledLanguage"
@@ -457,7 +474,7 @@ export function Settings({
                     <fieldset>
                       <legend>{t("pin")}</legend>
                       <div className="scopes">
-                        {(["IT", "ES"] as const).map((c) => (
+                        {(["IT", "ES", "EU", "WORLD"] as const).map((c) => (
                           <button
                             key={c}
                             aria-pressed={profile.pins.includes(c)}

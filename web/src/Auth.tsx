@@ -479,7 +479,7 @@ export function AccountButton({
   const [error, setError] = useState<AuthLabel>();
   // The part of the sheet whose control ran last also shows its outcome.
   const [place, setPlace] = useState<"account" | "sessions" | "link" | "password">("account");
-  const rejected = error === "credentials" ? place : undefined;
+  const rejected = error === "wrongPassword" ? place : undefined;
   const outcome = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     outcome.current?.scrollIntoView({ block: "nearest" });
@@ -504,7 +504,7 @@ export function AccountButton({
     try {
       await action();
     } catch (error) {
-      const failure = authFailure(error);
+      const failure = authFailure(error, true);
       setError(failure);
       return failure;
     } finally {
@@ -513,7 +513,7 @@ export function AccountButton({
   }
   function correct(form: HTMLFormElement, name: string, failure?: AuthLabel) {
     const field = form.querySelector<HTMLInputElement>(`[name=${name}]`);
-    if (failure !== "credentials" || !field) return;
+    if (failure !== "wrongPassword" || !field) return;
     field.value = "";
     field.focus();
   }

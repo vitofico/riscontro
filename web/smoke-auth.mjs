@@ -174,6 +174,36 @@ try {
     await page.locator("#answer-ref-text-7:focus").waitFor();
     assert.equal(generated,0);
     await fits();
+    // One paragraph at a time announces its position and keeps the focus.
+    await page.locator("article .sources-drawer > summary").click();
+    const tools = page.locator(".studio-tools"), body = page.locator(".studio");
+    await tools.locator("> summary").click();
+    await tools.locator(".studio-row").nth(1).locator("button").nth(2).click();
+    const position = body.locator("> small[role=status]");
+    assert.match(await position.innerText(), /1\/15$/);
+    const next = body.locator("> .studio-row button").last();
+    for (let i = 2; i <= 15; i++) {
+      await next.press("Enter");
+      assert.match(await position.innerText(), new RegExp(i + "/15$"));
+    }
+    assert.ok(await next.isDisabled());
+    await body.locator("> .studio-row button:focus").waitFor();
+    // A refused copy says so and selects the text.
+    const refused = { it: /bloccato la copia/, es: /bloqueado la copia/, en: /blocked copying/ }[lang];
+    const copied = { it: "Copiato", es: "Copiado", en: "Copied" }[lang];
+    const clipboard = (allowed) => page.evaluate((allowed) => Object.defineProperty(navigator, "clipboard", { configurable: true,
+      value: { writeText: async () => { if (!allowed) throw new Error("denied"); } } }), allowed);
+    const copyButton = tools.locator(".studio-row").nth(1).locator("button").last();
+    await clipboard(false);
+    await copyButton.click();
+    await tools.locator("textarea:focus").waitFor();
+    assert.match(await tools.locator("> [role=status]").innerText(), refused);
+    assert.match(await page.evaluate(() => String(getSelection())), /^Tappa 14/);
+    await fits();
+    await clipboard(true);
+    await copyButton.click();
+    await tools.locator("textarea").waitFor({ state: "detached" });
+    assert.equal(await tools.locator("> [role=status]").textContent(), copied);
     await page.locator(".back").click();
     await page.locator(".open-more").click();
     await page.locator(".edition-question summary").click();
@@ -302,6 +332,7 @@ try {
       }
       if (path === "/auth/login" || path === "/auth/register") return route.fulfill(login);
       if (path === "/auth/password" || path === "/auth/link") return route.fulfill(change);
+      if (path === "/auth/revoke") return route.fulfill({ status: 503, json: { error: "database" } });
       if (path === "/auth/logout") { logouts++; signedIn = null; return route.fulfill({ json: {} }); }
       if (path === "/auth/sessions") return route.fulfill({ json: { sessions: Array.from({ length: 6 }, (_, i) => ({
         id: i ? "other" + i : "current", method: "local", created: "2026-12-01T10:00:27Z", expires: "2027-01-01T00:00:27Z" })) } });
@@ -368,6 +399,8 @@ try {
     await page.locator(".back").click();
     await page.locator(".account-open").click();
     assert.doesNotMatch(await sheet.innerText(), /:27/);
+    await sheet.locator(".device button").first().click();
+    assert.match(await sheet.locator("#account-error").innerText(), /request failed/);
     const submit = async (form, values) => {
       for (const [name, value] of Object.entries(values)) await form.locator(`[name=${name}]`).fill(value);
       await form.locator(".primary").click();
@@ -387,6 +420,7 @@ try {
       for (const key of Object.keys(values)) assert.equal(await form.locator(`[name=${key}]`).inputValue(), key === name ? "" : values[key]);
       assert.equal(await form.locator(`[name=${name}]`).getAttribute("aria-invalid"), "true");
       assert.ok(await inView(form.locator("#account-error")));
+      assert.match(await form.locator("#account-error").innerText(), /current password is not correct/);
       assert.ok(await inView(form.locator(`[name=${name}]`)));
       assert.equal(await sheet.locator("#account-error").count(), 1);
     }
@@ -410,13 +444,19 @@ try {
     await sheet.locator(".exit:enabled").click();
     assert.match(questions[0], /not in your account yet/);
     assert.equal(logouts, 0);
+    // Leaving the page asks too, until the change has reached the account.
+    const asked = page.waitForEvent("dialog");
+    await page.evaluate(() => { setTimeout(() => location.reload()); });
+    assert.equal((await asked).type(), "beforeunload");
     saving = true;
     await sheet.locator(".sync-warning button").click();
     await sheet.locator(".sync-warning").waitFor({ state: "detached" });
     assert.deepEqual(profile.saved, ["park"]);
+    await page.reload();
+    await page.locator(".account-open").click();
     await sheet.locator(".exit:enabled").click();
     await password.waitFor();
-    assert.equal(questions.length, 1);
+    assert.equal(questions.length, 2);
     assert.equal(logouts, 1);
     assert.deepEqual(errors, []);
     console.log("passed dropped connections and account forms");

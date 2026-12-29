@@ -1195,7 +1195,14 @@ function App({ access }: { access: Access }) {
         {storageFailed && !account && (profile.saved.length || profile.following.length || profile.watch.length) > 0 &&
           <p className="notice" role="status">{ux("notStored")}</p>}
         {sync.conflict && <WatchConflict key={JSON.stringify([sync.conflict.choices,sync.conflict.dates])}
-          dates={sync.conflict.dates} choices={sync.conflict.choices} lang={lang} disabled={sync.syncing} resolve={sync.resolve}/>}
+          dates={sync.conflict.dates} choices={sync.conflict.choices} lang={lang} disabled={sync.syncing} resolve={sync.resolve}
+          story={id => {
+            const item = linkedStory(events, id);
+            return {
+              title: item && (live && profile.soften && sensitive(item) ? t("clipWatch") : item.title),
+              date: profile.read[id]?.date ?? profile.savedDays?.[id],
+            };
+          }}/>}
         {sync.failed && !sync.conflict && (
           <div className="sync-warning" role="alert">
             {sync.failure==="size" ? ({
