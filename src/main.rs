@@ -34,6 +34,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
+use futures::{StreamExt, stream::FuturesUnordered};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -597,28 +598,35 @@ async fn prepare_stories(
 ) -> Result<Json<EditionResponse>> {
     let events = app.db.for_reader(&owner, &req.lang).await?;
     let selected = preparation_targets(&events, &req, app.db.live)?;
-    let mut skipped = Vec::new();
+    let mut reasons = vec![None; selected.len()];
+    let mut waiting = selected.iter().enumerate();
+    let mut running = FuturesUnordered::new();
     // Once set, the remaining stories cannot succeed either.
     let mut stopped = None;
+    let mut failure = None;
     let mut finished = false;
-    for event in selected {
-        if let Some(reason) = stopped {
-            skipped.push(serde_json::json!({"id":event.id,"reason":reason}));
-            continue;
+    loop {
+        // Stories run alone until one succeeds. A connection that is down then
+        // costs a single call.
+        while running.len() < if finished { 2 } else { 1 }
+            && stopped.is_none()
+            && failure.is_none()
+            && let Some((index, event)) = waiting.next()
+        {
+            let (app, owner, req) = (&app, &owner, &req);
+            running.push(async move {
+                let generated = async {
+                    app.check_revision(owner, &req.lang, event, None).await?;
+                    app.generate(owner, event, &req.lang, req.token.as_deref(), Mode::Prepare)
+                        .await
+                };
+                (index, generated.await)
+            });
         }
-        let generated = async {
-            app.check_revision(&owner, &req.lang, event, None).await?;
-            app.generate(
-                &owner,
-                event,
-                &req.lang,
-                req.token.as_deref(),
-                Mode::Prepare,
-            )
-            .await
-        }
-        .await;
-        let reason = match generated {
+        let Some((index, generated)) = running.next().await else {
+            break;
+        };
+        reasons[index] = Some(match generated {
             Ok(claims) if !claims.is_empty() => {
                 finished = true;
                 continue;
@@ -632,10 +640,24 @@ async fn prepare_stories(
             Err(Error("token" | "model" | "model_rate_limited")) if finished => {
                 *stopped.insert("model")
             }
-            Err(e) => return Err(e),
-        };
-        skipped.push(serde_json::json!({"id":event.id,"reason":reason}));
+            // Another story can still be running. Never drop a paid call.
+            Err(e) => {
+                failure = Some(e);
+                continue;
+            }
+        });
     }
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    for (index, _) in waiting {
+        reasons[index] = stopped;
+    }
+    let skipped = selected
+        .iter()
+        .zip(reasons)
+        .filter_map(|(event, reason)| Some(json!({"id":event.id,"reason":reason?})))
+        .collect();
     let mut result = app.edition(&owner, &req.lang).await?;
     result.skipped = skipped;
     Ok(Json(result))
@@ -1253,7 +1275,7 @@ mod paid_requests {
         json!({"indices":(0..count).collect::<Vec<_>>()}).to_string()
     }
 
-    // Serve one scripted reply per call: "ok", "bad" or "down".
+    // Serve one scripted reply per call: "ok" after a delay, "bad" or "down".
     async fn fixture(script: &'static [&'static str], delay: Duration) -> (App, String, Calls) {
         let calls = Calls::default();
         let seen = calls.clone();
@@ -1261,9 +1283,14 @@ mod paid_requests {
             "/v1/chat/completions",
             post(move |Json(body): Json<Value>| async move {
                 let n = seen.0.fetch_add(1, Ordering::SeqCst);
-                tokio::time::sleep(delay).await;
                 let content = match script[n] {
-                    "ok" => approval(&body),
+                    "ok" => {
+                        let open = seen.2.fetch_add(1, Ordering::SeqCst) + 1;
+                        seen.3.fetch_max(open, Ordering::SeqCst);
+                        tokio::time::sleep(delay).await;
+                        seen.2.fetch_sub(1, Ordering::SeqCst);
+                        approval(&body)
+                    }
                     "bad" => "{}".into(),
                     _ => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
                 };
@@ -1297,6 +1324,9 @@ mod paid_requests {
     struct Calls(
         Arc<AtomicUsize>,
         Arc<Mutex<Option<tokio::task::AbortHandle>>>,
+        // Open now, and the most at once.
+        Arc<AtomicUsize>,
+        Arc<AtomicUsize>,
     );
 
     impl Calls {
@@ -1348,12 +1378,25 @@ mod paid_requests {
     #[tokio::test]
     #[ignore = "requires local Riscontro database with initialized schema"]
     async fn ledger_partial_preparation_keeps_finished_stories() {
-        for (script, spent, ready, reasons) in [
-            (&["ok", "bad", "ok"], 3, 2, &["unsupported"][..]),
-            (&["ok", "down", "ok"], 2, 1, &["model", "model"][..]),
+        let delay = Duration::from_millis(100);
+        for (script, stories, limit, ready, reasons, together) in [
+            (&["ok", "bad", "ok"][..], 3, 9, 2, &["unsupported"][..], 1),
+            // The third story was already under way when the second failed.
+            (&["ok", "down", "ok"], 5, 9, 2, &["model"; 3], 1),
+            (&["bad", "ok", "ok"], 3, 9, 2, &["unsupported"], 1),
+            (&["ok"; 5], 5, 9, 5, &[], 2),
+            // The daily limit holds although two stories ask at once.
+            (&["ok"; 4], 5, 4, 4, &["exhausted"], 2),
         ] {
-            let (app, owner, calls) = fixture(script, Duration::ZERO).await;
-            let request = serde_json::from_value(json!({"lang":"it"})).unwrap();
+            let (app, owner, calls) = fixture(script, delay).await;
+            let limits = Limits {
+                limit,
+                automatic: 100,
+            };
+            app.db.budget(&owner, Some(limits)).await.unwrap();
+            let events = app.db.for_reader(&owner, "it").await.unwrap();
+            let ids: Vec<_> = events.iter().take(stories).map(|e| json!(e.id)).collect();
+            let request = serde_json::from_value(json!({"lang":"it","ids":ids})).unwrap();
             let reply = prepare(
                 State(app.clone()),
                 Extension(Reader(owner.clone())),
@@ -1364,9 +1407,16 @@ mod paid_requests {
             .0;
             let claims = reply.events.iter().filter(|e| !e.claims.is_empty());
             assert_eq!(claims.count(), ready);
-            assert_eq!(reply.budget.spent, spent);
+            assert_eq!(calls.0.load(Ordering::SeqCst), script.len());
+            assert_eq!(reply.budget.spent as usize, script.len());
+            assert_eq!(calls.3.load(Ordering::SeqCst), together);
             let skipped: Vec<_> = reply.skipped.iter().map(|s| &s["reason"]).collect();
             assert_eq!(skipped, reasons);
+            let places = reply
+                .skipped
+                .iter()
+                .map(|s| ids.iter().position(|id| *id == s["id"]).unwrap());
+            assert!(places.is_sorted());
             calls.close(&app, &owner).await;
         }
         let (app, owner, calls) = fixture(&["down"], Duration::ZERO).await;
