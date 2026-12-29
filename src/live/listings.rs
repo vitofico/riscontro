@@ -1,9 +1,13 @@
 use super::{NaiveDate, Source, normalized_title};
 
 // A date or channel name alone is weak evidence. Consume the entire headline
-// as programme metadata, preserving any named subject or public excerpt.
+// as programme metadata, preserving any named subject or substantive excerpt.
 pub(crate) fn programme_listing(row: &Source) -> bool {
-    if row.lang != "it" || row.primary || !row.text.trim().is_empty() || row.clipped_title {
+    if row.primary
+        || row.clipped_title
+        || !matches!(row.lang.as_str(), "it" | "en" | "de")
+        || (!row.text.trim().is_empty() && row.lang != "de")
+    {
         return false;
     }
     let title = normalized_title(&row.title);
@@ -12,8 +16,76 @@ pub(crate) fn programme_listing(row: &Source) -> bool {
         .filter(|s| !s.is_empty())
         .collect();
     let words = words.as_slice();
+    if row.lang == "de" {
+        // A digest may repeat the masthead as its entire summary.
+        let ["sz", "am", slot @ ("morgen" | "abend"), rest @ ..] = words else {
+            return false;
+        };
+        let text = normalized_title(row.text.trim().trim_end_matches('.'));
+        if !text.is_empty() && text != format!("sz am {slot}") {
+            return false;
+        }
+        return match rest {
+            [
+                "nachrichten",
+                "des",
+                "tages",
+                "die",
+                "ubersicht",
+                "fur",
+                "eilige",
+            ] => true,
+            ["news" | "nachrichten", "vom", day, month, year] => {
+                let months = [
+                    "januar",
+                    "februar",
+                    "marz",
+                    "april",
+                    "mai",
+                    "juni",
+                    "juli",
+                    "august",
+                    "september",
+                    "oktober",
+                    "november",
+                    "dezember",
+                ];
+                months
+                    .iter()
+                    .position(|m| m == month)
+                    .is_some_and(|i| valid_date(day, i as u32 + 1, year))
+            }
+            _ => false,
+        };
+    }
+    if row.lang == "en" {
+        let words = words
+            .strip_prefix(&["while", "you", "were", "sleeping"])
+            .unwrap_or(words);
+        let [
+            n,
+            "stories",
+            "you",
+            "might",
+            "have",
+            "missed",
+            month,
+            day,
+            year,
+        ] = words
+        else {
+            return false;
+        };
+        let date = format!("{month} {day} {year}");
+        return n.parse::<u8>().is_ok_and(|v| v > 0)
+            && year.len() == 4
+            && ["%b %d %Y", "%B %d %Y"]
+                .iter()
+                .any(|fmt| NaiveDate::parse_from_str(&date, fmt).is_ok());
+    }
     match words {
-        ["le", "previsioni", "del", "tempo", "per", date @ ..]
+        ["market", "mover", "l", "agenda", "macro", "di", date @ ..]
+        | ["le", "previsioni", "del", "tempo", "per", date @ ..]
         | ["rassegna", "stampa", "del", date @ ..]
         | [
             "fotorassegna",
@@ -90,8 +162,12 @@ fn calendar_date(parts: &[&str]) -> bool {
         .position(|&m| m == month)
         .map(|i| i as u32 + 1)
         .or_else(|| month.parse().ok());
-    match (day.parse(), month, year.parse()) {
-        (Ok(d), Some(m), Ok(y)) => NaiveDate::from_ymd_opt(y, m, d).is_some(),
+    month.is_some_and(|m| valid_date(day, m, year))
+}
+
+fn valid_date(day: &str, month: u32, year: &str) -> bool {
+    match (day.parse(), year.parse()) {
+        (Ok(d), Ok(y)) if year.len() == 4 => NaiveDate::from_ymd_opt(y, month, d).is_some(),
         _ => false,
     }
 }
@@ -106,6 +182,47 @@ mod tests {
             lang: "it".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn daily_digests_must_be_only_metadata() {
+        let digest = |language: &str, title: &str, text: &str| {
+            programme_listing(&Source {
+                lang: language.into(),
+                text: text.into(),
+                ..item(title)
+            })
+        };
+        let morning = "SZ am Morgen: Nachrichten des Tages – die Übersicht für Eilige";
+        assert!(digest("de", morning, "SZ am Morgen."));
+        assert!(!digest("de", morning, "Ein neuer Hafen ist eröffnet."));
+        assert!(digest("de", "SZ am Abend: News vom 2. März 2026", ""));
+        assert!(!digest("de", "SZ am Abend: News vom 31. Februar 2026", ""));
+        assert!(digest(
+            "en",
+            "While You Were Sleeping: 3 stories you might have missed, Mar 2, 2026",
+            ""
+        ));
+        assert!(!digest(
+            "en",
+            "3 stories you might have missed, Mar 2, 2026: New bridge opens",
+            ""
+        ));
+        assert!(!digest(
+            "en",
+            "3 stories you might have missed, Mar 2, 2026",
+            "Council reopens bridge."
+        ));
+        assert!(digest(
+            "it",
+            "Market mover: l’agenda macro di lunedì 2 marzo 2026",
+            ""
+        ));
+        assert!(!digest(
+            "it",
+            "Market mover: l’agenda macro di lunedì 2 marzo 2026, Bce taglia i tassi",
+            ""
+        ));
     }
 
     #[test]
