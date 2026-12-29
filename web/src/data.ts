@@ -121,7 +121,7 @@ export type Edition = {
   schedule: { lang: Language; hour: number; active?: boolean } | null;
   social: Article[];
   socialNext?:string|null;
-  skipped?:{id:string;reason:"busy"|"previous_attempt"|"invalid_evidence"|"exhausted"|"unsupported"}[];
+  skipped?:{id:string;reason:"busy"|"previous_attempt"|"invalid_evidence"|"exhausted"|"unsupported"|"stale"|"model"}[];
   live: boolean;
   managed: boolean;
   events: Story[];
@@ -157,6 +157,14 @@ export function date(text: string, lang: Language) {
     dateFormats.set(lang, format);
   }
   return format.format(instant);
+}
+/** A moment with its date and time, without seconds. */
+export function dateTime(at: string | number | Date, lang: Language) {
+  return new Date(at).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" });
+}
+/** Show a stored date in the reading language, or as it is when unreadable. */
+export function dateLabel(text: string, lang: Language) {
+  return Number.isFinite(Date.parse(text)) ? date(text, lang) : text;
 }
 export function originCount(story: Pick<Story, "sources">) {
   const reports = story.sources.filter(
@@ -210,6 +218,9 @@ export function published(story: Story) {
 export function storyDay(story: Story) {
   return calendarDay(published(story));
 }
+export function storyDate(story: Story, lang: Language) {
+  return Number.isFinite(published(story)) ? date(storyDay(story), lang) : story.date;
+}
 export function international(story: Story) {
   return (
     story.country === "WORLD" &&
@@ -228,9 +239,21 @@ export function preview(text: string) {
   const last = clean.match(/^(.{50,}[.!?])\s/u);
   return last ? last[1] + " …" : clean;
 }
+// The publisher's language selects these words. "Kind" is common in English.
+const harmed = {
+  fr: [
+    /(?<!\p{L})(bébés?|enfants?|nourrissons?|fillettes?|garçonnets?|jumeaux|jumelles?)(?!\p{L})/iu,
+    /(?<!\p{L})(tuée?s?|tuent|meurt|meurent|morte?s?|décès|décédée?s?|assassinée?s?|agressée?s?|abus)(?!\p{L})|violen/iu,
+  ],
+  de: [
+    /(?<!\p{L})(kind(?:er|ern|es)?|kleinkind(?:er|ern)?|babys?|säuglinge?|zwillinge?|mädchen)(?!\p{L})/iu,
+    /(?<!\p{L})(tot|tote[nrs]?|tod|stirbt|sterben|starb|starben|gestorben|leichen?)(?!\p{L})|getötet|ermordet|missbrauch|misshandel/iu,
+  ],
+};
 export function sensitive(story: Story) {
   return story.sources.some(
     (s) =>
+      (s.lang === "fr" || s.lang === "de") && harmed[s.lang].every((words) => words.test(s.title.normalize("NFC"))) ||
       /(?<!\p{L})(gemelline|neonat[ioa]|bambin[ioa]|menor(?:es)?|niñ[oa]s?|beb[ée]s?|infants?|children|child|babies|baby|twins?)(?!\p{L})/iu.test(
         s.title,
       ) &&
@@ -273,15 +296,27 @@ export function elapsedUpdates(a:Story,b:Story,lang:Language){
   return new Intl.NumberFormat(lang,{style:"unit",unit,maximumFractionDigits:1}).format(difference/scale);
 }
 
+/** The hour of a report published today. Otherwise the reporting date. */
+export function cardDate(story: Story, lang: Language, now = Date.now()) {
+  const today = calendarDay(now);
+  const at = Math.max(...story.sources
+    .filter((s) => !s.social && !s.update_only && !s.retrospective && s.date === story.date)
+    .map((s) => Date.parse(s.published_at ?? ""))
+    .filter((time) => time <= now && calendarDay(time) === today));
+  return Number.isFinite(at) && storyDay(story) === today
+    ? { instant: new Date(at).toISOString(), text: new Date(at).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" }) }
+    : { instant: storyDay(story), text: reportingDate(story, lang) };
+}
+
 export function reportingDate(story:Story, lang:Language) {
   const sources=story.sources.filter(s=>!s.social && s.date===story.date);
-  const day=date(storyDay(story),lang);
+  const day=storyDate(story,lang);
   if (!sources.length) return day;
   if (sources.every(s=>s.retrospective)) {
     const label={en:"Retrospective published",it:"Retrospettiva pubblicata",es:"Retrospectiva publicada",fr:"Rétrospective publiée",de:"Rückblick veröffentlicht"}[lang];
     const dates=[...new Set(sources.map(s=>s.occurrence_date).filter(Boolean))];
     const incident={en:"Event",it:"Evento",es:"Suceso",fr:"Événement",de:"Ereignis"}[lang];
-    return (dates.length===1 ? incident+" · "+dates[0]+" · ":"")+label+" · "+day;
+    return (dates.length===1 ? incident+" · "+dateLabel(dates[0]!,lang)+" · ":"")+label+" · "+day;
   }
   if (sources.every(s=>s.update_only||s.retrospective)) {
     const label={en:"Report updated",it:"Articolo aggiornato",es:"Artículo actualizado",fr:"Article mis à jour",de:"Bericht aktualisiert"}[lang];

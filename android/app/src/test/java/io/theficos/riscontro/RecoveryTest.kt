@@ -67,7 +67,11 @@ class RecoveryTest {
             Failure(409, "busy") to R.string.ai_busy,
             Failure(401, "token") to R.string.ai_key,
             Failure(503, "model_rate_limited") to R.string.ai_unavailable,
-            Failure(429, "exhausted") to R.string.limited,
+            Failure(429, "exhausted") to R.string.allowance_exhausted,
+            Failure(429, "rate_limited") to R.string.too_many_attempts,
+            Failure(429, null) to R.string.limited,
+            Failure(503, "database") to R.string.server_unavailable,
+            Failure(502, null) to R.string.server_unavailable,
             Failure(400, null) to R.string.invalid,
             Failure(401, "credentials") to R.string.rejected
         )) {
@@ -182,13 +186,35 @@ class RecoveryTest {
         assertEquals(3,all.unread)
         assertEquals("d",all.resume?.id)
         assertEquals(ReadingState.UPDATED,snapshot.readingState(stories[2]))
-        val filtered = snapshot.frontPage(stories,Refinements(unread=true),setOf("b","d"))
+        val filtered = snapshot.frontPage(stories,Refinements(unread=true),setOf("b:1","d:1"))
         assertEquals(listOf("c"),filtered.stories.map { it.id })
         assertNull(filtered.resume)
+        // A hidden story returns with new evidence, including in the count of new stories.
+        assertEquals(listOf("a","c","d"),snapshot.frontPage(stories,Refinements(),setOf("b:1","c:1")).stories.map { it.id })
+        val waiting = Screen(snapshot, held = Edition(listOf(first), Budget(0,0,0)))
+        assertEquals(2,waiting.newStories(dismissed = setOf("b:1","c:1")))
         assertTrue(snapshot.acceptsRefresh(snapshot))
         assertFalse(snapshot.copy(session=null).acceptsRefresh(snapshot))
         assertFalse(snapshot.edit(Edit("saved","a",true)).acceptsRefresh(snapshot))
         assertFalse(snapshot.excluding(listOf("paper")).acceptsRefresh(snapshot))
+    }
+
+    @Test fun refusedSignInIsReportedWithoutSpendingTheAttempt() {
+        val pending = Pending(session.origin, "test", 100)
+        val code = "a".repeat(64)
+        assertNull(pending.callbackProblem(code, false, 200))
+        assertEquals(R.string.login_refused, pending.callbackProblem(null, true, 200))
+        assertEquals(R.string.invalid, pending.callbackProblem("invalid", false, 200))
+        assertEquals(R.string.invalid, pending.callbackProblem(null, false, 200))
+        assertEquals(R.string.login_expired, pending.callbackProblem(null, true, 400_000))
+    }
+
+    @Test fun onlyMessagesWithoutTheirOwnRecoveryCanBeDismissed() {
+        assertTrue(Screen(problem = R.string.offline).canDismissProblem())
+        for (problem in listOf(null, R.string.cleanup_failed, R.string.unlock_failed, R.string.vault_key_missing,
+                R.string.incompatible_snapshot, R.string.storage_unavailable)) {
+            assertFalse(Screen(problem = problem).canDismissProblem())
+        }
     }
 
     @Test fun backwardsTimeRefreshesButFreshSnapshotStaysQuiet() {
@@ -258,5 +284,21 @@ class RecoveryTest {
         assertNull(recovered.edition)
         assertNull(recovered.editionTag)
         assertTrue(recovered.archived.isEmpty())
+    }
+
+    @Test fun aSlowServerIsNotReportedAsOffline() {
+        assertEquals(R.string.timed_out, java.net.SocketTimeoutException().messageId())
+        assertEquals(R.string.timed_out, java.io.InterruptedIOException("timeout").messageId())
+        assertEquals(R.string.inference_timed_out, InferenceTimeout().messageId())
+        assertEquals(R.string.offline, java.net.UnknownHostException().messageId())
+    }
+
+    @Test fun failureLogNamesTheCauseWithoutContent() {
+        val reply = Failure(503, "database").diagnostic()
+        assertTrue(reply, reply.startsWith("io.theficos.riscontro.Failure 503 database at io.theficos.riscontro.RecoveryTest."))
+        assertFalse("private" in Failure(400, "A private question").diagnostic())
+        val local = IllegalStateException("A private question").diagnostic()
+        assertTrue(local, local.startsWith("java.lang.IllegalStateException at io.theficos.riscontro.RecoveryTest."))
+        assertFalse("private" in local)
     }
 }

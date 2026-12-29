@@ -84,4 +84,13 @@ class OfflineEditionTest {
             assertFalse(bad, bad in html.lowercase())
         assertTrue("&lt;svg&gt;" in html)
     }
+
+    @Test fun exportDateReadsNaturallyAndKeepsTheExactTime() {
+        val now = java.time.ZonedDateTime.parse("2026-12-29T08:15:03.123456+01:00[Europe/Rome]")
+        val html = offlineEdition(listOf(story), listOf(story), "it", true, now)
+        val visible = html.replace(Regex("<[^>]*>"), "")
+        assertTrue("(1) · 29 dicembre 2026</title>" in html)
+        assertTrue(Regex("""<time datetime="2026-12-29T08:15:03\+01:00">29 dicembre 2026[^<]*08:15</time>""") in html)
+        assertFalse("2026-12-29" in visible)
+    }
 }

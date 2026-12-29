@@ -39,20 +39,10 @@ pub(super) fn add_source(group: &mut Vec<Source>, mut item: Source) {
             || (!old.text.is_empty() && old.text == s.text)
     };
     if let Some(first) = group.iter().find(|old| duplicate(old)) {
-        let wire = [
-            "Reuters",
-            "ANSA",
-            "AFP",
-            "EFE",
-            "Associated Press",
-            "dpa",
-            "Adnkronos",
-            "Europa Press",
-        ];
         let mut credits = std::iter::once(s)
             .chain(group.iter().filter(|old| duplicate(old)))
             .map(|report| report.origin.as_str())
-            .filter(|origin| wire.contains(origin));
+            .filter(|origin| super::WIRES.contains(origin));
         let canonical = match credits.next() {
             Some(name) if credits.all(|other| other == name) => name,
             Some(_) => "unknown",

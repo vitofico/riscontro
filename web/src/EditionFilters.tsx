@@ -1,7 +1,7 @@
 import { unfinished } from "./progress";
 import { X } from "lucide-react";
-import { type Language, type Story } from "./data";
-import { type Profile, lastRead, followsThread, bookmarked } from "./profile";
+import { dateLabel, type Language, type Story } from "./data";
+import { type Profile, lastRead, followsThread, followEnd, bookmarked } from "./profile";
 import { translate } from "./i18n";
 import { editionCopy } from "./editionCopy";
 import {
@@ -133,9 +133,11 @@ export function CardStatus({ lang, story, profile, state, reader }: {
   state: ReturnType<typeof readingState>; reader?: boolean;
 }) {
   const t = editionCopy(lang);
+  const ended = followEnd(profile, story);
   const flags = [
     bookmarked(profile, story) && t("saved"),
-    followsThread(profile, story) && t("followed"),
+    ended ? !reader && t("followEnded") + " " + dateLabel(ended, lang)
+      : followsThread(profile, story) && t("followed"),
     state && state !== "read" && t(state),
   ].filter(Boolean);
   const showCheck = reader && state === "read";

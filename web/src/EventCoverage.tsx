@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { published, type Story, type Language } from "./data";
+import { published, storyDate, type Story, type Language } from "./data";
 import { lastRead, type Profile } from "./profile";
 import { editionCopy } from "./editionCopy";
 import { unfinished } from "./progress";
@@ -133,7 +133,7 @@ export function EventCoverage({group,lang,current,open}:{
         {t(k)} · {tabs[k].length}
       </button>)}</div>
     {rows.slice(0,limit).map(s=><button key={s.id} className="event-report" disabled={s.id===current.id} onClick={()=>open(s.id)}>
-      <small>{s.date} · {s.sources[0]?.outlet}</small>
+      <small>{[storyDate(s,lang),s.sources[0]?.outlet].filter(Boolean).join(" · ")}</small>
       <span lang={s.display_lang || s.sources[0]?.lang}>{s.title}</span>
     </button>)}
     {rows.length>limit && <button onClick={()=>setLimit(n=>n+12)}>{t("moreReports")}</button>}

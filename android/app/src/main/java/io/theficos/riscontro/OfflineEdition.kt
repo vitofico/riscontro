@@ -4,11 +4,13 @@ import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-internal fun offlineEdition(stories: List<Story>, events: List<Story>, lang: String, live: Boolean): String =
-    OfflineDocument(stories.distinctBy { it.id }, events, lang.takeIf { it in languages } ?: "en", live).render()
+internal fun offlineEdition(stories: List<Story>, events: List<Story>, lang: String, live: Boolean,
+    now: ZonedDateTime = ZonedDateTime.now()): String =
+    OfflineDocument(stories.distinctBy { it.id }, events, lang.takeIf { it in languages } ?: "en", live).render(now)
 
 private fun String.html() = replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     .replace("\"", "&quot;").replace("'", "&#39;")
@@ -158,10 +160,12 @@ private class OfflineDocument(
         append("</li>")
     }
 
-    fun render(): String {
+    fun render(now: ZonedDateTime): String {
         val articles = buildString { stories.forEachIndexed { i, story -> append(article(i, story)) } }
-        val now = ZonedDateTime.now()
-        val label = "Riscontro · ${t("saved")} (${stories.size}) · ${now.toLocalDate()}"
+        val locale = Locale.forLanguageTag(lang)
+        val label = "Riscontro · ${t("saved")} (${stories.size}) · " +
+            now.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale)).html()
+        val created = now.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.LONG, FormatStyle.SHORT).withLocale(locale)).html()
         return """<!doctype html><html lang="$lang"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>$label</title>
@@ -175,7 +179,7 @@ small,h3,summary,footer{font:600 .94rem/1.5 system-ui,sans-serif}small{display:b
 @media print{body{margin:0;max-width:none;background:white;color:black}h1,h2,h3,h4,small{break-after:avoid}p{orphans:3;widows:3}footer,details{display:none}:target{outline:none;background:none}article{break-before:page}}
 </style></head>
 <body id="top"><h1 id="index">$label</h1>
-<small>$copy · ${now.toOffsetDateTime()}</small>
+<small>$copy · <time datetime="${now.toOffsetDateTime().truncatedTo(ChronoUnit.SECONDS)}">$created</time></small>
 <small>${t("publications")} ${outlets.size} · ${t("sourceLanguages")} ${languages.size} · ${t("reports")} ${reports.size}</small>
 <nav aria-labelledby="index">
 ${topics.render(t("topics"))}${outlets.render(t("sources"))}

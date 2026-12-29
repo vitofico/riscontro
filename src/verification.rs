@@ -107,11 +107,18 @@ fn method(s: &str) -> &'static str {
 fn host(url: &Url) -> &str {
     url.host_str().unwrap_or("").trim_start_matches("www.")
 }
+const ECB: &str = "bce|ecb|ezb|banca centrale europea|european central bank|banco central europeo|banque centrale européenne|europäische zentralbank|europäischen zentralbank";
+const ECB_COUNCIL: &str =
+    "consiglio direttivo|governing council|consejo de gobierno|conseil des gouverneurs";
+const RATES: &str = "tassi|interest rates|tipo de interés|tipos de interés|taux|leitzins|leitzinsen|leitzinssätze|zinssätze";
+const RAISED: &str = "aumentato|aumentare|alzare|alzato|raise|raised|increased|subido|subir|relevé|relever|erhöht|erhöhen|anheben|anzuheben|angehoben";
+const LOWERED: &str = "ridotto|ridurre|tagliare|tagliato|lower|lowered|cut|reduced|reducido|reducir|bajado|bajar|abaissé|abaisser|gesenkt|senken";
+const UNCHANGED: &str = "invariati|unchanged|sin cambios|inchangés|unverändert";
 fn is_act(fact: &str) -> bool {
-    (has(
-        fact,
-        "bce|ecb|ezb|fed|fomc|federal reserve|banca centrale europea|european central bank",
-    ) && has(fact, "tassi|rates|tipos|taux|leitzinsen"))
+    ((has(fact, ECB) || has(fact, "fed|fomc|federal reserve"))
+        && (has(fact, RATES) || has(fact, "rates|tipos")))
+        // Regional governments also have a "Consejo de Gobierno".
+        || (has(fact, ECB_COUNCIL) && has(fact, RATES))
         || (has(
             fact,
             "decreto|regolamento|direttiva|regulation|directive|reglamento|verordnung|legge",
@@ -129,7 +136,7 @@ fn official(url: &Url, fact: &str, passage: &str) -> bool {
     let path = u.path();
     let actor = match host(url) {
         "ecb.europa.eu" if path.starts_with("/press/pr/date/") && path.contains("/ecb.mp") => {
-            "bce|ecb|ezb|banca centrale europea|european central bank|consiglio direttivo|governing council"
+            &format!("{ECB}|{ECB_COUNCIL}")
         }
         "federalreserve.gov" if path.starts_with("/newsevents/pressreleases/monetary") => {
             "fed|federal reserve|fomc|federal open market committee"
@@ -141,10 +148,10 @@ fn official(url: &Url, fact: &str, passage: &str) -> bool {
         _ => return false,
     };
     let actions = [
-        "deciso|decided|decidió|décidé|beschlossen",
-        "ridotto|ridurre|tagliare|tagliato|lower|lowered|cut|reduced|reducido|abaissé|gesenkt",
-        "aumentato|aumentare|alzare|alzato|raise|raised|increased|subido|relevé|erhöht",
-        "invariati|unchanged|sin cambios|inchangés|unverändert",
+        "deciso|decided|decidió|decidido|décidé|beschlossen",
+        LOWERED,
+        RAISED,
+        UNCHANGED,
         "pubblicato|published|publicado|publié|veröffentlicht",
     ];
     [fact, passage]
@@ -159,20 +166,16 @@ fn official(url: &Url, fact: &str, passage: &str) -> bool {
 // A rate decision may name the governing body before the bank, and
 // place the issuer between the action and the instrument.
 fn rate_decision(fact: &str, passage: &str) -> bool {
-    let rates = "tassi|interest rates|tipo de interés|tipos de interés|taux|leitzinsen";
-    let directions = [
-        "alzato|aumentato|aumentare|raise|raised|increased|subido|relevé|erhöht",
-        "tagliato|ridotto|ridurre|cut|lowered|lower|reduced|reducido|abaissé|gesenkt",
-        "invariati|unchanged|sin cambios|inchangés|unverändert",
-    ];
-    has(fact, rates)
-        && has(passage, rates)
-        && directions.iter().any(|d| has(fact, d) && has(passage, d))
+    has(fact, RATES)
+        && has(passage, RATES)
+        && [RAISED, LOWERED, UNCHANGED]
+            .iter()
+            .any(|d| has(fact, d) && has(passage, d))
         && !has(fact, "e|and|y|et|und|per|for|dopo|after|a causa")
         && fact.split_whitespace().count() <= 14
         && [
             "basis points|punti base|puntos básicos|points de base|basispunkte",
-            "percent|per cento|por ciento|prozent",
+            "percent|per cento|por ciento|pour cent|prozent",
         ]
         .iter()
         .all(|unit| has(fact, unit) == has(passage, unit) || numbers(fact).is_empty())
@@ -689,6 +692,48 @@ mod tests {
         ] {
             act.url = url.into();
             assert_ne!(judge(fact, &[act.clone()]).status, "documented");
+        }
+    }
+    #[test]
+    fn rate_decisions_match_the_official_wording_in_every_language() {
+        // Each fact and published sentence, then its words for a rise and a cut.
+        for (lang, fact, passage, facts, published) in [
+            (
+                "es",
+                "El Banco Central Europeo ha {} los tipos de interés en 25 puntos básicos.",
+                "El Consejo de Gobierno ha decidido hoy {} los tres tipos de interés oficiales en 25 puntos básicos.",
+                ["subido", "reducido"],
+                ["subir", "reducir"],
+            ),
+            (
+                "fr",
+                "La Banque centrale européenne a {} ses taux de 25 points de base.",
+                "Le Conseil des gouverneurs a décidé ce jour de {} les trois taux d’intérêt directeurs de 25 points de base.",
+                ["relevé", "abaissé"],
+                ["relever", "abaisser"],
+            ),
+            (
+                "de",
+                "Die EZB hat die Leitzinsen um 25 Basispunkte {}.",
+                "Der EZB-Rat hat heute beschlossen, die drei Leitzinssätze der EZB um 25 Basispunkte {}.",
+                ["angehoben", "gesenkt"],
+                ["anzuheben", "zu senken"],
+            ),
+        ] {
+            for (said, decided) in [(0, 0), (1, 1), (0, 1), (1, 0)] {
+                let fact = fact.replace("{}", facts[said]);
+                let act = Source {
+                    format: "official-record".into(),
+                    url: format!(
+                        "https://www.ecb.europa.eu/press/pr/date/2026/html/ecb.mp261210~abcdef1234.{lang}.html"
+                    ),
+                    ..report("ecb", &passage.replace("{}", published[decided]))
+                };
+                let check = judge(&fact, &[act]);
+                assert_eq!(check.status == "documented", said == decided, "{fact}");
+                // Ordinary reporting never documents a decision.
+                assert_eq!(judge(&fact, &[report("desk", &fact)]).status, "unknown");
+            }
         }
     }
     #[test]

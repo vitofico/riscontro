@@ -54,6 +54,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     // Keep this conservative count aligned with web/src/data.ts. Multiple
     // outlets syndicating a wire report are still a single reporting origin.
     val readingVersion get() = read_version ?: version
+    val revision get() = "$id:$readingVersion"
     val originCount: Int by lazy { countOrigins(sources) }
     val aiOriginCount: Int by lazy { countOrigins(sources.filter { it.aiEligible }) }
     val hasAiSource get() = sources.any { it.aiEligible }
@@ -104,7 +105,10 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     }
     fun cursor() = Cursor(System.currentTimeMillis(), readingVersion, localDay(), sources.take(32).map { it.id })
 }
-@Serializable data class Budget(val spent: Int, val limit: Int, val automatic: Int)
+@Serializable data class Budget(val spent: Int, val limit: Int, val automatic: Int) {
+    // A limit of zero is a choice, not an allowance that renews tomorrow.
+    val usedUp get() = limit > 0 && spent >= limit
+}
 @Serializable data class Selection(val outlets: List<String>, val muted: List<String>)
 @Serializable data class Usage(val cacheHits: Long)
 @Serializable data class Edition(
@@ -183,7 +187,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     }
     fun updates() = edition?.events.orEmpty().filter { story ->
         story.update(profile) && (!correctionsOnly || story.claims.any { it.kind == "correction" && it.sources.isNotEmpty() })
-    }.map { it.id + ":" + it.readingVersion }.toSet()
+    }.map { it.revision }.toSet()
     fun edit(action: Edit): Snapshot {
         if (action.field == "pins") {
             val changes = (profile.pins + action.values).distinct().filter {
@@ -402,12 +406,26 @@ private fun Snapshot.ordered(items: List<Story>, diversify: Boolean = false): Li
 }
 
 internal fun Snapshot.searchLocal(query: String): List<Story> {
-    val term = words(query)
-    if (term.isEmpty()) return emptyList()
+    val terms = searchTerms(query)
+    if (terms.isEmpty()) return emptyList()
     return (edition?.events.orEmpty() + archived).distinctBy { it.id }.filter { story ->
-        story.passages.any { term in it } || story.sources.any { term in words(it.outlet) }
+        val outlets by lazy { story.sources.map { words(it.outlet) } }
+        terms.all { term -> story.passages.any { term in it } || outlets.any { term in it } }
     }
 }
+
+private val phrases = Regex("[\"“”„«»]([^\"“”„«»]+)[\"“”„«»]")
+
+// Every word has to appear somewhere in the story. Quoted words stay together.
+private fun searchTerms(query: String): List<String> =
+    (phrases.findAll(query).map { words(it.groupValues[1]) } + words(query.replace(phrases, " ")).split(" "))
+        .filter(String::isNotEmpty).toList()
+
+// Saved stories keep their history after they leave the edition.
+internal fun Snapshot.recentlyRead(): List<Story> =
+    (edition?.events.orEmpty() + archived).distinctBy { it.id }.mapNotNull { story ->
+        (unfinished(story)?.at ?: story.lastCursor(profile)?.at)?.let { it to story }
+    }.sortedByDescending { it.first }.map { it.second }
 
 internal fun systemLanguage(tags: List<String>): String =
     tags.asSequence().map { it.substringBefore('-').lowercase() }.firstOrNull { it in languages } ?: "en"

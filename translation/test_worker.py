@@ -1,3 +1,7 @@
+from collections import OrderedDict
+from contextlib import redirect_stdout
+from hashlib import sha256
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -38,10 +42,10 @@ class WorkerTest(unittest.TestCase):
 
     def test_only_source_can_introduce_other_alphabets(self):
         for fragment in ("日本語", "Δ", "Ж", "�", "⁇", "<unk>"):
-            self.assertFalse(worker.faithful("News | City", f"News {fragment} City"))
-        self.assertTrue(worker.faithful("A guide to 日本語", "Una guida a 日本語"))
-        self.assertTrue(worker.faithful("Paris and Berlin", "París y Berlín"))
-        self.assertFalse(worker.faithful("A guide to 日本語", "Una guida a 日本語 Δ"))
+            self.assertFalse(worker.faithful("en_it", "News | City", f"News {fragment} City"))
+        self.assertTrue(worker.faithful("en_it", "A guide to 日本語", "Una guida a 日本語"))
+        self.assertTrue(worker.faithful("en_es", "Paris and Berlin", "París y Berlín"))
+        self.assertFalse(worker.faithful("en_it", "A guide to 日本語", "Una guida a 日本語 Δ"))
 
     @patch("worker.engine")
     def test_headline_dividers_preserve_batch_and_pivot_order(self, engine):
@@ -64,14 +68,14 @@ class WorkerTest(unittest.TestCase):
         self.assertNotIn(["bad"], second)
 
     def test_denial_and_intent_on_each_leg(self):
-        for phrase in ("Nexa Biotech smentito", "Nexa Biotech desmintió", "Nexa Biotech geplant",
-                       "Nexa Biotech prévoit", "Nexa Biotech planned"):
-            self.assertFalse(worker.faithful(phrase,"Nexa Biotech completed the purchase"))
-        for verb in ("acquista","compra","buys","achète","kauft"):
+        for lang, verb in (("it", "smentito"), ("es", "desmintió"), ("de", "geplant"), ("fr", "prévoit")):
+            self.assertFalse(worker.faithful(lang + "_en", "Nexa Biotech " + verb, "Nexa Biotech completed the purchase"))
+        self.assertFalse(worker.faithful("en_it", "Nexa Biotech planned", "Nexa Biotech ha completato l'acquisto"))
+        for lang, verb in (("it", "acquista"), ("es", "compra"), ("fr", "achète"), ("de", "kauft")):
             original="Nexa Biotech "+verb
-            self.assertTrue(worker.faithful(original,"Nexa Biotech buys"))
-            self.assertFalse(worker.faithful(original,"Nexa buys"))
-            self.assertFalse(worker.faithful("Nexa Biotech buys","Nexa "+verb))
+            self.assertTrue(worker.faithful(lang + "_en", original,"Nexa Biotech buys"))
+            self.assertFalse(worker.faithful(lang + "_en", original,"Nexa buys"))
+            self.assertFalse(worker.faithful("en_" + lang, "Nexa Biotech buys","Nexa "+verb))
 
     def test_blind_review_requires_complete_scores(self):
         import evaluate
@@ -96,33 +100,148 @@ class WorkerTest(unittest.TestCase):
         translate.side_effect=[["", "Acme Robotics proposes a merger"], ["Acme Robotics propone una fusione"]]
         self.assertEqual(worker.via_english("es","it", ["Otra","Acme Robotics propone una fusión"]),
                          ["","Acme Robotics propone una fusione"])
-        self.assertTrue(worker.faithful("Municipal Council Votes Bill", "Consiglio comunale vota"))
-        self.assertTrue(worker.faithful("Acme Robotics propone una fusión", "Acme Robotics proposes a merger"))
-        self.assertFalse(worker.faithful("Acme Robotics proposes a merger", "Acme propone una fusione"))
-        self.assertFalse(worker.faithful("Central bank denies a rate cut", "La banca centrale taglia i tassi"))
-        self.assertFalse(worker.faithful("Rat dementiert Entscheidung", "Council confirms decision"))
-        self.assertFalse(worker.faithful("Rail strike proposed", "Sciopero ferroviario concluso"))
+        self.assertTrue(worker.faithful("en_it", "Municipal Council Votes Bill", "Consiglio comunale vota"))
+        self.assertTrue(worker.faithful("es_en", "Acme Robotics propone una fusión", "Acme Robotics proposes a merger"))
+        self.assertFalse(worker.faithful("en_it", "Acme Robotics proposes a merger", "Acme propone una fusione"))
+        self.assertFalse(worker.faithful("en_it", "Central bank denies a rate cut", "La banca centrale taglia i tassi"))
+        self.assertFalse(worker.faithful("de_en", "Rat dementiert Entscheidung", "Council confirms decision"))
+        self.assertFalse(worker.faithful("en_it", "Rail strike proposed", "Sciopero ferroviario concluso"))
 
     def test_pivot_names_numbers_and_mood(self):
-        self.assertTrue(worker.faithful("OpenData non approva", "OpenData did not approve"))
-        self.assertFalse(worker.faithful("OpenData did not approve", "OpenData ha approvato"))
-        self.assertFalse(worker.faithful("OpenData could approve", "OpenData ha approvato"))
-        self.assertFalse(worker.faithful("OpenData approved", "OpenDoor ha approvato"))
-        self.assertFalse(worker.faithful("10.2", "102"))
+        self.assertTrue(worker.faithful("it_en", "OpenData non approva", "OpenData did not approve"))
+        self.assertFalse(worker.faithful("en_it", "OpenData did not approve", "OpenData ha approvato"))
+        self.assertFalse(worker.faithful("en_it", "OpenData could approve", "OpenData ha approvato"))
+        self.assertFalse(worker.faithful("en_it", "OpenData approved", "OpenDoor ha approvato"))
+        self.assertFalse(worker.faithful("en_it", "10.2", "102"))
 
     def test_preserve_legislation_and_route_units(self):
-        self.assertFalse(worker.faithful("Housing bill wins 23 votes", "Fatturato vince 23 voti"))
-        self.assertFalse(worker.faithful("4 bus routes", "4 autobus"))
-        self.assertTrue(worker.faithful("4 bus routes","4 linee di autobus"))
+        self.assertFalse(worker.faithful("en_it", "Housing bill wins 23 votes", "Fatturato vince 23 voti"))
+        self.assertFalse(worker.faithful("en_it", "4 bus routes", "4 autobus"))
+        self.assertTrue(worker.faithful("en_it", "4 bus routes","4 linee di autobus"))
 
     def test_bilingual_hedging(self):
         for source,target in [("Parliament may vote","Il parlamento potrebbe votare"),
                               ("Approval likely","Approvazione probabile"),
                               ("Vote confirmed","Voto confermato")]:
-            self.assertTrue(worker.faithful(source,target))
-            self.assertFalse(worker.faithful(source,"Il parlamento vota"))
-        self.assertFalse(worker.faithful("Approval likely","Approvazione confermata"))
-        self.assertTrue(worker.faithful("Vote in May","Voto a maggio"))
+            self.assertTrue(worker.faithful("en_it", source,target))
+            self.assertFalse(worker.faithful("en_it", source,"Il parlamento vota"))
+        self.assertFalse(worker.faithful("en_it", "Approval likely","Approvazione confermata"))
+        self.assertTrue(worker.faithful("en_it", "Vote in May","Voto a maggio"))
+
+    def assert_meaning(self, same, different=()):
+        for pair, source, target in same:
+            self.assertTrue(worker.faithful(pair, source, target), (source, target))
+        for pair, source, target in different:
+            self.assertFalse(worker.faithful(pair, source, target), (source, target))
+
+    def test_acronyms_change_with_the_language(self):
+        self.assert_meaning([
+            ("es_en", "Estados Unidos y la OTAN refuerzan el flanco", "The United States and NATO strengthen the flank"),
+            ("it_en", "La BCE alza i tassi, il PIL cala", "ECB raises rates, GDP falls"),
+            ("es_en", "EEUU avisa a la ONU", "The U.S. warns the UN"),
+            ("en_de", "IMF and WHO warn", "IWF und WHO warnen"),
+        ], [
+            ("es_en", "La OTAN avisa", "WHO warns"),
+            ("es_en", "RTVE avisa", "RTE warns"),
+        ])
+
+    def test_labels_in_capitals_are_not_names(self):
+        self.assert_meaning([
+            ("es_en", "DIRECTO | Última hora de la guerra", "LIVE | Latest on the war"),
+            ("fr_en", "EN DIRECT, guerre en Ukraine", "LIVE, war in Ukraine"),
+        ], [("es_en", "DIRECTO | ENDESA sube", "LIVE | Enel rises")])
+
+    def test_markers_belong_to_one_language(self):
+        self.assert_meaning([
+            ("de_en", "Wahl im Mai", "Election in May"),
+            ("fr_en", "Élections le 8 mai", "Elections on 8 May"),
+            ("fr_en", "Une centrale nucléaire à l'arrêt", "A nuclear plant is shut down"),
+            ("de_en", "Berlin plant neue Schulen", "Berlin plans new schools"),
+            ("it_en", "Al terzo piano di un palazzo", "On the third floor of a building"),
+            ("fr_en", "Le projet de réforme avance", "The reform plan moves forward"),
+        ], [
+            ("it_en", "Il Senato non ha mai approvato", "The Senate approved"),
+            ("de_en", "Berlin plant neue Schulen", "Berlin opens new schools"),
+        ])
+
+    def test_negation_words(self):
+        self.assert_meaning([
+            ("en_it", "Senate won't approve the budget", "Il Senato non approverà il bilancio"),
+            ("en_it", "Senate won’t approve the budget", "Il Senato non approverà il bilancio"),
+            ("de_en", "Keine Einigung im Haushalt", "No agreement on the budget"),
+            ("fr_en", "Aucun survivant", "No survivors"),
+            ("it_en", "Nessuno sapeva", "Nobody knew"),
+            ("es_en", "Ninguna víctima", "No victims"),
+            ("fr_en", "Personne n’a été blessé", "Nobody was injured"),
+            ("en_fr", "Nobody was hurt", "Personne n'a été blessé"),
+            ("fr_en", "Une personne blessée à Lyon", "One person injured in Lyon"),
+            ("fr_en", "Pas-de-Calais : deux morts", "Pas-de-Calais: two dead"),
+            ("de_en", "Gericht lehnt Klage ab", "Court dismisses lawsuit"),
+        ], [
+            ("en_it", "Senate won't approve the budget", "Il Senato approva il bilancio"),
+            ("de_en", "Niemand verletzt", "Several injured"),
+            ("fr_en", "Personne n’a été blessé", "One person was injured"),
+        ])
+
+    def test_verbs_agree_in_present_and_past(self):
+        forms = {
+            "refuse": ("refuses refused", "rifiuta rifiutò", "rehúsa rehusó", "refuse refusé", "verweigert verweigerte"),
+            "reject": ("rejects rejected", "respinge respinto", "rechaza rechazó", "rejette rejeté", "ablehnt abgelehnt"),
+            "deny": ("denies denied", "nega smentì", "niega desmintió", "dément nié", "bestreitet dementierte"),
+            "confirm": ("confirms confirmed", "conferma confermò", "confirma confirmó", "confirme confirmé",
+                        "bestätigt bestätigte"),
+            "plan": ("plans planned", "progetta pianificato", "planea planeado", "planifie planifié", "plant geplant"),
+        }
+        for verb, (english, *others) in forms.items():
+            for lang, words in zip(("it", "es", "fr", "de"), others, strict=True):
+                for ours, theirs in zip(english.split(), words.split(), strict=True):
+                    with self.subTest(verb=verb, lang=lang, form=theirs):
+                        self.assert_meaning(
+                            [(lang + "_en", "Rossi " + theirs, "Rossi " + ours),
+                             ("en_" + lang, "Rossi " + ours, "Rossi " + theirs)],
+                            [(lang + "_en", "Rossi " + theirs, "Rossi signs")])
+        self.assert_meaning([
+            ("it_en", "Meloni rifiuta l'accordo", "Meloni refuses the deal"),
+            ("fr_en", "Le ministre confirme le départ", "The minister confirms the departure"),
+            ("de_en", "Merz lehnt den Vorschlag ab", "Merz rejects the proposal"),
+            ("de_en", "Merz weist Kritik zurück", "Merz rejects criticism"),
+            ("it_en", "I piani del governo", "The government's plans"),
+            ("it_en", "Emergenza rifiuti a Roma", "Waste emergency in Rome"),
+        ])
+
+    def test_conditional_endings(self):
+        self.assert_meaning([
+            ("it_en", "I prezzi potrebbero calare", "Prices could fall"),
+            ("es_en", "El acuerdo sería inminente", "The agreement would be imminent"),
+            ("fr_en", "Les prix baisseraient", "Prices would fall"),
+            ("de_en", "Die Preise könnten fallen", "Prices could fall"),
+            ("de_en", "Die Bahn soll 2027 fahren", "The railway should run in 2027"),
+            ("fr_en", "Le musée devrait ouvrir", "The museum is expected to open"),
+            # Past tenses and nouns with a similar form are not conditional.
+            ("it_en", "L'attesa crebbe", "Expectation grew"),
+            ("fr_en", "Le retrait des troupes", "The withdrawal of troops"),
+            ("fr_en", "Il espérait gagner", "He hoped to win"),
+            ("de_en", "Das Museum wurde eröffnet", "The museum was opened"),
+            ("es_en", "Una seria amenaza", "A serious threat"),
+        ], [
+            ("it_en", "I prezzi potrebbero calare", "Prices fall"),
+            ("de_en", "Die Preise könnten fallen", "Prices fall"),
+        ])
+
+    def test_thousands(self):
+        # Keep in step with the same table in src/translation.rs.
+        self.assert_meaning([
+            ("it_en", "10 mila persone in piazza", "10,000 people in the square"),
+            ("it_en", "30mila tifosi", "30,000 fans"),
+            ("de_en", "15 Tausend Euro", "15.000 euros"),
+            ("fr_en", "5 100 euros", "5,100 euros"),
+            ("es_en", "10 mil millones", "10 billion"),
+            ("it_en", "2,5 punti", "2.5 points"),
+        ], [
+            ("it_en", "10 mila persone", "100,000 people"),
+            ("it_en", "10 mila persone", "10 people"),
+            ("it_en", "10.2", "102"),
+        ])
 
     @patch("worker.engine")
     def test_restore_length_bucket_order(self, engine):
@@ -152,6 +271,53 @@ class WorkerTest(unittest.TestCase):
                     out.writestr("dir/model/" + name, "new")
             worker.unpack(archive, root / "new")
             self.assertTrue((root / "new/model/model.bin").is_file())
+
+    def test_installation_keeps_only_the_unpacked_model(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = BytesIO()
+            with ZipFile(data, "w") as out:
+                for name in ("sentencepiece.model", "model/model.bin", "model/config.json"):
+                    out.writestr("dir/" + name, "new")
+            digest = sha256(data.getvalue()).hexdigest()
+            (root / "code").mkdir()
+            (root / "code/models.sha256").write_text(f"{digest}  translate-de_en-1_0.argosmodel\n")
+            models = root / "models"
+            (models / "de_en-older").mkdir(parents=True)
+            with (patch("worker.ROOT", models), patch("worker.BUNDLES", {}),
+                  patch("worker.__file__", str(root / "code/worker.py")),
+                  patch("worker.urlopen", return_value=BytesIO(data.getvalue())) as download):
+                worker.install()
+                self.assertEqual(worker.BUNDLES, {"de_en": models / ("de_en-" + digest)})
+                worker.install()
+            download.assert_called_once()
+            self.assertEqual({path.name for path in models.iterdir()}, {"de_en-older", "de_en-" + digest})
+
+    def test_one_broken_language_does_not_stop_the_others(self):
+        def translate(source, target, batch):
+            if source == "de":
+                raise RuntimeError("missing model")
+            return [text.upper() for text in batch]
+        output = StringIO()
+        with (patch("worker.via_english", translate), patch.object(worker, "CACHE", OrderedDict()) as cache,
+              redirect_stdout(output)):
+            worker.process((("de", "it", "eins"), ("en", "it", "one")))
+            self.assertEqual([value for value, _ in cache.values()], ["ONE"])
+        self.assertEqual(output.getvalue(), "Translation failed de_it RuntimeError batches=1\n")
+
+    def test_cache_forgets_only_unused_translations(self):
+        hour = 3600
+        with patch.object(worker, "CACHE", OrderedDict(used=("a", 0), unused=("b", 0))) as cache:
+            worker.trim(23 * hour)
+            self.assertEqual(worker.recall("used", 23 * hour), "a")
+            worker.trim(25 * hour)
+            self.assertEqual(worker.recall("used", 25 * hour), "a")
+            self.assertIsNone(worker.recall("unused", 25 * hour))
+            cache["newer"] = ("c", 25 * hour)
+            worker.recall("used", 25 * hour)
+            with patch("worker.CACHE_LIMIT", 1):
+                worker.trim(25 * hour)
+            self.assertEqual(list(cache), ["used"])
 
     @patch("worker.engine")
     def test_never_return_truncated_decoder_output(self, engine):

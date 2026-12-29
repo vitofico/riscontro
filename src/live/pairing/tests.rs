@@ -1032,3 +1032,41 @@ fn casualty_templates_preserve_other_numbers_and_units() {
     assert_eq!(card(&cards, "a").id, card(&cards, "b").id);
     assert_eq!(cards.len(), 3);
 }
+
+#[test]
+fn stages_negations_and_months_agree_across_languages() {
+    use super::headline as h;
+    let conflict = |a: &str, b: &str| super::matching::conflict(&h(a), &h(b));
+    for (a, b) in [
+        ("Le parlement adopte la loi", "Parliament adopts the law"),
+        (
+            "Parliament adopted the law",
+            "Il parlamento adotta la legge",
+        ),
+        ("Vote du budget en juin", "Voto bilancio giugno"),
+        ("Vote du budget en mars", "Voto bilancio marzo"),
+    ] {
+        assert!(!conflict(a, b), "{a} / {b}");
+    }
+    for (a, b) in [
+        ("Parliament adopts the law", "Parliament rejects the law"),
+        ("Vote du budget en juin", "Vote du budget en juillet"),
+        ("Haushalt im Juni", "Haushalt im Juli"),
+        ("Vote le 8 mars", "Vote le 8 mai"),
+    ] {
+        assert!(conflict(a, b), "{a} / {b}");
+    }
+    for title in ["Mission sur Mars", "Il governo non cade mai"] {
+        assert!(h(title).is_disjoint(&["march".into(), "may".into()].into()));
+    }
+    for (title, negative) in [
+        ("Le Sénat n'approuve pas le budget", true),
+        ("Le Sénat ne veut pas du budget", true),
+        ("The Senate won't approve the budget", true),
+        ("The Senate won’t approve the budget", true),
+        ("Incendie dans le Pas-de-Calais", false),
+        ("Un pas vers la paix", false),
+    ] {
+        assert_eq!(h(title).contains("negation"), negative, "{title}");
+    }
+}

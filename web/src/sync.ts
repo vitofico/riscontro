@@ -18,6 +18,15 @@ export const isLanguage = (lang: unknown): lang is Language =>
   lang === "es" ||
   lang === "fr" ||
   lang === "de";
+/** The stored choice, else the first browser language that the app speaks. */
+export function readingLanguage(
+  stored: unknown,
+  browser: readonly string[] = navigator.languages ?? [],
+): Language {
+  return (
+    [stored, ...browser.map((tag) => tag.toLowerCase().split("-")[0])].find(isLanguage) ?? "it"
+  );
+}
 export function local(key: string) {
   try {
     return localStorage.getItem(key);
@@ -356,7 +365,7 @@ export function useSync(
             if (!active.current || pending.current || document.hidden) return false;
             await flush(true);
             return retryCount.current===0;
-          });
+          }, () => !same(base.current, current.current));
         }
         if (active.current) schedule();
       },60000*2**Math.min(4,retryCount.current));
@@ -369,6 +378,13 @@ export function useSync(
       window.clearTimeout(timer);
     };
   }, []);
+  const unsaved = !!failure && !same(base.current, pref);
+  useEffect(() => {
+    if (!unsaved) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [unsaved]);
   function resolve(selected: string[], picked:Record<string,string>) {
     if (!conflict || pending.current || selected.length > watchLimit) return;
     const choices = watchChoices(base.current, current.current, conflict.next.profile ?? preferences(null,lang));
@@ -381,14 +397,15 @@ export function useSync(
     accept(conflict.next, selected,picked);
     void flush();
   }
-  return { acknowledged, conflict, resolve, failure, failed:!!failure, syncing, retry: () => void flush(true) };
+  return { acknowledged, conflict, resolve, failure, failed:!!failure, unsaved, syncing, retry: () => void flush(true) };
 }
 
 // Store only the time and revision. A tab with an older revision must still
-// fetch its own authenticated copy. Focus and reconnect always bypass this.
-export async function sharePoll(id:string, revision:()=>number, poll:()=>Promise<boolean>){
+// fetch its own authenticated copy. Focus, reconnect and unsent edits always
+// bypass this.
+export async function sharePoll(id:string, revision:()=>number, poll:()=>Promise<boolean>, unsent:()=>boolean){
   const key="riscontro.poll.1."+id;
-  if (!navigator.locks) { await poll(); return; }
+  if (!navigator.locks || unsent()) { await poll(); return; }
   let started=false;
   try {
     await navigator.locks.request(key, async()=>{

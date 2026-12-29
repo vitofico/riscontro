@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Story } from "./data";
-import { choiceCounts, estimatedSeconds, initialRefinements, refineEdition, refinementCount, topicLabels } from "./editionFilter";
+import { choiceCounts, estimatedSeconds, initialRefinements, refineEdition, refinementCount, relaxations, topicLabels } from "./editionFilter";
 import { empty } from "./profile";
 
 const story: Story = {
@@ -95,4 +95,21 @@ it("unions topics while requiring independent filter conditions",()=>{
   const translated={...other,sources:[...other.sources,{...story.sources[0],id:"b",lang:"es",primary:true}]};
   expect(refineEdition([...base,translated],empty,{...f,primary:true,multilingual:true})).toEqual([translated]);
   expect(refineEdition([{...translated,sources:translated.sources.map(s=>({...s,context_only:true}))}],empty,{...f,primary:true})).toEqual([]);
+});
+
+it("suggests the one filter that empties the list, with the stories it brings back", () => {
+  const news: Story[] = [story, { ...story, id: "wind" }, { ...other, country: "ES" }];
+  const none = { country: "all", multiOnly: false, refinements: initialRefinements };
+  const suggest = (changes: Partial<typeof none>) =>
+    relaxations(news, empty, { ...none, ...changes }).map(({ field, count }) => [field, count]);
+  // Energy is only reported in Italy.
+  const energy = { ...initialRefinements, topic: "Energy" };
+  expect(suggest({ country: "ES", refinements: energy })).toEqual([["country", 2], ["topic", 1]]);
+  expect(suggest({ multiOnly: true })).toEqual([["multiOnly", 3]]);
+  // Two topics widen each other. Drop both, not one.
+  const topics = { ...energy, topic: "Culture", extraTopics: ["Health"] };
+  const [choice] = relaxations(news, empty, { ...none, refinements: topics });
+  expect(choice).toMatchObject({ field: "topic", count: 3, next: { refinements: { topic: "", extraTopics: [] } } });
+  // Two empty filters at once have no single way out.
+  expect(suggest({ multiOnly: true, refinements: { ...initialRefinements, corrections: true } })).toEqual([]);
 });

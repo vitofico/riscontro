@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.work.*
 import java.io.IOException
 import java.util.Locale
@@ -68,14 +69,20 @@ internal fun Array<out Edit>.needsForeground() = any { it.field != "read" }
 internal val Screen.locked get() = problem == R.string.unlock_failed || problem == R.string.vault_key_missing ||
     problem == R.string.incompatible_snapshot || problem == R.string.storage_unavailable
 
+// These states offer their own recovery actions, so their message has to stay.
+internal fun Screen.canDismissProblem() = problem != null && !locked && problem != R.string.cleanup_failed
+
 internal class Reader(
     private val app: Application,
     vaultFactory: () -> Vault = { Vault(app) },
-    private val quietApi: (Session) -> Api = { Api(it.origin, it) }
+    private val http: okhttp3.Call.Factory = defaultHttp
 ) {
     // Owned by the application reader so an activity recreation cannot
     // detach a picker result from its request. Never serialize the session.
     val pendingExport = androidx.compose.runtime.mutableStateOf<ExportRequest?>(null)
+    // Unsent questions and search terms survive an activity recreation in
+    // memory only. Never write them to the vault or to saved instance state.
+    val drafts = androidx.compose.runtime.mutableStateMapOf<String, String>()
     private val vault by lazy(vaultFactory)
     private val work by lazy { WorkManager.getInstance(app) }
     private val manager = app.getSystemService(NotificationManager::class.java)
@@ -84,6 +91,7 @@ internal class Reader(
     private val ui = MutableStateFlow(Screen())
     val state = ui.asStateFlow()
     private val data get() = ui.value.snapshot
+    private fun api(session: Session) = Api(session.origin, session, http)
     private val defaultLanguage: String get() {
         val locales = app.resources.configuration.locales
         return systemLanguage(List(locales.size()) { locales[it].language })
@@ -126,6 +134,7 @@ internal class Reader(
                 }
             }
         } catch (e: Exception) {
+            Log.w("Riscontro", e.diagnostic())
             if (!ui.value.ready || data.session == null) {
                 val reason = unlockProblem(e)
                 ui.update { it.copy(ready = true, problem = reason) }
@@ -154,6 +163,7 @@ internal class Reader(
 
     private fun clear(reason: Int? = null) {
         pendingExport.value = null
+        drafts.clear()
         ui.value = Screen(ready = true, problem = reason)
         debounce?.cancel()
         debounce = null
@@ -164,8 +174,10 @@ internal class Reader(
             { check(cleanup.edit().putBoolean("pending", true).commit()) },
             { manager.cancel(1) },
             { work.cancelUniqueWork("follow-ups") },
+            { work.cancelUniqueWork("morning-digest") },
             { work.cancelUniqueWork("profile-edits") },
             { work.cancelUniqueWork("edition-refresh") },
+            { check(app.listeningPreferences().edit().clear().commit()) },
             { vault.erase() }
         )
         if (cleared && attemptAll({ check(cleanup.edit().remove("pending").remove("sources_pending").commit()) })) {
@@ -231,20 +243,15 @@ internal class Reader(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                Log.w("Riscontro", e.diagnostic())
                 val error = when {
                     e is Failure && data.session != null && e.invalidatesSession() -> {
                         clear(R.string.expired)
                         ui.value.problem ?: R.string.expired
                     }
-                    e is UnsavedSnapshot -> R.string.vault_unsaved
-                    e is ResponseTooLarge -> R.string.response_too_large
-                    e is javax.net.ssl.SSLException -> R.string.connection_security
-                    e is android.content.ActivityNotFoundException -> R.string.browser_missing
-                    e is Failure -> e.messageId()
-                    e is IOException -> R.string.offline
-                    else -> R.string.invalid
+                    else -> e.messageId()
                 }
-                if (!(quietOffline && error == R.string.offline && data.edition != null))
+                if (!(quietOffline && error in quietProblems && data.edition != null))
                     ui.update { it.copy(problem = error) }
                 false
             } finally { if (foreground) ui.update { it.copy(foreground = false) } }
@@ -265,7 +272,7 @@ internal class Reader(
     }
     fun login(host: String, username: String, password: String) = action {
         check(data.session == null)
-        signedIn(Api(origin(host)).login(username, password))
+        signedIn(Api(origin(host), http = http).login(username, password))
     }
     fun browser(host: String) = action {
         check(data.session == null)
@@ -279,22 +286,29 @@ internal class Reader(
             throw e
         }
     }
-    fun callback(code: String?) = action {
+    fun dismissProblem() = ui.update { if (it.canDismissProblem()) it.copy(problem = null) else it }
+
+    // Requests sent outside the reader lock report a revoked session here.
+    fun rejected(session: Session, failure: Failure) = action(foreground = false) {
+        if (data.session == session && failure.invalidatesSession()) throw failure
+    }
+
+    fun callback(code: String?, refused: Boolean) = action {
         val pending = data.pending ?: run {
             if (data.session == null) ui.update { it.copy(problem = R.string.login_here) }
             return@action
         }
-        val now = System.currentTimeMillis()
-        if (!pending.validAt(now)) {
-            clear(R.string.login_expired)
-            return@action
+        when (val problem = pending.callbackProblem(code, refused, System.currentTimeMillis())) {
+            null -> {
+                persist(Snapshot())
+                signedIn(Api(pending.origin, http = http).exchange(requireNotNull(code), pending.verifier))
+            }
+            R.string.login_expired -> clear(problem)
+            else -> ui.update { it.copy(problem = problem) }
         }
-        require(code != null && pending.accepts(code, now))
-        persist(Snapshot())
-        signedIn(Api(pending.origin).exchange(code, pending.verifier))
     }
     private fun signedIn(session: Session) {
-        persistSession(session, { persist(it) }) { Api(it.origin, it).logout() }
+        persistSession(session, { persist(it) }) { api(it).logout() }
         scheduleEdition()
         synchronize()
     }
@@ -303,8 +317,11 @@ internal class Reader(
         val old = data.session
         clear()
         if (old != null) {
-            try { Api(old.origin, old).logout() }
-            catch (_: IOException) { ui.update { it.copy(problem = R.string.local_only) } }
+            try { api(old).logout() }
+            catch (e: IOException) {
+                // A session the server no longer knows needs no further revocation.
+                if (!(e is Failure && e.invalidatesSession())) ui.update { it.copy(problem = R.string.local_only) }
+            }
         }
     }
     @Volatile private var visible = false
@@ -353,7 +370,7 @@ internal class Reader(
         val base = candidate ?: return@withLock prepared
         val session = requireNotNull(base.session)
         val reply = runCatching {
-            val api = quietApi(session)
+            val api = api(session)
             val preferences = api.profile().existingPreferences(base, defaultLanguage)
             currentCoroutineContext().ensureActive()
             preferences?.takeIf { data.session == session }?.let { it to api.edition(it.profile.language, base) }
@@ -387,7 +404,22 @@ internal class Reader(
         synchronize()
     }
 
+    // The picker creates the file before anything is written and can also
+    // return an earlier export. Remove only a file that was still empty.
+    private fun emptyDocument(uri: android.net.Uri) = runCatching {
+        app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use {
+            it.moveToFirst() && !it.isNull(0) && it.getLong(0) == 0L
+        }
+    }.getOrNull() == true
+
+    private fun deleteDocument(uri: android.net.Uri) {
+        runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }
+    }
+
+    fun discardExport(uri: android.net.Uri) = scope.launch { if (emptyDocument(uri)) deleteDocument(uri) }
+
     fun exportSaved(request: ExportRequest, uri: android.net.Uri, done: (Boolean) -> Unit) = scope.launch {
+        val empty = emptyDocument(uri)
         var written = false
         guarded {
             val current = data
@@ -405,6 +437,7 @@ internal class Reader(
             written = true
             persist(current.copy(exportedVersions = current.recordExport(stories)))
         }
+        if (!written && empty) deleteDocument(uri)
         withContext(Dispatchers.Main) { done(written) }
     }
 
@@ -450,9 +483,13 @@ internal class Reader(
             throw failure
         }
         ui.update { it.copy(retryEdits = emptyList()) }
-        enqueueSync()
         scheduleEdits()
+        // The reader waits for the edition in the language just chosen.
+        if (pending.any { it.field == "language" } && data.missingEdition()) synchronize()
+        else enqueueSync()
     }
+    fun unsave(story: Story) = edit(*(story.aliases + story.id).map { Edit("saved", it, false) }.toTypedArray())
+
     fun saveCheckpoint(session: String, story: Story, point: Checkpoint) = action(foreground = false) {
         if (data.session?.id != session) return@action
         val updated = data.checkpoint(story, point)
@@ -490,7 +527,7 @@ internal class Reader(
                 .setInitialDelay(15, TimeUnit.SECONDS).build())
     }
 
-    suspend fun flushEdits() = guarded(foreground = false) {
+    suspend fun flushEdits() = guarded(foreground = false, quietOffline = true) {
         if (data.session != null && data.edits.isNotEmpty()) synchronize(editsOnly = true)
     }
 
@@ -499,7 +536,7 @@ internal class Reader(
         val expectedSession = data.session?.id ?: return
         debounce = scope.launch {
             delay(700)
-            guarded(foreground = false) {
+            guarded(foreground = false, quietOffline = true) {
                 if (data.session?.id == expectedSession) {
                     debounce = null
                     if (data.edits.isNotEmpty()) synchronize(editsOnly = true)
@@ -510,7 +547,7 @@ internal class Reader(
 
     private fun synchronize(editsOnly: Boolean = false, quiet: Boolean = editsOnly) {
         val session = data.session ?: return
-        val api = if (quiet) quietApi(session) else Api(session.origin, session,
+        val api = if (quiet) api(session) else Api(session.origin, session, http,
             progress = { value -> ui.update { it.copy(progress = value) } },
             active = { call ->
                 download = call
@@ -555,7 +592,7 @@ internal class Reader(
     fun budget(limit: Int, automatic: Int) = action {
         val session = data.session ?: return@action
         val edition = data.edition ?: return@action
-        val result = Api(session.origin, session).budget(limit, automatic)
+        val result = api(session).budget(limit, automatic)
         persist(data.withLocalEdition(edition.copy(budget = result)))
     }
     fun sources(muted: List<String>) = action {
@@ -565,7 +602,7 @@ internal class Reader(
         val filtered = before.excluding(muted)
         ui.update { it.copy(answer = null, preview = null, previewId = null, across = null) }
         try {
-            Api(session.origin, session).sources(muted)
+            api(session).sources(muted)
             persist(filtered)
             check(cleanup.edit().remove("sources_pending").commit())
         } catch (e: Exception) {
@@ -581,7 +618,7 @@ internal class Reader(
         val session = snapshot.session ?: return null
         val language = snapshot.editionLanguage
         val result = withContext(Dispatchers.IO) {
-            runCatching { Api(session.origin, session).saved(story, language) }.getOrNull()
+            runCatching { api(session).saved(story, language) }.getOrNull()
         } ?: return null
         if (result.version != story.version || result.receipt == null || !data.canDispatch(snapshot) ||
             data.profile.paused || data.profile.retention == 0 || snapshot.profile.clearAt != data.profile.clearAt) return null
@@ -591,28 +628,48 @@ internal class Reader(
     fun reopen(answer: Answer) = ui.update {
         if (it.busy || it.snapshot.profile.paused || it.snapshot.profile.retention == 0) it else it.finishReading(answer)
     }
+
+    // A model can take more than a minute. Hold the reader lock only to check
+    // the request and to commit its reply, so saves and follows never wait for it.
+    private fun <T> infer(requested: Snapshot, call: (Api) -> T, budget: (T) -> Budget, prepare: () -> Unit = {},
+        update: Snapshot.(T) -> Snapshot = { this }, show: (T) -> Unit): Job = ui.startGeneration {
+        scope.launch {
+            val session = requested.session ?: return@launch
+            var accepted = false
+            guarded(foreground = false) {
+                if (data.session != session) return@guarded
+                ui.update { it.copy(problem = null) }
+                require(data.canDispatch(requested))
+                prepare()
+                accepted = true
+            }
+            if (!accepted) return@launch
+            val reply = runCatching { call(api(session)) }
+            guarded(foreground = false) {
+                if (data.session != session) return@guarded
+                if (reply.exceptionOrNull() is java.io.InterruptedIOException) throw InferenceTimeout()
+                val result = reply.getOrThrow()
+                // Saves and refreshes may have replaced the edition meanwhile.
+                val spent = data.edition?.let { data.withLocalEdition(it.copy(budget = budget(result))) } ?: data
+                val current = data.canDispatch(requested)
+                persist(if (current) spent.update(result) else spent)
+                if (current) show(result)
+            }
+        }
+    }
+
     fun changes(story: Story, earlier: Cursor, token: String, show: (List<Claim>) -> Unit): Job {
         val requested = data
-        return action {
-            require(data.canDispatch(requested))
-            val session = data.session ?: return@action
-            val edition = data.edition ?: return@action
-            val result = Api(session.origin, session).changes(story, data.editionLanguage, earlier, token)
-            persist(data.withLocalEdition(edition.copy(budget = result.budget)))
+        return infer(requested, { it.changes(story, requested.editionLanguage, earlier, token) }, { it.budget }) { result ->
             scope.launch(Dispatchers.Main) { show(result.claims) }
         }
     }
     fun askAcross(question: String, token: String, days: Int = 0): Job {
         require(validQuestion(question))
         val requested = data
-        return action {
-            require(data.canDispatch(requested))
-            val session = data.session ?: return@action
-            val edition = data.edition ?: return@action
-            ui.update { it.copy(across = null) }
-            val result = Api(session.origin, session).askAcross(data.editionLanguage, question.trim(), token, days)
+        return infer(requested, { it.askAcross(requested.editionLanguage, question.trim(), token, days) }, { it.budget },
+            prepare = { ui.update { it.copy(across = null) } }) { result ->
             // Keep answers in memory only. Do not retain free-text queries or router credentials.
-            persist(data.withLocalEdition(edition.copy(budget = result.budget)))
             ui.update { it.copy(across = result) }
         }
     }
@@ -650,39 +707,43 @@ internal class Reader(
     private fun generate(story: Story, question: String?, token: String, article: ArticleRequest? = null, web: Boolean = false): Job {
         val requested = data
         val language = requested.editionLanguage
-        return ui.startGeneration {
-            action {
-                val session = data.session ?: return@action
-                val edition = data.edition ?: return@action
-                val temporary = question != null && story.id.startsWith("research-") && story.hasAiSource
-                require(!story.insufficient && data.canDispatch(requested) && (temporary || edition.events.any {
+        val temporary = question != null && story.id.startsWith("research-") && story.hasAiSource
+        val previous = ui.value.answer?.takeIf {
+            article == null && question != null && it.matches(story, language)
+        }?.turns().orEmpty().takeLast(9)
+        val id = if (requested.edition?.live == true && requested.edition.managed && web && question != null &&
+            article != null && article.sources == null && !article.quick) java.util.UUID.randomUUID() else null
+        var poll: Job? = null
+        return infer(requested, { it.generate(story, language, question, token, readingOptions(article, previous, web), id) }, { it.budget },
+            prepare = {
+                val edition = requireNotNull(data.edition)
+                require(!story.insufficient && (temporary || edition.events.any {
                     it.id == story.id && it.version == story.version && (!edition.live || it.hasAiSource)
                 }))
-                val previous = ui.value.answer?.takeIf {
-                    article == null && question != null && it.matches(story, language)
-                }?.turns().orEmpty().takeLast(9)
-                val api = Api(session.origin, session)
-                val id = if (edition.live && edition.managed && web && question != null &&
-                    article != null && article.sources == null && !article.quick) java.util.UUID.randomUUID() else null
-                val poll = id?.let {
-                    ui.update { state -> state.copy(previewId = it, preview = null) }
-                    watchReading(api, it, story, language, requireNotNull(question))
+                if (id != null) {
+                    ui.update { it.copy(previewId = id, preview = null) }
+                    poll = watchReading(api(requireNotNull(requested.session)), id, story, language, requireNotNull(question))
                 }
-                try {
-                    val result = api.generate(story, language, question, token,
-                        readingOptions(article, previous, web), id)
-                    val events = edition.events.map {
-                        if (it.id == story.id && question == null) it.copy(claims = result.claims) else it
-                    }
-                    val next = data.withLocalEdition(edition.copy(budget = result.budget, events = events))
-                    persist(if (!temporary && !result.insufficient && article != null && result.claims.isNotEmpty()) next.learnStyle(story, article) else next)
-                    ui.update { if (question == null) it else it.finishReading(Answer(story.id, story.version, language, question, result.claims, previous, result.background.takeIf { web && !(temporary && article != null && it.isEmpty()) },
-                        result.reading_fallback, result.source_reading, article = article != null,
-                        sections = result.sections, coverage = result.coverage, insufficient = result.insufficient, receipt = result.receipt)) }
-                } finally {
-                    poll?.cancel()
-                    if (id != null) ui.update { if (it.previewId == id) it.copy(previewId = null, preview = null) else it }
-                }
+            },
+            update = { result ->
+                val next = if (question != null || edition == null) this else copy(edition = edition.copy(events = edition.events.map {
+                    if (it.id == story.id && it.version == story.version) it.copy(claims = result.claims) else it
+                }))
+                if (!temporary && !result.insufficient && article != null && result.claims.isNotEmpty()) next.learnStyle(story, article) else next
+            }) { result ->
+            // The page may still show the version that was asked about while a newer edition waits.
+            if (!temporary && ui.value.displayed().snapshot.edition?.events.orEmpty().none { it.id == story.id && it.version == story.version })
+                throw Failure(409, "stale")
+            if (question != null) ui.update {
+                it.finishReading(Answer(story.id, story.version, language, question, result.claims, previous,
+                    result.background.takeIf { web && !(temporary && article != null && it.isEmpty()) },
+                    result.reading_fallback, result.source_reading, article = article != null,
+                    sections = result.sections, coverage = result.coverage, insufficient = result.insufficient, receipt = result.receipt))
+            }
+        }.also { job ->
+            job.invokeOnCompletion {
+                poll?.cancel()
+                if (id != null) ui.update { if (it.previewId == id) it.copy(previewId = null, preview = null) else it }
             }
         }
     }
@@ -695,8 +756,12 @@ internal class Reader(
     }
 
     fun quiet(hours: QuietHours) = action {
-        if (data.session != null && hours.start in 0..23 && hours.end in 0..23 && hours.start != hours.end)
+        if (data.session != null && hours.start in 0..23 && hours.end in 0..23 && hours.start != hours.end) {
             persist(data.copy(quiet = hours))
+            // A digest already waiting follows the new hours, or leaves now if they are over.
+            if (digestStates().any { !it.isFinished })
+                enqueueDigest(hours.delayUntilEnd(java.time.ZonedDateTime.now()) ?: 0L, ExistingWorkPolicy.REPLACE)
+        }
     }
 
     fun notify(enabled: Boolean) = action {
@@ -768,15 +833,23 @@ internal class Reader(
 
     private fun deferDigest(): Boolean {
         val delay = data.quiet.delayUntilEnd(java.time.ZonedDateTime.now()) ?: return false
+        // The digest itself can be what is running now. KEEP would then ignore the new time.
+        val rerun = digestStates().filterNot { it.isFinished }.let { it.isNotEmpty() && it.all { state -> state == WorkInfo.State.RUNNING } }
+        enqueueDigest(delay, if (rerun) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP)
+        return true
+    }
+
+    private fun digestStates() = work.getWorkInfosForUniqueWork("morning-digest").get().map { it.state }
+
+    private fun enqueueDigest(delay: Long, policy: ExistingWorkPolicy) {
         val request = OneTimeWorkRequestBuilder<RefreshWorker>()
             .setInitialDelay(delay, TimeUnit.MILLISECONDS)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
-        work.enqueueUniqueWork("morning-digest", ExistingWorkPolicy.KEEP, request)
-        return true
+        work.enqueueUniqueWork("morning-digest", policy, request)
     }
 
-    suspend fun background() = guarded(foreground = false) {
+    suspend fun background() = guarded(foreground = false, quietOffline = true) {
         if (!data.notifications || data.session == null) return@guarded
         if (deferDigest()) return@guarded
         if (data.needsRefresh(System.currentTimeMillis()) || data.missingEdition())

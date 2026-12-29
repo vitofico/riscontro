@@ -6,6 +6,7 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 static WORK: Semaphore = Semaphore::const_new(3);
+const WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub fn username(raw: &str) -> Result<String> {
     let s = raw.trim();
@@ -23,7 +24,11 @@ pub fn username(raw: &str) -> Result<String> {
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let permit = WORK.try_acquire().map_err(|_| Error("rate_limited"))?;
+    // The sign-in throttles already bound how many requests can wait here.
+    let permit = tokio::time::timeout(WAIT, WORK.acquire())
+        .await
+        .map_err(|_| Error("unavailable"))?
+        .map_err(|_| Error("unavailable"))?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         work()
@@ -78,5 +83,14 @@ mod tests {
         assert!(verify(p, a.clone()).await.is_ok());
         assert!(verify("A wrong password".into(), a).await.is_err());
         assert!(hash("tiny".into()).await.is_err());
+    }
+    #[tokio::test]
+    async fn simultaneous_sign_ins_wait_for_a_free_slot() {
+        let p = "A long passphrase".to_string();
+        let stored = hash(p.clone()).await.unwrap();
+        let check = |p: &str| verify(p.into(), stored.clone());
+        let (a, b, c, d) = tokio::join!(check(&p), check(&p), check(&p), check("Not this one"));
+        assert!(a.is_ok() && b.is_ok() && c.is_ok());
+        assert!(matches!(d, Err(Error("credentials"))));
     }
 }

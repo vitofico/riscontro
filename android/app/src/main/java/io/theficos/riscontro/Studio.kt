@@ -5,15 +5,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+@Composable
+internal fun ChoiceItem(label: String, current: Boolean, enabled: Boolean = true, pick: () -> Unit) {
+    DropdownMenuItem({ Text(label) }, pick, Modifier.semantics { role = Role.RadioButton; selected = current },
+        trailingIcon = { if (current) Text("✓", Modifier.clearAndSetSemantics {}) }, enabled = enabled)
+}
 
 @Composable
 internal fun StudioMenu(label: String, choices: Map<String,String>, value: String,
@@ -26,8 +32,7 @@ internal fun StudioMenu(label: String, choices: Map<String,String>, value: Strin
         }
         DropdownMenu(open, { open = false }) {
             choices.forEach { (id, name) ->
-                DropdownMenuItem(text = { Text(if (id == value) "✓ $name" else name) },
-                    onClick = { open = false; change(id) })
+                ChoiceItem(name, id == value) { open = false; change(id) }
             }
         }
     }
@@ -178,16 +183,18 @@ private fun ArticleParagraph(claim: Claim, references: Map<String,Source>, actio
 @Composable
 internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, actions: PassageActions?,
     sections: List<ReadingSection>, reports: List<Source>, extras: SourceExtras?,
+    query: String, search: (String) -> Unit,
     readingArea: ReadingArea?, followUp: @Composable () -> Unit, reset: @Composable () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf("all") }
-    var source by remember { mutableStateOf("") }
-    var marked by remember { mutableStateOf(setOf<Int>()) }
-    var focus by remember { mutableStateOf(false) }
-    var large by remember { mutableStateOf(false) }
-    var space by remember { mutableStateOf(false) }
-    var page by remember(query,filter,source) { mutableIntStateOf(0) }
+    // Saved because the list disposes the reading once it leaves the screen.
+    // The caller keys this function by answer.
+    var open by rememberSaveable { mutableStateOf(false) }
+    var filter by rememberSaveable { mutableStateOf("all") }
+    var source by rememberSaveable { mutableStateOf("") }
+    var marked by rememberSaveable(stateSaver = setSaver<Int>()) { mutableStateOf(emptySet()) }
+    var focus by rememberSaveable { mutableStateOf(false) }
+    var large by rememberSaveable { mutableStateOf(false) }
+    var space by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable(query,filter,source) { mutableIntStateOf(0) }
     val matches = matchingParagraphs(claims, query, filter, marked, source)
     val pos = page.coerceIn(0, matches.lastIndex.coerceAtLeast(0))
     val shown = if (focus) matches.drop(pos).take(1) else matches
@@ -200,7 +207,7 @@ internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, 
     val ids = remember(all, references) { all.citationOrder(references) }
     var cited by remember { mutableStateOf<Claim?>(null) }
     if (matches.size < claims.size || query.isNotEmpty() || source.isNotEmpty() || filter != "all") {
-        TextButton({ query = ""; filter = "all"; source = "" }) {
+        TextButton({ search(""); filter = "all"; source = "" }) {
             Text(tr(R.string.studio_clear) + " · ${matches.size}/${claims.size}")
         }
     }
@@ -241,14 +248,14 @@ internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, 
         }
     }
     if (!focus && context.isNotEmpty()) {
-        var more by remember { mutableStateOf(false) }
+        var more by rememberSaveable { mutableStateOf(false) }
         if (context.size > 3) TextButton({ more = !more }, Modifier.fillMaxWidth().expandedState(more)) {
             Text(tr(R.string.read_context) + " · " + context.size, Modifier.weight(1f))
             DisclosureMark(more)
         }
         if (context.size <= 3 || more) context.forEachIndexed { index, section ->
             key(index) {
-                var expanded by remember { mutableStateOf(false) }
+                var expanded by rememberSaveable { mutableStateOf(false) }
                 HorizontalDivider()
                 TextButton({ expanded = !expanded }, Modifier.fillMaxWidth().heightIn(min = 48.dp).expandedState(expanded)) {
                     Text(section.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -275,7 +282,7 @@ internal fun StudioReading(claims: List<Claim>, references: Map<String,Source>, 
         }
     }
     if (open) {
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+        OutlinedTextField(query, search, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text(tr(R.string.studio_find)) })
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((id,label) in listOf("all" to R.string.studio_all, "figures" to R.string.studio_figures,

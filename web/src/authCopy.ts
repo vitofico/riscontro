@@ -177,6 +177,13 @@ const words = {
     "Échec de la synchronisation. Réessayez avant de partir pour ne pas perdre vos modifications.",
     "Synchronisierung fehlgeschlagen. Versuchen Sie es vor dem Verlassen erneut, um Änderungen zu behalten.",
   ],
+  unsaved: [
+    "Le ultime modifiche a salvati, seguiti o preferenze non sono ancora nel tuo account. Se esci ora le perdi. Uscire comunque?",
+    "Your latest changes to saved stories, follows or preferences are not in your account yet. Signing out now loses them. Sign out anyway?",
+    "Los últimos cambios en guardados, seguimientos o preferencias aún no están en tu cuenta. Si cierras sesión ahora, los perderás. ¿Cerrar sesión de todos modos?",
+    "Vos derniers changements de favoris, de suivis ou de préférences ne sont pas encore dans votre compte. Vous les perdrez en vous déconnectant. Se déconnecter quand même ?",
+    "Ihre letzten Änderungen an Lesezeichen, verfolgten Themen oder Einstellungen sind noch nicht in Ihrem Konto. Beim Abmelden gehen sie verloren. Trotzdem abmelden?",
+  ],
   syncing: [
     "Sincronizzazione…",
     "Syncing…",
@@ -211,6 +218,20 @@ const words = {
     "Comprueba tu nombre de usuario y contraseña.",
     "Vérifiez votre nom d’utilisateur et votre mot de passe.",
     "Prüfen Sie Benutzernamen und Passwort.",
+  ],
+  wrongPassword: [
+    "La password attuale non è corretta.",
+    "The current password is not correct.",
+    "La contraseña actual no es correcta.",
+    "Le mot de passe actuel est incorrect.",
+    "Das aktuelle Passwort ist nicht korrekt.",
+  ],
+  requestFailed: [
+    "Richiesta non riuscita. Riprova.",
+    "The request failed. Please try again.",
+    "No se ha podido completar la solicitud. Vuelve a intentarlo.",
+    "La requête a échoué. Réessayez.",
+    "Anfrage fehlgeschlagen. Versuchen Sie es erneut.",
   ],
   invalid: [
     "Verifica i dati inseriti.",
@@ -265,11 +286,13 @@ const words = {
 export type AuthLabel = keyof typeof words;
 export const authText = (lang: Language) => (k: AuthLabel) =>
   words[k][{ it: 0, en: 1, es: 2, fr: 3, de: 4 }[lang]];
-export function authFailure(error: unknown): AuthLabel {
+/** Inside the account sheet the reader is signed in and types only a password. */
+export function authFailure(error: unknown, signedIn = false): AuthLabel {
   const message = error instanceof Error ? error.message : "";
   switch (message) {
-    case "invalid":
     case "credentials":
+      return signedIn ? "wrongPassword" : message;
+    case "invalid":
     case "rate_limited":
     case "taken":
     case "expired":
@@ -277,6 +300,6 @@ export function authFailure(error: unknown): AuthLabel {
     case "denied":
       return message;
     default:
-      return "unavailable";
+      return signedIn ? "requestFailed" : "unavailable";
   }
 }

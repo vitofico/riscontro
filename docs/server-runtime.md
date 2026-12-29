@@ -60,6 +60,8 @@ probe interval for the orchestrator to notice this change.
 
 On TERM or interrupt the server stops accepting requests and scheduled
 work, then allows up to 20 seconds for existing HTTP requests and scheduled
-work to finish. Allow a longer termination grace period. A model dispatch
+work to finish. An AI request whose reader disconnects continues and stores
+its result, so that repeating the request costs nothing. A shutdown does not
+wait for it. Allow a longer termination grace period. A model dispatch
 interrupted at the deadline can retain a pending debit. Reconcile such a
 debit before a manual retry.

@@ -12,7 +12,7 @@ import { AppearanceControl } from "./AppearanceControl";
 import { Artwork } from "./Artwork";
 import { translate } from "./i18n";
 import { authText, authFailure, type AuthLabel } from "./authCopy";
-import type { Language } from "./data";
+import { dateTime, type Language } from "./data";
 import {
   client,
   providerAddress,
@@ -22,7 +22,7 @@ import {
   type Requester,
   type Session,
 } from "./session";
-import { fetchProfile, local, isLanguage, type AccountSync } from "./sync";
+import { fetchProfile, local, readingLanguage, type AccountSync } from "./sync";
 import "./account.css";
 
 type Active = {
@@ -53,8 +53,7 @@ export function AuthGate({
 }: {
   children: (access: Access) => ReactNode;
 }) {
-  const saved = local(publicLanguage);
-  const [lang, change] = useState<Language>(isLanguage(saved) ? saved : "it");
+  const [lang, change] = useState<Language>(() => readingLanguage(local(publicLanguage)));
   const [issue, setIssue] = useState<AuthLabel | undefined>(routeError);
   const [active, setActive] = useState<Active>();
   const [failed, fail] = useState(false);
@@ -82,7 +81,10 @@ export function AuthGate({
       history.replaceState(null, "", "/");
       reset();
     }
+    let loading = false;
     async function load() {
+      if (loading) return;
+      loading = true;
       try {
         const session = await query<Session>("auth/session");
         if (
@@ -97,14 +99,18 @@ export function AuthGate({
           : undefined;
         if (ctrl.signal.aborted) return;
         loaded = session;
+        fail(false);
         setActive({ session, account, api });
       } catch {
         if (!ctrl.signal.aborted) fail(true);
+      } finally {
+        loading = false;
       }
     }
     let checking = false;
     async function check() {
-      if (!loaded || document.hidden || checking || ctrl.signal.aborted) return;
+      if (document.hidden || checking || ctrl.signal.aborted) return;
+      if (!loaded) return load();
       checking = true;
       try {
         const now = await query<Session>("auth/session");
@@ -114,8 +120,10 @@ export function AuthGate({
           now.user?.id !== loaded.user?.id
         )
           expire();
-      } catch {
-        if (!ctrl.signal.aborted && loaded.user) expire();
+      } catch (error) {
+        // A failed connection says nothing about the session. Keep the page.
+        if (loaded.user && error instanceof Error && ["session", "identity_changed"].includes(error.message))
+          expire();
       } finally {
         checking = false;
       }
@@ -299,7 +307,8 @@ function Login({
             event.preventDefault();
             if (busy) return;
             reveal(false);
-            const fields = new FormData(event.currentTarget);
+            const form = event.currentTarget;
+            const fields = new FormData(form);
             const username = String(fields.get("username")).trim();
             const password = String(fields.get("password"));
             if (!username) {
@@ -333,8 +342,16 @@ function Login({
               if (!reply.user) throw new Error("credentials");
               enter();
             } catch (e) {
-              setError(authFailure(e));
+              const failure = authFailure(e);
+              setError(failure);
               setBusy(false);
+              if (failure === "credentials" || failure === "taken") {
+                const field = form.querySelector<HTMLInputElement>(
+                  failure === "taken" ? "[name=username]" : "[name=password]",
+                );
+                field?.focus();
+                field?.select();
+              }
             }
           }}
         >
@@ -373,8 +390,8 @@ function Login({
               name="password"
               required
               readOnly={busy}
-              aria-describedby={create ? "signup-help" : undefined}
-              aria-invalid={error === "passwordHelp"}
+              aria-describedby={error === "credentials" ? "login-error" : create ? "signup-help" : undefined}
+              aria-invalid={error === "passwordHelp" || error === "credentials"}
               onChange={() => {
                 if (error === "passwordHelp" || error === "mismatch" || error === "credentials")
                   setError(undefined);
@@ -440,13 +457,13 @@ export function AccountButton({
   lang,
   access,
   syncing,acknowledged,
-  failed,
+  failed, unsaved, retry,
   importData,
 }: {
   lang: Language;
   access: Access;
   syncing: boolean; acknowledged?:number;
-  failed: boolean;
+  failed: boolean; unsaved: boolean; retry: () => void;
   openRef: React.Ref<() => void>;
   importData?: () => void;
 }) {
@@ -460,6 +477,13 @@ export function AccountButton({
   const [busy, setBusy] = useState(false);
   const [message, show] = useState<AuthLabel>();
   const [error, setError] = useState<AuthLabel>();
+  // The part of the sheet whose control ran last also shows its outcome.
+  const [place, setPlace] = useState<"account" | "sessions" | "link" | "password">("account");
+  const rejected = error === "wrongPassword" ? place : undefined;
+  const outcome = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    outcome.current?.scrollIntoView({ block: "nearest" });
+  }, [error, message, place]);
   const a = authText(lang),
     t = translate(lang);
   const { api, session, end } = access;
@@ -471,18 +495,32 @@ export function AccountButton({
   }
   useImperativeHandle(openRef, () => showPanel);
   if (!user) return null;
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<void>, from: typeof place = "account") {
     if (busy) return;
     setBusy(true);
+    setPlace(from);
     show(undefined);
     setError(undefined);
     try {
       await action();
     } catch (error) {
-      setError(authFailure(error));
+      const failure = authFailure(error, true);
+      setError(failure);
+      return failure;
     } finally {
       setBusy(false);
     }
+  }
+  function correct(form: HTMLFormElement, name: string, failure?: AuthLabel) {
+    const field = form.querySelector<HTMLInputElement>(`[name=${name}]`);
+    if (failure !== "wrongPassword" || !field) return;
+    field.value = "";
+    field.focus();
+  }
+  function result(from: typeof place) {
+    if (from !== place) return;
+    if (error) return <p ref={outcome} id="account-error" className="alert" role="alert">{a(error)}</p>;
+    if (message) return <p ref={outcome} className="notice" role="status">{a(message)}</p>;
   }
   async function refresh() {
     setSessionState("loading");
@@ -534,28 +572,24 @@ export function AccountButton({
         </div>
         <small>{a("syncNote")}</small>
         <small>{({en:"Up to 500 recent reading records sync. Older stories may appear unread.",it:"Si sincronizzano fino a 500 letture recenti. Le notizie precedenti possono apparire non lette.",es:"Se sincronizan hasta 500 lecturas. Las anteriores pueden aparecer sin leer.",fr:"Jusqu’à 500 lectures sont synchronisées. Les précédentes peuvent apparaître non lues.",de:"Bis zu 500 Leseeinträge werden synchronisiert. Ältere Artikel können ungelesen erscheinen."})[lang]}</small>
-        {acknowledged && <small>{({en:"Last confirmed",it:"Ultima conferma",es:"Última confirmación",fr:"Dernière confirmation",de:"Zuletzt bestätigt"})[lang]} · {new Date(acknowledged).toLocaleString(lang)}</small>}
-        {failed && <p className="alert" role="alert">{a("syncError")}</p>}
+        {acknowledged && <small>{({en:"Last confirmed",it:"Ultima conferma",es:"Última confirmación",fr:"Dernière confirmation",de:"Zuletzt bestätigt"})[lang]} · {dateTime(acknowledged, lang)}</small>}
+        {failed && (
+          <p className="sync-warning" role="alert">
+            {a("syncError")} <button disabled={syncing} onClick={retry}>{t("retry")}</button>
+          </p>
+        )}
         {syncing && <small role="status">{a("syncing")}</small>}
-        {error && (
-          <p id="account-error" className="alert" role="alert">
-            {a(error)}
-          </p>
-        )}
-        {message && (
-          <p className="notice" role="status">
-            {a(message)}
-          </p>
-        )}
+        {result("account")}
         <button
           className="exit"
           disabled={busy || syncing}
-          onClick={() =>
-            run(async () => {
+          onClick={() => {
+            if (unsaved && !window.confirm(a("unsaved"))) return;
+            void run(async () => {
               await api("auth/logout", {});
               end();
-            })
-          }
+            });
+          }}
         >
           <LogOut size={15} />
           {a("exit")}
@@ -568,6 +602,7 @@ export function AccountButton({
           {sessionState === "ready" && a("sessions") + " · " + devices.length}
         </small>
         {sessionState === "failed" && <p role="alert">{a("sessionFailure")}</p>}
+        {result("sessions")}
         <button disabled={busy} onClick={() => void run(refresh)}>
           {t("refresh")}
         </button>
@@ -576,9 +611,9 @@ export function AccountButton({
             <Monitor size={18} />
             <div>
               {d.method === "oidc" ? "Authentik" : a("password")} ·{" "}
-              {new Date(d.created).toLocaleString(lang)}
+              {dateTime(d.created, lang)}
               <small>
-                {a("expires")} · {new Date(d.expires).toLocaleString(lang)}
+                {a("expires")} · {dateTime(d.expires, lang)}
               </small>
             </div>
             {d.id === user.session ? (
@@ -590,7 +625,7 @@ export function AccountButton({
                   a("revoke"),
                   index + 1,
                   d.method === "oidc" ? "Authentik" : a("password"),
-                  new Date(d.created).toLocaleString(lang),
+                  dateTime(d.created, lang),
                 ].join(" · ")}
                 onClick={() =>
                   run(async () => {
@@ -599,7 +634,7 @@ export function AccountButton({
                     show("revoked");
                     sessionsHeading.current?.focus();
                     await refresh();
-                  })
+                  }, "sessions")
                 }
               >
                 {a("revoke")}
@@ -617,21 +652,25 @@ export function AccountButton({
                     event.preventDefault();
                     const form = event.currentTarget;
                     const password = String(new FormData(form).get("password"));
-                    form.reset();
                     void run(async () => {
-                      const result = await api<{ url: string }>("auth/link", {
+                      const { url } = await api<{ url: string }>("auth/link", {
                         password,
                       });
-                      location.assign(providerAddress(result.url));
-                    });
+                      const address = providerAddress(url);
+                      form.reset();
+                      location.assign(address);
+                    }, "link").then((failure) => correct(form, "password", failure));
                   }}
                 >
+                  {result("link")}
                   <label>
                     {a("currentPassword")}
                     <input
                       type="password"
                       required
                       name="password"
+                      aria-invalid={rejected === "link"}
+                      aria-describedby={rejected === "link" ? "account-error" : undefined}
                       autoComplete="current-password"
                     />
                   </label>
@@ -650,6 +689,7 @@ export function AccountButton({
                   const data = new FormData(form);
                   const current = String(data.get("current"));
                   const password = String(data.get("password"));
+                  setPlace("password");
                   if (!strongEnough(password)) {
                     setError("passwordHelp");
                     form
@@ -664,23 +704,26 @@ export function AccountButton({
                       ?.focus();
                     return;
                   }
-                  form.reset();
                   void run(async () => {
                     await api("auth/password", { current, password });
+                    form.reset();
                     list((old) =>
                       old.filter((device) => device.id === user.session),
                     );
                     show("changed");
                     await refresh();
-                  });
+                  }, "password").then((failure) => correct(form, "current", failure));
                 }}
               >
+                {result("password")}
                 <label>
                   {a("currentPassword")}
                   <input
                     type="password"
                     required
                     name="current"
+                    aria-invalid={rejected === "password"}
+                    aria-describedby={rejected === "password" ? "account-error" : undefined}
                     autoComplete="current-password"
                   />
                 </label>

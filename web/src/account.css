@@ -14,7 +14,7 @@
   padding: clamp(38px, 7vh, 105px) 2%;
 }
 .signin .welcome h1 {
-  font: 520 clamp(46px, 5vw, 79px)/1.01 var(--serif);
+  font: 520 clamp(2.875rem, 5vw, 4.9375rem)/1.01 var(--serif);
   letter-spacing: -0.042em;
   margin: 20px 0;
   max-width: 13em;
@@ -39,13 +39,13 @@
   box-shadow: 0 12px 35px rgb(var(--shadow) / 0.06);
 }
 .signin .sheet h2 {
-  font-size: 32px;
+  font-size: 2rem;
   margin: 0 0 22px;
 }
 .signin footer {
   border-top: 1px solid var(--rule);
   padding: 18px 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--fade);
 }
 .signin .primary,
@@ -57,7 +57,7 @@
   width: 100%;
   min-height: 45px;
   font-weight: 650;
-  font-size: 15px;
+  font-size: 0.9375rem;
 }
 .signin .oidc {
   border: 1px solid var(--green);
@@ -69,7 +69,7 @@
   background: var(--mint);
 }
 .signin input {
-  font-size: 16px;
+  font-size: 1rem;
 }
 .signin .sheet .reveal-password {
   display: flex;
@@ -90,7 +90,7 @@
   gap: 12px;
   align-items: center;
   color: var(--fade);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 .signin .divider::before,
 .signin .divider::after {
@@ -105,7 +105,7 @@
 .signin .sheet button.switch {
   margin: 20px auto 0;
   color: var(--green);
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -123,7 +123,7 @@
   gap: 12px;
   padding: 16px 0;
   border-bottom: 1px solid var(--rule);
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 .account-sheet .device div {
   flex: 1;
@@ -135,7 +135,7 @@
 .account-sheet .exit,
 .account-sheet .device button {
   color: var(--danger);
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 .account-sheet .exit {
@@ -153,7 +153,7 @@
 .sync-warning {
   padding: 12px 0;
   color: var(--danger);
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 .sync-warning button {
   font-weight: 600;
@@ -168,11 +168,11 @@
     margin: auto;
   }
   .signin .welcome h1 {
-    font-size: 37px;
+    font-size: 2.3125rem;
     margin: 12px 0;
   }
   .signin .welcome p {
-    font-size: 14px;
+    font-size: 0.875rem;
   }
   .signin .welcome .banner {
     margin-top: 16px;

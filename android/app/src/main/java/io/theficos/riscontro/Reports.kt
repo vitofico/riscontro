@@ -58,7 +58,7 @@ internal fun ReportTools(
                         { Text(tr(R.string.reports_all)) })
                     languages.forEach { lang ->
                         FilterChip(filter.language == lang, { update(filter.copy(language = lang)) },
-                            { Text(lang.uppercase()) })
+                            { Text(languageName(lang)) })
                     }
                 }
                 FilterChip(filter.only, { update(filter.copy(only = !filter.only)) },

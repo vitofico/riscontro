@@ -67,20 +67,30 @@ pub(crate) fn anchored(passage: &str, quote: &str) -> bool {
         if before.trim_end().ends_with(['“', '«', '"', '„'])
             && !prefix.is_empty()
             && prefix.rsplit(['.', '!', '?']).next().is_some_and(|s| {
-                s.split_whitespace().any(|w| {
-                    matches!(
-                        w.to_lowercase().as_str(),
-                        "said"
-                            | "says"
-                            | "dijo"
-                            | "disse"
-                            | "detto"
-                            | "dichiarato"
-                            | "dit"
-                            | "erklart"
-                            | "sagte"
-                    )
-                })
+                crate::live::normalized_title(s)
+                    .split(|c: char| !c.is_alphabetic())
+                    .any(|w| {
+                        matches!(
+                            w,
+                            "said"
+                                | "says"
+                                | "dijo"
+                                | "afirmo"
+                                | "declaro"
+                                | "disse"
+                                | "detto"
+                                | "dichiara"
+                                | "dichiarato"
+                                | "afferma"
+                                | "dit"
+                                | "declare"
+                                | "affirme"
+                                | "erklart"
+                                | "erklarte"
+                                | "sagt"
+                                | "sagte"
+                        )
+                    })
             })
         {
             return false;
@@ -315,6 +325,19 @@ fn keep_introduced_speech_attributed() {
     let statement = "The minister quoted her opponent, who said: “We should resign.”";
     assert!(!anchored(statement, "We should resign."));
     assert!(anchored(statement, statement));
+    for (statement, bare) in [
+        (
+            "Der Minister erklärte: „Wir treten zurück.“",
+            "Wir treten zurück.",
+        ),
+        (
+            "Le ministre a déclaré : « Nous démissionnons. »",
+            "Nous démissionnons.",
+        ),
+    ] {
+        assert!(!anchored(statement, bare), "{statement}");
+        assert!(anchored(statement, statement));
+    }
 }
 
 /// Reference material may describe procedures, but it cannot document a fresh vote.

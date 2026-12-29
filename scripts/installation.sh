@@ -20,4 +20,12 @@ else
   echo "Reader unavailable"
   status=1
 fi
+# Says nothing when local translation is off.
+"${compose[@]}" exec -T app python -c "import os, socket, sys
+if os.getenv('RISCONTRO_LOCAL_TRANSLATION') == 'true':
+    try:
+        socket.create_connection(('127.0.0.1', 53941), 4).close()
+    except OSError:
+        sys.exit('Translation unavailable')
+    print('Translation available')" || status=1
 exit "$status"

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.NotificationManager
 import android.provider.Settings as AndroidSettings
 import androidx.compose.runtime.saveable.rememberSaveable
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.content.res.Resources
@@ -23,6 +24,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -55,14 +57,18 @@ internal fun ReaderLanguage(language: String, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val resources = remember(context, configuration, language) {
-        val chosen = language.takeIf { it in languages } ?: systemLanguage(
-            List(configuration.locales.size()) { configuration.locales[it].language })
+        val device = List(configuration.locales.size()) { configuration.locales[it] }
+        val chosen = language.takeIf { it in languages } ?: systemLanguage(device.map { it.language })
         context.createConfigurationContext(
-            Configuration(configuration).apply { setLocale(Locale.forLanguageTag(chosen)) }
+            Configuration(configuration).apply { setLocale(regionalLocale(chosen, device)) }
         ).resources
     }
     CompositionLocalProvider(LocalReaderResources provides resources, content = content)
 }
+
+// Keep the phone's region for the chosen language, so dates and clock times stay familiar.
+internal fun regionalLocale(language: String, device: List<Locale>): Locale =
+    device.firstOrNull { it.language == language } ?: Locale.forLanguageTag(language)
 
 @Composable
 internal fun tr(@StringRes id: Int, vararg args: Any): String {
@@ -77,7 +83,8 @@ class MainActivity : ComponentActivity() {
         val started = android.os.SystemClock.elapsedRealtime()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handle(intent)
+        // Android delivers the launch intent again when it restores the activity.
+        if (savedInstanceState == null) handle(intent)
         setContent {
             val screen by reader.state.collectAsStateWithLifecycle()
             LaunchedEffect(Unit) {
@@ -91,40 +98,7 @@ class MainActivity : ComponentActivity() {
             ReaderLanguage(if (screen.snapshot.followSystem == true) "" else screen.snapshot.profile.language) {
                 ReaderTheme {
                     Surface(Modifier.fillMaxSize()) {
-                        Column(Modifier.safeDrawingPadding().imePadding()) {
-                            val percent = screen.progress
-                            if (percent != null && screen.foreground) {
-                                if (percent < 0) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
-                                else LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
-                                    liveRegion = LiveRegionMode.Polite
-                                    progressBarRangeInfo = ProgressBarRangeInfo((percent.coerceIn(0,100) / 25) * .25f, 0f..1f, 3)
-                                })
-                                TextButton({ reader.stopDownload() }) {
-                                    Text(tr(R.string.cancel_transfer) + if (percent < 0) "" else " · $percent%")
-                                }
-                            } else if (screen.busy || !screen.ready) LinearProgressIndicator(Modifier.fillMaxWidth())
-                            screen.problem?.let {
-                                Text(tr(it), Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                                    color = MaterialTheme.colorScheme.error)
-                            }
-                            if (screen.retryEdits.isNotEmpty() && screen.snapshot.session != null) {
-                                Button({ reader.edit() }, enabled = !screen.busy, modifier = Modifier.padding(horizontal = 16.dp)) {
-                                    Text(tr(R.string.retry_preferences))
-                                }
-                            }
-                            if (screen.ready) key(screen.snapshot.session?.id) {
-                                if (screen.locked) {
-                                    var reset by remember { mutableStateOf(false) }
-                                    if (reset) ConfirmAction(R.string.erase_warning, R.string.reset_device, { reset = false }) {
-                                        reset = false
-                                        reader.eraseUnavailable()
-                                    }
-                                    Button({ reader.retryUnlock() }, enabled = !screen.busy) { Text(tr(R.string.unlock_retry)) }
-                                    TextButton({ reset = true }, enabled = !screen.busy) { Text(tr(R.string.reset_device)) }
-                                } else if (screen.snapshot.session == null) SignIn(reader, screen)
-                                else Newspaper(reader, screen, inbox) { inbox = 0 }
-                            }
-                        }
+                        ReaderPage(reader, screen, inbox) { inbox = 0 }
                     }
                 }
             }
@@ -158,8 +132,41 @@ class MainActivity : ComponentActivity() {
         val uri = intent.data ?: return
         if (intent.action == Intent.ACTION_VIEW && uri.scheme == "riscontro" &&
             uri.encodedAuthority == "auth" && uri.path == "/callback") {
-            reader.callback(uri.getQueryParameters("code").singleOrNull())
+            reader.callback(uri.getQueryParameters("code").singleOrNull(), uri.getQueryParameters("error").isNotEmpty())
             intent.data = null
+        }
+    }
+}
+
+@Composable
+internal fun ReaderPage(reader: Reader, screen: Screen, inbox: Int, delivered: () -> Unit) {
+    Column(Modifier.safeDrawingPadding().imePadding()) {
+        screen.problem?.let { ProblemBanner(it, reader::dismissProblem.takeIf { screen.canDismissProblem() }) }
+        if (screen.retryEdits.isNotEmpty() && screen.snapshot.session != null) {
+            Button({ reader.edit() }, enabled = !screen.busy, modifier = Modifier.padding(horizontal = 16.dp)) {
+                Text(tr(R.string.retry_preferences))
+            }
+        }
+        Box(Modifier.weight(1f)) {
+            if (screen.ready) key(screen.snapshot.session?.id) {
+                Column(Modifier.fillMaxSize()) {
+                    if (screen.locked) LockedStorage(reader, screen.busy)
+                    else if (screen.snapshot.session == null) SignIn(reader, screen)
+                    else Newspaper(reader, screen, inbox, delivered)
+                }
+            }
+            // Progress floats over the page. An inserted row would move the text under the reader's finger.
+            val percent = screen.progress
+            if (percent != null && screen.foreground) {
+                if (percent < 0) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
+                else LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
+                    liveRegion = LiveRegionMode.Polite
+                    progressBarRangeInfo = ProgressBarRangeInfo((percent.coerceIn(0,100) / 25) * .25f, 0f..1f, 3)
+                })
+                FilledTonalButton({ reader.stopDownload() }, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)) {
+                    Text(tr(R.string.cancel_transfer) + if (percent < 0) "" else " · $percent%")
+                }
+            } else if (screen.busy || !screen.ready) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
 }
@@ -170,6 +177,35 @@ private fun Masthead() {
         Image(painterResource(R.drawable.mark), null, Modifier.size(32.dp))
         Spacer(Modifier.width(8.dp))
         Text("Riscontro", style = MaterialTheme.typography.headlineMedium)
+    }
+}
+
+@Composable
+internal fun ProblemBanner(problem: Int, dismiss: (() -> Unit)?) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(tr(problem), Modifier.weight(1f).padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            color = MaterialTheme.colorScheme.error)
+        if (dismiss != null) ClearButton(R.string.dismiss_problem, clear = dismiss)
+        else Spacer(Modifier.width(16.dp))
+    }
+}
+
+@Composable
+internal fun LockedStorage(reader: Reader, busy: Boolean) {
+    var reset by remember { mutableStateOf(false) }
+    if (reset) ConfirmAction(R.string.erase_warning, R.string.reset_device, { reset = false }) {
+        reset = false
+        reader.eraseUnavailable()
+    }
+    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 440.dp).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(tr(R.string.storage_locked), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+            Text(tr(R.string.unlock_help))
+            // The default round shape cuts letters when a label wraps at large type.
+            Button({ reader.retryUnlock() }, enabled = !busy, shape = MaterialTheme.shapes.medium) { Text(tr(R.string.unlock_retry)) }
+            Text(tr(R.string.reset_help))
+            TextButton({ reset = true }, enabled = !busy, shape = MaterialTheme.shapes.medium) { Text(tr(R.string.reset_device)) }
+        }
     }
 }
 
@@ -246,7 +282,7 @@ internal fun SignIn(reader: Reader, screen: Screen) {
                 }
             }
             if (localLogin) {
-                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !screen.busy,
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth().semantics { contentType = ContentType.Username }, singleLine = true, enabled = !screen.busy,
                     label = { Text(tr(R.string.username)) },
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next))
                 Secret(password, { password = it }, R.string.password, ::login, enabled = !screen.busy)
@@ -269,10 +305,13 @@ internal fun SignIn(reader: Reader, screen: Screen) {
     var reveal by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) { onPauseOrDispose { reveal = false } }
     LaunchedEffect(value.isEmpty()) { if (value.isEmpty()) reveal = false }
-    OutlinedTextField(value, edit, Modifier.fillMaxWidth(), singleLine = true, enabled = enabled,
-        label = { Text(tr(label)) }, visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+    // The router token uses this field too. Keep password managers away from it.
+    val login = label == R.string.password
+    OutlinedTextField(value, edit, Modifier.fillMaxWidth().semantics { if (login) contentType = ContentType.Password },
+        singleLine = true, enabled = enabled, label = { Text(tr(label)) },
+        visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
         trailingIcon = {
-            if (label == R.string.password && value.isNotEmpty()) TextButton({ reveal = !reveal }, enabled = enabled) {
+            if (login && value.isNotEmpty()) TextButton({ reveal = !reveal }, enabled = enabled) {
                 Text(tr(if (reveal) R.string.hide_password else R.string.show_password))
             }
         },
@@ -288,6 +327,8 @@ internal enum class Section(val label: Int) {
 
     companion object {
         val primary = listOf(TODAY, BRIEFING, SAVED)
+        // These lists include saved stories that have left the edition.
+        val archived = listOf(SAVED, SEARCH, RECENT)
         val more = listOf(UPDATES, WATCH, WEEK, RECENT, SEARCH, ASK)
     }
 }
@@ -299,7 +340,6 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var tabIndex by rememberSaveable { mutableIntStateOf(Section.TODAY.ordinal) }
     val tab = Section.entries[tabIndex]
-    var acrossDraft by remember { mutableStateOf("") }
     var refinements by rememberSaveable(stateSaver = Refinements.saver) { mutableStateOf(Refinements()) }
     val multipleOnly = refinements.multiple
     var leads by rememberSaveable { mutableStateOf(false) }
@@ -323,7 +363,16 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
             delivered()
         }
     }
-    var minutes by rememberSaveable { mutableIntStateOf(5) }
+    // Clear a message when the reader moves on from what it was about.
+    var place by rememberSaveable { mutableStateOf("$tabIndex/$selected") }
+    LaunchedEffect(tabIndex, selected) {
+        val current = "$tabIndex/$selected"
+        if (place != current) reader.dismissProblem()
+        place = current
+    }
+    val context = LocalContext.current
+    val choices = remember(context) { context.getSharedPreferences("reading", Context.MODE_PRIVATE) }
+    var minutes by rememberSaveable { mutableIntStateOf(choices.getInt("briefing", 5).takeIf { it in briefingLengths } ?: 5) }
     val snapshot = screen.snapshot
     val today = LocalDate.now()
     val zone = ZoneId.systemDefault()
@@ -379,7 +428,6 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     }
     val tracking = exposures.takeIf { screen.problem == null && screen.progress == null && screen.retryEdits.isEmpty() && tab == Section.TODAY && current == null && !account && !leads &&
         !snapshot.profile.paused && !snapshot.profile.chronological && !screen.busy }
-    val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(NotificationManager::class.java) }
     var blocked by remember { mutableStateOf(false) }
     fun checkDelivery() {
@@ -395,18 +443,19 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
         reader.notify(allowed)
     }
     LaunchedEffect(tab, account, selected, screen.archiveDeferred) {
-        if (screen.archiveDeferred && (tab == Section.SAVED || account || selected != null)) reader.loadArchive()
+        if (screen.archiveDeferred && (tab in Section.archived || account || selected != null)) reader.loadArchive()
     }
     LaunchedEffect(current, selected, screen.archiveDeferred) {
         if (current == null && !screen.archiveDeferred) selected = null
     }
-    BackHandler(account || selected != null || interruptedTab >= 0) {
+    BackHandler(account || selected != null || interruptedTab >= 0 || tab != Section.TODAY) {
         when {
             account -> account = false
             selected != null -> {
                 selected = trail.lastOrNull()
                 trail = trail.dropLast(1)
             }
+            interruptedTab < 0 -> navigate(Section.TODAY)
             else -> {
                 tabIndex = interruptedTab
                 selected = interruptedStory
@@ -419,7 +468,8 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     }
     var removing by remember(current?.id, current?.version) { mutableStateOf(false) }
     var navigation by remember(current?.id, current?.version) { mutableStateOf(true) }
-    var dismissed by remember(revisions) { mutableStateOf(emptySet<String>()) }
+    // Hide a revision for this session. The story returns when its evidence changes.
+    var dismissed by rememberSaveable { mutableStateOf(emptySet<String>()) }
     androidx.compose.animation.AnimatedVisibility(visible = navigation) {
         Row(Modifier.fillMaxWidth().padding(start = if (current == null) 20.dp else 8.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
@@ -463,7 +513,14 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
         }
     }
     if (snapshot.edition == null) {
-        if (!screen.busy) Button({ reader.refresh() }, Modifier.padding(16.dp)) { Text(tr(R.string.retry_download)) }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (screen.busy) {
+                Text(tr(R.string.edition_download), Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.headlineSmall)
+                Text(tr(R.string.edition_download_help))
+            } else Button({ reader.refresh() }) { Text(tr(R.string.retry_download)) }
+        }
         return
     }
     val social = snapshot.edition.social
@@ -490,9 +547,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
             Section.UPDATES -> snapshot.ranked(now).filter { it.update(snapshot.profile) }
             Section.SAVED -> (snapshot.ranked(now) + snapshot.archived).filter { it.saved(snapshot.profile) }.distinctBy { it.id }
             Section.WEEK -> snapshot.week(today)
-            Section.RECENT -> snapshot.edition.events.mapNotNull { item ->
-                (snapshot.unfinished(item)?.at ?: item.lastCursor(snapshot.profile)?.at)?.let { it to item }
-            }.sortedByDescending { it.first }.map { it.second }
+            Section.RECENT -> snapshot.recentlyRead()
             Section.WATCH -> snapshot.ranked(now).filter { it.match(snapshot.profile) != null || it.threadFollowed(snapshot.profile) }
             Section.ASK -> emptyList()
             Section.SEARCH -> snapshot.searchLocal(query)
@@ -503,6 +558,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
         if (tab == Section.TODAY) snapshot.frontPage(base, refinements, dismissed) else null
     }
     val stories = page?.stories ?: base
+    fun rowKey(story: Story) = if (page != null) story.episode?.key ?: story.id else story.id
     // Reading can remove a story from Unread or Updates. Keep the current
     // order while in the article, but skip items removed by a source change.
     var order by remember(tab, query, refinements, snapshot.multipleFirst) {
@@ -514,7 +570,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
         val wide = maxWidth >= 820.dp
         Row {
             if (wide || current == null) {
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).wrapContentWidth().widthIn(max = 760.dp)) {
                     SectionBar(tab, ::navigate, screen.busy,
                         leads = { leads = true }.takeIf { social.isNotEmpty() }) { reader.refresh() }
                     HorizontalDivider()
@@ -526,7 +582,8 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                     if (tab == Section.SAVED && stories.isNotEmpty())
                         SavedExport(stories, snapshot, reader, screen.busy) { trail = emptyList(); selected = it }
                     val sectionTitle = tr(tab.label)
-                    EditionList(list, sectionTitle, screen.busy, reader::refresh, tracking) {
+                    EditionList(list, sectionTitle, screen.busy, reader::refresh, tracking,
+                        remember(stories) { stories.associate { rowKey(it) to it.id } }) {
                         if (tab == Section.UPDATES && stories.isNotEmpty()) item {
                             val time = stories.sumOf { it.cardSeconds() }
                             Text(tr(R.string.read_estimate, (time + 59) / 60), Modifier.padding(16.dp))
@@ -544,9 +601,9 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                         }
                         if (tab == Section.WATCH) item { WatchControls(reader, screen) }
                         if (tab == Section.ASK) {
-                            item { AcrossSearch(reader, screen, acrossDraft) {
+                            item { AcrossSearch(reader, screen, reader.drafts["across"].orEmpty()) {
                                 if (screen.across != null) reader.clearAcross()
-                                acrossDraft = it
+                                reader.drafts["across"] = it
                             } }
                             val response = screen.across
                             if (response != null) {
@@ -572,7 +629,10 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                             }
                         }
                         if (tab == Section.BRIEFING) item {
-                            EditionHeading(today, since, minutes) { minutes = it }
+                            EditionHeading(today, since, minutes) {
+                                minutes = it
+                                choices.edit().putInt("briefing", it).apply()
+                            }
                             if (since != null && base.isNotEmpty()) {
                                 val counts = base.groupingBy { snapshot.priority(it) }.eachCount()
                                 val labels = mapOf(4 to tr(R.string.correction), 2 to tr(R.string.refine_updated),
@@ -583,7 +643,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                         }
                         if (tab == Section.TODAY) item {
                             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp)) {
-                                if (dismissed.isNotEmpty()) TextButton({ dismissed = emptySet() }) { Text(tr(R.string.show_dismissed)) }
+                                if (base.any { it.revision in dismissed }) TextButton({ dismissed = emptySet() }) { Text(tr(R.string.show_dismissed)) }
                                 EditionFilters(base, requireNotNull(page), refinements, status = { expanded ->
                                     if (expanded || !snapshot.edition.live)
                                         EditionStatus(snapshot.lastRefresh, snapshot.edition.live, snapshot.lastDownload)
@@ -618,7 +678,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 }
                             }
                         }
-                        itemsIndexed(stories, key = { _, story -> if (page != null) story.episode?.key ?: story.id else story.id }) { index, story ->
+                        itemsIndexed(stories, key = { _, story -> rowKey(story) }) { index, story ->
                             val group = page?.coverage?.get(story.episode?.key)
                             val state = when {
                                 group == null || snapshot.unfinished(story) != null -> snapshot.readingState(story)
@@ -638,16 +698,17 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 order = stories.map { it.id }
                                 trail = emptyList()
                                 selected = story.id
-                            }.padding(horizontal = 20.dp).padding(top = if (tab == Section.TODAY) 2.dp else 14.dp,
+                            }.padding(horizontal = 20.dp).padding(top = if (story.id in byId) 2.dp else 14.dp,
                                 bottom = if (compact || finished) 10.dp else 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (story.id !in byId) Text(tr(R.string.archive), style = MaterialTheme.typography.labelLarge)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.weight(1f)) { StoryKicker(story, state) }
-                                    if (tab == Section.TODAY) FeedMenu(reader, story, snapshot, screen.busy) {
+                                    val hide = {
                                         exposures.reset()
-                                        dismissed = dismissed + story.id
+                                        dismissed = dismissed + story.revision
                                     }
+                                    FeedMenu(reader, story, snapshot, screen.foreground, hide.takeIf { tab == Section.TODAY })
                                 }
                                 if (tab == Section.WATCH || tab == Section.UPDATES) story.match(snapshot.profile)?.let {
                                     Text(tr(R.string.matches_watch, it), style = MaterialTheme.typography.labelMedium)

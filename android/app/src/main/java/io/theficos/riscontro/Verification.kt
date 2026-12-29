@@ -5,6 +5,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 
 internal fun FactCheck.labelId(): Int = when (status) {
     "documented" -> R.string.verify_documented
@@ -19,6 +24,11 @@ internal fun FactCheck.labelId(): Int = when (status) {
     }
     else -> R.string.verify_unknown
 }
+
+internal fun localTime(raw: String, locale: Locale, zone: ZoneId): String? = runCatching {
+    OffsetDateTime.parse(raw).atZoneSameInstant(zone)
+        .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale))
+}.getOrNull()
 
 @Composable
 internal fun VerificationLine(check: FactCheck, references: Map<String, Source>) {
@@ -69,8 +79,8 @@ internal fun VerificationLine(check: FactCheck, references: Map<String, Source>)
                     style = MaterialTheme.typography.labelMedium)
                 Text(proof.passage, style = style)
             }
-            if (check.checked_at.length >= 16) Text(check.checked_at.take(16).replace('T', ' ') + " UTC",
-                style = MaterialTheme.typography.labelSmall)
+            val locale = LocalReaderResources.current.configuration.locales[0]
+            localTime(check.checked_at, locale, ZoneId.systemDefault())?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
         }
     }
 }

@@ -708,7 +708,7 @@ try {
     });
     await page.reload();
     await page.locator(".actions button").first().waitFor();
-    assert.equal(await page.locator(".actions [aria-pressed=true]").count(), 2);
+    assert.equal(await page.locator(".actions :is([aria-pressed=true], [data-saved=true])").count(), 2);
     await collection("saved");
     const picker = page.locator(".export-picker");
     await picker.locator(":scope > summary").click();
@@ -1119,6 +1119,724 @@ try {
     assert.deepEqual(errors, []);
     console.log("passed live reader", width, lang);
     await page.close();
+  }
+  // Requests, follows and saves that outlive the story they belong to.
+  for (const width of [1280, 390]) {
+    const context = await browser.newContext({ viewport: { width, height: 830 }, locale: "es-ES" });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.setDefaultTimeout(4000);
+    const today = new Date();
+    const local = (offset) => {
+      const d = new Date(today);
+      d.setDate(d.getDate() + offset);
+      return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+    };
+    const report = (id, title) => ({ id, origin: id, outlet: "Diario", lang: "es", title, date: local(0),
+      text: "El Parlamento aprueba la ley del alquiler tras un largo debate en la cámara.", url: "https://example.org/" + id });
+    const events = ["uno", "dos", "tres"].map((id) => ({
+      id, country: "ES", date: local(0), version: 1, title: "Noticia " + id, summary: "Un resumen de la votación.",
+      topic: "Política", timeline: [], claims: [], sources: [report(id + "-a", "Votación " + id), report(id + "-b", "Debate " + id)],
+    }));
+    const budget = { limit: 15, spent: 0, prepared: 0, automatic: 60, reset: "2026-12-22T00:00:00Z" };
+    const edition = { live: true, route: "middle", managed: true, defaultCountries: ["ES"], budget, events, social: [],
+      sources: { outlets: ["Diario"], muted: [] }, schedule: null };
+    let answer, failure, editions = 0, offline = false;
+    await page.route("**/auth/session", (route) =>
+      route.fulfill({ json: { enabled: false, user: null, oidc: false, local: false, signup: false } }));
+    await page.route("**/api/v1/**", async (route) => {
+      const path = new URL(route.request().url()).pathname.split("/").pop();
+      if (path === "edition") {
+        editions++;
+        return offline ? route.abort() : route.fulfill({ json: edition });
+      }
+      if (path !== "ask") return route.fulfill({ contentType: "application/json", body: "null" });
+      await answer;
+      if (failure) return route.fulfill({ status: failure === "exhausted" ? 429 : 409, json: { error: failure } });
+      return route.fulfill({ json: { budget, version: 1, claims: [{ kind: "answer", text: "Una respuesta con fuente.", sources: ["uno-a"] }] } });
+    });
+    await page.addInitScript(([yesterday, day]) => {
+      if (window !== window.top || localStorage.getItem("riscontro.profile.1")) return;
+      localStorage.setItem("riscontro.profile.1", JSON.stringify({
+        saved: ["gone-1", "gone-2", "gone-3"], savedDays: { "gone-1": "2026-12-20" }, savedVersions: { "gone-1": 2 },
+        following: ["dos", "tres", "old-1", "old-2"], rules: { dos: { until: yesterday }, "old-1": { confirm: true } },
+        read: { tres: { at: 1, version: 0, date: day, ids: ["tres-a"] }, "old-1": { at: 1, version: 1, date: "2026-12-20", ids: [] } },
+        watch: [], pins: [], signals: {}, paused: false, chronological: false, initialized: true,
+      }));
+    }, [local(-1), local(0)]);
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.locator(".card").first().waitFor();
+    // A first visit starts in the browser language.
+    assert.equal(await page.locator("html").getAttribute("lang"), "es");
+    const profile = () => page.evaluate(() => JSON.parse(localStorage.getItem("riscontro.profile.1")));
+    const show = async (scope) => {
+      const picker = page.locator(".scope-picker select");
+      await picker.focus();
+      await picker.selectOption(scope);
+    };
+    const alerts = page.locator("[role=alert]");
+    const status = page.locator(".story-request");
+    const inView = (locator) => locator.evaluate((e) => {
+      const box = e.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight;
+    });
+    const hold = () => { let done; answer = new Promise((resolve) => { done = resolve; }); return done; };
+
+    // An answer that arrives while another story is open.
+    let release = hold();
+    await page.locator(".card[data-story='uno']").click();
+    await page.locator(".read-article").click();
+    await page.getByRole("progressbar", { name: "Preparando lectura" }).waitFor();
+    assert.equal((await status.innerText()).trim(), "");
+    await page.locator(".story-footer button").last().click();
+    await page.waitForURL((url) => url.searchParams.get("story") !== "uno");
+    assert.match(await status.innerText(), /Preparando · Noticia uno/);
+    assert.ok(await inView(status));
+    await status.locator("button").click();
+    await page.waitForURL("**/?story=uno");
+    assert.equal((await status.innerText()).trim(), "");
+    await page.getByRole("progressbar", { name: "Preparando lectura" }).waitFor();
+    await page.locator(".story-footer button").last().click();
+    await page.waitForURL((url) => url.searchParams.get("story") !== "uno");
+    release();
+    await status.getByText("Listo · Noticia uno").waitFor();
+    assert.ok(await page.locator(".read-article").isEnabled());
+
+    // The logo keeps the answer and asks for no new edition.
+    const before = editions;
+    await page.locator(".brand").click();
+    await page.locator("#collection-title:focus").waitFor();
+    assert.equal(new URL(page.url()).search, "");
+    await page.locator(".card[data-story='uno']").click();
+    await page.getByText("Una respuesta con fuente.").first().waitFor();
+    assert.equal(editions, before);
+    assert.equal((await status.innerText()).trim(), "");
+
+    // A failure appears once, beside the control that was used.
+    failure = "exhausted";
+    answer = undefined;
+    const composer = page.locator(".ask-question");
+    if (!await composer.evaluate((e) => e.open)) await composer.locator("> summary").click();
+    await page.locator(".ask textarea").fill("¿Qué cambia?");
+    await page.locator(".ask form .primary").scrollIntoViewIfNeeded();
+    await page.locator(".ask form .primary").click();
+    await alerts.waitFor();
+    assert.equal(await alerts.count(), 1);
+    assert.ok(await inView(alerts));
+    assert.ok(await page.locator(".ask [role=alert]").isVisible());
+    // The allowance really is spent: the question form goes, the reason stays.
+    budget.spent = 15;
+    await page.locator(".ask form .primary").click();
+    await page.locator(".ask-question").waitFor({ state: "detached" });
+    assert.equal(await alerts.count(), 1);
+    assert.ok(await inView(alerts));
+    budget.spent = 0;
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.locator(".card[data-story='tres']").click();
+    failure = "stale";
+    offline = true;
+    await page.locator(".read-article").click();
+    await alerts.waitFor();
+    assert.doesNotMatch(await alerts.innerText(), /Recarga/);
+    offline = false;
+    failure = undefined;
+    await alerts.getByRole("button", { name: "Actualizar" }).click();
+    await alerts.waitFor({ state: "detached" });
+
+    // An ended follow says so and one tap starts it again.
+    await page.locator(".brand").click();
+    assert.match(await page.locator(".card[data-story='dos'] .card-status").innerText(), /Seguida hasta el \d/);
+    await page.locator(".card[data-story='dos']").click();
+    const follow = page.locator(".actions button[aria-pressed]");
+    assert.equal(await follow.getAttribute("aria-pressed"), "false");
+    await page.locator("#follow-ended").waitFor();
+    await follow.click();
+    assert.equal(await follow.getAttribute("aria-pressed"), "true");
+    assert.equal((await profile()).rules.dos, undefined);
+
+    // The originals of one outlet have dates in the reading language.
+    await page.locator(".sources-drawer > summary").click();
+    await page.locator(".tabs button").filter({ hasText: "Fuentes" }).click();
+    const compare = page.locator(".compare-originals");
+    await compare.locator("summary").click();
+    await compare.locator("select").first().selectOption("dos-a");
+    await compare.locator("select").last().selectOption("dos-b");
+    assert.doesNotMatch(await compare.locator("section").first().locator("small").first().innerText(), /\d{4}-\d{2}/);
+    const names = await compare.locator("a").evaluateAll((links) => links.map((a) => a.textContent));
+    assert.equal(new Set(names).size, 2);
+    assert.ok(names.every((name) => name.includes("Se abre en una pestaña nueva")));
+
+    // Updates and search results explain themselves to screen readers.
+    const described = (card) => card.evaluate((e) => e.getAttribute("aria-describedby").split(" ")
+      .map((id) => document.getElementById(id).textContent).join(" "));
+    await show("updates");
+    const update = page.locator(".card[data-story='tres']");
+    assert.ok((await described(update)).startsWith(await update.locator("b").first().textContent()));
+    await show("all");
+    if (!await page.locator(".find input").isVisible()) await page.locator(".open-search").click();
+    const field = page.locator(".find input");
+    await field.fill("cámara");
+    await page.locator(".card mark").first().waitFor();
+    assert.match(await described(page.locator(".card").first()), /cámara/);
+
+    // Search help: copying says so or selects the text, suggestions show the list.
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.locator(".search-tips").click();
+    const copy = page.locator(".search-help code + button");
+    await copy.click();
+    await copy.filter({ hasText: "Copiado" }).waitFor();
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }));
+    await copy.click();
+    assert.deepEqual(await field.evaluate((e) => [e === document.activeElement, e.selectionStart, e.selectionEnd]), [true, 0, 6]);
+    await field.fill('origin:"tres');
+    assert.equal(await page.locator(".search-help button").filter({ hasText: "tres-a" }).count(), 1);
+    await field.fill("origin:tres-a");
+    await page.locator(".card").click();
+    await field.focus();
+    const suggestion = page.locator(".search-help button").filter({ hasText: "tres-a" });
+    await suggestion.click();
+    await page.locator(".card[data-story='tres']").waitFor();
+    assert.equal(await page.locator(".card").count(), 1);
+    assert.equal(await field.inputValue(), 'origin:"tres-a"');
+    await field.press("Escape");
+
+    // Stories that left the edition can be unfollowed and removed.
+    const absent = page.locator(".absent-stories");
+    page.on("dialog", (dialog) => dialog.accept());
+    await show("following");
+    assert.match(await absent.locator("summary").innerText(), /· 2$/);
+    await absent.locator("summary").click();
+    assert.match(await absent.locator("li").first().innerText(), /20 dic 2026/);
+    await absent.locator("> button").click();
+    await absent.waitFor({ state: "detached" });
+    await page.locator("#collection-title:focus").waitFor();
+    assert.deepEqual((await profile()).following.sort(), ["dos", "tres"]);
+    assert.equal((await profile()).rules, undefined);
+    await show("saved");
+    assert.match(await absent.locator("summary").innerText(), /· 3$/);
+    assert.equal(await page.getByText("Guarda una noticia para").count(), 0);
+    await absent.locator("summary").click();
+    assert.match(await absent.locator("li").first().innerText(), /20 dic 2026 · #2/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await absent.locator("li button").first().click();
+    assert.match(await absent.locator("summary").innerText(), /· 2$/);
+    assert.equal((await profile()).savedDays["gone-1"], undefined);
+    await absent.locator("> button").click();
+    await page.getByText("Guarda una noticia para").waitFor();
+    assert.deepEqual((await profile()).saved, []);
+
+    // Watched phrases: saving, undoing and mistakes explain themselves in place.
+    await show("following");
+    const watch = page.locator(".watch-settings");
+    const phrase = watch.locator("form input").first();
+    for (const word of ["alquiler", "debate", "senado"]) {
+      await phrase.fill(word);
+      await phrase.press("Enter");
+    }
+    const rows = watch.locator(".watch-row"), spoken = watch.locator("> [role=status]").last();
+    await rows.nth(1).locator("summary").click();
+    const options = rows.nth(1).locator(".watch-options");
+    const aliases = options.locator("input").last(), save = options.locator("button");
+    for (const [text, cause] of [["a1; b1; c1; d1; e1; f1", /cinco alias/], ["Senado; senado", /repetido/], ["x", /2 a 64/]]) {
+      await aliases.fill(text);
+      assert.match(await options.locator("[role=status]").innerText(), cause);
+      assert.equal(await aliases.getAttribute("aria-describedby"), await options.locator("[role=status]").getAttribute("id"));
+      assert.ok(await save.isDisabled());
+    }
+    await aliases.fill("coloquio");
+    assert.equal(await options.locator("[role=status]").innerText(), "");
+    await options.locator("select").selectOption("EU");
+    await save.click();
+    await options.locator("button:focus").waitFor();
+    assert.equal(await spoken.innerText(), "Opciones guardadas · debate");
+    assert.deepEqual((await profile()).watchRules.debate, { aliases: ["coloquio"], country: "EU" });
+    await rows.nth(1).locator(".watch-tags button").click();
+    const undo = watch.locator(".watch-row + button.prep:focus");
+    await undo.waitFor();
+    assert.equal(await spoken.innerText(), "Quitado · debate");
+    assert.equal(await undo.evaluate((e) => e.nextElementSibling.className), "watch-row");
+    await undo.click();
+    await rows.nth(1).locator("summary:focus").waitFor();
+    assert.deepEqual((await profile()).watch, ["alquiler", "debate", "senado"]);
+    assert.deepEqual((await profile()).watchRules.debate, { aliases: ["coloquio"], country: "EU" });
+    await rows.nth(2).locator(".watch-tags button").click();
+    await watch.locator("button.prep:focus").waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.deepEqual(errors, []);
+    console.log("passed requests and lists", width);
+    await context.close();
+  }
+  // Coming back, losing the network, and lists that change while reading.
+  for (const width of [1280, 390]) {
+    const context = await browser.newContext({ viewport: { width, height: 830 }, locale: "en-US" });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.setDefaultTimeout(4000);
+    const now = new Date();
+    const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    // The first story of the list is the newest.
+    const names = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    const story = (id, i) => ({
+      id, country: i === 2 ? "ES" : "IT", date: today, version: 1, title: "Budget vote number " + id, summary: "Parliament votes.",
+      topic: i === 2 ? "Culture" : "Politics", topic_key: i === 2 ? "Culture" : "Politics", timeline: [], claims: [], display_lang: "en",
+      sources: [{ id: id + "-a", origin: "Desk", outlet: "Desk", lang: "en", title: "Report " + id, date: today, url: "https://example.org/" + id,
+        text: "The chamber approves the budget.", published_at: new Date(midnight + (names.length - i) * 1000).toISOString() }],
+    });
+    const budget = { limit: 15, spent: 0, prepared: 0, automatic: 60, reset: "2026-12-22T00:00:00Z" };
+    const edition = { live: true, route: "middle", managed: true, defaultCountries: [], budget, events: names.map(story), social: [],
+      sources: { outlets: ["Desk", "Other"], muted: [] }, schedule: null };
+    let editions = 0, drop = 0, ask;
+    await context.route("**/auth/session", (route) =>
+      route.fulfill({ json: { enabled: false, user: null, oidc: false, local: false, signup: false } }));
+    await context.route("**/api/v1/**", async (route) => {
+      const path = new URL(route.request().url()).pathname.split("/").pop();
+      if (path === "edition") {
+        editions++;
+        return drop-- > 0 ? route.abort() : route.fulfill({ json: edition });
+      }
+      if (path === "ask") return route.fulfill(ask);
+      return route.fulfill({ json: path === "sources" ? edition.sources : null });
+    });
+    await context.addInitScript(() => {
+      const real = Date.now;
+      Date.now = () => real() + (window.skipped ?? 0);
+    });
+    const home = server.resolvedUrls.local[0];
+    const card = (id) => page.locator(`.card[data-story='${id}']`);
+    const alerts = page.locator("[role=alert]");
+    const focused = (locator) => locator.evaluate((e) => e === document.activeElement);
+    const profile = () => page.evaluate(() => JSON.parse(localStorage.getItem("riscontro.profile.1")));
+    const order = () => page.locator(".card").evaluateAll((nodes) => nodes.map((n) => n.dataset.story));
+    const show = (scope) => page.locator(".scope-picker select").selectOption(scope);
+    const field = page.locator(".find input");
+    const more = page.locator(".open-more");
+    const filters = page.locator('.filter > [aria-controls="filter-panel"]');
+
+    // Without a network at the start, the list arrives when the network does.
+    drop = 2;
+    await page.goto(home);
+    await alerts.filter({ hasText: "No connection" }).waitFor();
+    assert.equal(editions, 2);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await card("one").waitFor();
+    assert.equal(editions, 3);
+
+    // A dropped first request is tried again without a word.
+    editions = 0;
+    drop = 1;
+    await page.goto(home);
+    await card("one").waitFor();
+    assert.equal(editions, 2);
+    assert.equal(await alerts.count(), 0);
+    // Today's cards tell the hour. The date is the exact instant.
+    const time = card("one").locator("time");
+    assert.match(await time.innerText(), /^\d{2}:\d{2} (AM|PM)$/);
+    assert.equal(await time.getAttribute("datetime"), edition.events[0].sources[0].published_at);
+
+    // Without a network the message says so, after one more try.
+    await more.click();
+    const refresh = page.locator(".feed-tools button").last();
+    drop = 2;
+    await refresh.click();
+    await alerts.filter({ hasText: "No connection" }).waitFor();
+    assert.equal(editions, 4);
+    await refresh.click();
+    await alerts.waitFor({ state: "detached" });
+    assert.equal(editions, 5);
+
+    // One label, and a pressed state that matches the list.
+    const clock = page.getByRole("button", { name: "Chronological order" });
+    assert.equal(await clock.getAttribute("aria-pressed"), "false");
+    await filters.click();
+    await page.locator(".edition-filters select").last().selectOption("newest");
+    await more.click();
+    assert.equal(await clock.getAttribute("aria-pressed"), "true");
+    await clock.click();
+    assert.equal(await clock.getAttribute("aria-pressed"), "false");
+    assert.equal(await page.getByRole("button", { name: "Edition order" }).count(), 0);
+
+    // Escape closes the open panel and returns to its button.
+    for (const toggle of [more, filters]) {
+      if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+      await page.keyboard.press("Escape");
+      assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+      assert.ok(await focused(toggle));
+    }
+    // The slash is Shift+7 on an Italian keyboard.
+    const slash = (target) => target.evaluate((e) => e.dispatchEvent(new KeyboardEvent("keydown",
+      { key: "/", code: "Digit7", shiftKey: true, bubbles: true, cancelable: true })));
+    await slash(page.locator("body"));
+    await page.locator(".find input:focus").waitFor();
+    await field.fill("number two");
+    await field.press("Escape");
+    assert.equal(await field.inputValue(), "");
+    const openSearch = page.locator(".open-search");
+    assert.equal(await openSearch.getAttribute("aria-expanded"), "true");
+    await page.keyboard.press("Escape");
+    assert.equal(await openSearch.getAttribute("aria-expanded"), "false");
+    assert.ok(await focused(width === 390 ? openSearch : field));
+
+    // An old list is refreshed on return, but never under an open story.
+    const comeBack = (minutes) => page.evaluate((m) => {
+      window.skipped = m * 60000;
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    }, minutes);
+    let asked = editions;
+    await comeBack(5);
+    await page.waitForTimeout(100);
+    assert.equal(editions, asked);
+    // A briefing that is being read aloud is not cut off.
+    await page.evaluate(() => Object.defineProperty(speechSynthesis, "speaking", { value: true, configurable: true }));
+    await comeBack(20);
+    await page.waitForTimeout(100);
+    assert.equal(editions, asked);
+    await page.evaluate(() => { delete speechSynthesis.speaking; });
+    let sent = page.waitForRequest("**/api/v1/edition?**");
+    await comeBack(20);
+    await sent;
+    await page.waitForTimeout(100);
+    assert.equal(editions, ++asked);
+    await page.evaluate(() => { window.skipped = 0; });
+    await card("one").click();
+    await comeBack(40);
+    await page.waitForTimeout(100);
+    assert.equal(editions, asked);
+    sent = page.waitForRequest("**/api/v1/edition?**");
+    await page.locator(".back").click();
+    await sent;
+    await page.evaluate(() => { window.skipped = 0; });
+    assert.equal(editions, ++asked);
+
+    // A question survives a new version of its story, not another story.
+    await card("two").click();
+    const question = page.locator("#story-question");
+    await page.locator(".ask-question > summary").click();
+    await question.fill("What changes / for renters?");
+    await slash(question);
+    assert.ok(!await focused(field));
+    ask = { status: 409, json: { error: "stale" } };
+    edition.events[1] = { ...edition.events[1], version: 2 };
+    await page.locator(".ask form .primary").click();
+    await alerts.waitFor();
+    assert.ok(await question.isVisible());
+    assert.equal(await question.inputValue(), "What changes / for renters?");
+    ask = { status: 503, json: { error: "model_rate_limited" } };
+    await page.locator(".ask form .primary").click();
+    await alerts.filter({ hasText: "Too many requests" }).waitFor();
+    await page.locator(".story-footer button").last().click();
+    await page.goBack();
+    await page.locator(".ask-question > summary").click();
+    assert.equal(await question.inputValue(), "");
+
+    // A saved story offers "Unsave", without a contradictory pressed state.
+    await page.locator(".actions button").first().click();
+    const unsave = page.getByRole("button", { name: "Unsave" });
+    assert.equal(await unsave.getAttribute("aria-pressed"), null);
+    // Follow dates are saved once, when they are complete and not past.
+    await page.locator(".actions button").nth(1).click();
+    await page.locator(".story-more").click();
+    await page.locator("details:has(.follow-controls) summary").click();
+    const until = page.locator(".follow-controls input[type=date]");
+    await until.fill("2099-01-02");
+    assert.equal((await profile()).rules.two.until, "2099-01-02");
+    await until.fill("2020-01-01");
+    await until.blur();
+    await alerts.filter({ hasText: "today or a later date" }).waitFor();
+    assert.ok(await until.evaluate((e) => document.getElementById(e.getAttribute("aria-describedby")).textContent));
+    assert.equal((await profile()).rules.two.until, "2099-01-02");
+    await until.fill("");
+    await until.blur();
+    assert.equal(await until.getAttribute("aria-invalid"), "false");
+    assert.equal((await profile()).rules, undefined);
+    await page.locator(".actions button").nth(1).click();
+    await page.locator(".back").click();
+
+    // Empty lists explain themselves and offer the way out.
+    const empty = page.locator(".recovery");
+    await show("following");
+    assert.match(await empty.innerText(), /Follow a story/);
+    await page.locator(".watch-settings input").fill("zebra crossing");
+    await page.locator(".watch-settings .primary").click();
+    assert.match(await empty.innerText(), /No current story matches what you follow/);
+    await page.locator(".watch-tags button").click();
+    await show("saved");
+    if (!await field.isVisible()) await openSearch.click();
+    await field.fill("number three");
+    await empty.getByRole("button", { name: "Top stories · 1" }).click();
+    assert.deepEqual(await order(), ["three"]);
+    assert.equal(await field.inputValue(), "number three");
+    await field.press("Escape");
+    await filters.click();
+    await page.locator(".edition-filters select").first().selectOption("Politics");
+    await page.locator(".regions button").nth(2).click();
+    await empty.getByRole("button", { name: "× Spain · 9" }).click();
+    assert.equal(await page.locator(".card").count(), 9);
+    await page.locator(".edition-filters select").first().selectOption("");
+
+    // Going back lands on the next story when the one just read is gone.
+    const read = (id, version = 1) => page.evaluate(([id, version, date]) => {
+      const key = "riscontro.profile.1";
+      const profile = JSON.parse(localStorage.getItem(key));
+      profile.read[id] = { at: Date.now(), version, date, ids: [] };
+      const value = JSON.stringify(profile);
+      localStorage.setItem(key, value);
+      window.dispatchEvent(new StorageEvent("storage", { key, newValue: value }));
+    }, [id, version, today]);
+    await page.locator(".edition-filters [aria-pressed]").first().click();
+    await filters.click();
+    const before = await order();
+    assert.equal(before.length, 10);
+    await card(before[5]).click();
+    await read(before[5], before[5] === "two" ? 2 : 1);
+    await page.locator(".back").click();
+    await page.waitForURL((url) => !url.searchParams.has("story"));
+    await page.waitForFunction((id) => document.activeElement?.dataset.story === id, before[6]);
+    assert.equal(await card(before[5]).count(), 0);
+
+    // Erasing the history also forgets it in the current order.
+    await page.goto(home);
+    await card(before[5]).waitFor();
+    assert.equal((await order()).at(-1), before[5]);
+    await page.locator(".budget-open").click();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.locator(".settings-menu button").filter({ hasText: "Privacy" }).click();
+    await page.getByRole("button", { name: "Clear history" }).click();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction((id) => [...document.querySelectorAll(".card")].at(-1).dataset.story !== id, before[5]);
+
+    // The members of an event replace each other in the list.
+    const events = edition.events;
+    const member = (i, step, rank) => ({ ...story(names[i], i), id: "vote-" + step, title: "The vote enters its phase " + step,
+      episode: { key: "vote", step, rank } });
+    edition.events = [...events.slice(0, 4), member(4, "opening", 1), member(5, "result", 2), ...events.slice(6)];
+    await page.reload();
+    const event = page.locator("[data-episode=vote]");
+    await event.waitFor();
+    const lead = await event.getAttribute("data-story");
+    const revised = edition.events.find((e) => e.id === (lead === "vote-result" ? "vote-opening" : "vote-result"));
+    await event.click();
+    await read(revised.id, 0);
+    await page.locator(".back").click();
+    await page.waitForFunction((id) => document.activeElement?.dataset.story === id, revised.id);
+    edition.events = events;
+
+    // Long compounds break at syllables, inside the page.
+    edition.events = [{ ...events[0], display_lang: "de", title: "Bundesverfassungsgerichtspräsident spricht über Verfassungsgerichtsbarkeit" }];
+    await page.setViewportSize({ width: 360, height: 830 });
+    await page.goto(home);
+    await page.locator(".card").click();
+    const title = page.locator("#story-title");
+    assert.equal(await title.evaluate((e) => getComputedStyle(e).hyphens), "auto");
+    assert.ok(await title.evaluate((e) => e.scrollWidth <= e.clientWidth && document.documentElement.scrollWidth <= innerWidth));
+    edition.events = events;
+    await page.setViewportSize({ width, height: 830 });
+
+    // Muting an outlet reloads the list, with the usual second try.
+    await page.goto(home);
+    await more.click();
+    await page.locator(".source-settings").click();
+    await page.locator(".outlets input[type=checkbox]").last().uncheck();
+    asked = editions;
+    drop = 1;
+    await page.locator(".outlets .primary").click();
+    await page.locator(".outlets").waitFor({ state: "detached" });
+    await card("one").waitFor();
+    assert.equal(editions, asked + 2);
+
+    // Two tabs without an account keep what the other one saved.
+    await page.goto(home);
+    const second = await context.newPage();
+    second.setDefaultTimeout(4000);
+    await second.goto(home);
+    await second.locator(".card[data-story='four']").click();
+    await page.bringToFront();
+    await card("three").click();
+    await page.locator(".actions button").first().click();
+    await second.locator(".actions button").first().click();
+    assert.deepEqual((await profile()).saved.sort(), ["four", "three", "two"]);
+    await page.locator(".actions button").first().click();
+    await second.locator(".actions button").nth(1).click();
+    assert.deepEqual((await profile()).saved.sort(), ["four", "two"]);
+    assert.deepEqual((await profile()).following, ["four"]);
+    await second.close();
+
+    // A browser that cannot store anything says so, until it can.
+    const notice = page.getByText("cannot store your saves");
+    assert.equal(await notice.count(), 0);
+    await page.evaluate(() => {
+      window.write = Storage.prototype.setItem;
+      Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };
+    });
+    await page.locator(".actions button").first().click();
+    await notice.waitFor();
+    assert.equal(await notice.count(), 1);
+    await page.evaluate(() => { Storage.prototype.setItem = window.write; });
+    await page.locator(".actions button").first().click();
+    await notice.waitFor({ state: "detached" });
+    assert.deepEqual(errors, []);
+
+    // A record that cannot be drawn leaves a way back.
+    edition.events = [{ ...events[0], sources: null }];
+    await page.goto(home + "?story=one");
+    await page.getByText("This page could not be shown").waitFor();
+    assert.ok(await page.getByRole("button", { name: "Refresh" }).isVisible());
+    edition.events = events;
+    await page.getByRole("link", { name: "Back to stories" }).click();
+    await card("one").waitFor();
+    assert.equal(new URL(page.url()).search, "");
+    console.log("passed returning readers", width);
+    await context.close();
+  }
+  // Listening: the queue, its times, and what a device remembers.
+  // The second pass has a browser whose default text size is 24 pixels.
+  for (const size of [16, 24]) {
+    const large = await chromium.launch({
+      channel: process.env.CHROME_CHANNEL || "chrome",
+      args: ["--blink-settings=defaultFontSize=" + size],
+    });
+    try {
+      const page = await large.newPage({ viewport: { width: 390, height: 830 }, locale: "en-US" });
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      page.setDefaultTimeout(4000);
+      const day = new Date().toISOString().slice(0, 10);
+      const long = (id, i, words = 20) => ({
+        id, country: "IT", date: day, version: 1, title: "Budget vote number " + id, topic: "Politics", topic_key: "Politics",
+        summary: ["First", "Second", "Third"].map((n) => n + " part of " + id + " " + "word ".repeat(words).trim() + ".").join(" "),
+        timeline: [], claims: [], display_lang: "en",
+        sources: [{ id: id + "-a", origin: "Desk", outlet: "Desk", lang: "en", title: "Report " + id, text: "", date: day,
+          url: "https://example.org/" + id, published_at: new Date(Date.now() - (i + 1) * 60000).toISOString() }],
+      });
+      const budget = { limit: 15, spent: 0, prepared: 0, automatic: 60, reset: "2026-12-22T00:00:00Z" };
+      const edition = { live: true, route: "middle", managed: true, defaultCountries: [], budget, social: [], schedule: null,
+        sources: { outlets: ["Desk"], muted: [] }, events: ["one", "two", "three"].map((id, i) => long(id, i)) };
+      await page.route("**/auth/session", (route) =>
+        route.fulfill({ json: { enabled: false, user: null, oidc: false, local: false, signup: false } }));
+      await page.route("**/api/v1/**", (route) =>
+        route.fulfill({ json: route.request().url().includes("/edition") ? edition : null }));
+      await page.addInitScript(() => {
+        const real = Date.now;
+        Date.now = () => real() + (window.skipped ?? 0);
+        const voices = ["a", "b"].map((voiceURI) => ({ lang: "en-US", localService: true, voiceURI, name: voiceURI }));
+        window.spoken = [];
+        Object.defineProperty(window, "speechSynthesis", { value: Object.assign(new EventTarget(), {
+          getVoices: () => voices, cancel: () => {}, speak: (item) => window.spoken.push(item) }) });
+        Object.defineProperty(window, "SpeechSynthesisUtterance", { value: class { constructor(text) { this.text = text; } } });
+      });
+      const listen = page.locator(".listen");
+      const toggle = listen.locator(":scope > button").first();
+      const stop = listen.locator(":scope > button").last();
+      const speed = listen.locator(":scope > select");
+      const limit = listen.locator('select:has(option[value="0"]):not(:has(option[value="60"]))');
+      const sleep = listen.locator('select:has(option[value="60"])');
+      const at = (title, part) => page.waitForFunction(([title, part]) =>
+        document.querySelector(".listen li[aria-current=step] summary span")?.textContent === title &&
+        document.querySelector(".listen progress").value === part, [title, part]);
+      const spoken = () => page.evaluate(() => window.spoken.length);
+      const finish = async () => {
+        const before = await spoken();
+        await page.evaluate(() => window.spoken.at(-1).onend());
+        await page.waitForFunction((n) => window.spoken.length > n, before);
+      };
+      const seconds = (text) => { const [, m, s] = /≈? ?(\d+):(\d\d)/.exec(text); return m * 60 + +s; };
+      const open = async () => {
+        await page.goto(server.resolvedUrls.local[0]);
+        await page.locator(".card").first().waitFor();
+        await page.locator(".scope-picker select").selectOption("briefing");
+        await page.getByRole("button", { name: "20 min", exact: true }).click();
+        await toggle.waitFor();
+        await listen.locator(":scope > details > summary").click();
+      };
+      const fits = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "overflow at " + size);
+      await open();
+      assert.equal(await page.locator("small").first().evaluate((e) => getComputedStyle(e).fontSize), size * .75 + "px");
+      await fits();
+
+      // The total is the sum of the stories that are left.
+      const rows = await listen.locator("li summary small").allInnerTexts();
+      const total = listen.locator(":scope > small").filter({ hasText: "≈" });
+      assert.equal(seconds(await total.innerText()), rows.reduce((sum, row) => sum + seconds(row), 0));
+
+      // Stopping in the second story and listening again goes on from there.
+      await listen.locator("li").nth(1).locator("summary").click();
+      await listen.locator("li").nth(1).locator("button").first().click();
+      const title = await listen.locator("li[aria-current=step] summary span").innerText();
+      await finish();
+      await finish();
+      await at(title, 3);
+      await stop.click();
+      await toggle.click();
+      await at(title, 3);
+
+      // Another speed keeps the place, even when more stories fit the limit.
+      await stop.click();
+      edition.events = [0, 1, 2].map((i) => long("n" + i, i, 100));
+      await open();
+      await limit.selectOption("5");
+      assert.equal(await listen.locator("li").count(), 2);
+      await listen.locator("li").nth(1).locator("summary").click();
+      await listen.locator("li").nth(1).locator("button").first().click();
+      await finish();
+      await at("Budget vote number n1", 2);
+      await toggle.click();
+      await speed.selectOption("2");
+      await page.waitForFunction(() => document.querySelector(".listen > select").value === "2");
+      await page.waitForTimeout(100);
+      await at("Budget vote number n1", 2);
+      assert.equal(await listen.locator("li").count(), 2);
+      await toggle.click();
+      assert.equal(await page.evaluate(() => window.spoken.at(-1).rate), 2);
+      await at("Budget vote number n1", 2);
+      await stop.click();
+      await page.waitForFunction(() => document.querySelectorAll(".voice-queue > li").length === 3);
+
+      // A sleep timer that ran out while nothing played does not end the next listening.
+      await sleep.selectOption("5");
+      await toggle.click();
+      await stop.click();
+      await page.evaluate(() => { window.skipped = 6 * 60000; });
+      await toggle.click();
+      assert.equal(await sleep.inputValue(), "0");
+      await finish();
+      await sleep.selectOption("5");
+      const heard = await spoken();
+      await page.evaluate(() => { window.skipped = 12 * 60000; window.spoken.at(-1).onend(); });
+      await page.waitForFunction(() => document.querySelector('.listen select:has(option[value="60"])').value === "0");
+      assert.equal(await spoken(), heard);
+      await stop.click();
+
+      // Voice and speed survive a story and a reload. Damaged values do not matter.
+      await listen.locator(".voice-choice select").selectOption("b");
+      await page.locator(".front-grid button").first().click();
+      await page.locator(".back").click();
+      await toggle.waitFor();
+      assert.equal(await speed.inputValue(), "2");
+      await open();
+      assert.equal(await listen.locator(".voice-choice select").inputValue(), "b");
+      assert.equal(await speed.inputValue(), "2");
+      await page.evaluate(() => localStorage.setItem("riscontro.listen.options.1", "{"));
+
+      // A first story above the limit is not a missing voice.
+      edition.events = [long("n0", 0, 400)];
+      await open();
+      assert.equal(await speed.inputValue(), "1");
+      await limit.selectOption("5");
+      await listen.getByText("No complete story fits this limit.").waitFor();
+      await stop.click();
+      assert.equal(await listen.locator("li").count(), 1);
+      await fits();
+      await page.locator(".front-grid button").first().click();
+      await page.locator("#story-title").waitFor();
+      await fits();
+      assert.deepEqual(errors, []);
+      console.log("passed listening with text at", size);
+    } finally {
+      await large.close();
+    }
   }
 } finally {
   await browser?.close();

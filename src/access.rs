@@ -12,7 +12,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{env, net::SocketAddr, sync::Arc};
+use std::{collections::BTreeMap, env, net::SocketAddr, sync::Arc};
 use tokio_postgres::{Client, Transaction};
 use uuid::Uuid;
 
@@ -128,6 +128,10 @@ impl Access {
             oidc,
             dummy_hash,
         })))
+    }
+    /// Whether readers reach this server over HTTPS.
+    pub fn secure(&self) -> bool {
+        self.0.secure
     }
     fn enabled(&self) -> bool {
         self.0.local || self.0.oidc.is_some()
@@ -265,7 +269,7 @@ async fn bootstrap_owner(db: &mut Client, raw: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn security_headers(req: Request, next: Next) -> Response {
+pub async fn security_headers(State(secure): State<bool>, req: Request, next: Next) -> Response {
     let mut res = next.run(req).await;
     for (name, value) in [
         ("x-content-type-options", "nosniff"),
@@ -276,6 +280,12 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
         ),
     ] {
         res.headers_mut().insert(name, value.parse().unwrap());
+    }
+    if secure {
+        res.headers_mut().insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            header::HeaderValue::from_static("max-age=31536000"),
+        );
     }
     res
 }
@@ -567,24 +577,88 @@ async fn logout(State(a): State<Access>, Extension(user): Extension<User>) -> Re
 }
 
 pub async fn maintain(db: Database) {
+    let mut failing = BTreeMap::new();
     loop {
-        if let Ok(client) = db.connect().await {
-            let _ = client
-                .batch_execute(
-                    "DELETE FROM sessions WHERE expires<=now();
-                DELETE FROM login_flows WHERE expires<=now();
-                DELETE FROM mobile_grants WHERE expires<=now();
-                DELETE FROM login_limits WHERE expires<=now()",
-                )
-                .await;
+        match db.connect().await {
+            Ok(client) => {
+                report(&mut failing, "connection", None);
+                expire(&client, &mut failing).await;
+            }
+            Err(Error(reason)) => report(&mut failing, "connection", Some(reason.into())),
         }
         tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+    }
+}
+
+// Clean each table on its own, so a fault in one does not keep the others full.
+async fn expire(client: &Client, failing: &mut BTreeMap<&'static str, String>) {
+    for table in ["sessions", "login_flows", "mobile_grants", "login_limits"] {
+        let fault = client
+            .execute(&format!("DELETE FROM {table} WHERE expires<=now()"), &[])
+            .await
+            .err()
+            .map(|e| e.code().map_or("connection", |c| c.code()).to_owned());
+        report(failing, table, fault);
+    }
+}
+
+// Log a fault when it starts, changes or ends, not on every pass.
+fn report(failing: &mut BTreeMap<&'static str, String>, step: &'static str, fault: Option<String>) {
+    let previous = failing.remove(step);
+    match (&previous, &fault) {
+        (a, b) if a == b => (),
+        (_, Some(reason)) => eprintln!("Sign-in cleanup failed for {step}: {reason}"),
+        (_, None) => eprintln!("Sign-in cleanup works again for {step}"),
+    }
+    if let Some(reason) = fault {
+        failing.insert(step, reason);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn https_installations_require_https_from_then_on() {
+        for (secure, expected) in [(true, Some("max-age=31536000")), (false, None)] {
+            let app = Router::new()
+                .route("/", get(|| async { "ok" }))
+                .layer(middleware::from_fn_with_state(secure, security_headers));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let response = reqwest::get(url).await.unwrap();
+            server.abort();
+            let header = response.headers().get("strict-transport-security");
+            assert_eq!(header.map(|v| v.to_str().unwrap()), expected);
+            assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+        }
+    }
+    #[tokio::test]
+    #[ignore = "requires initialized disposable catalogue database"]
+    async fn refresh_cache_sign_in_cleanup_continues_after_a_fault() {
+        // A missing table stands for any fault that affects one of them.
+        let db = crate::store::cache_test_db().await;
+        for table in ["sessions", "mobile_grants", "login_limits"] {
+            db.batch_execute(&format!(
+                "CREATE TEMP TABLE {table} (LIKE riscontro_live.{table} INCLUDING DEFAULTS)"
+            ))
+            .await
+            .unwrap();
+        }
+        db.batch_execute(
+            "INSERT INTO sessions(id,digest,reader,method,expires) VALUES
+              ('old','a','r','local',now()-interval '1 day'),('new','b','r','local',now()+interval '1 day')",
+        )
+        .await
+        .unwrap();
+        let mut failing = BTreeMap::new();
+        expire(&db, &mut failing).await;
+        assert_eq!(failing, BTreeMap::from([("login_flows", "42P01".into())]));
+        let left = db.query("SELECT id FROM sessions", &[]).await.unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].get::<_, String>(0), "new");
+    }
     #[test]
     fn production_uses_one_origin() {
         assert_eq!(

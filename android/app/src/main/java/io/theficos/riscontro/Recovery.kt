@@ -34,7 +34,41 @@ internal fun deliveredIds(previous: Set<String>, current: Set<String>, post: () 
     return previous.intersect(current)
 }
 
+// The browser redirect is public, so any page can open it. A refusal must not
+// consume the pending attempt. A new attempt replaces it and it expires by itself.
+internal fun Pending.callbackProblem(code: String?, refused: Boolean, now: Long): Int? = when {
+    !validAt(now) -> R.string.login_expired
+    refused -> R.string.login_refused
+    !accepts(code, now) -> R.string.invalid
+    else -> null
+}
+
+// The reader can wait these out while a downloaded edition stays readable.
+internal val quietProblems = setOf(R.string.offline, R.string.timed_out, R.string.server_unavailable)
+
+internal fun Exception.messageId() = when (this) {
+    is UnsavedSnapshot -> R.string.vault_unsaved
+    is ResponseTooLarge -> R.string.response_too_large
+    is javax.net.ssl.SSLException -> R.string.connection_security
+    is android.content.ActivityNotFoundException -> R.string.browser_missing
+    is Failure -> messageId()
+    is InferenceTimeout -> R.string.inference_timed_out
+    is java.io.InterruptedIOException -> R.string.timed_out
+    is java.io.IOException -> R.string.offline
+    else -> R.string.invalid
+}
+
+// Enough to trace a failure with adb. Messages can contain addresses, titles or
+// questions, and a server error code is logged only if it looks like one.
+internal fun Throwable.diagnostic(): String {
+    val reply = (this as? Failure)?.let { " " + it.status + " " + (it.code?.takeIf(Regex("[a-z_]{1,40}")::matches) ?: "-") }.orEmpty()
+    val frame = stackTrace.firstOrNull { it.className.startsWith("io.theficos.riscontro.") }
+    return javaClass.name + reply + (if (frame == null) "" else " at $frame")
+}
+
 internal fun Failure.messageId() = when {
+    code == "rate_limited" -> R.string.too_many_attempts
+    code == "exhausted" -> R.string.allowance_exhausted
     status == 429 -> R.string.limited
     code == "credentials" -> R.string.rejected
     code == "stale" || code == "missing" -> R.string.story_changed
@@ -43,6 +77,7 @@ internal fun Failure.messageId() = when {
     code == "invalid_evidence" -> R.string.ai_evidence
     code == "token" -> R.string.ai_key
     code == "model" || code == "model_rate_limited" -> R.string.ai_unavailable
+    status >= 500 -> R.string.server_unavailable
     else -> R.string.invalid
 }
 

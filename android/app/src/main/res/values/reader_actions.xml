@@ -49,4 +49,17 @@
     <string name="vault_unsaved">Changes could not be saved on this device. Check free space and retry.</string>
     <string name="vault_key_missing">The device key is unavailable. Retry after unlocking the device. Erasing local data will remove unsynced changes.</string>
     <string name="refresh_language">Refresh the edition in your selected language before sending a request.</string>
+    <string name="dismiss_problem">Dismiss message</string>
+    <string name="storage_locked">Saved data can’t be opened</string>
+    <string name="unlock_help">Retrying keeps your saved articles and unsynced changes. Try this first.</string>
+    <string name="reset_help">Erasing removes them from this device, then you can sign in again.</string>
+    <string name="edition_download">Downloading your edition</string>
+    <string name="edition_download_help">It will then be available offline.</string>
+    <string name="login_refused">Sign-in was cancelled or refused. You can start again.</string>
+    <string name="timed_out">The server took too long to answer. Try again later.</string>
+    <string name="inference_timed_out">The server took too long. The answer may be ready shortly, and this attempt can count toward today’s allowance.</string>
+    <string name="app_version">Version %1$s (%2$s)</string>
+    <string name="server_unavailable">The server is temporarily unavailable. Try again in a few minutes.</string>
+    <string name="too_many_attempts">Too many attempts. Wait five minutes.</string>
+    <string name="allowance_exhausted">The AI allowance is used up for now. The daily allowance renews at midnight UTC.</string>
 </resources>

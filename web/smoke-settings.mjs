@@ -9,18 +9,18 @@ const server = await preview({
   preview: { host: "127.0.0.1", port: 0 },
 });
 const locales = [
-  ["it", "Impostazioni", "Lettura", 320],
-  ["es", "Ajustes", "Lectura", 390],
-  ["en", "Settings", "Reading", 1280],
-  ["fr", "Paramètres", "Lecture", 768],
-  ["de", "Einstellungen", "Lesen", 320],
+  ["it", "Impostazioni", "Lettura", 320, "posizione tra dispositivi"],
+  ["es", "Ajustes", "Lectura", 390, "posicion entre dispositivos"],
+  ["en", "Settings", "Reading", 1280, "positions across devices"],
+  ["fr", "Paramètres", "Lecture", 768, "position entre appareils"],
+  ["de", "Einstellungen", "Lesen", 320, "geräteübergreifend"],
 ];
 let browser;
 try {
   browser = await chromium.launch({
     channel: process.env.CHROME_CHANNEL || "chrome",
   });
-  for (const [lang, heading, reading, width] of locales) {
+  for (const [lang, heading, reading, width, retention] of locales) {
     const page = await browser.newPage({
       viewport: { width, height: 800 },
       serviceWorkers: "block",
@@ -147,8 +147,21 @@ try {
       await dialog.locator(".preferences select").inputValue(),
       lang,
     );
+    await search.fill(retention);
+    await dialog.locator(".preferences select option[value='30']").waitFor({ state: "attached" });
     await search.clear();
     await menu.nth(1).click();
+    // A pin for Europe or the world set on the phone shows here too.
+    const pins = dialog.locator(".scopes button");
+    assert.equal(await pins.count(), 4);
+    const saved = () => page.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/me/profile"));
+    for (const expected of [["EU"], []]) {
+      const answer = saved();
+      await pins.nth(2).click();
+      await answer;
+      assert.equal(await pins.nth(2).getAttribute("aria-pressed"), String(!!expected.length));
+      assert.deepEqual(snapshot.profile.pins, expected);
+    }
     await capture("reading");
     await fits();
     await menu.first().click();
@@ -184,6 +197,18 @@ try {
     assert.equal(await dialog.locator("[name=hour]").inputValue(), "0");
     await limit.fill("10");
     await dialog.locator(".settings-footer button:not(.primary)").click();
+    assert.equal(await limit.inputValue(), "20");
+    // The browser closes the dialog itself when Escape is refused repeatedly.
+    await limit.fill("10");
+    const refuse = (d) => d.dismiss();
+    page.on("dialog", refuse);
+    for (let i = 0; i < 4 && await dialog.count(); i++) {
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(50);
+    }
+    page.off("dialog", refuse);
+    assert.equal(await dialog.count(), 0);
+    await open.click();
     assert.equal(await limit.inputValue(), "20");
     await menu.last().click();
     await dialog.locator(".preferences > button").last().click();

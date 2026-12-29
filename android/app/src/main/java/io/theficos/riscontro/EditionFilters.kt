@@ -83,9 +83,7 @@ private fun EditionPicker(label: String, choices: List<String>, current: String,
         }
         DropdownMenu(open, { open = false }) {
             choices.forEach { option ->
-                DropdownMenuItem(text = { Text(display(option).ifEmpty { all }) },
-                    modifier = Modifier.semantics { selected = current == option },
-                    onClick = { select(option); open = false })
+                ChoiceItem(display(option).ifEmpty { all }, current == option) { select(option); open = false }
             }
         }
     }
@@ -111,7 +109,7 @@ internal fun EditionFilters(base: List<Story>, page: FrontPage, filters: Refinem
                 tr(R.string.refine_saved).takeIf { filters.saved },
                 tr(R.string.refine_followed).takeIf { filters.followed },
                 label(filters.topic).takeIf { it.isNotBlank() },
-                filters.language.uppercase().takeIf { it.isNotEmpty() },
+                languageName(filters.language).takeIf { it.isNotEmpty() },
                 tr(filters.sort.label).takeIf { filters.sort != EditionSort.DEFAULT }
             ).joinToString(" · ")
             Text(tr(R.string.refine_active) + " · " + summary, Modifier.padding(vertical = 12.dp))
@@ -148,7 +146,7 @@ internal fun EditionFilters(base: List<Story>, page: FrontPage, filters: Refinem
                 change(filters.copy(topic = it.ifBlank { "Markets" }))
             }
         }
-        EditionPicker(tr(R.string.refine_language), languages, filters.language, { it.uppercase() }) { value ->
+        EditionPicker(tr(R.string.refine_language), languages, filters.language, ::languageName) { value ->
             change(filters.copy(language = value))
         }
         EditionPicker(tr(R.string.refine_sort), orders, orders[filters.sort.ordinal]) {

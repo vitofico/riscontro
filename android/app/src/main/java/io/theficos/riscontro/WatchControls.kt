@@ -5,19 +5,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.Calendar
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
 @Composable
 internal fun WatchControls(reader: Reader, screen: Screen) {
     val profile = screen.snapshot.profile
-    var phrase by remember { mutableStateOf("") }
+    var phrase by rememberSaveable { mutableStateOf("") }
     val name = phrase.trim()
     val reason = when {
         name.isNotEmpty() && !validWatch(name) -> R.string.watch_invalid
@@ -88,10 +92,7 @@ private fun PickHour(label: Int, hour: Int, unavailable: Int, change: (Int) -> U
     }.time)
     TextButton({ show = true }, Modifier.expandedState(show)) { Text(tr(label, display(hour))) }
     DropdownMenu(show, { show = false }) {
-        for (h in 0..23) DropdownMenuItem({ Text(display(h)) },
-            modifier = Modifier.semantics { selected = h == hour },
-            trailingIcon = { if (h == hour) Text("✓", Modifier.clearAndSetSemantics {}) },
-            onClick = { show = false; change(h) }, enabled = h != unavailable)
+        for (h in 0..23) ChoiceItem(display(h), h == hour, enabled = h != unavailable) { show = false; change(h) }
     }
 }
 
@@ -121,9 +122,11 @@ internal fun AcrossSearch(reader: Reader, screen: Screen, question: String, edit
                 focus.clearFocus()
                 reader.askAcross(question, token, days)
                 token = ""
-            }, enabled = current && !screen.busy && validQuestion(question) && (!needsToken || token.isNotBlank())) {
+            }, enabled = current && !screen.busy && edition.budget.spent < edition.budget.limit &&
+                validQuestion(question) && (!needsToken || token.isNotBlank())) {
                 Text(tr(R.string.send))
             }
+            AllowanceNote(edition.budget)
         }
     }
 }
@@ -139,21 +142,69 @@ private fun WatchDialog(name: String, initial: WatchRule, dismiss: () -> Unit, s
     var rule by remember(name, initial) { mutableStateOf(initial) }
     var aliases by remember(name, initial) { mutableStateOf(initial.aliases.joinToString("; ")) }
     val list = aliases.split(";").map { it.trim() }.filter { it.isNotBlank() }
-    val invalid = list.size > 5 || list.any { !validWatch(it) } || list.distinctBy(::words).size != list.size
-    val dateError = rule.resume.isNotEmpty() && (rule.resume.length != 10 || runCatching { java.time.LocalDate.parse(rule.resume) }.isFailure)
+    val problem = aliasProblem(list)
+    var picking by remember { mutableStateOf(false) }
     AlertDialog(onDismissRequest = dismiss, title = { Text(name) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             SettingSwitch(tr(R.string.watch_accents), rule.accents) { rule = rule.copy(accents = it) }
             SettingSwitch(tr(R.string.watch_titles), rule.titles) { rule = rule.copy(titles = it) }
             Text(tr(R.string.watch_region))
-            listOf("", "ES", "IT", "EU", "WORLD").forEach { code ->
-                FilterChip(rule.country == code, { rule = rule.copy(country = code) }, { Text(code.ifEmpty { "—" }) })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("", "ES", "IT", "EU", "WORLD").forEach { code ->
+                    FilterChip(rule.country == code, { rule = rule.copy(country = code) },
+                        { Text(if (code.isEmpty()) tr(R.string.watch_any_country) else localCountry(code)) })
+                }
             }
-            OutlinedTextField(rule.resume, { rule = rule.copy(resume = it) }, singleLine = true,
-                label = { Text(tr(R.string.watch_resume)) }, placeholder = { Text("YYYY-MM-DD") }, isError = dateError)
-            OutlinedTextField(aliases, { aliases = it }, label = { Text(tr(R.string.watch_aliases)) }, isError = invalid)
+            OutlinedButton({ picking = true }, Modifier.fillMaxWidth()) {
+                Text(tr(R.string.watch_resume) + if (rule.resume.isEmpty()) "" else " · " + displayDay(rule.resume), Modifier.weight(1f))
+                DisclosureMark(picking)
+            }
+            if (rule.resume.isNotEmpty()) TextButton({ rule = rule.copy(resume = "") }) { Text(tr(R.string.clear_field)) }
+            OutlinedTextField(aliases, { aliases = it }, label = { Text(tr(R.string.watch_aliases)) }, isError = problem != null,
+                supportingText = problem?.let { { Text(tr(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }) } })
         }
     }, confirmButton = {
-        TextButton({ save(rule.copy(aliases = list)) }, enabled = !invalid && !dateError) { Text(tr(R.string.watch_save)) }
+        TextButton({ save(rule.copy(aliases = list)) }, enabled = problem == null) { Text(tr(R.string.watch_save)) }
     }, dismissButton = { TextButton(dismiss) { Text(androidx.compose.ui.res.stringResource(android.R.string.cancel)) } })
+    if (picking) ResumePicker(rule.resume, { picking = false }) { rule = rule.copy(resume = it) }
 }
+
+internal fun aliasProblem(aliases: List<String>): Int? = when {
+    aliases.size > 5 -> R.string.watch_aliases_many
+    aliases.any { !validWatch(it) } -> R.string.watch_invalid
+    aliases.distinctBy(::words).size != aliases.size -> R.string.watch_aliases_repeated
+    else -> null
+}
+
+// The calendar works with UTC midnights, like the stored date.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ResumePicker(current: String, dismiss: () -> Unit, pick: (String) -> Unit) {
+    val context = LocalContext.current
+    val configuration = LocalReaderResources.current.configuration
+    // Material takes its labels from the platform configuration, which each
+    // dialog window sets again.
+    val local = remember(context, configuration) { context.createConfigurationContext(configuration) }
+    val today = remember { LocalDate.now(ZoneOffset.UTC) }
+    val state = remember(configuration) {
+        DatePickerState(configuration.locales[0],
+            initialSelectedDateMillis = runCatching { LocalDate.parse(current) }.getOrNull()?.takeIf { it > today }
+                ?.let { it.toEpochDay() * DAY_MS },
+            yearRange = today.year..today.year + 10,
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long) = Math.floorDiv(utcTimeMillis, DAY_MS) > today.toEpochDay()
+            })
+    }
+    DatePickerDialog(dismiss, confirmButton = {
+        TextButton({
+            state.selectedDateMillis?.let { pick(LocalDate.ofEpochDay(Math.floorDiv(it, DAY_MS)).toString()) }
+            dismiss()
+        }, enabled = state.selectedDateMillis != null) { Text(androidx.compose.ui.res.stringResource(android.R.string.ok)) }
+    }, dismissButton = {
+        TextButton(dismiss) { Text(androidx.compose.ui.res.stringResource(android.R.string.cancel)) }
+    }) {
+        CompositionLocalProvider(LocalContext provides local, LocalConfiguration provides configuration) { DatePicker(state) }
+    }
+}
+
+private const val DAY_MS = 86_400_000L

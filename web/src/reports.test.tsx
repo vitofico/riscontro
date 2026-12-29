@@ -1,8 +1,11 @@
 import { expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { Article } from "./data";
+import type { Article, FactCheck, Story } from "./data";
+import { translate } from "./i18n";
+import { ReferenceDirectory } from "./ReferenceDirectory";
+import { Verification } from "./Verification";
 import { initialReports, reportRows } from "./ReportList";
-import { Evidence } from "./Reader";
+import { Evidence, SourceReading } from "./Reader";
 
 const original: Article = {
   id: "original", outlet: "Diario", lang: "es", title: "El nuevo parque", origin: "Diario",
@@ -56,4 +59,23 @@ it("orders reports without moving missing timestamps first and scopes text looku
 import {uniqueFigures} from "./ReportList";
 it("compares decimal amounts as units",()=>{
  expect(uniqueFigures({...original,text:"3,5% and 4 km"},{...original,text:"3.5% and 5 km"})).toEqual(["4 km"]);
+});
+
+it("names every source link by its report and announces the new tab", () => {
+  const other = { ...original, id: "second", title: "Il ponte" };
+  const story = { id: "one", directory: "camera", sources: [original, other] } as Story;
+  for (const lang of ["it", "de"] as const) {
+    const html = renderToStaticMarkup(<>
+      <SourceReading lang={lang} sources={[original, other]}
+        items={[original, other].map(s => ({ id: s.id, text: s.text, headline: false, translated: true }))}/>
+      <Verification lang={lang} sources={[original, other]} check={{ status: "documented", fact: "Fact", checked_at: "2026-03-21T13:00:00Z",
+        proofs: [original, other].map(s => ({ source: s.id, basis: "document", passage: s.text, translated: false })) } as FactCheck}/>
+      <ReferenceDirectory lang={lang} story={story}/>
+    </>);
+    const names = [...html.matchAll(/<a [^>]*target="_blank"[^>]*>(.*?)<\/a>/g)].map(m => m[1].replace(/<[^>]*>/g, ""));
+    expect(names).toHaveLength(5);
+    expect(new Set(names.slice(0, 2)).size).toBe(2);
+    expect(new Set(names.slice(2, 4)).size).toBe(2);
+    for (const name of names) expect(name).toContain(translate(lang)("newWindow"));
+  }
 });

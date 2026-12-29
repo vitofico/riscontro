@@ -4,6 +4,9 @@ services:
       RISCONTRO_LOCAL_TRANSLATION: "true"
   translation:
     build: .
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
     environment:
       TRANSLATION_ENGINES: ${TRANSLATION_ENGINES:-2}
       TRANSLATION_PREWARM: ${TRANSLATION_PREWARM:-}
@@ -11,9 +14,11 @@ services:
     network_mode: service:app
     entrypoint: ["python", "-B", "/app/translation/worker.py"]
     read_only: true
-    tmpfs:
-      - /models:uid=65532,gid=65532,size=2g
+    volumes:
+      - models:/models
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
     cpus: 1
+volumes:
+  models:

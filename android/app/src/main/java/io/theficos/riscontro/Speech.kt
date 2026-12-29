@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -301,12 +302,18 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
     val context = LocalContext.current
     val locale = LocalReaderResources.current.configuration.locales[0]
     val number = remember(locale) { java.text.NumberFormat.getNumberInstance(locale) }
-    var rate by remember { mutableFloatStateOf(1f) }
+    val engines = remember(context) { context.speechEngines() }
+    val preferences = remember(context) { context.listeningPreferences() }
+    var choice by remember { mutableStateOf(listeningChoice(preferences.getString("choice", null), engines.keys)) }
+    fun choose(next: ListeningChoice) {
+        choice = next
+        preferences.edit().putString("choice", next.encode()).apply()
+    }
+    val rate = choice.rate
     var stopAfter by remember { mutableStateOf(false) }
     var queue by remember { mutableStateOf(false) }
     var single by remember { mutableStateOf(false) }
     var extended by remember { mutableStateOf(false) }
-    var preferred by remember { mutableStateOf(emptyMap<String, String>()) }
     var quiet by remember { mutableStateOf(false) }
     val labels = if (extended) mapOf("correction" to tr(R.string.correction),
         "disputed" to tr(R.string.disputed), "uncertain" to tr(R.string.uncertain)) else emptyMap()
@@ -317,7 +324,6 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
     val base = remember(all, single, language) { if (single) all.filter { it.language == language } else all }
     var shorter by remember(base) { mutableIntStateOf(-1) }
     var retry by remember(base) { mutableStateOf(false) }
-    var enginePackage by remember { mutableStateOf<String?>(null) }
     val segments = remember(base, shorter) { retryPassages(base, shorter) }
     key(segments, shorter) {
         val groups = remember(segments) { segments.indices.groupBy { segments[it].story } }
@@ -337,11 +343,17 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
         LifecycleResumeEffect(Unit) {
             onPauseOrDispose { speaker.stop(); playing = false }
         }
+        // Playback stops in the background, so the display timeout would end it too.
+        val view = LocalView.current
+        DisposableEffect(view, playing) {
+            view.keepScreenOn = playing
+            onDispose { view.keepScreenOn = false }
+        }
         if (queue && !playing) {
-            LifecycleResumeEffect(enginePackage) {
+            LifecycleResumeEffect(choice.engine) {
                 voices = emptyMap()
                 val probe = Speaker({ voices = it }, {}, {}, {}, {})
-                probe.inspect(context, enginePackage)
+                probe.inspect(context, choice.engine)
                 onPauseOrDispose { probe.stop() }
             }
         }
@@ -360,7 +372,7 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
             skipping = partial
             if (hold) return
             playing = true
-            speaker.play(context, playbackQueue(segments, index, stopAfter), index, partial, rate, preferred, enginePackage)
+            speaker.play(context, playbackQueue(segments, index, stopAfter), index, partial, rate, choice.voices, choice.engine)
         }
         LaunchedEffect(shorter) {
             if (retry && shorter in segments.indices) {
@@ -420,16 +432,19 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
             }
             if (failed || missing.isNotEmpty()) {
                 if (failed && !startup && shorter < 0 && index in base.indices && base[index].text.length > 80) TextButton({ retry = true; shorter = index }) { Text(tr(R.string.short_retry)) }
-                Text(if (startup) tr(R.string.speech_init) else if (failed) tr(R.string.voice_failed) else tr(R.string.voice_missing, missing.joinToString()),
+                Text(if (startup) tr(R.string.speech_init) else if (failed) tr(R.string.voice_failed) else tr(R.string.voice_missing, missing.joinToString { languageName(it) }),
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
                 if (missing.isNotEmpty()) {
                     val remaining = playbackQueue(segments, index, stopAfter).drop(index).distinctBy { it.story }
                     val skipped = remaining.count { it.language in missing }
                     if (skipped < remaining.size) TextButton({ play(index, true) }) { Text(tr(R.string.voice_partial, skipped)) }
                 }
-                TextButton({ runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }) {
+                var unavailable by remember { mutableStateOf(false) }
+                TextButton({ unavailable = !openFirst(speechSettings(choice.engine)) { context.startActivity(it) } }) {
                     Text(tr(R.string.voice_setup))
                 }
+                if (unavailable) Text(tr(R.string.voice_settings_failed),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
             }
             TextButton({ queue = true }) {
                 val duration = remainingTime?.let { tr(R.string.audio_remaining, it) } ?: "≈ $minutes min"
@@ -444,18 +459,11 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
                 val queueList = rememberLazyListState()
                 LazyColumn(state = queueList) {
                     item {
-                        val engines = remember(context) {
-                            val pm = context.packageManager
-                            @Suppress("DEPRECATION")
-                            pm.queryIntentServices(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0)
-                                .associate { it.serviceInfo.packageName to it.loadLabel(pm).toString() }
-                        }
                         if (engines.size > 1 && !playing) {
                             Text(tr(R.string.speech_engine))
                             engines.forEach { (name, label) ->
-                                FilterChip(enginePackage == name, {
-                                    enginePackage = name
-                                    preferred = emptyMap()
+                                FilterChip(choice.engine == name, {
+                                    choose(ListeningChoice(rate, name))
                                     missing = emptySet()
                                 }, { Text(label) })
                             }
@@ -464,18 +472,18 @@ internal fun Listen(stories: List<Story>, language: String, live: Boolean) {
                         for (lang in segments.map { it.language }.distinct()) {
                             val group = voices[lang].orEmpty()
                             if (group.size > 1) key(lang) {
-                                VoicePicker(lang, group, preferred[lang], !playing) {
-                                    preferred = preferred + (lang to it)
+                                VoicePicker(lang, group, choice.voices[lang], !playing) {
+                                    choose(choice.copy(voices = choice.voices + (lang to it)))
                                 }
                             }
                         }
                         Text(tr(R.string.audio_voice_speed), style = MaterialTheme.typography.labelLarge)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (speed in listOf(.75f, 1f, 1.25f, 1.5f, 2f))
-                                FilterChip(rate == speed, { rate = speed }, { Text(number.format(speed) + "×") }, enabled = index < 0)
+                            for (speed in speechRates)
+                                FilterChip(rate == speed, { choose(choice.copy(rate = speed)) }, { Text(number.format(speed) + "×") }, enabled = !playing)
                         }
                         SettingSwitch(tr(R.string.audio_end_story), stopAfter, index < 0) { stopAfter = it }
-                        SettingSwitch(tr(R.string.audio_only_language) + " · " + language.uppercase(), single, index < 0) { single = it }
+                        SettingSwitch(tr(R.string.audio_only_language) + " · " + languageName(language), single, index < 0) { single = it }
                         SettingSwitch(tr(R.string.audio_extended_voice), extended, index < 0) { extended = it }
                         SettingSwitch(tr(R.string.audio_quiet_voice), quiet) { quiet = it }
                         if (groups.isEmpty()) {

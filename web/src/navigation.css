@@ -121,6 +121,7 @@
 .layout article .dek { line-height:1.55; margin: .55rem 0 1rem; color:var(--ink); }
 .layout article .byline { line-height:1.6; font-size:.84rem; }
 .layout article .byline a { text-decoration-thickness:1px; }
+#story-title, .card strong, .dek { hyphens:auto; hyphenate-limit-chars:12 4 4; }
 .layout article #story-title { line-height:1.1; text-wrap:balance; overflow-wrap:anywhere; }
 .layout .story-footer .next-story:enabled {
   background:var(--green); color:var(--on-accent); border-color:transparent;
@@ -147,3 +148,14 @@
 .reading-ruler{position:fixed;inset:40vh 0 auto;height:1.55em;background:color-mix(in srgb,var(--green) 12%,transparent);border-bottom:2px solid var(--green);pointer-events:none;z-index:4}
 .reading-bar:has(.reading-ruler){transform:none!important}
 .reading-bar [aria-pressed]{min-height:44px;min-width:44px;justify-content:center}
+
+/* The request of another story stays in view, wherever the reader scrolls. */
+.story-request { position:sticky; bottom:.5rem; z-index:3; }
+.story-request > div {
+  display:flex; align-items:center; gap:.6rem; margin-top:1rem; padding:.3rem .8rem;
+  color:var(--green); background:var(--mint); border:1px solid var(--rule); border-radius:.75rem; font-size:.9rem;
+}
+.story-request span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.story-request svg { flex:none; }
+.story-request button { flex:none; min-height:44px; min-width:44px; justify-content:center; color:inherit; font-weight:650; }
+.layout.opened article .alert { scroll-margin-block:4rem; }

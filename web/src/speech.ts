@@ -29,12 +29,42 @@ export function chosenVoices(
   );
 }
 
-export function passages(text: string) {
+// Titles and short forms that never end a sentence in the language of the voice.
+const titles: Record<string, string[]> = {
+  it: ["dott", "dott.ssa", "dr", "sig", "sigg", "sig.ra", "prof", "prof.ssa", "avv", "ing", "on", "sen"],
+  en: ["mr", "mrs", "ms", "dr", "st", "prof", "sen", "rep", "gov", "gen"],
+  es: ["sr", "sra", "sres", "dr", "dra", "prof"],
+  fr: ["mm", "mme", "mmes", "mlle", "dr"],
+  de: ["dr", "prof", "st", "bzw", "z"],
+};
+const primary = (lang: string) => lang.toLowerCase().split(/[-_]/)[0];
+function unfinished(sentence: string, next: string, lang: string) {
+  if (/^\p{Ll}/u.test(next)) return true;
+  const word = sentence.split(/[^\p{L}.]/u).at(-1)!;
+  // Initials, as in "Don J. Trump" and "S. Francisco".
+  if (/^(?:\p{Lu}\.)+$/u.test(word)) return true;
+  if (!word.endsWith(".")) return false;
+  const short = word.slice(0, -1).toLowerCase();
+  // "Art. 5" and "n. 104". Before anything else than a number these can be words.
+  return /^\d/u.test(next) && ["art", "artt", "n", "nr", "no", "núm", "abs"].includes(short) ||
+    !!titles[primary(lang)]?.includes(short);
+}
+function sentences(line: string, lang: string) {
+  const result: string[] = [];
+  for (const piece of line.split(/(?<=[.!?…])\s+/u)) {
+    const last = result.at(-1);
+    if (last !== undefined && unfinished(last, piece, lang)) result[result.length - 1] = last + " " + piece;
+    else result.push(piece);
+  }
+  return result;
+}
+
+export function passages(text: string, lang: string) {
   const chunks: string[] = [];
-  const spoken=text.replace(/\n+/gu,"\n").replace(/https?:\/\/[^\s]+/gu,raw=>{
+  const spoken=text.replace(/\n+/gu,"\n").replace(/https?:\/\/\S*[^\s.,;:!?…)\]}»”’"']/gu,raw=>{
     try{return new URL(raw).hostname;}catch{return "";}
   });
-  for (const sentence of spoken.trim().split(/\n|(?<=[.!?…])[^\S\n]+/u)) {
+  for (const sentence of spoken.trim().split("\n").flatMap(line => sentences(line, lang))) {
     let rest = [...sentence];
     while (rest.length > 180) {
       const boundary = rest.lastIndexOf(" ", 180);
@@ -128,7 +158,7 @@ export function narration<V extends Voice>(
         titleLang,
         voice: target,
         text,
-        chunks: passages(text),
+        chunks: passages(text, target.lang),
       });
       continue;
     }
@@ -150,7 +180,7 @@ export function narration<V extends Voice>(
         titleLang,
         voice: target,
         text,
-        chunks: passages(text),
+        chunks: passages(text, target.lang),
       });
       continue;
     }
@@ -198,17 +228,17 @@ export function narration<V extends Voice>(
       titleLang: story.display_lang || source.lang,
       voice,
       text,
-      chunks: passages(text),
+      chunks: passages(text, voice.lang),
     });
   }
   const byId=new Map(stories.map(s=>[s.id,s]));
   return items.map(item=>{
     const chapters:{label:string;at:number}[]=[];
     const story=byId.get(item.id)!;
-    const voiceLang=item.voice.lang.toLowerCase().split(/[-_]/)[0];
+    const voiceLang=primary(item.voice.lang);
     const add=(label:string,body:string)=>{
       chapters.push({label,at:item.chunks.length});
-      item.chunks.push(...passages(body));
+      item.chunks.push(...passages(body,voiceLang));
       item.text+="\n"+body;
     };
     if(extended){
@@ -228,7 +258,7 @@ export function narration<V extends Voice>(
         add(report.outlet,join([report.outlet,report.title,report.text.trim()!==report.title.trim()?report.text:""]));
       }
     }
-    return {...item,chapters,paragraphEnds: paragraphEnds(item.text)};
+    return {...item,chapters,paragraphEnds: paragraphEnds(item.text,voiceLang)};
   });
 }
 
@@ -256,6 +286,17 @@ export function pronounce(text:string,lang:string){
   const initials:Record<string,string[]>={en:["EU","US","UK","GDP","ECB","IMF"],it:["UE","BCE","FMI"],es:["UE","BCE","FMI"],fr:["UE","BCE","FMI"],de:["EU","EZB","IWF"]};
   return text.replace(/(?<![\p{L}\p{N}])[A-Z]{2,3}(?![\p{L}\p{N}])/gu,s=>initials[code]?.includes(s)?[...s].join(" "):s);
 }
+export const listenRates=[0.75,1,1.25,1.5,2];
+// The choices of this device. The queue limit and the sleep timer last for one visit.
+export function listenOptions(raw:string|null) {
+  let saved:Record<string,unknown>={};
+  try{saved=Object(JSON.parse(raw??"null"));}catch{ /* unreadable: use the defaults */ }
+  return {
+    rate:listenRates.find(n=>n===saved.rate)??1,
+    quiet:saved.quiet===true, stopAfter:saved.stopAfter===true, extended:saved.extended===true,
+    voices:Object.fromEntries(Object.entries(Object(saved.voices)).filter((v):v is [string,string]=>typeof v[1]==="string")),
+  };
+}
 export function measuredRate(old:number,text:string,seconds:number,rate:number){
   const count=text.trim().split(/\s+/).length;
   const wpm=60*count/seconds/rate;
@@ -268,11 +309,11 @@ export function positionKey(id:string,version:number,lang:string,chunks:string[]
 }
 
 // A repeated sentence can end one paragraph and occur inside another.
-export function paragraphEnds(text:string) {
+export function paragraphEnds(text:string, lang:string) {
   const ends = new Set<number>();
   let total=0;
   for (const paragraph of text.split(/\n+/)) {
-    const length=passages(paragraph).length;
+    const length=passages(paragraph,lang).length;
     if (!length) continue;
     total+=length;
     ends.add(total-1);

@@ -2,7 +2,7 @@
 
 ## Upgrade an existing reader
 
-Back up PostgreSQL and application secrets. Keep the same database, mode and OWNER_PASSWORD for the first start. Set PUBLIC_ORIGIN to the exact HTTPS origin shown in the browser. Serve the app, /auth and /api together at the root of that origin. Remove any proxy Basic challenge when switching to the new release.
+Back up PostgreSQL and application secrets. Keep the same database, mode and OWNER_PASSWORD for the first start. Set PUBLIC_ORIGIN to the exact HTTPS origin shown in the browser. With an HTTPS origin the server sends Strict-Transport-Security for one year, for this host only. Serve the app, /auth and /api together at the root of that origin. Remove any proxy Basic challenge when switching to the new release.
 
 1. Sign in with username **owner** and your existing password. The same reader ID keeps your budget, requests and schedule.
 2. On the browser containing your previous saves, accept the optional import if you want to sync them. Old browser data cannot be recovered from a server backup.
@@ -31,7 +31,7 @@ LOCAL_SIGNUP=false
 
 Supply OIDC_CLIENT_SECRET privately. Set OIDC_ALLOWED_SUBJECTS to a comma-separated list of exact subject IDs or OIDC_ALLOWED_GROUPS to exact group names present in the signed ID token's groups array. Either match grants access. For a personal server use a single subject and omit the group list. Preserve the issuer's exact trailing slash and check that discovery, keys and token endpoints are reachable without redirects from the server.
 
-The authorization code flow uses PKCE, state, a nonce and a one-use browser cookie. Finish within five minutes. Do not log callback query strings. The app identifies the reader by issuer and subject. Changes to issuer or subject format can create separate identities.
+The authorization code flow uses PKCE, state, a nonce and a one-use browser cookie. Finish within five minutes. Do not log callback query strings. When a sign-in fails the server logs `Authentik sign-in failed:` with one of these causes: `discovery failed` or `token endpoint unreachable` for an outage, `token exchange refused` for a wrong client secret or an expired code, `token rejected`, `not admitted` for a person outside the admission lists, `refused by the provider` or `throttled`. The line never names the person. The app identifies the reader by issuer and subject. Changes to issuer or subject format can create separate identities.
 
 ## Recovery and revocation
 

@@ -1,56 +1,42 @@
 //! Headline-only normalization. Do not expand search or the evidence text
 //! shown to readers. Multiword aliases match whole tokens only.
 use super::{Terms, matching};
-use crate::live::alias;
-use unicode_normalization::UnicodeNormalization;
+use crate::live::{alias, french_prices, places};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 fn word(raw: &str) -> &str {
     match raw {
-        "lagerhalle" | "lagerhaus" | "entrepôt" => "warehouse",
-        "effondrement" | "effondre" | "effondree" | "eingestürzt" | "einsturz" => "collapse",
-        "kenia" | "kenyan" | "kenyans" | "keniano" | "keniana" | "keniota" | "kenianisch" => {
-            "kenya"
-        }
-        "camerun" | "cameroun" | "kamerun" => "cameroon",
-        "ghanaian" | "ghanaians" | "ghanese" | "ghanesen" | "ghanesi" | "ghaneen" | "ghanes"
-        | "ghanesa" => "ghana",
-        "etiopia" | "ethiopie" => "ethiopia",
-        "marocco" | "marruecos" | "maroc" => "morocco",
-        "algerie" | "argelia" => "algeria",
-        "egitto" | "egipto" | "egypte" => "egypt",
+        "lagerhalle" | "lagerhaus" | "entrepot" => "warehouse",
+        "effondrement" | "effondre" | "effondree" | "eingesturzt" | "einsturz" => "collapse",
         "annuale" | "anual" | "interanual" | "annuel" | "jahrlich" | "yearly" => "annual",
         "mensile" | "mensual" | "mensuel" | "monatlich" => "monthly",
         "trimestrale" | "trimestral" | "trimestriel" => "quarterly",
         "previsioni" | "previsione" | "prevision" | "previsiones" | "forecast" | "forecasts"
         | "prognose" => "forecast",
         "disoccupazione" | "desempleo" | "paro" | "chomage" | "arbeitslosigkeit" => "unemployment",
-        "mexique" | "mexiko" => "mexico",
         "kalifornien" | "californie" => "california",
         "morts" | "tote" | "toten" => "dead",
         "blesses" | "verletzte" | "verletzten" => "injured",
         "waffenstillstand" => "ceasefire",
         "kein" | "keine" | "keinen" => "negation",
         "sanziona" | "sanciona" => "sanctions",
-        "adopta" | "adotta" | "adopts" => "adopts",
         "anula" | "annulla" | "repeals" | "annuls" | "deroga" | "abroga" => "repeals",
         "denies" | "smentisce" | "niega" => "denies",
         "confirms" | "conferma" | "confirma" => "confirms",
         "sube" | "suben" | "salgono" | "rises" | "rose" => "rises",
         "baja" | "scende" | "scendono" => "fell",
-        "enero" | "gennaio" => "january",
-        "febrero" | "febbraio" => "february",
-        "marzo" => "march",
-        "abril" | "aprile" => "april",
+        "enero" | "gennaio" | "janvier" | "januar" | "janner" => "january",
+        "febrero" | "febbraio" | "fevrier" | "februar" => "february",
+        "marzo" | "marz" => "march",
+        "abril" | "aprile" | "avril" => "april",
         "mayo" | "maggio" => "may",
-        "londra" | "londres" => "london",
-        "berlino" => "berlin",
         "evictions" | "desahucio" | "desahucios" | "sfratti" => "eviction",
-        "ginevra" | "ginebra" => "geneva",
-        "junio" | "giugno" => "june",
-        "julio" | "luglio" => "july",
-        "agosto" => "august",
-        "septiembre" | "setiembre" | "settembre" => "september",
-        "octubre" | "ottobre" => "october",
+        "junio" | "giugno" | "juin" | "juni" => "june",
+        "julio" | "luglio" | "juillet" | "juli" => "july",
+        "agosto" | "aout" => "august",
+        "septiembre" | "setiembre" | "settembre" | "septembre" => "september",
+        "octubre" | "ottobre" | "octobre" | "oktober" => "october",
+        "decembre" | "dezember" => "december",
         "wildfires" => "wildfire",
         "engulfs" => "engulf",
         "ferite" | "heridas" | "injuries" | "injures" | "wounds" => "injured",
@@ -72,9 +58,6 @@ fn phrase(words: &[&str]) -> Option<(&'static str, usize)> {
     match words {
         ["cessez", "le", "feu", ..] => Some(("ceasefire", 3)),
         ["pas", "de", "cessez", "le", "feu", ..] => Some(("negation", 2)),
-        ["etats", "unis", ..] | ["vereinigte" | "vereinigten", "staaten", ..] => {
-            Some(("america", 2))
-        }
         ["san", "antonio", ..] => Some(("sanantonio", 2)),
         ["via", "libera", ..] => Some(("approves", 2)),
         ["votes", "to", "approve", ..] => Some(("approves", 3)),
@@ -82,10 +65,6 @@ fn phrase(words: &[&str]) -> Option<(&'static str, usize)> {
         ["cessate", "il", "fuoco", ..] | ["alto", "el", "fuego", ..] => Some(("ceasefire", 3)),
         ["cease", "fire", ..] => Some(("ceasefire", 2)),
         ["no", "confidence", ..] => Some(("noconfidence", 2)),
-        ["stati", "uniti", ..]
-        | ["estados", "unidos", ..]
-        | ["united", "states", ..]
-        | ["ee", "uu", ..] => Some(("america", 2)),
         ["votes", "against", ..] | ["vota", "contra", ..] | ["vota", "contro", ..] => {
             Some(("rejects", 2))
         }
@@ -103,8 +82,47 @@ fn phrase(words: &[&str]) -> Option<(&'static str, usize)> {
             Some(("grid", 2))
         }
         ["fondos", "del", "pacifico" | "atlantico", ..] => Some(("seabed", 2)),
-        _ => None,
+        _ => places::phrase(words),
     }
+}
+
+// March and May are also a planet and, in Italian, "never".
+fn month(words: &[&str], i: usize) -> Option<&'static str> {
+    let name = match words[i] {
+        "mars" => "march",
+        "mai" => "may",
+        _ => return None,
+    };
+    let number = |w: &&str| w.starts_with(|c: char| c.is_ascii_digit());
+    let before = i.checked_sub(1).map(|i| words[i]);
+    (before.is_some_and(|w| number(&w) || matches!(w, "en" | "im" | "au"))
+        || words.get(i + 1).is_some_and(number))
+    .then_some(name)
+}
+
+// Mark "n'... pas", "ne ... pas" and "won't" before splitting loses them. Keep
+// the number of words, since incident names are looked up by position. The
+// hyphenated Pas-de-Calais is one word here.
+fn negations(text: &str) -> String {
+    let mut words: Vec<_> = text.split_whitespace().map(str::to_owned).collect();
+    for i in 0..words.len() {
+        let bare = words[i]
+            .replace('’', "'")
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_owned();
+        if bare.ends_with("n't") {
+            words[i] = "negation't".into();
+        } else if (bare == "ne" || bare.starts_with("n'"))
+            && let Some(pas) = words
+                .iter_mut()
+                .skip(i + 1)
+                .take(4)
+                .find(|w| w.trim_matches(|c: char| !c.is_alphanumeric()) == "pas")
+        {
+            *pas = "negation".into();
+        }
+    }
+    words.join(" ")
 }
 
 // Read percentages before splitting punctuation. In particular 5.2% and
@@ -176,18 +194,14 @@ fn percentages(input: &str, keys: &mut Terms) -> String {
 
 pub(super) fn tokens(title: &str) -> Terms {
     let mut keys = Terms::new();
-    let folded: String = title
-        .nfd()
-        .filter(|c| !matches!(c, '\u{300}' | '\u{301}' | '\u{303}'))
-        .collect();
-    // Recompose remaining marks so umlauts and circumflexes stay within a word.
-    let folded = folded.nfc().collect::<String>();
+    let folded: String = title.nfd().filter(|c| !is_combining_mark(*c)).collect();
     let text = percentages(&folded, &mut keys);
     let text = text
         .split_whitespace()
         .map(|w| {
             match w.trim_matches(|c: char| !c.is_alphabetic()) {
                 "US" | "U.S" => "america",
+                "UK" | "U.K" => "britain",
                 // Lowercase may is usually an English modal.
                 "May" | "MAY" => "maggio",
                 _ => w,
@@ -196,7 +210,7 @@ pub(super) fn tokens(title: &str) -> Terms {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase();
-    let text = text
+    let text = french_prices(negations(&text))
         .replace("quarter-point", "25 bp")
         .replace("quarter point", "25 bp");
     let parts: Vec<_> = text.split_whitespace().collect();
@@ -253,7 +267,7 @@ pub(super) fn tokens(title: &str) -> Terms {
         }
         // Preserve both components of compound nouns as independent anchors.
         if let Some(pair) = match raw {
-            "busunglück" | "busunfall" => Some(["bus", "crash"]),
+            "busungluck" | "busunfall" => Some(["bus", "crash"]),
             "waffenstillstandsabkommen" => Some(["ceasefire", "deal"]),
             _ => None,
         } {
@@ -261,7 +275,7 @@ pub(super) fn tokens(title: &str) -> Terms {
             rest = tail;
             continue;
         }
-        let concept = word(raw);
+        let concept = month(&words, words.len() - rest.len()).unwrap_or_else(|| word(raw));
         if !concept.is_empty() {
             keys.insert(concept.to_owned());
         }
@@ -418,7 +432,7 @@ fn incident_key(title: &str, words: &[&str], keys: &mut Terms) {
         "stampede",
         "bousculade",
         "massenpanik",
-        "gedränge",
+        "gedrange",
         "estampida",
     ];
     const CONCERT: &[&str] = &[
@@ -429,7 +443,7 @@ fn incident_key(title: &str, words: &[&str], keys: &mut Terms) {
         "konzert",
         "concierto",
     ];
-    const HOTEL: &[&str] = &["hotel", "albergo", "hôtel"];
+    const HOTEL: &[&str] = &["hotel", "albergo"];
     const FIRE: &[&str] = &["incendio", "fire", "brand", "incendie"];
     let kind = if (has(CROWD) || words.windows(2).any(|p| p == ["crowd", "crush"])) && has(CONCERT)
     {

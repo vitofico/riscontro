@@ -4,7 +4,12 @@ use crate::types::Source;
 use reqwest::{Client, Url};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, env, sync::LazyLock, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    env,
+    sync::LazyLock,
+    time::Duration,
+};
 use tokio::sync::Mutex;
 
 mod cache;
@@ -15,6 +20,7 @@ type Vectors = HashMap<String, Vec<f32>>;
 // One feed worker per process owns the vector map. Keep revisions separately
 // so downstream consumers need only a source ID for cosine scoring.
 static REVISIONS: LazyLock<Mutex<Revisions>> = LazyLock::new(Default::default);
+static OUTAGE: Mutex<Option<std::time::Instant>> = Mutex::const_new(None);
 
 struct Endpoint {
     url: Url,
@@ -61,7 +67,6 @@ pub async fn update(
     vectors: &mut HashMap<String, Vec<f32>>,
 ) {
     let mut revisions = REVISIONS.lock().await;
-    static OUTAGE: Mutex<Option<std::time::Instant>> = Mutex::const_new(None);
     let Some(endpoint) = Endpoint::configured() else {
         *OUTAGE.lock().await = None;
         revisions.clear();
@@ -73,35 +78,52 @@ pub async fn update(
         static WARN: std::sync::Once = std::sync::Once::new();
         WARN.call_once(||eprintln!("Set SVINCOLO_EMBEDDINGS_REVISION and change it when retargeting the embedding route to invalidate cached vectors."));
     }
+    run(sources, vectors, &mut revisions, &endpoint, Some(db)).await;
+}
+
+// A failed or interrupted run has already dropped the vectors of changed
+// titles. The others still describe their headline, so grouping keeps them.
+async fn run(
+    sources: &[Source],
+    vectors: &mut Vectors,
+    revisions: &mut Revisions,
+    endpoint: &Endpoint,
+    db: Option<&tokio_postgres::Client>,
+) {
     let started = std::time::Instant::now();
-    let mut staged = vectors.clone();
-    let mut next = revisions.clone();
-    let work = refresh(sources, &mut staged, &mut next, &endpoint, Some(db));
-    if !matches!(
+    let work = refresh(sources, vectors, revisions, endpoint, db);
+    let complete = matches!(
         tokio::time::timeout(Duration::from_secs(90), work).await,
         Ok(Ok(()))
-    ) {
-        vectors.clear();
-        revisions.clear();
+    );
+    if !complete {
         let since = *OUTAGE.lock().await.get_or_insert(started);
         eprintln!(
-            "Vector outage lexical_only=true elapsed_ms={}",
+            "Vector outage usable={} missing={} lexical_only={} elapsed_ms={}",
+            vectors.len(),
+            sources
+                .iter()
+                .filter(|s| eligible(s) && !vectors.contains_key(&s.id))
+                .count(),
+            vectors.is_empty(),
             since.elapsed().as_millis()
         );
-    } else {
-        eprintln!(
-            "Vector refresh usable={} lexical_only={}",
-            staged.len(),
-            staged.is_empty()
-        );
-        if !staged.is_empty()
-            && let Some(since) = OUTAGE.lock().await.take()
-        {
-            eprintln!("Vector recovery outage_ms={}", since.elapsed().as_millis());
-        }
-        *vectors = staged;
-        *revisions = next;
+        return;
     }
+    eprintln!(
+        "Vector refresh usable={} lexical_only={}",
+        vectors.len(),
+        vectors.is_empty()
+    );
+    if !vectors.is_empty()
+        && let Some(since) = OUTAGE.lock().await.take()
+    {
+        eprintln!("Vector recovery outage_ms={}", since.elapsed().as_millis());
+    }
+}
+
+fn eligible(s: &Source) -> bool {
+    !s.social && !s.local_only() && !s.title.trim().is_empty() && s.title.len() <= 8192
 }
 
 // Count unique titles before sending any paid request. Bound both the
@@ -143,12 +165,7 @@ async fn refresh(
     let mut current = HashMap::new();
 
     for s in sources {
-        if s.social
-            || s.local_only()
-            || s.title.trim().is_empty()
-            || s.title.len() > 8192
-            || current.contains_key(&s.id)
-        {
+        if !eligible(s) || current.contains_key(&s.id) {
             continue;
         }
         let revision: [u8; 32] = Sha256::digest(
@@ -223,33 +240,31 @@ async fn refresh(
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|_| ())?;
+    let mut queue = VecDeque::new();
     let mut rest = pending.as_slice();
     while !rest.is_empty() {
         let (batch, tail) = rest.split_at(batch_len(rest));
+        queue.push_back(batch);
         rest = tail;
-        let started = std::time::Instant::now();
-        let input: Vec<_> = batch.iter().map(|s| &s.title).collect();
-        let mut response=client.post(endpoint.url.clone()).bearer_auth(&endpoint.token)
-            .header("x-svincolo-no-retry","true")
-            .json(&serde_json::json!({"model":endpoint.route,"input":input,"encoding_format":"float"}))
-            .send().await.map_err(|_|())?;
-        if response.status() != reqwest::StatusCode::OK {
-            return Err(());
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
-            if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
-                return Err(());
+    }
+    let mut rejected = 0;
+    while let Some(batch) = queue.pop_front() {
+        let embeddings = match request(&client, endpoint, batch).await {
+            Ok(embeddings) => embeddings,
+            Err(Failure::Rejected) => {
+                rejected += 1;
+                // Repeated refusals without a single vector point to the
+                // route or model, not to one title.
+                if vectors.is_empty() && rejected > 12 {
+                    return Err(());
+                }
+                if batch.len() > 1 {
+                    queue.extend(batch.chunks(1));
+                }
+                continue;
             }
-            bytes.extend_from_slice(&chunk);
-        }
-        let embeddings = decode(&bytes, batch.len())?;
-        eprintln!(
-            "Vector request titles={} bytes={} elapsed_ms={}",
-            batch.len(),
-            bytes.len(),
-            started.elapsed().as_millis()
-        );
+            Err(Failure::Unavailable) => return Err(()),
+        };
         if vectors
             .values()
             .next()
@@ -281,7 +296,53 @@ async fn refresh(
             }
         }
     }
+    if rejected > 0 {
+        eprintln!("Vector requests rejected={rejected}");
+    }
     Ok(())
+}
+
+enum Failure {
+    // The provider refused this input. Other titles can still succeed.
+    Rejected,
+    Unavailable,
+}
+
+async fn request(
+    client: &Client,
+    endpoint: &Endpoint,
+    batch: &[&Source],
+) -> Result<Vec<Vec<f32>>, Failure> {
+    let started = std::time::Instant::now();
+    let input: Vec<_> = batch.iter().map(|s| &s.title).collect();
+    let mut response = client
+        .post(endpoint.url.clone())
+        .bearer_auth(&endpoint.token)
+        .header("x-svincolo-no-retry", "true")
+        .json(&serde_json::json!({"model":endpoint.route,"input":input,"encoding_format":"float"}))
+        .send()
+        .await
+        .map_err(|_| Failure::Unavailable)?;
+    match response.status().as_u16() {
+        200 => {}
+        400 | 413 | 422 => return Err(Failure::Rejected),
+        _ => return Err(Failure::Unavailable),
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| Failure::Unavailable)? {
+        if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
+            return Err(Failure::Unavailable);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let embeddings = decode(&bytes, batch.len()).map_err(|_| Failure::Unavailable)?;
+    eprintln!(
+        "Vector request titles={} bytes={} elapsed_ms={}",
+        batch.len(),
+        bytes.len(),
+        started.elapsed().as_millis()
+    );
+    Ok(embeddings)
 }
 
 #[derive(Deserialize)]
@@ -453,6 +514,84 @@ mod tests {
             .unwrap();
         assert_eq!(total.load(Ordering::SeqCst), initial + 1 + unique(&sources));
         assert_eq!(vectors["syndicated"], vectors[&sources[0].id]);
+        task.abort();
+    }
+
+    // Refuses input containing "bad" and answers 503 to "down".
+    async fn moody() -> (Endpoint, tokio::task::JoinHandle<()>) {
+        let app = Router::new().route(
+            "/v1/embeddings",
+            post(|Json(body): Json<Value>| async move {
+                let input = body["input"].to_string();
+                if input.contains("down") {
+                    return Err(axum::http::StatusCode::SERVICE_UNAVAILABLE);
+                }
+                if input.contains("bad") {
+                    return Err(axum::http::StatusCode::BAD_REQUEST);
+                }
+                let len = body["input"].as_array().unwrap().len();
+                let data: Vec<_> = (0..len)
+                    .map(|index| json!({"index":index,"embedding":[3,4]}))
+                    .collect();
+                Ok(Json(json!({"data":data})))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = Endpoint::new(
+            &format!("http://{}/v1", listener.local_addr().unwrap()),
+            "local-vector".into(),
+            "operator".into(),
+            None,
+        )
+        .unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (endpoint, task)
+    }
+
+    fn headline(id: usize, title: &str) -> Source {
+        Source {
+            id: id.to_string(),
+            lang: "en".into(),
+            title: title.into(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn one_refused_title_leaves_the_others_embedded() {
+        let (endpoint, task) = moody().await;
+        let mut sources: Vec<_> = (0..30)
+            .map(|id| headline(id, &format!("Headline {id}")))
+            .collect();
+        sources[3].title = "A bad headline".into();
+        let (mut vectors, mut revisions) = (Vectors::new(), Revisions::new());
+        let result = refresh(&sources, &mut vectors, &mut revisions, &endpoint, None).await;
+        assert!(result.is_ok());
+        assert_eq!(vectors.len(), 29);
+        assert!(!vectors.contains_key("3"));
+        // A route that refuses everything is a failure, not thirty bad titles.
+        for s in &mut sources {
+            s.title.insert_str(0, "bad ");
+        }
+        let result = refresh(&sources, &mut vectors, &mut revisions, &endpoint, None).await;
+        assert!(result.is_err() && vectors.is_empty());
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn an_outage_keeps_the_vectors_of_unchanged_titles() {
+        let (endpoint, task) = moody().await;
+        let mut sources = vec![
+            headline(0, "The park reopens"),
+            headline(1, "A ferry returns"),
+        ];
+        let (mut vectors, mut revisions) = (Vectors::new(), Revisions::new());
+        run(&sources, &mut vectors, &mut revisions, &endpoint, None).await;
+        assert_eq!(vectors.len(), 2);
+        sources[1].title = "The ferry breaks down".into();
+        run(&sources, &mut vectors, &mut revisions, &endpoint, None).await;
+        assert_eq!(vectors.keys().collect::<Vec<_>>(), ["0"]);
+        assert_eq!(revisions.keys().collect::<Vec<_>>(), ["0"]);
         task.abort();
     }
 }

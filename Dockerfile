@@ -48,6 +48,8 @@ USER root
 COPY translation/requirements.txt /tmp/translation-requirements.txt
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/* && \
     pip install --no-cache-dir --only-binary=:all: -r /tmp/translation-requirements.txt && \
-    python -c "import ctranslate2, sentencepiece"
+    python -c "import ctranslate2, sentencepiece" && \
+    # A new volume mounted here takes this owner.
+    install -d -o 65532 -g 65532 /models
 COPY translation/ /app/translation/
 USER 65532:65532

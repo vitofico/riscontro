@@ -46,15 +46,14 @@ internal fun StoryMenu(reader: Reader, snapshot: Snapshot, story: Story, removin
     val saved = story.saved(profile)
     val followKey = story.followKey(profile)
     val followed = followKey != null
-    fun unsave() = reader.edit(*(story.aliases + story.id).map { Edit("saved", it, false) }.toTypedArray())
     if (removing) ConfirmAction(R.string.discard_archive, R.string.unsave, { confirm(false) }) {
         confirm(false)
-        unsave()
+        reader.unsave(story)
     }
     var show by remember(story.id) { mutableStateOf(false) }
     TextButton({ when {
         saved && archived -> confirm(true)
-        saved -> unsave()
+        saved -> reader.unsave(story)
         else -> reader.edit(Edit("saved", story.id, true))
     } }) { Text(tr(if (saved) R.string.unsave else R.string.save)) }
     Box {
@@ -87,7 +86,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         (edition.events + snapshot.archived).filter { it.id in story.timeline }.distinctBy { it.id }.sortedBy { it.date }
     }
     val evidence = remember(story, related) { (listOf(story) + related).flatMap { it.sources }.distinctBy { it.id }.associateBy { it.id } }
-    var question by remember { mutableStateOf("") }
+    val draft = "ask:" + story.id
     var suggested by remember { mutableStateOf<String?>(null) }
     var token by remember { mutableStateOf("") }
     val needsToken = edition.route != null && !edition.managed
@@ -253,15 +252,17 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     saved?.let(reader::reopen)
                     saved = null
                 }, enabled = !screen.busy) { Text(tr(R.string.reopen_saved)) }
-                Exploration(story, answers, evidence, enabled, screen.busy, question, { question = it }, reader::clearConversation,
+                Exploration(story, answers, evidence, enabled, screen.busy, reader.drafts[draft].orEmpty(), { reader.drafts[draft] = it }, reader::clearConversation,
                     snapshot.learnedStyle(story), { reader.forgetStyle(story) },
                     managed = edition.live && edition.managed, preview = answers != null && answers === screen.preview,
                     openUpdate = if (screen.preview != null && screen.previewId == null) reader::openUpdate else null,
-                    suggestion = suggested, consumed = { suggested = null }, canAsk = available, extras = extras, readingArea = area) { text, article, web ->
+                    suggestion = suggested, consumed = { suggested = null }, canAsk = available, extras = extras, readingArea = area,
+                    drafts = reader.drafts) { text, article, web ->
                     reader.ask(story, text, token, article, web)
                     token = ""
                 }
             }
+            if (!lookup && !archived && edition.live && edition.route != null && story.hasAiSource) AllowanceNote(edition.budget)
             if (edition.live && (research.result != null || research.loading || research.message != 0 ||
                     answers == null && (!available || needsToken || screen.problem != null))) {
                 Discovery(reader, screen, story = story, state = research, secondary = available, scope = scope,
@@ -348,6 +349,11 @@ internal fun LocalComparison(sources: List<Source>) {
             }
         }
     }
+}
+
+@Composable
+internal fun AllowanceNote(budget: Budget) {
+    if (budget.usedUp) Text(tr(R.string.allowance_used), style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable

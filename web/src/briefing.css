@@ -7,7 +7,7 @@
 }
 .download-saved,
 .thread-links button {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--green);
   font-weight: 650;
 }
@@ -28,7 +28,7 @@
   padding: 6px 0;
 }
 .why div {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--green);
   margin: 7px 0;
 }
@@ -73,10 +73,10 @@
 }
 .headlines strong {
   margin: 0;
-  font-size: 19px;
+  font-size: 1.1875rem;
 }
 .usage {
-  font-size: 13px;
+  font-size: 0.8125rem;
   margin: 14px 0;
 }
 .usage > div {
@@ -100,7 +100,7 @@
 }
 .outlet-list label {
   border-top: 1px solid var(--rule);
-  font-size: 14px;
+  font-size: 0.875rem;
   padding: 12px 0;
   overflow-wrap: anywhere;
   cursor: pointer;
@@ -120,9 +120,13 @@
     gap: 3px 12px;
   }
   .thread-links button {
-    font-size: 12px;
+    font-size: 0.75rem;
   }
 }
 .question-shortcuts {
   flex-wrap: wrap;
 }
+.absent-stories ol { margin:0; padding-inline-start:1.4rem; }
+.absent-stories li { padding-block:.3rem; }
+.absent-stories button { min-height:44px; padding-inline:.6rem; color:var(--green); font-weight:650; text-align:start; }
+.absent-stories summary { cursor:pointer; min-height:44px; align-content:center; }

@@ -192,7 +192,10 @@ pub async fn read(
             model::router_request(base, token, payload(luna, lang, topic, reading), path),
         )
         .await
-        .unwrap_or(Err("model_unavailable"))
+        .unwrap_or_else(|_| {
+            eprintln!("Native reading timed out");
+            Err("model_unavailable")
+        })
         .and_then(|v| parse_for_reader(&v, luna, lang).ok_or(INVALID));
         if !luna {
             eprintln!(
@@ -212,7 +215,7 @@ pub async fn read(
             Err("invalid_connection" | "invalid_evidence" | "model_unauthorized") => {
                 return result.map_err(String::from);
             }
-            Err(_) => continue,
+            Err(reason) => eprintln!("Native first provider failed reason={reason}"),
         }
     }
     unreachable!()

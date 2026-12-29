@@ -126,9 +126,9 @@ After source_isolation, run `cargo test --locked refresh_cache -- --ignored` aga
 
 To offer translated editions, run a second container from the same verified image, sharing only the reader’s network namespace. Override its entry point with `python -B /app/translation/worker.py`. Give the worker a writable /models directory, a CPU limit and about 1 GiB of RAM. Keep database and provider credentials out of this container. Set RISCONTRO_LOCAL_TRANSLATION=true on the reader. The worker listens only on 127.0.0.1:53941. Leave the option unset for original-language headlines.
 
-The first run downloads eight Argos language packages over HTTPS, verifies their SHA-256 digests against [the pinned manifest](../translation/models.sha256) and extracts only translation weights and tokenizers. Allow 2 GiB of disk. A persistent model directory avoids repeat downloads. No model is included in the repository. Review publisher and model terms before enabling. To test a prepared installation, run `python -B /app/translation/worker.py --test` inside the worker container.
+The first run downloads eight Argos language packages over HTTPS, verifies their SHA-256 digests against [the pinned manifest](../translation/models.sha256) and extracts only translation weights and tokenizers. Each downloaded archive is deleted once it is unpacked. Allow 2 GiB of disk. A persistent model directory avoids repeat downloads. compose.translation.yaml keeps it in the models volume. Models of an earlier manifest stay there for a rollback. No model is included in the repository. Review publisher and model terms before enabling. To test a prepared installation, run `python -B /app/translation/worker.py --test` inside the worker container.
 
-Only public headlines and permitted excerpts are translated. Non-English pairs go through English. The worker uses a bounded in-memory cache. While models or translations load, readers can see original text. Refresh the edition to pick up completed translations. An unavailable worker never triggers a paid request. Comparisons and personal questions use the separate allowance described above.
+Only public headlines and permitted excerpts are translated. Non-English pairs go through English. The worker uses a bounded in-memory cache and forgets translations that nobody requested for 24 hours. If a language model fails, the other languages continue and the log names the language pair. While models or translations load, readers can see original text. Refresh the edition to pick up completed translations. An unavailable worker never triggers a paid request. Comparisons and personal questions use the separate allowance described above.
 
 ### Offline event grouping check
 
@@ -170,7 +170,7 @@ Run scripts/ledger-audit.sql with psql in the intended edition schema. If all ea
 
 ## Embedding fallback
 
-Vector outage log records show the elapsed milliseconds since the start of the first failed refresh in this process. A refresh with usable vectors closes the interval with a Vector recovery record. Restarting or disabling the integration clears this local timer. A missing endpoint or an empty edition alone does not establish a provider failure.
+Vector outage log records show the elapsed milliseconds since the start of the first failed refresh in this process. A refresh with usable vectors closes the interval with a Vector recovery record. Headlines that already have a vector keep it during an outage, and the record counts the titles without one. A title the provider refuses is left out without counting as an outage. Restarting or disabling the integration clears this local timer. A missing endpoint or an empty edition alone does not establish a provider failure.
 
 ## Local translation smoke
 

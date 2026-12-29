@@ -48,6 +48,8 @@ internal fun Pending.url(): String {
 }
 
 internal class Failure(val status: Int, val code: String?) : IOException()
+// The request may have reached the model, so it can count even without a reply.
+internal class InferenceTimeout : IOException()
 internal class ResponseTooLarge(val limit: Long) : IOException()
 internal const val EDITION_BYTES = 12L * 1024 * 1024
 internal val defaultHttp = OkHttpClient.Builder()
@@ -58,6 +60,10 @@ internal val defaultHttp = OkHttpClient.Builder()
 // Extend both deadlines only for generation. Never retry a paid submission.
 internal val inferenceHttp = defaultHttp.newBuilder()
     .readTimeout(70, TimeUnit.SECONDS).callTimeout(75, TimeUnit.SECONDS).build()
+
+// A slow link may need minutes for a full edition. The default connect and read
+// timeouts still end a stalled transfer. Stay finite: a sync holds the reader lock.
+internal val editionHttp = defaultHttp.newBuilder().callTimeout(3, TimeUnit.MINUTES).build()
 
 internal val conditionalCount = java.util.concurrent.atomic.AtomicLong()
 internal val recoveryCount = java.util.concurrent.atomic.AtomicLong()
@@ -104,8 +110,13 @@ internal class Api(
             val body = payload.toRequestBody("application/json".toMediaType())
             if (put) request.put(body) else request.post(body)
         }
-        val transport = if (inference && http === defaultHttp) inferenceHttp else http
         val editionRequest = path.startsWith("/api/v1/edition?")
+        val transport = when {
+            http !== defaultHttp -> http
+            inference -> inferenceHttp
+            editionRequest -> editionHttp
+            else -> http
+        }
         if (editionRequest) request.header("X-Riscontro-Delta", "1")
         val call = transport.newCall(request.build())
         if (editionRequest && tag != null) conditionalCount.incrementAndGet()
@@ -144,7 +155,8 @@ internal class Api(
             return Reply(text, cookie, etag)
         }
         } catch (e: IOException) {
-            if (call.isCanceled()) throw kotlinx.coroutines.CancellationException("Edition cancelled")
+            // A call deadline cancels the call as well, but nobody asked to stop it.
+            if (call.isCanceled() && e !is java.io.InterruptedIOException) throw kotlinx.coroutines.CancellationException("Edition cancelled")
             throw e
         } finally {
             if (editionRequest) active(null)

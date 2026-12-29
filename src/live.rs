@@ -43,9 +43,44 @@ pub(crate) fn digest(data: impl AsRef<[u8]>) -> String {
 }
 
 pub(crate) fn visible(text: &str, max: usize) -> String {
+    use scraper::Node;
+    // Only these leave the words on both sides of a tag joined.
+    const INLINE: &[&str] = &[
+        "a", "abbr", "b", "bdi", "bdo", "cite", "code", "del", "dfn", "em", "font", "i", "ins",
+        "kbd", "mark", "q", "s", "small", "span", "strike", "strong", "sub", "sup", "time", "tt",
+        "u", "var", "wbr",
+    ];
     let html = scraper::Html::parse_fragment(text);
-    let joined = html.root_element().text().collect::<Vec<_>>().join(" ");
-    let text = joined.split_whitespace().collect::<Vec<_>>().join(" ");
+    let block = |node: &Node| matches!(node, Node::Element(tag) if !INLINE.contains(&tag.name()));
+    let mut joined = String::new();
+    let mut last = None;
+    for node in html.root_element().descendants() {
+        if block(node.value()) {
+            joined.push(' ');
+        }
+        let Node::Text(text) = node.value() else {
+            continue;
+        };
+        let parent = node.ancestors().find(|n| block(n.value()));
+        if parent.is_some_and(
+            |n| matches!(n.value(), Node::Element(tag) if matches!(tag.name(), "script" | "style")),
+        ) {
+            continue;
+        }
+        // The previous words ended in another paragraph.
+        let paragraph = parent.map(|n| n.id());
+        if last != paragraph {
+            joined.push(' ');
+            last = paragraph;
+        }
+        joined.push_str(text);
+    }
+    plain(&joined, max)
+}
+
+// Tidy text that carries no markup. A post may contain a less than sign.
+fn plain(text: &str, max: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut result: String = text
         .chars()
         .filter(|c| {
@@ -124,32 +159,114 @@ fn canonical_article(href: &str, host: &str) -> Option<String> {
     Some(u.into())
 }
 
+// Every wire that can be the origin of a report. Copies share its credit.
+const WIRES: &[&str] = &[
+    "Europa Press",
+    "Associated Press",
+    "Reuters",
+    "AFP",
+    "EFE",
+    "ANSA",
+    "dpa",
+    "Adnkronos",
+    "LaPresse",
+    "Askanews",
+    "PTI",
+    "ANI",
+    "APA",
+    "AGI",
+];
+
 // Publishers often prefix wire credits with punctuation, e.g. "(EFE)".
 pub(crate) fn agency(title: &str, text: &str) -> Option<&'static str> {
-    agency_credits(&format!("{title} {text}"))
+    agency_credits(&format!("{title} {text}"), false)
         .into_iter()
         .next()
 }
 
-fn agency_credits(text: &str) -> Vec<&'static str> {
-    let lower = text.to_lowercase();
-    let words = lower
-        .split(|c: char| !c.is_alphabetic())
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>();
-    let mut credits = Vec::new();
-    if words.windows(2).any(|p| p == ["europa", "press"]) {
-        credits.push("Europa Press");
-    }
-    if words.windows(2).any(|p| p == ["associated", "press"]) {
-        credits.push("Associated Press");
-    }
-    credits.extend(
-        ["Reuters", "AFP", "EFE", "ANSA", "dpa", "Adnkronos"]
-            .into_iter()
-            .filter(|name| words.contains(&name.to_lowercase().as_str())),
-    );
-    credits
+fn agency_credits(text: &str, author: bool) -> Vec<&'static str> {
+    let split = |s: &str| {
+        s.split(|c: char| !c.is_alphabetic())
+            .filter(|w| !w.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let words = split(&text.to_lowercase());
+    let named = |name: &str| {
+        let name = split(&name.to_lowercase());
+        words.windows(name.len()).any(|w| w == name)
+    };
+    // Short names are also words and initials. Read them in capitals, alone
+    // in brackets or in an author field without another word in capitals.
+    let short = |w: &str| matches!(w, "AP" | "PTI" | "ANI" | "APA" | "AGI");
+    let credit = |s: &str| {
+        let words = split(s);
+        let plain = |w: &String| {
+            short(w)
+                || WIRES.iter().any(|name| name.eq_ignore_ascii_case(w))
+                || (author && (w.chars().count() == 1 || !w.chars().all(char::is_uppercase)))
+        };
+        if words.iter().all(plain) {
+            words.into_iter().filter(|w| short(w)).collect()
+        } else {
+            Vec::new()
+        }
+    };
+    // "Pakistan Tehreek-e-Insaf (PTI)" explains its own initials, unless the
+    // name is the agency's. A dateline in capitals explains nothing.
+    let glossed = |before: &str| -> String {
+        if ["Press Trust", "Presse Agentur", "News International"]
+            .iter()
+            .any(|name| named(name))
+        {
+            return String::new();
+        }
+        let name = before
+            .rsplit([',', ':', ';', '.'])
+            .next()
+            .unwrap_or_default();
+        let mut initials: Vec<char> = split(name)
+            .iter()
+            .rev()
+            .filter(|w| w.as_str() != "e")
+            .map_while(|w| {
+                let first = w.chars().next()?;
+                (first.is_uppercase() && w.chars().any(char::is_lowercase)).then_some(first)
+            })
+            .collect();
+        initials.reverse();
+        initials.into_iter().collect()
+    };
+    let initials = if author {
+        credit(text)
+    } else {
+        text.match_indices(['(', '['])
+            .filter_map(|(at, open)| {
+                let inside = text[at + open.len()..].split([')', ']']).next()?;
+                let explained = glossed(&text[..at]);
+                Some(
+                    credit(inside)
+                        .into_iter()
+                        .filter(move |w| !explained.ends_with(w.as_str())),
+                )
+            })
+            .flatten()
+            // In a headline this usually means artificial general intelligence.
+            .filter(|w| w != "AGI")
+            .collect()
+    };
+    WIRES
+        .iter()
+        .copied()
+        .filter(|&name| {
+            let initial = if name == "Associated Press" {
+                "AP"
+            } else {
+                name
+            };
+            initials.iter().any(|w| w == initial) || (!short(name) && named(name))
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -417,7 +534,7 @@ fn report(feed: &Feed, e: feed_rs::model::Entry, published: DateTime<Utc>) -> Op
         .authors
         .iter()
         .filter_map(|author| author.name.as_deref())
-        .flat_map(agency_credits)
+        .flat_map(|name| agency_credits(name, true))
         .collect::<BTreeSet<_>>();
     let joint_agencies = if agencies.len() > 1 {
         agencies.iter().map(|name| name.to_string()).collect()
@@ -692,74 +809,85 @@ fn linked_article(post: &Value, handle: &str) -> Option<String> {
         .flatten()
         .flat_map(|f| f["features"].as_array().into_iter().flatten())
         .filter_map(|f| f["uri"].as_str());
-    card.chain(facets)
-        .find_map(|url| canonical_article(url, handle).map(digest))
+    card.chain(facets).find_map(|link| {
+        // Articles may live on www or another host of that domain. Keep the
+        // host, since it is part of the article ID.
+        let url = Url::parse(link).ok()?;
+        let host = url.host_str()?;
+        let own = host
+            .strip_suffix(handle)
+            .is_some_and(|sub| sub.is_empty() || sub.ends_with('.'));
+        canonical_article(link, own.then_some(host)?).map(digest)
+    })
 }
 
 fn leads(feed: &Feed, bytes: &[u8], intake: &mut Intake) -> Option<Vec<Source>> {
     let body: Value = serde_json::from_slice(bytes).ok()?;
     let handle = feed.outlet.strip_prefix('@')?;
-    intake.received = body["feed"].as_array()?.len();
-    Some(
-        body["feed"]
-            .as_array()?
-            .iter()
-            .filter_map(|entry| {
-                let p = &entry["post"];
-                if feed.did.is_empty()
-                    || p["author"]["did"] != feed.did
-                    || p["author"]["handle"] != handle
-                    || !p["author"]["labels"].as_array().is_none_or(Vec::is_empty)
-                    || p["record"].get("reply").is_some()
-                    || entry.get("reply").is_some()
-                    || entry.get("reason").is_some()
-                    || !p["labels"].as_array().is_none_or(Vec::is_empty)
-                {
-                    return None;
-                }
-                let key = p["uri"]
-                    .as_str()?
-                    .strip_prefix(&format!("at://{}/app.bsky.feed.post/", feed.did))?;
-                if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric()) {
-                    return None;
-                }
-                let url = format!("https://bsky.app/profile/{handle}/post/{key}");
-                let published = DateTime::parse_from_rfc3339(p["record"]["createdAt"].as_str()?)
-                    .ok()?
-                    .with_timezone(&Utc);
-                let raw = p["record"]["text"]
-                    .as_str()?
-                    .split_whitespace()
-                    .filter(|w| !w.starts_with("https://") && !w.starts_with("http://"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let title = visible(&raw, 160);
-                if title.is_empty() {
-                    return None;
-                }
-                let id = digest(&url);
-                if let Some(target) = linked_article(p, handle) {
-                    intake.linked.insert(id.clone(), target);
-                }
-                Some(Source {
-                    id,
-                    url,
-                    title,
-                    text: String::new(),
-                    date: published.date_naive().to_string(),
-                    published_at: published.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-                    format: "post".into(),
-                    origin: feed.outlet.clone(),
-                    outlet: feed.outlet.clone(),
-                    lang: feed.lang.clone(),
-                    social: true,
-                    primary: false,
-                    ..Source::default()
-                })
+    let posts = body["feed"].as_array()?;
+    intake.received = posts.len();
+    let mut rows: Vec<_> = posts
+        .iter()
+        .filter_map(|entry| {
+            let p = &entry["post"];
+            if feed.did.is_empty()
+                || p["author"]["did"] != feed.did
+                || p["author"]["handle"] != handle
+                || !p["author"]["labels"].as_array().is_none_or(Vec::is_empty)
+                || p["record"].get("reply").is_some()
+                || entry.get("reply").is_some()
+                || entry.get("reason").is_some()
+                || !p["labels"].as_array().is_none_or(Vec::is_empty)
+            {
+                return None;
+            }
+            let key = p["uri"]
+                .as_str()?
+                .strip_prefix(&format!("at://{}/app.bsky.feed.post/", feed.did))?;
+            if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric()) {
+                return None;
+            }
+            let url = format!("https://bsky.app/profile/{handle}/post/{key}");
+            let published = DateTime::parse_from_rfc3339(p["record"]["createdAt"].as_str()?)
+                .ok()?
+                .with_timezone(&Utc);
+            let raw = p["record"]["text"]
+                .as_str()?
+                .split_whitespace()
+                .filter(|w| !w.starts_with("https://") && !w.starts_with("http://"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let title = plain(&raw, 160);
+            if title.is_empty() {
+                return None;
+            }
+            let id = digest(&url);
+            if let Some(target) = linked_article(p, handle) {
+                intake.linked.insert(id.clone(), target);
+            }
+            Some(Source {
+                id,
+                url,
+                title,
+                text: String::new(),
+                date: published.date_naive().to_string(),
+                published_at: published.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                format: "post".into(),
+                origin: feed.outlet.clone(),
+                outlet: feed.outlet.clone(),
+                lang: feed.lang.clone(),
+                social: true,
+                primary: false,
+                ..Source::default()
             })
-            .take(5)
-            .collect(),
-    )
+        })
+        .collect();
+    intake.rejected = intake.received - rows.len();
+    // A pinned post comes first whatever its age.
+    rows.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+    intake.overflow = rows.len().saturating_sub(5);
+    rows.truncate(5);
+    Some(rows)
 }
 
 pub(crate) fn internet(ip: IpAddr) -> bool {
@@ -794,6 +922,33 @@ fn retry_delay(value: &str, now: DateTime<Utc>) -> Option<Duration> {
     Some(Duration::from_secs(seconds.min(86400)))
 }
 
+// How long to leave a host alone after this answer. A 503 without a time is
+// an ordinary failure of one feed.
+fn host_pause(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    now: DateTime<Utc>,
+) -> Option<Duration> {
+    let asked = headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| retry_delay(v.to_str().ok()?, now));
+    match status.as_u16() {
+        429 => Some(asked.unwrap_or(Duration::from_secs(15 * 60))),
+        503 => asked,
+        _ => None,
+    }
+}
+
+fn pause_host(host: &str, delay: Duration) {
+    let until = std::time::Instant::now() + delay;
+    if let Ok(mut hosts) = THROTTLED.lock() {
+        hosts
+            .entry(host.to_owned())
+            .and_modify(|v| *v = (*v).max(until))
+            .or_insert(until);
+    }
+}
+
 #[test]
 fn retry_window_is_bounded() {
     let now = "2026-03-01T10:00:00Z".parse().unwrap();
@@ -803,6 +958,34 @@ fn retry_window_is_bounded() {
         Some(Duration::from_secs(60))
     );
     assert_eq!(retry_delay("later", now), None);
+}
+
+#[tokio::test]
+async fn a_refusal_pauses_every_feed_on_the_host() {
+    use reqwest::{StatusCode, header};
+    let now = "2026-03-01T10:00:00Z".parse().unwrap();
+    let none = header::HeaderMap::new();
+    let asked = header::HeaderMap::from_iter([(header::RETRY_AFTER, "60".parse().unwrap())]);
+    let minutes = |n: u64| Some(Duration::from_secs(n * 60));
+    for (status, headers, pause) in [
+        (StatusCode::TOO_MANY_REQUESTS, &none, minutes(15)),
+        (StatusCode::TOO_MANY_REQUESTS, &asked, minutes(1)),
+        (StatusCode::SERVICE_UNAVAILABLE, &asked, minutes(1)),
+        (StatusCode::SERVICE_UNAVAILABLE, &none, None),
+        (StatusCode::OK, &asked, None),
+    ] {
+        assert_eq!(host_pause(status, headers, now), pause, "{status}");
+    }
+    // The second feed stops before it looks up the host.
+    pause_host("paused.invalid", minutes(15).unwrap());
+    let feed: Feed = serde_json::from_value(serde_json::json!({
+        "outlet":"Second","lang":"en","url":"https://paused.invalid/feed"
+    }))
+    .unwrap();
+    let mut intake = Intake::default();
+    let rows = poll(&Host::default(), &feed, None, &mut intake, now.date_naive()).await;
+    assert!(rows.is_none());
+    assert_eq!((intake.status, intake.phase), ("throttled", "queue"));
 }
 
 // Share the resolved client only for the lifetime of a single refresh.
@@ -891,21 +1074,9 @@ async fn poll(
         // One unconditional recovery inside the existing timeout.
         r = client.get(u.clone()).send().await.ok()?;
     }
-    if r.status() == 429 {
+    if let Some(delay) = host_pause(r.status(), r.headers(), Utc::now()) {
         intake.status = "throttled";
-        if let Some(delay) = r
-            .headers()
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|v| retry_delay(v.to_str().ok()?, Utc::now()))
-        {
-            let until = std::time::Instant::now() + delay;
-            THROTTLED
-                .lock()
-                .ok()?
-                .entry(host.to_owned())
-                .and_modify(|v| *v = (*v).max(until))
-                .or_insert(until);
-        }
+        pause_host(host, delay);
         return None;
     }
     const MAX: usize = 2_500_000;
@@ -934,9 +1105,7 @@ async fn poll(
     intake.phase = "parse";
     intake.status = "parse";
     let rows = if feed.social {
-        let rows = leads(feed, &bytes, intake)?;
-        intake.rejected = intake.received - rows.len();
-        rows
+        leads(feed, &bytes, intake)?
     } else {
         let rows = parse_reports(feed, &bytes, intake, Some(today))?;
         intake.cache_write = validators::save(db, feed, r.headers(), &rows).await;
@@ -960,7 +1129,10 @@ fn quarantine_future_publications_until_near_release() {
     assert!(plausible_publication("", now));
 }
 
-pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, String> {
+/// Read every feed. The second list names the social accounts that answered.
+pub async fn fetch(
+    db: Option<&tokio_postgres::Client>,
+) -> Result<(Vec<Source>, Vec<String>), String> {
     let raw = crate::catalogue::feeds().map_err(|_| "invalid catalogue")?;
     let mut feeds: Vec<Feed> = serde_json::from_value(raw).map_err(|_| "invalid catalogue")?;
     feeds.sort_by_key(|feed| feed.social);
@@ -1019,6 +1191,7 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
     batches.sort_unstable_by_key(|batch| batch.0);
     let mut seen = HashSet::new();
     let mut sources = Vec::new();
+    let mut polled = Vec::new();
     let mut health = Vec::new();
     let today_label = today.to_string();
     for (_, feed, mut intake, mut rows) in batches {
@@ -1033,6 +1206,9 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
             fresh
         });
         let success = matches!(intake.status, "ok" | "unchanged");
+        if success && feed.social {
+            polled.push(feed.outlet.clone());
+        }
         if rows.is_empty() {
             if success {
                 intake.status = if intake.expired > 0 { "stale" } else { "empty" };
@@ -1080,18 +1256,14 @@ pub async fn fetch(db: Option<&tokio_postgres::Client>) -> Result<Vec<Source>, S
     if !sources.iter().any(|s| !s.social) {
         return Err("no available feeds".to_owned());
     }
-    Ok(sources)
+    Ok((sources, polled))
 }
 
 // Conservative lexical matching for short, multilingual headlines. Distinct
 // procedural stages cannot merge, even with the same actors on the same day.
+// Look up words without accents. Place names are in the places table.
 fn alias(word: &str) -> &str {
     match word {
-        "italie" | "italien" | "italienne" | "italienisch" => "italy",
-        "espagne" | "spanien" | "espagnol" | "espagnole" | "spanisch" => "spain",
-        "allemagne" | "deutschland" => "germany",
-        "frankreich" => "france",
-        "russie" | "russland" => "russia",
         "monde" | "welt" => "world",
         "parlement" | "parlament" => "parliament",
         "senat" => "senate",
@@ -1108,7 +1280,8 @@ fn alias(word: &str) -> &str {
         "sante" | "gesundheit" => "health",
         "guerre" | "krieg" => "war",
         "nicht" | "niemals" | "jamais" => "negation",
-        "adotti" | "adopte" => "adopt",
+        "adopt" | "adopted" | "adotta" | "adotti" | "adottato" | "adottata" | "adopta"
+        | "adoptado" | "adoptada" | "adopte" | "adoptee" => "adopts",
         "quadro" | "marco" => "framework",
         "energetico" | "energetica" => "energy",
         "legittimita" | "legitimidad" => "legitimacy",
@@ -1117,8 +1290,6 @@ fn alias(word: &str) -> &str {
         "internazionali" | "internacionales" => "international",
         "tensioni" | "tensiones" => "tensions",
         "momenti" | "momentos" => "moments",
-        "parigi" => "paris",
-        "messico" => "mexico",
         "capannone" | "magazzino" | "almacen" => "warehouse",
         "crollo" | "crolla" | "collassa" | "collapses" | "collapsed" | "derrumbe" | "derrumba" => {
             "collapse"
@@ -1146,25 +1317,12 @@ fn alias(word: &str) -> &str {
         "cdm" => "cabinet",
         "visita" => "visit",
         "profesorado" | "docenti" | "insegnanti" => "teachers",
-        "rome" | "rom" => "roma",
-        "bruselas" | "brussels" => "bruxelles",
-        "milan" => "milano",
         "cataluna" | "catalonia" => "catalunya",
         "andalusia" => "andalucia",
-        "italia" | "italiano" | "italiana" | "italian" => "italy",
-        "espana" | "espanol" | "espanola" | "spagna" | "spagnolo" | "spanish" => "spain",
-        "francia" | "francese" | "french" => "france",
-        "germania" | "alemania" | "german" => "germany",
-        "ucrania" | "ucraina" | "ucraniano" | "ucraino" | "ucraniana" | "ukrainian" => "ukraine",
-        "rusia" | "ruso" | "rusa" | "russo" | "russa" | "russian" => "russia",
-        "israele" | "israeli" => "israel",
-        "iraniano" | "irani" => "iran",
-        "usa" | "eeuu" | "statunitense" | "american" => "america",
-        "mosca" | "moscu" => "moscow",
-        "kyiv" => "kiev",
         "ue" | "europa" | "europea" | "europeo" | "european" | "eu" => "europe",
-        "corte" | "tribunale" | "tribunal" => "court",
-        "presidente" => "president",
+        "corte" | "tribunale" | "tribunal" | "tribunales" | "tribunali" | "tribunaux"
+        | "courts" | "cour" | "gericht" | "gerichte" => "court",
+        "presidente" | "prasident" => "president",
         "senato" | "senado" => "senate",
         "parlamento" => "parliament",
         "congreso" | "congresso" => "congress",
@@ -1187,18 +1345,22 @@ fn alias(word: &str) -> &str {
         "referendum" | "referendo" => "referendum",
         "dimissioni" | "dimette" | "dimision" | "dimite" | "resigned" | "resignation" => "resigns",
         "inchiesta" | "investigacion" | "indagine" | "probe" => "investigation",
-        "imposte" | "tasse" | "impuestos" | "taxes" | "tax" => "tax",
+        "imposte" | "tasse" | "impuestos" | "taxes" | "tax" | "impot" | "impots" | "steuer"
+        | "steuern" => "tax",
         "pensiones" | "pensioni" | "pension" => "pensions",
         "inflazione" | "inflacion" => "inflation",
         "occupazione" | "empleo" | "jobs" => "employment",
         "lavoro" | "trabajo" | "labour" => "labor",
         "riforma" | "reforma" => "reform",
-        "ospedali" | "hospitales" | "ospedale" | "hospitals" => "hospital",
-        "scuola" | "scuole" | "escuelas" | "escuela" | "schools" => "school",
-        "huelga" | "sciopero" => "walkout",
+        "ospedali" | "hospitales" | "ospedale" | "hospitals" | "hopital" | "hopitaux"
+        | "krankenhaus" | "krankenhauser" => "hospital",
+        "scuola" | "scuole" | "escuelas" | "escuela" | "schools" | "ecole" | "ecoles"
+        | "schule" | "schulen" => "school",
+        "huelga" | "huelgas" | "sciopero" | "scioperi" | "walkouts" | "greve" | "greves"
+        | "streik" | "streiks" => "walkout",
         "ambiente" | "medioambiente" => "environment",
         "aiuti" | "ayudas" | "aid" => "aid",
-        "sanzioni" | "sanciones" => "sanctions",
+        "sanzioni" | "sanciones" | "sanktion" | "sanktionen" => "sanctions",
         "economia" => "economy",
         "mozione" | "mocion" => "motion",
         "sfiducia" | "censura" => "noconfidence",
@@ -1211,8 +1373,12 @@ fn alias(word: &str) -> &str {
         "pace" | "paz" => "peace",
         "muertos" | "morti" | "killed" => "dead",
         "attacco" | "ataque" | "ataques" | "attacks" => "attack",
-        "terremoto" | "sismo" => "earthquake",
-        "inundaciones" | "alluvione" => "floods",
+        "terremoto" | "terremoti" | "terremotos" | "sismo" | "earthquakes" | "erdbeben"
+        | "seisme" | "seismes" => "earthquake",
+        "inundacion" | "inundaciones" | "alluvione" | "alluvioni" | "flood" | "flooding"
+        | "inondation" | "inondations" | "uberschwemmung" | "uberschwemmungen" | "hochwasser" => {
+            "floods"
+        }
         "clima" => "climate",
         "energia" => "energy",
         "legge" | "ley" | "law" => "law",
@@ -1220,12 +1386,11 @@ fn alias(word: &str) -> &str {
         "dazi" | "aranceles" => "tariffs",
         "crisi" => "crisis",
         "benzina" | "gasolina" => "petrol",
-        "precios" | "prezzi" => "prices",
+        "precios" | "prezzi" | "preise" | "preisen" => "prices",
         "calo" | "bajan" | "down" | "falls" => "fell",
         "novembre" | "noviembre" => "november",
         "dicembre" | "diciembre" => "december",
         "anno" | "ano" => "year",
-        "cinese" | "cinesi" | "chino" | "chinese" => "china",
         "latticini" | "lacteos" => "dairy",
         "commissione" | "comision" => "commission",
         "agricolo" | "agricola" => "agricultural",
@@ -1248,7 +1413,8 @@ fn alias(word: &str) -> &str {
         "vittime" | "victimas" => "victims",
         "feriti" | "heridos" => "injured",
         "riunione" | "reunion" => "meeting",
-        "ministro" | "ministra" => "minister",
+        "ministro" | "ministra" | "ministri" | "ministros" | "ministers" | "ministre"
+        | "ministres" | "ministerin" => "minister",
         "mandato" | "mandate" => "mandate",
         "commercio" | "comercio" => "trade",
         "viviendas" | "vivienda" => "housing",
@@ -1266,39 +1432,58 @@ fn alias(word: &str) -> &str {
         | "will" | "what" | "says" | "more" | "over" | "have" | "into" | "their" | "nuevo"
         | "nuovo" | "nuova" | "nueva" | "nelle" | "negli" | "sugli" | "dell" | "dall" | "dalle"
         | "sulle" | "dentro" | "hasta" | "tras" | "contra" | "against" | "about" | "first" => "",
-        other if other.len() < 4 && !other.chars().all(|c| c.is_ascii_digit()) => "",
-        other => other,
+        other => match places::word(other) {
+            Some(place) => place,
+            None if other.len() < 4 && !other.chars().all(|c| c.is_ascii_digit()) => "",
+            None => other,
+        },
     }
 }
 type Terms = BTreeSet<String>;
 pub(crate) fn terms(s: &str) -> Terms {
-    s.to_lowercase()
-        .replace(['à', 'á'], "a")
-        .replace(['è', 'é'], "e")
-        .replace(['ì', 'í'], "i")
-        .replace(['ò', 'ó'], "o")
-        .replace(['ù', 'ú'], "u")
-        .replace('ñ', "n")
-        .replace("via libera", "approves")
-        .replace("consiglio dei ministri", "cabinet")
-        .replace("cessate il fuoco", "ceasefire")
-        .replace("alto el fuego", "ceasefire")
-        .replace("cease-fire", "ceasefire")
-        .replace("no confidence", "noconfidence")
-        .replace("no-confidence", "noconfidence")
-        .replace("stati uniti", "america")
-        .replace("estados unidos", "america")
-        .replace("united states", "america")
-        .replace("ee. uu.", "america")
+    let text = french_prices(
+        normalized_title(s)
+            .replace("via libera", "approves")
+            .replace("consiglio dei ministri", "cabinet")
+            .replace("cessate il fuoco", "ceasefire")
+            .replace("alto el fuego", "ceasefire")
+            .replace("cease-fire", "ceasefire")
+            .replace("no confidence", "noconfidence")
+            .replace("no-confidence", "noconfidence"),
+    );
+    let words: Vec<_> = text
         .split(|c: char| !c.is_alphanumeric())
-        .map(alias)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .collect()
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut keys = Terms::new();
+    let mut rest = words.as_slice();
+    while let Some(first) = rest.first() {
+        let (key, n) = places::phrase(rest).unwrap_or_else(|| (alias(first), 1));
+        if !key.is_empty() {
+            keys.insert(key.to_owned());
+        }
+        rest = &rest[n..];
+    }
+    keys
+}
+// The French "prix" is also a prize. Only a movement makes it a price.
+fn french_prices(text: String) -> String {
+    if !text.contains(" des prix") {
+        return text;
+    }
+    ["hausse", "baisse", "flambee", "envolee", "augmentation"]
+        .iter()
+        .fold(text, |text, movement| {
+            text.replace(
+                &format!("{movement} des prix"),
+                &format!("{movement} prices"),
+            )
+        })
 }
 mod continuity;
 mod matching;
 mod pairing;
+pub(crate) mod places;
 pub(crate) use pairing::coverage::semantic::suggest as suggest_episodes;
 #[cfg(test)]
 mod replay;
@@ -2142,10 +2327,140 @@ mod tests {
             Some("Associated Press")
         );
         assert_eq!(agency("Referendum", "Preferences"), None);
+        for (text, name) in [
+            ("(AP) Washington", Some("Associated Press")),
+            ("(AP/Reuters) Washington", Some("Associated Press")),
+            ("New Delhi, Dec 20 (ANI)", Some("ANI")),
+            ("New Delhi, Dec 20 (PTI)", Some("PTI")),
+            ("Wien (APA)", Some("APA")),
+            ("Roma, (Askanews) - Il voto", Some("Askanews")),
+            ("Foto LaPresse", Some("LaPresse")),
+            ("un ap per tutti", None),
+            ("The (ap) store", None),
+            ("Protection for animals", None),
+            ("What general intelligence (AGI) means", None),
+            ("Pakistan Tehreek-e-Insaf (PTI) wins seats", None),
+            ("La Autoridad Palestina (AP) protesta", None),
+            ("Press Trust of India (PTI)", Some("PTI")),
+            ("Austria Presse Agentur (APA)", Some("APA")),
+            ("Abbas meets Putin (AP)", Some("Associated Press")),
+            ("PORT-AU-PRINCE (AP)", Some("Associated Press")),
+        ] {
+            assert_eq!(agency(text, ""), name, "{text}");
+        }
+        for (author, names) in [
+            ("AGI", vec!["AGI"]),
+            ("Redazione AGI", vec!["AGI"]),
+            ("John A. Smith, AP", vec!["Associated Press"]),
+            ("PTI", vec!["PTI"]),
+            ("Ani Rossi", vec![]),
+            ("ANI ROSSI", vec![]),
+        ] {
+            assert_eq!(agency_credits(author, true), names, "{author}");
+        }
         assert_eq!(
-            agency_credits("Associated Press and Reuters with AFP"),
+            agency_credits("Associated Press and Reuters with AFP", false),
             ["Associated Press", "Reuters", "AFP"]
         );
+    }
+
+    #[test]
+    fn markup_does_not_split_words_or_leak_scripts() {
+        for (html, text) in [
+            ("l'<em>Unità</em> chiude", "l'Unità chiude"),
+            ("<b>Roma</b>, incendio", "Roma, incendio"),
+            ("<p>Testo</p><script>var a=1;</script>", "Testo"),
+            ("<style>p{}</style><p>Testo</p>", "Testo"),
+            ("A<br>B", "A B"),
+            ("<p>A</p>B<ul><li>C</li><li>D</li></ul>", "A B C D"),
+            ("A<div></div>B", "A B"),
+        ] {
+            assert_eq!(visible(html, 100), text);
+        }
+    }
+
+    #[test]
+    fn concepts_share_a_word_in_five_languages() {
+        for (key, words) in [
+            ("court", "court tribunale tribunal cour Gericht"),
+            (
+                "hospital",
+                "hospitals ospedale hospitales hôpital Krankenhäuser",
+            ),
+            ("school", "schools scuola escuela école Schule"),
+            ("tax", "taxes tasse impuestos impôts Steuern"),
+            ("walkout", "walkout sciopero huelga grève Streik"),
+            ("earthquake", "earthquake terremoto sismo séisme Erdbeben"),
+            (
+                "floods",
+                "floods alluvione inundaciones inondations Überschwemmung",
+            ),
+            ("minister", "minister ministro ministra ministre Ministerin"),
+            ("sanctions", "sanctions sanzioni sanciones Sanktionen"),
+            ("prices", "prices prezzi precios Preise"),
+            ("president", "president presidente Präsident"),
+            ("adopts", "adopts adopted adotta adoptada adopte adoptée"),
+        ] {
+            for word in words.split(' ') {
+                assert_eq!(terms(word), Terms::from([key.into()]), "{word}");
+                assert_eq!(pairing::headline(word), terms(word), "{word}");
+            }
+        }
+        for keys in [terms, pairing::headline] {
+            assert!(keys("Hausse des prix en France").contains("prices"));
+            assert!(!keys("Le prix Goncourt pour un roman").contains("prices"));
+        }
+    }
+
+    #[test]
+    fn places_link_foreign_headlines() {
+        let pair = [
+            news("a", "Terremoto di magnitudo 6 a Creta", "it", 3),
+            news("b", "Earthquake of magnitude 6 in Crete", "en", 3),
+        ];
+        assert_eq!(events("it", &pair).len(), 1);
+    }
+
+    #[test]
+    fn a_denial_never_confirms_the_report() {
+        let pair = [
+            news("a", "Le Sénat approuve le budget de la défense", "fr", 3),
+            news(
+                "b",
+                "Le Sénat n’approuve pas le budget de la défense",
+                "fr",
+                3,
+            ),
+        ];
+        assert_eq!(events("fr", &pair).len(), 2);
+    }
+
+    #[test]
+    fn years_since_an_event_are_retrospective() {
+        for title in [
+            "Hace 10 años moría Bowie",
+            "Il y a 10 ans, les attentats",
+            "Il y a dix ans, les attentats",
+            "Vor 10 Jahren: Anschlag in Berlin",
+            "Ten years after the attack",
+            "Vent'anni fa il disastro",
+            "L'Aquila, 15 anni dopo il sisma",
+            "A 10 anni dalla strage",
+            "A diez años del atentado",
+            "Hace años que lucha",
+        ] {
+            assert!(retrospective(title), "{title}");
+        }
+        for title in [
+            "Condannato a 10 anni",
+            "Condannato a 10 anni di carcere",
+            "Condenado a 10 años de cárcel",
+            "Il y a dix candidats",
+            "Vor Gericht nach 10 Jahren Haft",
+            "Man freed after 20 years on death row",
+        ] {
+            assert!(!retrospective(title), "{title}");
+        }
     }
 
     #[test]
@@ -2270,7 +2585,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "contacts the public feed catalogue"]
     async fn live_probe() {
-        let rows = fetch(None).await.unwrap();
+        let (rows, _) = fetch(None).await.unwrap();
         if let Some(path) = std::env::var_os("RISCONTRO_PROBE_OUTPUT") {
             let articles: Vec<_> = rows.iter().filter(|s| !s.social).collect();
             serde_json::to_writer(std::fs::File::create_new(path).unwrap(), &articles).unwrap();
@@ -2368,6 +2683,41 @@ fn bluesky_accounts_are_pinned_and_exclude_replies_reposts_and_labels() {
         assert_eq!(rows.len(), 1);
         assert!(rows[0].social);
     }
+}
+
+#[test]
+fn posts_keep_their_text_and_count_the_overflow() {
+    use serde_json::json;
+    let feed: Feed = serde_json::from_value(json!({
+        "outlet":"@news.example.org","lang":"it","url":"https://social.example.org/feed",
+        "social":true,"did":"did:plc:test"
+    }))
+    .unwrap();
+    let post = |n: usize, day: usize| {
+        json!({"post":{
+            "author":{"did":"did:plc:test","handle":"news.example.org"},
+            "uri":format!("at://did:plc:test/app.bsky.feed.post/key{n}"),
+            "record":{"createdAt":format!("2026-12-{day:02}T12:00:00Z"),"text":"Prezzo <b e altro &lt;"}
+        }})
+    };
+    // The pinned post at the top is the oldest one.
+    let mut posts: Vec<_> = (0..8)
+        .map(|n| post(n, if n == 0 { 1 } else { 20 - n }))
+        .collect();
+    let mut reply = post(8, 21);
+    reply["post"]["record"]["reply"] = json!({});
+    posts.push(reply);
+    let mut intake = Intake::default();
+    let rows = leads(
+        &feed,
+        json!({"feed":posts}).to_string().as_bytes(),
+        &mut intake,
+    )
+    .unwrap();
+    assert_eq!((rows.len(), intake.overflow, intake.rejected), (5, 3, 1));
+    assert_eq!(rows[0].date, "2026-12-19");
+    assert!(rows.iter().all(|r| r.date != "2026-12-01"));
+    assert_eq!(rows[0].title, "Prezzo <b e altro &lt;");
 }
 
 #[cfg(test)]
@@ -2516,12 +2866,50 @@ pub(crate) fn retrospective(title: &str) -> bool {
         "aniversario",
         "hace anos",
         "anniversaire",
-        "il y a dix ans",
         "jahrestag",
         "jahre zuvor",
     ]
     .iter()
     .any(|w| s.contains(w))
+        || years_since(&s)
+}
+
+// A number of years that counts from an event. A bare "a 10 anni" is an age
+// or a sentence, so a contracted article must follow it.
+fn years_since(folded: &str) -> bool {
+    const NUMBERS: &str = "one two three four five six seven eight nine ten fifteen twenty thirty forty fifty hundred \
+        due tre quattro cinque sei sette otto nove dieci quindici venti trenta quaranta cinquanta cento \
+        dos tres cuatro cinco seis siete ocho nueve diez quince veinte treinta cuarenta cincuenta cien \
+        deux trois quatre cinq sept huit neuf dix quinze vingt trente quarante cinquante cent \
+        zwei drei vier funf sechs sieben acht neun zehn funfzehn zwanzig dreißig dreissig vierzig funfzig hundert";
+    let words: Vec<_> = folded
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let number = |w: &str| {
+        NUMBERS.split_whitespace().any(|n| n == w)
+            || (w.len() <= 3 && w.chars().all(|c| c.is_ascii_digit()))
+    };
+    (0..words.len()).any(|i| match &words[i..] {
+        ["hace", n, "anos", ..]
+        | ["il", "y", "a", n, "ans", ..]
+        | ["vor", n, "jahren", ..]
+        | [n, "years", "after", ..]
+        | [n, "anni", "dopo", ..]
+        | [n, "anos", "despues", ..]
+        | [n, "ans", "apres", ..]
+        | [n, "jahre", "nach" | "danach", ..]
+        | [
+            "a",
+            n,
+            "anni",
+            "dal" | "dalla" | "dallo" | "dall" | "dai" | "dagli" | "dalle",
+            ..,
+        ]
+        | ["a", n, "anos", "del", ..]
+        | ["a", n, "anos", "de", "la" | "las" | "los" | "su", ..] => number(n),
+        _ => false,
+    })
 }
 
 const TEASERS: &[(&str, &str, &str, &str)] = include!("../fixtures/publisher-teasers-v1.rs");

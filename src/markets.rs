@@ -167,6 +167,12 @@ pub fn classify(title: &str, url: &str) -> Option<Sector> {
     {
         return Some(Companies);
     }
+    // Gas and metals also name accidents and medals. A word for movement is not
+    // enough for them, the headline must mention a price.
+    let priced = has(
+        "prezzo prezzi price prices precio precios prix preis quota quotazione rialzo ribasso rally futures oncia ounce barile",
+    ) || title.contains(['%', '€', '$', '£'])
+        || (has("euro euros dollari dollars dolares") && title.contains(|c: char| c.is_numeric()));
     if has("wti greggio commodities rohstoffe opec")
         || (has("brent") && (price || has("barile barili crude futures")))
         || (has("euronext") && has("grano mais"))
@@ -183,9 +189,12 @@ pub fn classify(title: &str, url: &str) -> Option<Sector> {
             "prezzi dei carburanti",
         ])
         || (price
-            && has(
-                "petrolio petroleo petrol petrole oil oro gold argento rame copper silver grano wheat gas gasolina",
-            ))
+            && (has("petrolio petroleo petrol petrole oil grano wheat gasolina")
+                || (priced
+                    && has("oro gold argento rame copper silver gas")
+                    && !has(
+                        "esplosione explosion fuga palazzina nuoto atletica medagliere furto album",
+                    ))))
             && !has(
                 "medaglia medaglie medal medalla gare olympic olimpico olimpiadi atleta podio sport coppa",
             )
@@ -774,6 +783,31 @@ mod tests {
                 assert_eq!(card.tag_keys[1], sector.labels()[2]);
                 assert_eq!(card.tag_keys.iter().filter(|k| *k == "Economy").count(), 1);
             }
+        }
+    }
+
+    #[test]
+    fn accidents_and_medals_are_not_commodities() {
+        for title in [
+            "Esplosione di gas, crolla palazzina a Napoli",
+            "Nuoto, oro e record italiano per Ceccon",
+            "Gold record for Taylor Swift",
+            "Fuga di gas, scende in strada tutto il palazzo",
+            "Furto di rame, scende a 20.000 euro il danno",
+        ] {
+            assert_eq!(classify(&normalized_title(title), ""), None, "{title}");
+        }
+        for title in [
+            "Oro, nuovo record a 4.200 dollari l'oncia",
+            "Prezzo del gas in calo",
+            "Gold rises 2% to a record",
+            "Petrolio, il prezzo sale dopo l'esplosione",
+        ] {
+            assert_eq!(
+                classify(&normalized_title(title), ""),
+                Some(Sector::Commodities),
+                "{title}"
+            );
         }
     }
 

@@ -16,6 +16,8 @@ import {
   signalKey,
 } from "./sync";
 import { empty, restore } from "./profile";
+import { authFailure } from "./authCopy";
+import { failureLabel, temporary } from "./failure";
 
 const user: User = {
   id: "a",
@@ -148,11 +150,65 @@ it("discards a late response from a previous identity", async () => {
   });
 });
 
-import { upcomingRuns } from "./Settings";
+it("gives up on a silent server except while AI work runs", async () => {
+  vi.useFakeTimers();
+  try {
+    // Answers only when the caller gives up.
+    vi.stubGlobal("fetch", vi.fn((_: string, { signal }: RequestInit) =>
+      new Promise((_, reject) => signal!.addEventListener("abort", () => reject(new Error("aborted"))))));
+    const page = new AbortController();
+    const api = client(user, page.signal);
+    const ended: string[] = [];
+    const ask = (path: string, body?: object) => api(path, body).catch((error) => {
+      ended.push(path);
+      return error;
+    });
+    const save = ask("me/profile", { revision: 1 });
+    void ask("auth/session");
+    void ask("edition?lang=it");
+    const answer = ask("events/x/ask", { question: "?" });
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(ended).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ended).toEqual(["me/profile", "auth/session"]);
+    expect(temporary(await save)).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(ended.slice(2)).toEqual(["edition?lang=it"]);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(ended).toHaveLength(3);
+    page.abort();
+    expect(await answer).toMatchObject({ name: "AbortError" });
+  } finally { vi.useRealTimers(); }
+});
+it("lets a profile save of a size that browsers accept outlive the page", async () => {
+  const fetch = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}));
+  vi.stubGlobal("fetch", fetch);
+  const api = client(user);
+  await api("me/profile", { profile: "a" });
+  await api("me/profile", { profile: "語".repeat(23_000) });
+  await api("me/profile");
+  await api("ask", { question: "a" });
+  expect(fetch.mock.calls.map(([, init]) => init.keepalive)).toEqual([true, false, false, false]);
+});
+it("names account failures for a reader who is signed in", () => {
+  expect(authFailure(new Error("credentials"))).toBe("credentials");
+  expect(authFailure(new Error("credentials"), true)).toBe("wrongPassword");
+  expect(authFailure(new TypeError("Failed to fetch"))).toBe("unavailable");
+  expect(authFailure(new TypeError("Failed to fetch"), true)).toBe("requestFailed");
+  expect(authFailure(new Error("rate_limited"), true)).toBe("rate_limited");
+});
+
+import { hourLabel, upcomingRuns } from "./Settings";
 it("previews two scheduled UTC runs through Madrid daylight saving",()=>{
   const runs=upcomingRuns(7,Date.parse("2026-03-28T06:00:00Z"));
   const local=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Madrid",hour:"2-digit",minute:"2-digit"});
   expect(runs.map(d=>local.format(d))).toEqual(["08:00","09:00"]);
+});
+
+it.each([["2026-01-10T12:00:00Z","07:00 (06:00 UTC)"],["2026-07-10T12:00:00Z","08:00 (06:00 UTC)"]])(
+  "names a preparation hour in local time from %s",(now,label)=>{
+  vi.stubEnv("TZ","Europe/Rome");
+  try{ expect(hourLabel(6,"it",Date.parse(now))).toBe(label); } finally { vi.unstubAllEnvs(); }
 });
 
 it("prevents a future cursor from dominating a deliberate read",()=>{
@@ -209,4 +265,33 @@ it("restores a saved edition number after article, title and read history have e
   expect(a.read.old).toBeUndefined();
   expect(preferences(a,"it")).not.toHaveProperty("savedVersions");
   expect(restore({id:"b",api:client(user),initial}).savedVersions).toEqual({});
+});
+
+import { readingLanguage } from "./sync";
+it("starts in the first supported browser language unless one was chosen", () => {
+  expect(readingLanguage(null, ["de-AT", "en"])).toBe("de");
+  expect(readingLanguage(null, ["pt", "es-MX"])).toBe("es");
+  expect(readingLanguage(null, ["pt"])).toBe("it");
+  expect(readingLanguage("fr", ["de-AT", "en"])).toBe("fr");
+});
+
+it.each<[unknown, string, boolean]>([
+  [new Error("rate_limited"), "rateLimited", false],
+  [new Error("model_rate_limited"), "rateLimited", false],
+  [new Error("unavailable"), "serviceDown", true],
+  [new Error("database"), "serviceDown", true],
+  [new SyntaxError("<html>"), "serviceDown", true],
+  [new TypeError("Failed to fetch"), "noConnection", true],
+  [new Error("exhausted"), "exhausted", false],
+  [new Error("token"), "token", false],
+  [new Error("model"), "error", false],
+  [new Error("toString"), "error", false],
+])("names the failure %s and decides whether to try again", (error, label, again) => {
+  expect(failureLabel(error, false, true)).toBe(label);
+  expect(temporary(error)).toBe(again);
+});
+it("blames the connection only when the server did not answer", () => {
+  expect(failureLabel(new Error("error"), false, false)).toBe("noConnection");
+  expect(failureLabel(new Error("exhausted"), false, false)).toBe("exhausted");
+  expect(failureLabel(new Error("token"), true, true)).toBe("managedError");
 });

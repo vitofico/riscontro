@@ -1,6 +1,7 @@
 //! Keep the coarse desk for older clients. Geography, subject and format are
 //! independent. Never infer jurisdiction from the language of a publication.
-use super::{Event, label, terms};
+use super::{Event, label, places, terms};
+use std::collections::HashSet;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 type Labels = [&'static str; 5];
@@ -63,7 +64,7 @@ const SUBJECTS: &[(&str, Labels)] = &[
         ["Salute", "Salud", "Health", "Santé", "Gesundheit"],
     ),
     (
-        "justice investigation indagato investiga giudice jueza judge court tribunale",
+        "justice investigation indagato investiga giudice jueza judge court tribunale juge richter richterin urteil haftstrafe proces prozess staatsanwaltschaft justiz",
         ["Giustizia", "Justicia", "Justice", "Justice", "Justiz"],
     ),
     (
@@ -87,7 +88,7 @@ const SUBJECTS: &[(&str, Labels)] = &[
         ],
     ),
     (
-        "operai obreros workers",
+        "worksafety",
         [
             "Sicurezza sul lavoro",
             "Seguridad laboral",
@@ -105,11 +106,11 @@ const SUBJECTS: &[(&str, Labels)] = &[
         ["Commercio", "Comercio", "Trade", "Commerce", "Handel"],
     ),
     (
-        "budget tariffs energy economy pensions inflation tax employment prices trade milioni millones million cuentas spending euro euros",
+        "budget tariffs energy economy pensions inflation tax employment prices trade cuentas spending euro euros walkout",
         ECONOMY,
     ),
     (
-        "congress president government election parliament senate vote court law meloni sanchez trump referendum coalition motion resignation resigns deputati diputados deputies primarie governance governabilita gobernabilidad milleproroghe",
+        "congress president government election parliament senate vote court law meloni sanchez trump referendum coalition motion resignation resigns deputati diputados deputies primarie governance governabilita gobernabilidad milleproroghe bundestag bundesrat assemblee",
         POLITICS,
     ),
     (
@@ -131,7 +132,7 @@ const SUBJECTS: &[(&str, Labels)] = &[
         CULTURE,
     ),
     (
-        "police polizia policia morta lanciate gemelline twins",
+        "police polizia policia polizei morta lanciate gemelline twins",
         [
             "Cronaca",
             "Sucesos",
@@ -141,35 +142,78 @@ const SUBJECTS: &[(&str, Labels)] = &[
         ],
     ),
 ];
+// Cities, regions and leftover forms. Country names are in the shared table.
 const PLACES: &[(&str, &str)] = &[
-    ("FR", "france paris parigi"),
-    ("BA", "bosnia sarajevo"),
-    ("PE", "peru lima"),
-    ("EC", "ecuador"),
-    ("MX", "mexico messico chiapas mexican"),
+    ("FR", "paris"),
+    ("BA", "sarajevo"),
+    ("PE", "lima"),
+    ("MX", "chiapas mexican"),
     ("US", "america texas california washington"),
-    ("UA", "ukraine kiev"),
-    ("RU", "russia moscow"),
-    ("TR", "turkiye turchia turquia turkey"),
+    ("UA", "kiev"),
+    ("RU", "moscow"),
     ("KG", "kirguistan kyrgyzstan"),
-    ("CU", "cuba havana habana"),
-    ("PH", "philippines filipino filippine"),
-    ("CN", "china cina chino chinese"),
-    ("PS", "palestina palestine gaza"),
-    ("IL", "israel"),
-    ("DE", "germany berlin berlino"),
-    ("GB", "london londra londres britain"),
-    ("IR", "iran"),
+    ("CU", "havana"),
+    ("PH", "filipino"),
+    ("PS", "gaza"),
+    ("DE", "berlin"),
+    ("GB", "london"),
     (
         "IT",
-        "italy roma quirinale milano torino campania sicilia venezia lombardia sardegna sardinia bologna genova",
+        "roma quirinale milano torino campania sicilia venezia lombardia sardegna sardinia bologna genova",
     ),
     (
         "ES",
-        "spain madrid barcelona badalona badajoz catalunya sevilla valencia extremadura aragon andalucia galicia canarias castilla murcia euskadi",
+        "madrid barcelona badalona badajoz catalunya sevilla valencia extremadura aragon andalucia galicia canarias castilla murcia euskadi",
     ),
     ("EU", "europe bruxelles"),
 ];
+
+const MILLIONS: &str = "million millions milioni millones millionen";
+
+fn any(tokens: &HashSet<String>, words: &str) -> bool {
+    words.split_whitespace().any(|w| tokens.contains(w))
+}
+
+// Words that mean something only beside another word of the same headline.
+fn topics_in_context(headline: &str, own: &HashSet<String>) -> impl Iterator<Item = &'static str> {
+    let has = |words: &str| any(own, words);
+    // A count of people or views is not economic news.
+    let sum = has(MILLIONS)
+        && (headline.contains(['€', '$', '£'])
+            || has("euro euros dollar dollars dollari dolares sterlina sterline pounds")
+            || has("government gobierno governo ayuso spending spesa gasto budget")
+            || has("tariffs energy economy pensions inflation tax employment prices trade"));
+    let workers = has("workers operai obreros");
+    let accident = has(
+        "dead injured crash collapse explosion esplosione died dies fatal deadly \
+         muore muoiono mueren muere mortale mortal infortunio infortuni safety sicurezza seguridad",
+    );
+    [
+        (sum || (workers && !accident)).then_some("economy"),
+        (workers && accident).then_some("worksafety"),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+// "us" is also a pronoun, so read initials in capitals. A headline that is
+// all in capitals says nothing.
+fn initials(title: &str) -> impl Iterator<Item = &'static str> {
+    let mixed = title.chars().any(char::is_lowercase);
+    let has = move |plain: &str, dotted: &str| {
+        mixed
+            && (title.contains(dotted)
+                || title
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w == plain))
+    };
+    [
+        has("US", "U.S.").then_some("US"),
+        has("UK", "U.K.").then_some("GB"),
+    ]
+    .into_iter()
+    .flatten()
+}
 
 pub(crate) fn normalize(s: &str) -> String {
     s.to_lowercase()
@@ -190,16 +234,21 @@ pub fn reclassify(card: &mut Event, lang: &str) {
     } else {
         String::new()
     };
-    let mut tokens = std::collections::HashSet::new();
+    let mut tokens = HashSet::new();
     let mut headlines = Vec::new();
+    let mut named = Vec::new();
     for s in &card.sources {
-        tokens.extend(terms(&s.title));
         let raw = normalize(&s.title);
-        tokens.extend(
+        let mut own: HashSet<_> = terms(&s.title).into_iter().collect();
+        own.extend(
             raw.split(|c: char| !c.is_alphanumeric())
                 .filter(|w| !w.is_empty())
                 .map(str::to_string),
         );
+        named.extend(places::codes(&raw));
+        named.extend(initials(&s.title));
+        tokens.extend(topics_in_context(&raw, &own).map(String::from));
+        tokens.extend(own);
         headlines.push(raw);
     }
     let phrase = |p: &str| headlines.iter().any(|t| t.contains(p));
@@ -217,7 +266,7 @@ pub fn reclassify(card: &mut Event, lang: &str) {
     {
         tokens.insert("technology".into());
     }
-    let has = |words: &str| words.split_whitespace().any(|w| tokens.contains(w));
+    let has = |words: &str| any(&tokens, words);
     let hint = card
         .sources
         .iter()
@@ -230,8 +279,13 @@ pub fn reclassify(card: &mut Event, lang: &str) {
         .min();
     let mut places: Vec<&str> = PLACES
         .iter()
-        .filter_map(|&(code, keys)| has(keys).then_some(code))
+        .filter_map(|&(code, keys)| (has(keys) || named.contains(&code)).then_some(code))
         .collect();
+    for code in named {
+        if !places.contains(&code) {
+            places.push(code);
+        }
+    }
     let explicit = !places.is_empty();
     // Use secondary geography only with reinforcing contextual clues from a
     // permitted excerpt. A single mention is insufficient.
@@ -265,9 +319,6 @@ pub fn reclassify(card: &mut Event, lang: &str) {
         institution = Some("IT");
     }
     if has("trump") && !places.contains(&"US") {
-        places.push("US");
-    }
-    if phrase("u.s.") && !places.contains(&"US") {
         places.push("US");
     }
     for code in [institution, hint].into_iter().flatten() {
@@ -386,7 +437,7 @@ pub fn reclassify(card: &mut Event, lang: &str) {
     if has("chip chips") && !tags.contains(&ECONOMY) {
         tags.push(ECONOMY);
     }
-    if has("millones milioni million") && has("government gobierno governo ayuso") {
+    if has(MILLIONS) && has("government gobierno governo ayuso") {
         tags.push([
             "Spesa pubblica",
             "Gasto público",
@@ -584,5 +635,67 @@ mod tests {
                 .all(|p| ["US", "CN", "EU"].contains(&p.as_str()))
         );
         assert_eq!(trade.places.len(), 3);
+    }
+
+    #[test]
+    fn world_news_names_its_place() {
+        for (headline, code) in [
+            ("Sudan, 3 million people flee", "SD"),
+            ("South Sudan talks resume", "SS"),
+            ("Erdbeben in Griechenland", "GR"),
+            ("Wahlen in Österreich", "AT"),
+            ("Corea del Sud, voto anticipato", "KR"),
+            ("Le Chili élit son président", "CL"),
+            ("UK ministers promise new homes", "GB"),
+            ("Il Regno Unito cambia le regole", "GB"),
+            ("Großbritannien wählt", "GB"),
+            ("British rail fares rise", "GB"),
+            ("US senators debate new bill", "US"),
+            ("US to send aid to island", "US"),
+            ("U.S. senators debate new bill", "US"),
+            ("Les États-Unis renoncent", "US"),
+            ("Colombie-Britannique : un feu de forêt", "CA"),
+            ("Incendio en Colombia Británica", "CA"),
+            ("Polen wählt einen Präsidenten", "PL"),
+        ] {
+            let card = classify(headline, "", "en");
+            assert_eq!(card.places, [code], "{headline}");
+            assert_eq!(card.confidence, "high", "{headline}");
+        }
+        for headline in [
+            "Chile pepper prices rise",
+            "El polen dispara las alergias",
+            "Please tell us more",
+            "TELL US MORE",
+            "Eine Insel, an island",
+        ] {
+            assert!(classify(headline, "", "en").places.is_empty(), "{headline}");
+        }
+    }
+
+    #[test]
+    fn topics_read_french_german_and_context() {
+        for (headline, key) in [
+            ("Polizei nimmt drei Männer in Hamburg fest", "Public safety"),
+            ("Gericht verurteilt Mann zu Haftstrafe", "Justice"),
+            ("Krankenhaus schließt Station", "Health"),
+            ("L'hôpital de Lyon ferme son service", "Health"),
+            ("Erdbeben auf Kreta", "Disasters"),
+            ("Inondations dans le sud", "Disasters"),
+            ("Bundestag beschließt Rentenreform", "Politics"),
+            ("Une école ferme", "Education"),
+            ("Workers vote on pay deal", "Economy"),
+            ("Operai in corteo per il contratto", "Economy"),
+            ("Sciopero dei treni venerdì", "Economy"),
+            ("Rail walkout to hit commuters", "Economy"),
+            ("Workers killed at a building site", "Workplace safety"),
+            ("Morti due operai in un cantiere", "Workplace safety"),
+            ("Tre milioni di sfollati in Sudan", "News"),
+            ("Video hits 10 million views", "News"),
+            ("10 million euros for schools", "Economy"),
+            ("$10 million for schools", "Economy"),
+        ] {
+            assert_eq!(classify(headline, "", "en").topic_key, key, "{headline}");
+        }
     }
 }

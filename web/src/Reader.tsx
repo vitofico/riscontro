@@ -26,8 +26,10 @@ import {
   Sparkles,
   Send,
 } from "lucide-react";
+import { SourceLink } from "./SourceLink";
 import {
   date,
+  dateLabel,
   leadSource,
   sensitive,
   originLink,
@@ -459,7 +461,7 @@ export function SourceReading({items, sources, lang}: {
       return <div key={item.id}>
         {item.translation_withheld && <strong>{translationWarning[lang]}</strong>}
         <p lang={item.translated ? lang : report.lang}>{item.text}</p>
-        <small>{link ? <a href={link} target="_blank" rel="noopener noreferrer">{report.outlet} ↗</a>
+        <small>{link ? <SourceLink href={link} lang={lang} source={report}/>
           : report.outlet} · {credit}</small>
       </div>;
     })}
@@ -501,7 +503,7 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
         anchor?.scrollIntoView({block:"center",behavior:"instant"});
       }}>← {translate(lang)("returnClaim")}</button>}
       {[...excerpts].map(([text, {translated,rejected,parts}]) => <figure key={text} className="cited-passage">
-        <figcaption>{labels.quote} · {source.outlet}{source.date && " · " + source.date}
+        <figcaption>{labels.quote} · {source.outlet}{source.date && " · " + dateLabel(source.date, lang)}
           {rejected && <strong> · {withheld}</strong>}
           {translated && " · " + readingCopy[lang].translatedItem}
           {translated && source.lang!=="en" && lang!=="en" && " · "+source.lang.toUpperCase()+" → EN → "+lang.toUpperCase()}
@@ -552,11 +554,17 @@ type AskProps = References & {
   token: string;
   allowed: () => boolean;
   busy: boolean;
-  run: (action: () => Promise<void>) => void;
+  run: (action: () => Promise<void>, at?: "article" | "question") => void;
+  // The last request failed. Show the notice beside the control that sent it.
+  failure?: { at: "article" | "question"; notice: React.ReactNode };
+  // A request for this story runs, also when an earlier view of it sent it.
+  pending?: boolean;
   onBudget: (b: Budget) => void;
   onClearAnswer?: () => void;
   restore?: import("./progress").Checkpoint | true;
   conversations?: Map<string, ReadingTurn[]>;
+  // The unsent question of the open story. It outlives a new version of it.
+  drafts?: Map<string, string>;
   learnKey?: string;
 };
 export function Ask({
@@ -567,8 +575,9 @@ export function Ask({
   allowed,
   busy,
   run,
+  failure, pending,
   onBudget,
-  conversations, restore,
+  conversations, drafts, restore,
   onClearAnswer,
   learnKey,
   prefix = "",
@@ -590,7 +599,13 @@ export function Ask({
     input.current?.focus();
     input.current?.scrollIntoView({block:"center"});
   }
-  const [question, edit] = useState("");
+  const [unsent] = useState(() => drafts?.get(event.id) ?? "");
+  const [question, setQuestion] = useState(unsent);
+  function edit(text: string) {
+    setQuestion(text);
+    if (text) drafts?.set(event.id, text);
+    else drafts?.delete(event.id);
+  }
   // Only public story answers survive a story switch. The parent owns this
   // bounded in-memory cache for the current account, locale and privacy mode.
   const key = JSON.stringify([event.id, event.version]);
@@ -639,7 +654,8 @@ export function Ask({
   const style = depth==="flash"?"brief":"news";
   const copy = readingCopy[lang];
   const l=studio[lang];
-  const [waiting,wait]=useState(false);
+  const [sending,wait]=useState(false);
+  const waiting=sending||!!pending;
   const [retrying,setRetrying]=useState(false);
   const progress=useRef<string|undefined>(undefined);
   useLayoutEffect(()=>()=>{progress.current=undefined},[]);
@@ -764,7 +780,7 @@ export function Ask({
         showCitation(undefined);
         throw error;
       } finally { progress.current=undefined;wait(false); }
-    });
+    }, article ? "article" : "question");
   }
   const reset = (
     <button type="button" className="prep clear-conversation" disabled={busy} onClick={() => {
@@ -788,6 +804,7 @@ export function Ask({
     </div>
   );
   const canAsk = !insufficient && !exhausted;
+  const besideArticle = failure?.at === "article" && !answer && canAsk;
   // Preserve citation numbers from the whole thread without presenting
   // unrelated timeline items as reporting for this article.
   const includeReports = generated || found || answer?.background?.length || allClaims.some(c => c.passages?.length);
@@ -798,7 +815,9 @@ export function Ask({
         <PassageActions key={selected} lang={lang} suggest={suggest}/>}
       {found && !answer && <small>{ui.found} · {event.sources.length}</small>}
       {!answer && (digest || preview)}
-      {!answer&&loadingSaved&&<progress className="studio-info"/>}
+      {!answer&&loadingSaved&&<div role="status" className="studio-info">
+        <progress aria-labelledby={prefix+"saved-progress"}/><span id={prefix+"saved-progress"}>{t("loading")}</span>
+      </div>}
       {!answer&&restore&&saved&&<button className="prep" disabled={busy} onClick={()=>{store([saved]);saveArticle(undefined);}}>{editionCopy(lang)("reopen_saved")}</button>}
       {!answer && canAsk && <div className="one-reading">
         {found ? <small>{ui.cost}</small> : consent}
@@ -806,6 +825,7 @@ export function Ask({
           onClick={()=>submit(true)}>
           <BookOpen size={19}/>{waiting ? l.loading : event.id.startsWith("research-") ? ui.details : copy.explore}
         </button>
+        {besideArticle && failure.notice}
         {web && !found && !skipped.length && <small>{{
           en:"Managed web search has 45 seconds across providers. Verification may take longer.",
           it:"La ricerca web gestita ha 45 secondi totali per tutti i fornitori. La verifica può richiedere più tempo.",
@@ -858,7 +878,7 @@ export function Ask({
         fr:"Seuls les titres sont disponibles. Il faut un extrait à citer pour étayer l’article.",
         de:"Nur Überschriften verfügbar. Für einen belegten Artikel fehlt eine zitierfähige Passage."
       }[lang]}</small>}
-      {waiting && <div role="status" className="studio-info"><progress/>{retrying?{en:"Checking a second provider…",fr:"Consultation d’un second fournisseur…",es:"Consultando un segundo proveedor…",it:"Consulto un secondo fornitore…",de:"Zweiter Anbieter wird abgefragt…"}[lang]:l.loading}</div>}
+      {waiting && <div role="status" className="studio-info"><progress aria-labelledby={prefix+"answer-progress"}/><span id={prefix+"answer-progress"}>{retrying?{en:"Checking a second provider…",fr:"Consultation d’un second fournisseur…",es:"Consultando un segundo proveedor…",it:"Consulto un secondo fornitore…",de:"Zweiter Anbieter wird abgefragt…"}[lang]:l.loading}</span></div>}
       {early && !waiting && <div role="status">
         <button className="prep" type="button" onClick={()=>{
           pendingFocus.current=document.activeElement;
@@ -914,8 +934,8 @@ export function Ask({
           )}
         </>
       )}
-      {!early && answer && !canAsk && !insufficient && <><small>{t("exhausted")}</small>{reset}</>}
-      {!early && canAsk && <details className="ask-question" ref={composer}>
+      {!early && answer && !canAsk && !insufficient && <>{!failure && <small>{t("exhausted")}</small>}{reset}</>}
+      {!early && canAsk && <details className="ask-question" ref={composer} open={!!unsent}>
         <summary>{ui.ask}</summary>
         {found && !answer && consent}
         {answer && <>
@@ -995,6 +1015,7 @@ export function Ask({
         </small>
       </form>
       </details>}
+      {!besideArticle && failure?.notice}
       <div ref={drawer} className="reader-sources">
         <SourcesDrawer lang={lang} sources={includeReports ? allSources : []} claims={allClaims} prefix={prefix}
           included={included} tools={setToolSlot}
@@ -1009,7 +1030,7 @@ export function Ask({
 
 import { discovery } from "./discovery";
 
-type PrimaryStory = Pick<AskProps, "event" | "sources" | "jump" | "restore" | "learnKey" | "conversations" | "onClearAnswer">;
+type PrimaryStory = Pick<AskProps, "event" | "sources" | "jump" | "restore" | "learnKey" | "conversations" | "drafts" | "onClearAnswer">;
 
 export function Discovery({post, available, fallback, privateOnly, primary, children, ...props}: Omit<AskProps, keyof PrimaryStory> & {
   post?: Article;
@@ -1080,7 +1101,7 @@ export function Discovery({post, available, fallback, privateOnly, primary, chil
   if (!result && direct) return <Ask {...props} {...primary} busy={busy || loading} openSources={manual}>
     {status}{sourceTools}
   </Ask>;
-  if (!fallback && !post) return <>{children}</>;
+  if (!fallback && !post) return <>{props.failure?.notice}{children}</>;
 
   const alternate = primary?.event.sources.slice(1).find(r=>!r.social && (lang !== "it" || r.lang === lang)
     && r.text?.trim() && r.text !== r.title);
@@ -1113,6 +1134,7 @@ export function Discovery({post, available, fallback, privateOnly, primary, chil
   </>;
   if (result && !post) return <div className="story-lookup">{content}</div>;
   return <div className={fallback ? "story-lookup" : undefined}>
+    {!result && props.failure?.notice}
     {fallback && <details className="search-info">
       <summary aria-label={copy.info} title={copy.info}>ⓘ</summary>
       <small>{privateOnly ? ui.private : ui.free} {ui.terms} Google News · Wikipedia · GOV.UK · Europe PMC</small>

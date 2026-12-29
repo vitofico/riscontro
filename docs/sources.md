@@ -44,7 +44,7 @@ Legacy entries matching the reviewed outlet, language and article domain lose th
 
 ## Operational limits
 
-Four concurrent requests, ten seconds per endpoint, 2.5 MB per response, no redirects and only HTTPS. Pin DNS to filtered addresses. Article links must match the feed host except for three explicit RSS-to-publisher host pairs for EL PAÍS, El Mundo and Süddeutsche Zeitung. These exceptions never authorize a network fetch. Keep up to 28 recent entries per feed. Each successful fetch requires at least one usable non-social article. Partial failure is possible. Check service logs for feeds returning no usable entries.
+Four concurrent requests, ten seconds per endpoint, 2.5 MB per response, no redirects and only HTTPS. Pin DNS to filtered addresses. Article links must match the feed host except for three explicit RSS-to-publisher host pairs for EL PAÍS, El Mundo and Süddeutsche Zeitung. These exceptions never authorize a network fetch. Keep up to 28 recent entries per feed. Each successful fetch requires at least one usable non-social article. Partial failure is possible. After a 429, or a 503 with Retry-After, every feed on that host waits for the requested time, at most a day. A 429 without a time means 15 minutes. Check service logs for feeds returning no usable entries.
 
 Matching uses normalized terms, multilingual aliases, a same-day gate, optional normalized vectors, and separate procedural stages. A second pass compares named events and rare phrases within the same day or across midnight when both timestamps fall within ten hours. It can use locally translated English headlines alongside the original evidence. Every report in a proposed group must pass the pair checks. A rolling inverted index bounds candidate comparisons. Related events are suggestions based on shared terms, never assertions of cause. Outlet family, explicit wire names and copied wording provide approximate provenance. Different outlets can still draw on the same underlying evidence. A translated edition is not independent confirmation. Country hints come from dedicated domestic feeds or URL sections. Other country and topic labels are heuristic.
 
@@ -52,7 +52,7 @@ An event ID follows its first member in date and source-ID order. Changes to clu
 
 ## Adding a publication
 
-Operators can mount a read-only JSON file and set RISCONTRO_FEEDS_FILE to its path. Restart the server after changing it. The file adds up to 32 reviewed public feeds, with a combined file limit of 64 KiB. For example, replace the placeholder URL and label in this entry with a verified free feed.
+Operators can mount a read-only JSON file and set RISCONTRO_FEEDS_FILE to its path. Restart the server after changing it. If the file is invalid, the server stops and names the entry and the rule it breaks. The file adds up to 32 reviewed public feeds, with a combined file limit of 64 KiB. For example, replace the placeholder URL and label in this entry with a verified free feed.
 
 ```json
 [{"outlet":"Example News","lang":"es","country":"ES","url":"https://news.example.org/rss"}]

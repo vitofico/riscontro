@@ -82,31 +82,41 @@ internal fun ObserveReading(reader: Reader, snapshot: Snapshot, story: Story, an
         var saved: Pair<Int, Int>? = null
         var endSince = 0L
         var lastSaved = 0L
-        while (!state.finished) {
-            delay(500)
-            val now = SystemClock.elapsedRealtime()
-            val delta = now - last
-            last = now
-            val position = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
-            if (previous != position) active = now
-            previous = position
-            val layout = area.layout?.takeIf { it.isAttached } ?: continue
-            val visible = layout.boundsInWindow()
-            if (now - active > 30000L || visible.height < 12f || list.isScrollInProgress) { endSince = 0L; continue }
-            val bottom = layout.localToWindow(Offset(0f, layout.size.height.toFloat())).y
-            endSince = if (bottom > visible.bottom + 1f) 0L else if (endSince == 0L) now else endSince
-            if (!state.sample(delta, endSince > 0 && now - endSince >= 900)) continue
-            if (state.finished) {
-                val partial = current.unfinished(story)
-                // Once the article expires, a free preview can finish the story again.
-                if (partial != null || story.lastCursor(current.profile)?.version != story.readingVersion)
-                    reader.edit(Edit("read", story.id, cursor = story.cursor()))
-            } else if (position != saved && now - lastSaved >= 3000L) {
-                saved = position
-                lastSaved = now
-                reader.saveCheckpoint(session, story, Checkpoint(System.currentTimeMillis(), story.version,
-                    position.first, position.second, answer?.readingId, area.first(), answer?.receipt))
+        var unsaved: Checkpoint? = null
+        try {
+            while (!state.finished) {
+                delay(500)
+                val now = SystemClock.elapsedRealtime()
+                val delta = now - last
+                last = now
+                val position = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+                if (previous != position) active = now
+                previous = position
+                val layout = area.layout?.takeIf { it.isAttached } ?: continue
+                val visible = layout.boundsInWindow()
+                if (now - active > 30000L || visible.height < 12f || list.isScrollInProgress) { endSince = 0L; continue }
+                val bottom = layout.localToWindow(Offset(0f, layout.size.height.toFloat())).y
+                endSince = if (bottom > visible.bottom + 1f) 0L else if (endSince == 0L) now else endSince
+                if (!state.sample(delta, endSince > 0 && now - endSince >= 900)) continue
+                if (state.finished) {
+                    val partial = current.unfinished(story)
+                    // Once the article expires, a free preview can finish the story again.
+                    if (partial != null || story.lastCursor(current.profile)?.version != story.readingVersion)
+                        reader.edit(Edit("read", story.id, cursor = story.cursor()))
+                } else {
+                    unsaved = if (position == saved) null else Checkpoint(System.currentTimeMillis(), story.version,
+                        position.first, position.second, answer?.readingId, area.first(), answer?.receipt)
+                    if (now - lastSaved >= 3000L) unsaved?.let {
+                        reader.saveCheckpoint(session, story, it)
+                        saved = position
+                        lastSaved = now
+                        unsaved = null
+                    }
+                }
             }
+        } finally {
+            // Closing the article or the app keeps the last place, without waiting for the next save.
+            if (!state.finished) unsaved?.let { reader.saveCheckpoint(session, story, it) }
         }
     }
 }

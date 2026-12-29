@@ -24,6 +24,7 @@ internal fun EditionList(
     busy: Boolean,
     refresh: () -> Job,
     exposure: Exposure? = null,
+    stories: Map<String, String> = emptyMap(),
     content: LazyListScope.() -> Unit
 ) {
     val state = rememberPullToRefreshState()
@@ -33,7 +34,7 @@ internal fun EditionList(
     // The pull indicator floats over the top cards. Avoid counting them
     // while the list is obscured, including during the return animation.
     if (exposure != null && !refreshing && state.distanceFraction == 0f)
-        ObserveEdition(list, exposure)
+        ObserveEdition(list, exposure, stories)
 
     fun requestRefresh(): Boolean {
         if (busy || refreshing) return false

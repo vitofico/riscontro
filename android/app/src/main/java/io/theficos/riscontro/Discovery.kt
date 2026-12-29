@@ -55,8 +55,12 @@ internal class StoryResearch {
             } else message = if (automatic) R.string.coverage_empty else R.string.discover_empty
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            message = R.string.discover_failed
+        } catch (e: Exception) {
+            message = when {
+                e is Failure && e.invalidatesSession() -> R.string.expired
+                // The server also answers 503 when a search provider is down.
+                else -> e.messageId().takeUnless { it == R.string.invalid || it == R.string.server_unavailable } ?: R.string.discover_failed
+            }
         } finally {
             loading = false
         }
@@ -98,7 +102,9 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
     val language = snapshot.editionLanguage
     var show by remember(session.id, language, post?.id) { mutableStateOf(false) }
     val title = tr(if (story != null) R.string.deep_explore else R.string.discover_open)
-    var terms by remember { mutableStateOf(post?.keywords.orEmpty()) }
+    val termsDraft = "terms:" + (post?.id ?: story?.id)
+    val terms = reader.drafts[termsDraft] ?: post?.keywords.orEmpty()
+    fun editTerms(value: String) { reader.drafts[termsDraft] = value; state.message = 0 }
     val locales = linkedMapOf("it" to "Italiano", "en" to "English", "fr" to "Français", "es" to "Español", "de" to "Deutsch")
     val initial = post?.lang?.takeIf { it in locales } ?: language
     var locale by remember { mutableStateOf(initial) }
@@ -119,7 +125,12 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                 }
             } else null
             state.load(id != null, continueReading) {
-                withContext(Dispatchers.IO) { Api(session.origin,session).research(language, query, lang, id) }
+                try {
+                    withContext(Dispatchers.IO) { Api(session.origin,session).research(language, query, lang, id) }
+                } catch (e: Failure) {
+                    reader.rejected(session, e)
+                    throw e
+                }
             }
         }
     }
@@ -201,7 +212,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                         if (!story.insufficient && edition.route != null &&
                             (edition.budget.spent < edition.budget.limit || answer != null)) {
                             var token by remember { mutableStateOf("") }
-                            var draft by remember { mutableStateOf("") }
+                            val draft = "ask:" + story.id
                             LifecycleResumeEffect(Unit) { onPauseOrDispose { token = "" } }
                             screen.problem?.let {
                                 Text(tr(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -215,14 +226,15 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                             }
                             Exploration(story, answer,
                                 story.sources.associateBy { it.id }, canAsk && !screen.busy && (edition.managed || token.isNotBlank()),
-                                screen.busy, draft, { draft = it }, reader::clearConversation,
+                                screen.busy, reader.drafts[draft].orEmpty(), { reader.drafts[draft] = it }, reader::clearConversation,
                                 managed = edition.live && edition.managed, preview = answer != null && answer === screen.preview,
                                 openUpdate = if (screen.preview != null && screen.previewId == null) reader::openUpdate else null,
-                                extras = extras, originals = originals, canAsk = canAsk) { text, article, web ->
+                                extras = extras, originals = originals, canAsk = canAsk, drafts = reader.drafts) { text, article, web ->
                                 reader.ask(story, text, token, article, web)
                                 token = ""
                             }
                         } else ReadingSources(story.sources + originals, extras = extras)
+                        if (!story.insufficient && edition.route != null) AllowanceNote(edition.budget)
                         if (extras != null) TextButton({ state.requested = false }, enabled = !screen.busy) {
                             Text(tr(R.string.read_return))
                         }
@@ -237,7 +249,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                     }
                 if (state.manual || story == null && state.result == null) {
                     Text(tr(R.string.discover_notice), style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(terms, { terms = it; state.message = 0 },
+                    OutlinedTextField(terms, ::editTerms,
                         Modifier.fillMaxWidth(), singleLine = true, enabled = !loading && !screen.busy,
                         isError = count > 100, supportingText = { Text("$count/100") },
                         label = { Text(tr(R.string.discover_terms)) })
@@ -245,10 +257,10 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                         locale = it; state.message = 0
                     }
                     if (words.size > 6) Text(tr(R.string.studio_limit))
-                    if (words.size > 1) TextButton({ terms = words.dropLast(1).joinToString(" "); state.message = 0 },
+                    if (words.size > 1) TextButton({ editTerms(words.dropLast(1).joinToString(" ")) },
                         enabled = !loading && !screen.busy) { Text(tr(R.string.studio_broaden)) }
                     if (post != null && terms != post.keywords) TextButton({
-                        terms = post.keywords; locale = initial; state.message = 0
+                        editTerms(post.keywords); locale = initial
                     }, enabled = !loading && !screen.busy) { Text(tr(R.string.studio_resetterms)) }
                     Button({
                         focus.clearFocus()

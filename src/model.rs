@@ -11,6 +11,7 @@ use std::{collections::HashSet, time::Duration};
 
 const MAX_BYTES: usize = 1 << 20;
 const INVALID: &str = "invalid_response";
+const DOWN: &str = "model_unavailable";
 
 pub async fn compare(
     event: &Event,
@@ -140,6 +141,22 @@ pub(crate) async fn dispatch(base: &str, token: &str, body: Value) -> Result<Val
     router_request(base, token, body, "chat/completions").await
 }
 
+// Readers get one code for every outage. The log tells operators which it was.
+fn unavailable(error: reqwest::Error) -> &'static str {
+    eprintln!("Model router unavailable: {}", outage(&error));
+    DOWN
+}
+
+fn outage(error: &reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        "timeout"
+    } else if error.is_connect() {
+        "connection failed"
+    } else {
+        "connection lost"
+    }
+}
+
 pub(crate) async fn router_request(
     base: &str,
     token: &str,
@@ -147,7 +164,6 @@ pub(crate) async fn router_request(
     endpoint: &str,
 ) -> Result<Value, &'static str> {
     const CONFIG: &str = "invalid_connection";
-    const DOWN: &str = "model_unavailable";
     let base = base.trim_end_matches('/');
     let anthropic = endpoint == "anthropic/v1/messages";
     let root = if anthropic {
@@ -192,15 +208,18 @@ pub(crate) async fn router_request(
     if anthropic {
         request = request.header("anthropic-version", "2023-06-01");
     }
-    let mut response = request.send().await.map_err(|_| DOWN)?;
+    let mut response = request.send().await.map_err(unavailable)?;
     match response.status() {
         StatusCode::OK => (),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err("model_unauthorized"),
         StatusCode::TOO_MANY_REQUESTS => return Err("model_rate_limited"),
-        _ => return Err(DOWN),
+        status => {
+            eprintln!("Model router unavailable: status {}", status.as_u16());
+            return Err(DOWN);
+        }
     }
     let mut buffer = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| DOWN)? {
+    while let Some(chunk) = response.chunk().await.map_err(unavailable)? {
         if buffer.len() + chunk.len() > MAX_BYTES {
             return Err(INVALID);
         }
@@ -315,6 +334,23 @@ mod tests {
 
     fn completion(selection: Value) -> Value {
         json!({"choices":[{"finish_reason":"stop","message":{"content":selection.to_string()}}]})
+    }
+
+    #[tokio::test]
+    async fn outages_are_told_apart_for_operators() {
+        // The kernel accepts the connection and nobody ever answers.
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::builder().no_proxy().build().unwrap();
+        let ask = |address: String| {
+            client
+                .get(format!("http://{address}/"))
+                .timeout(Duration::from_millis(200))
+                .send()
+        };
+        let slow = ask(silent.local_addr().unwrap().to_string()).await;
+        assert_eq!(outage(&slow.unwrap_err()), "timeout");
+        let refused = ask("127.0.0.1:1".into()).await;
+        assert_eq!(outage(&refused.unwrap_err()), "connection failed");
     }
 
     #[test]

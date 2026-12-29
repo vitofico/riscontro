@@ -1,0 +1,5 @@
+<resources>
+    <!-- Default day paper in Appearance.kt. -->
+    <color name="launch_window">#FCFAF3</color>
+    <color name="icon_background">#FCFAF3</color>
+</resources>

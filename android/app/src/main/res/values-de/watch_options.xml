@@ -6,4 +6,7 @@
     <string name="watch_resume">Fortsetzen am (UTC)</string>
     <string name="watch_aliases">Aliase (bis zu 5, getrennt durch ;)</string>
     <string name="watch_save">Speichern</string>
+    <string name="watch_any_country">Alle Länder</string>
+    <string name="watch_aliases_many">Verwenden Sie höchstens 5 Aliase.</string>
+    <string name="watch_aliases_repeated">Entfernen Sie doppelte Aliase.</string>
 </resources>
