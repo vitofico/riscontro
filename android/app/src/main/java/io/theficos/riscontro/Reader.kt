@@ -247,7 +247,7 @@ internal class Reader(
     }
 
     private suspend fun guarded(foreground: Boolean = true, hydrateFirst: Boolean = true,
-        quietOffline: Boolean = false, block: () -> Unit): Boolean {
+        quietOffline: Boolean = false, block: suspend () -> Unit): Boolean {
         ready.await()
         return lock.withLock {
             if (ui.value.locked) return@withLock false
@@ -283,7 +283,7 @@ internal class Reader(
     }
 
     // Discard delayed taps and lifecycle callbacks if the account changed while queued.
-    private fun action(foreground: Boolean = true, block: () -> Unit): Job {
+    private fun action(foreground: Boolean = true, block: suspend () -> Unit): Job {
         val session = data.session?.id
         return scope.launch {
             guarded(foreground) {
@@ -337,8 +337,19 @@ internal class Reader(
         synchronize()
     }
 
+    // Clearing the device loses the edits that wait for a sync, such as the last
+    // place. Send them once. Signing out must not wait longer for a bad network.
+    private suspend fun sendLast(session: Session, snapshot: Snapshot) {
+        val sending = scope.launch {
+            runCatching { runInterruptible { api(session).syncProfile(snapshot, defaultLanguage) } }
+        }
+        withTimeoutOrNull(3000L) { sending.join() }
+        sending.cancel()
+    }
+
     fun logout() = action {
         val old = data.session
+        if (old != null && data.edits.isNotEmpty()) sendLast(old, data)
         clear()
         if (old != null) {
             try { api(old).logout() }

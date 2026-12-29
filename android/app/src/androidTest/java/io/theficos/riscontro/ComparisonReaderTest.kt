@@ -2042,12 +2042,29 @@ class ComparisonReaderTest {
             assertEquals(late, vault.read().checkpoints[other.id])
 
             reader.resume().join()
+            await("the late sync") { reader.state.value.snapshot.edits.isEmpty() }
             reader.saveCheckpoint(session, park, point()).join()
+            val sent = puts.get()
             reader.logout().join()
+            assertEquals(sent + 1, puts.get())
             reader.leave()
             Thread.sleep(500)
             assertNull(vault.read().session)
             assertTrue(places(vault.read()).isEmpty())
+        }
+    }
+
+    @Test fun signingOutDoesNotWaitForAServerThatDoesNotAnswer() {
+        val base = sample(park).snapshot
+        withReader("stuck", base.copy(profile = base.profile.copy(paused = false)), { request ->
+            if (request.url.encodedPath.endsWith("/profile")) Thread.sleep(20_000)
+            null
+        }) { reader, vault ->
+            reader.resume().join()
+            reader.saveCheckpoint(base.session!!.id, park, Checkpoint(System.currentTimeMillis(), 1, 2, 0)).join()
+            kotlinx.coroutines.withTimeout(8000) { reader.logout().join() }
+            assertNull(reader.state.value.snapshot.session)
+            assertNull(vault.read().session)
         }
     }
 
