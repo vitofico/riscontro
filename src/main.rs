@@ -38,7 +38,13 @@ use futures::{StreamExt, stream::FuturesUnordered};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
-use std::{env, sync::Arc};
+use std::{
+    env,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use store::{Database, Limits, Mode};
 use tower_http::{
     CompressionLevel,
@@ -321,6 +327,7 @@ impl App {
             })
         })
     }
+    /// Sets `answered` when the model answers now. A stored answer does not.
     async fn generate(
         &self,
         owner: &str,
@@ -328,6 +335,7 @@ impl App {
         lang: &str,
         personal: Option<&str>,
         mode: Mode<'_>,
+        answered: &AtomicBool,
     ) -> Result<Vec<Claim>> {
         if mode.automatic() && self.db.live && !answers::can_use(event) {
             return Ok(vec![]);
@@ -350,7 +358,11 @@ impl App {
             lang,
             mode,
             self.connection.is_none() || connection.is_some(),
-            model::compare(event, lang, connection),
+            async {
+                let claims = model::compare(event, lang, connection).await?;
+                answered.store(true, Ordering::Relaxed);
+                Ok(claims)
+            },
         )
         .await
     }
@@ -509,6 +521,7 @@ async fn comparison(
             &req.lang,
             req.token.as_deref(),
             Mode::Manual,
+            &Default::default(),
         )
         .await?;
     app.deliver(&owner, &req.lang, &event, None, claims).await
@@ -600,25 +613,38 @@ async fn prepare_stories(
     let selected = preparation_targets(&events, &req, app.db.live)?;
     let mut reasons = vec![None; selected.len()];
     let mut waiting = selected.iter().enumerate();
+    let answered = AtomicBool::default();
     let mut running = FuturesUnordered::new();
     // Once set, the remaining stories cannot succeed either.
     let mut stopped = None;
     let mut failure = None;
     let mut finished = false;
     loop {
-        // Stories run alone until one succeeds. A connection that is down then
-        // costs a single call.
-        while running.len() < if finished { 2 } else { 1 }
+        // Stories run alone until the model answers one. A connection that is
+        // down then costs a single call. A stored answer proves nothing.
+        while running.len()
+            < if answered.load(Ordering::Relaxed) {
+                2
+            } else {
+                1
+            }
             && stopped.is_none()
             && failure.is_none()
             && let Some((index, event)) = waiting.next()
         {
-            let (app, owner, req) = (&app, &owner, &req);
+            let (app, owner, req, answered) = (&app, &owner, &req, &answered);
             running.push(async move {
                 let generated = async {
                     app.check_revision(owner, &req.lang, event, None).await?;
-                    app.generate(owner, event, &req.lang, req.token.as_deref(), Mode::Prepare)
-                        .await
+                    app.generate(
+                        owner,
+                        event,
+                        &req.lang,
+                        req.token.as_deref(),
+                        Mode::Prepare,
+                        answered,
+                    )
+                    .await
                 };
                 (index, generated.await)
             });
@@ -1313,7 +1339,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     };
     // Closing the readiness sender withdraws readiness. Stop scheduled
     // admission before draining outstanding requests and their transactions.
-    draining.store(true, std::sync::atomic::Ordering::Release);
+    draining.store(true, Ordering::Release);
     let _ = closing.send(true);
     workers.abort_all();
     let _ = stop.send(());
@@ -1492,6 +1518,25 @@ mod paid_requests {
             assert!(places.is_sorted());
             calls.close(&app, &owner).await;
         }
+        // An answer from an earlier request does not show that the model is up.
+        let (app, owner, calls) = fixture(&["ok", "down", "down"], Duration::ZERO).await;
+        let events = app.db.for_reader(&owner, "it").await.unwrap();
+        let ids: Vec<_> = events.iter().take(5).map(|e| json!(e.id)).collect();
+        for (ids, spent, skipped) in [(&ids[..1], 1, 0), (&ids[..], 2, 4)] {
+            let request = serde_json::from_value(json!({"lang":"it","ids":ids})).unwrap();
+            let reply = prepare(
+                State(app.clone()),
+                Extension(Reader(owner.clone())),
+                Json(request),
+            )
+            .await
+            .unwrap()
+            .0;
+            assert_eq!(calls.0.load(Ordering::SeqCst), spent);
+            assert_eq!(reply.skipped.len(), skipped);
+            assert!(reply.skipped.iter().all(|s| s["reason"] == "model"));
+        }
+        calls.close(&app, &owner).await;
         let (app, owner, calls) = fixture(&["down"], Duration::ZERO).await;
         let request = serde_json::from_value(json!({"lang":"it"})).unwrap();
         let failed = prepare(

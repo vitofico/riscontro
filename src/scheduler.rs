@@ -174,7 +174,14 @@ async fn process(app: &App, job: &Job, progress: &mut Progress) -> Result<Outcom
         app.check_revision(&job.reader, &job.lang, event, None)
             .await?;
         match app
-            .generate(&job.reader, event, &job.lang, None, Mode::Scheduled(job))
+            .generate(
+                &job.reader,
+                event,
+                &job.lang,
+                None,
+                Mode::Scheduled(job),
+                &Default::default(),
+            )
             .await
         {
             Ok(_) => progress.prepared += 1,
