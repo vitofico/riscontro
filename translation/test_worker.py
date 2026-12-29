@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from zipfile import ZipFile
 import worker
 
@@ -334,11 +334,14 @@ class WorkerTest(unittest.TestCase):
                 headers={"Content-Length": len(body), **{k.replace("_", "-"): v for k, v in headers.items()}},
                 send_response=Mock(), send_header=Mock(), end_headers=Mock())
             worker.Handler.do_POST(handler)
+            return handler
         with (patch.object(worker, "QUEUE", PriorityQueue()) as queue, patch.object(worker, "PENDING", set()),
               patch.object(worker, "CACHE", OrderedDict()), patch("worker.time.sleep"),
               patch("worker.time.monotonic", side_effect=count())):
             for headers in ({"X_Background": "1"}, {"X_Background": "1"}, {}, {}):
                 post(**headers)
+            body = "[]"
+            self.assertIn(call("X-Process", worker.PROCESS), post(X_Cache_Only="1").send_header.mock_calls)
             self.assertEqual([queue.get()[0] for _ in range(queue.qsize())], [False, True])
 
     def test_cache_forgets_only_unused_translations(self):

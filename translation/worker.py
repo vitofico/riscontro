@@ -11,6 +11,7 @@ from urllib.request import urlopen
 from zipfile import ZipFile
 import json
 import re
+import secrets
 import os
 import shutil
 import sys
@@ -31,6 +32,7 @@ LOCK = Lock()
 QUEUE = PriorityQueue()  # What a reader waits for sorts before background work.
 QUEUE_LIMIT = 8  # Unfinished tasks of each kind.
 PENDING = set()
+PROCESS = secrets.token_hex(8)  # Tells the server that the memory cache is new.
 
 
 def unpack(archive, dest):
@@ -432,6 +434,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps([recall(cache_key(key), now) for key in task], ensure_ascii=False).encode()
         self.send_response(200)
         self.send_header("X-Model-Bundle", BUNDLE)
+        self.send_header("X-Process", PROCESS)
         if pending:
             self.send_header("X-Pending","1")
         self.send_header("Content-Type", "application/json")

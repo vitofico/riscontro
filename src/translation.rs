@@ -400,6 +400,15 @@ async fn lookup(entries: BTreeSet<(&str, &str, &str)>) -> Option<Texts> {
     .await
 }
 
+fn client() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(3))
+        .build()
+        .ok()
+}
+
 async fn checked_lookup(
     entries: Vec<(&str, &str, &str)>,
     rejected: &mut BTreeSet<(String, String)>,
@@ -408,12 +417,7 @@ async fn checked_lookup(
     if entries.is_empty() {
         return None;
     }
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(3))
-        .build()
-        .ok()?;
+    let client = client()?;
     async fn request(
         client: &reqwest::Client,
         entries: &[(&str, &str, &str)],
@@ -1030,31 +1034,25 @@ pub async fn warm(db: crate::store::Database) {
 struct Warm {
     round: usize,
     logged: HashMap<&'static str, Progress>,
-    /// The publication that the worker knows in every language, with one of
-    /// its texts.
-    complete: Option<(String, Option<(String, String)>)>,
+    /// The publication that is translated to every language, and the worker
+    /// process that remembers it.
+    complete: Option<(String, String)>,
 }
 
 impl Warm {
     /// Whether nothing is left to prepare. The worker keeps translations in
-    /// memory only, so ask for one of them to notice a restart.
+    /// memory only, so a new process has to start again.
     async fn done(&self, revision: &str) -> bool {
         match &self.complete {
-            Some((known, sample)) if known == revision => match sample {
-                Some((from, title)) => {
-                    let entry = (from.as_str(), other(from), title.as_str());
-                    let mut withheld = BTreeSet::new();
-                    checked_lookup(vec![entry], &mut withheld, Need::Cached)
-                        .await
-                        .is_some_and(|texts| texts.len() + withheld.len() == 1)
-                }
-                None => true,
-            },
+            Some((known, process)) if known == revision => {
+                worker_process().await.as_ref() == Some(process)
+            }
             _ => false,
         }
     }
 
     async fn round(&mut self, revision: String, events: &[Event], posts: &[serde_json::Value]) {
+        let process = worker_process().await;
         let mut pending = 0;
         for target in crate::LANGUAGES {
             if let Some((_, progress)) = translations(events, target, Some(self.round)).await {
@@ -1067,25 +1065,25 @@ impl Warm {
         // Only the Italian edition translates posts, and it hides the others.
         pending += lead_texts(posts, "it", Need::Background).await.1;
         self.round = self.round.wrapping_add(1);
-        self.complete = (pending == 0).then(|| {
-            let sample = events
-                .iter()
-                .flat_map(|e| &e.sources)
-                .find(|s| {
-                    !s.social
-                        && supported(&s.lang)
-                        && !s.title.trim().is_empty()
-                        && s.title.chars().count() <= 1024
-                })
-                .map(|s| (s.lang.clone(), s.title.clone()));
-            (revision, sample)
-        });
+        self.complete = process
+            .filter(|_| pending == 0)
+            .map(|process| (revision, process));
     }
 }
 
-/// A language that texts in `lang` are translated to.
-fn other(lang: &str) -> &'static str {
-    if lang == "it" { "en" } else { "it" }
+/// The identity of the running worker, from a request without texts.
+async fn worker_process() -> Option<String> {
+    let res = client()?
+        .post(worker())
+        .header("X-Cache-Only", 1)
+        .json(&[(); 0])
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let process = res.headers().get("X-Process")?;
+    Some(process.to_str().ok()?.to_owned())
 }
 
 #[cfg(test)]
@@ -1098,7 +1096,10 @@ mod fake_worker {
     use super::*;
     use crate::types::Source;
     use axum::{Json, Router, http::HeaderMap, routing::post};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
     use tokio::time::Instant;
 
     type Row = (String, String, String);
@@ -1109,17 +1110,28 @@ mod fake_worker {
         reply: impl Fn(Need, &[Row]) -> Vec<Option<String>> + Send + Sync + 'static,
         work: impl Future<Output = T>,
     ) -> T {
+        restarting(Default::default(), reply, work).await
+    }
+
+    /// The same with a worker that counts its `restarts`.
+    async fn restarting<T>(
+        restarts: Arc<AtomicUsize>,
+        reply: impl Fn(Need, &[Row]) -> Vec<Option<String>> + Send + Sync + 'static,
+        work: impl Future<Output = T>,
+    ) -> T {
         let reply = Arc::new(reply);
         let app = Router::new().route(
             "/",
             post(move |headers: HeaderMap, Json(rows): Json<Vec<Row>>| {
                 let reply = reply.clone();
-                let need = match (&headers["x-cache-only"], &headers["x-background"]) {
-                    (cached, _) if cached == "1" => Need::Cached,
-                    (_, background) if background == "1" => Need::Background,
+                let on = |name: &str| headers.get(name).is_some_and(|v| v == "1");
+                let need = match (on("x-cache-only"), on("x-background")) {
+                    (true, _) => Need::Cached,
+                    (_, true) => Need::Background,
                     _ => Need::Reader,
                 };
-                async move { Json(reply(need, &rows)) }
+                let process = restarts.load(Ordering::SeqCst).to_string();
+                async move { ([("X-Process", process)], Json(reply(need, &rows))) }
             }),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1219,20 +1231,36 @@ mod fake_worker {
             ..Default::default()
         }];
         let calls = || std::mem::take(&mut *calls.lock().unwrap());
-        with(reply, async {
+        let restarts = Arc::new(AtomicUsize::new(0));
+        let idle = [(Need::Cached, 0)];
+        let round = [&idle[..], &[(Need::Background, 2); 4]].concat();
+        restarting(restarts.clone(), reply, async {
             let mut warm = Warm::default();
             for complete in [false, true] {
                 assert!(!warm.done("one").await);
                 warm.round("one".into(), &events, &[]).await;
                 assert_eq!(warm.complete.is_some(), complete);
-                assert_eq!(calls(), [(Need::Background, 2); 4]);
+                assert_eq!(calls(), round);
             }
             assert!(warm.done("one").await);
-            assert_eq!(calls(), [(Need::Cached, 1)]);
+            assert_eq!(calls(), idle);
             assert!(!warm.done("two").await);
-            // The worker lost its memory in a restart.
+            // The worker lost its memory in a restart, and a reader has opened
+            // one language since. The others are still missing.
+            restarts.fetch_add(1, Ordering::SeqCst);
             cache.lock().unwrap().clear();
+            translations(&events, "en", None).await;
+            translations(&events, "en", None).await;
+            calls();
             assert!(!warm.done("one").await);
+            assert_eq!(calls(), idle);
+            for complete in [false, true] {
+                warm.round("one".into(), &events, &[]).await;
+                assert_eq!(warm.complete.is_some(), complete);
+                assert_eq!(calls(), round);
+            }
+            assert!(warm.done("one").await);
+            assert_eq!(cache.lock().unwrap().len(), 8);
         })
         .await;
     }
