@@ -106,6 +106,7 @@ impl Snapshot {
             && (1..=28).contains(&self.rows.len())
             && self.rows.iter().all(|row| {
                 !row.social
+                    && !super::programme_listing(row)
                     && row.primary == (feed.kind == "primary")
                     && row.outlet == feed.outlet
                     && (row.lang == feed.lang || crate::LANGUAGES.contains(&row.lang.as_str()))
@@ -544,6 +545,49 @@ mod intake_tests {
         feed.lang = "es".into();
         assert_ne!(parse(&feed).guid, report.guid);
     }
+    #[test]
+    fn programme_listings_do_not_take_slots_or_return_via_a_304() {
+        let mut feed = feed();
+        feed.lang = "it".into();
+        let item = |n, title| {
+            format!(
+                "<item><title>{title}</title><link>https://news.example.org/{n}</link><pubDate>Mon, 21 Dec 2026 12:00:00 GMT</pubDate></item>"
+            )
+        };
+        let listing = "Speciale TG1 del 21/12/2026";
+        let mut xml = format!(
+            "<rss version=\"2.0\"><channel><title>a</title>{}",
+            item(0, listing)
+        );
+        for n in 0..28 {
+            xml.push_str(&item(n, "Speciale TG1: riaperta la strada"));
+        }
+        xml.push_str("</channel></rss>");
+        let mut counts = Intake::default();
+        let mut rows = parse_reports(&feed, xml.as_bytes(), &mut counts, None).unwrap();
+        assert_eq!(
+            (counts.rejected, counts.duplicate, counts.overflow),
+            (1, 0, 0)
+        );
+        assert_eq!(rows.len(), 28);
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::ETAG,
+            reqwest::header::HeaderValue::from_static(r#""one""#),
+        );
+        assert!(
+            super::Snapshot::new(&feed, &headers, &rows)
+                .unwrap()
+                .valid(&feed)
+        );
+        rows[0].title = listing.into();
+        assert!(
+            !super::Snapshot::new(&feed, &headers, &rows)
+                .unwrap()
+                .valid(&feed)
+        );
+    }
+
     #[test]
     fn cap_applies_after_freshness_and_deduplication() {
         let item = |n, day| {
