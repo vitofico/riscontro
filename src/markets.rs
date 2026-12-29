@@ -1,6 +1,6 @@
 //! Financial desks use stable English keys and the existing translated tags.
 //! Article prompts and feed classification share the same subject detection.
-use crate::live::normalized_title;
+use crate::live::{ITALIAN_MONTHS, normalized_title};
 
 type Labels = [&'static str; 5];
 pub const MARKETS: Labels = ["Mercati", "Mercados", "Markets", "Marchés", "Märkte"];
@@ -579,7 +579,7 @@ pub fn compatible_subject(seed: &str, candidate: &str) -> bool {
             .collect();
         tokens.windows(2).find_map(|pair| {
             let day = pair[0].parse::<u8>().ok()?;
-            let month = MONTHS.iter().position(|m| *m == pair[1])?;
+            let month = ITALIAN_MONTHS.iter().position(|m| *m == pair[1])?;
             if !(1..=31).contains(&day) {
                 return None;
             }
@@ -642,21 +642,6 @@ pub fn session_sensitive(title: &str) -> bool {
     )
 }
 
-const MONTHS: [&str; 12] = [
-    "gennaio",
-    "febbraio",
-    "marzo",
-    "aprile",
-    "maggio",
-    "giugno",
-    "luglio",
-    "agosto",
-    "settembre",
-    "ottobre",
-    "novembre",
-    "dicembre",
-];
-
 // Italian statistical releases often use the formal series name, while
 // newspapers use a shorthand. Require an explicit institution, series and
 // reporting period before matching without ordinary headline overlap.
@@ -704,7 +689,7 @@ pub fn same_statistic(headline: &str, release: &str) -> bool {
     }
     let periods = |v: &[String]| {
         v.iter()
-            .filter(|w| MONTHS.contains(&w.as_str()))
+            .filter(|w| ITALIAN_MONTHS.contains(&w.as_str()))
             .cloned()
             .collect::<Vec<_>>()
     };

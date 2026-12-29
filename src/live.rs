@@ -13,8 +13,10 @@ use std::{
     time::Duration,
 };
 
+mod listings;
 pub mod review;
 mod validators;
+pub(crate) use listings::programme_listing;
 
 #[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -764,7 +766,7 @@ fn parse_reports(
             intake.rejected += 1;
             continue;
         }
-        let Some(mut row) = report(feed, entry, published) else {
+        let Some(mut row) = report(feed, entry, published).filter(|r| !programme_listing(r)) else {
             intake.rejected += 1;
             continue;
         };
@@ -1621,7 +1623,7 @@ impl DayCache {
         let mut days = std::collections::BTreeMap::<&str, Vec<&Source>>::new();
         let mut seen = HashSet::new();
         for row in sources {
-            if !row.social && seen.insert(&row.id) {
+            if !row.social && !programme_listing(row) && seen.insert(&row.id) {
                 days.entry(&row.date).or_default().push(row);
             }
         }
@@ -2003,6 +2005,23 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn cached_listing_does_not_consume_a_later_report_with_the_same_url() {
+        let listing = news("a", "Speciale Tg1 del 09/03/2026", "it", 9);
+        let story = news("a", "Speciale Tg1: evacuata la valle", "it", 9);
+        let mut cache = DayCache::default();
+        let vectors = Vectors::new();
+        assert!(
+            cache
+                .build(std::slice::from_ref(&listing), &vectors, &[])
+                .edition("it")
+                .is_empty()
+        );
+        let cards = cache.build(&[listing, story], &vectors, &[]).edition("it");
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].title, "Speciale Tg1: evacuata la valle");
+    }
+
     #[test]
     fn incremental_partitions_agree_with_full_rebuild_after_removal_and_correction() {
         let mut sources = vec![
@@ -2806,6 +2825,21 @@ mod finance_intake {
         .unwrap();
     }
 }
+
+pub(crate) const ITALIAN_MONTHS: [&str; 12] = [
+    "gennaio",
+    "febbraio",
+    "marzo",
+    "aprile",
+    "maggio",
+    "giugno",
+    "luglio",
+    "agosto",
+    "settembre",
+    "ottobre",
+    "novembre",
+    "dicembre",
+];
 
 // Only carry an explicit incident date. Never subtract years from publication.
 fn occurrence_date(title: &str) -> String {

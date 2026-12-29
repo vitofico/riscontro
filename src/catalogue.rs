@@ -142,7 +142,9 @@ impl Selection {
         let mut changed = BTreeSet::new();
         events.retain_mut(|event| {
             let old = event.sources.len();
-            event.sources.retain(|s| self.allows(&s.outlet));
+            event
+                .sources
+                .retain(|s| self.allows(&s.outlet) && !crate::live::programme_listing(s));
             let Some(lead) = event.sources.first() else {
                 return false;
             };
@@ -382,6 +384,39 @@ mod tests {
         rows[0]["country"] = json!("XX");
         assert!(reason(&rows).starts_with("entry 1: country"));
         assert!(combined(b"[{]").unwrap_err().contains("line 1 column 3"));
+    }
+
+    #[test]
+    fn old_programme_listings_disappear_without_losing_real_coverage() {
+        let listing = crate::types::Source {
+            lang: "it".into(),
+            outlet: "Test".into(),
+            title: "Speciale Tg1 del 09/03/2026".into(),
+            ..Default::default()
+        };
+        let report = crate::types::Source {
+            title: "Riapre il ponte".into(),
+            ..listing.clone()
+        };
+        let mut events = vec![
+            Event {
+                id: "solo".into(),
+                sources: vec![listing.clone()],
+                ..Default::default()
+            },
+            Event {
+                id: "mixed".into(),
+                sources: vec![listing, report],
+                ..Default::default()
+            },
+        ];
+        let mut selection = Selection::default();
+        selection.outlets.insert("Test".into());
+        selection.filter(&mut events, "it");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, "mixed");
+        assert_eq!(events[0].sources.len(), 1);
+        assert_eq!(events[0].title, "Riapre il ponte");
     }
 
     #[test]
