@@ -25,9 +25,13 @@ pub(super) fn candidate(h: &str, both: &str) -> Option<Match> {
     ) || has(h, "not allowed|refused entry|muss draussen bleiben");
     let (step, rank) = if stem(
         h,
-        "riot protests violencia unrest violence scontri proteste",
+        "riot protests violencia unrest violence scontri proteste revueltas",
     ) {
         ("unrest", 1)
+    } else if has(h, "barred at the border|denied entry|refused entry")
+        && has(h, "vows to try again|plans to try again")
+    {
+        ("retry-announced", 1)
     } else if denied && !has(h, "if|could|may|might|would|se|si|wenn|not denied") {
         ("entry-denied", 2)
     } else if has(h, "arrives at|arriva al|llega a|arrive a")
@@ -57,36 +61,6 @@ pub(super) fn candidate(h: &str, both: &str) -> Option<Match> {
 
 type Member = (NaiveDate, usize, Match);
 
-fn names(title: &str) -> Vec<(String, String)> {
-    let words = title
-        .split(|c: char| !c.is_alphabetic())
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>();
-    words
-        .windows(2)
-        .filter_map(|pair| {
-            if !pair
-                .iter()
-                .all(|w| w.starts_with(char::is_uppercase) && w.chars().count() >= 3)
-            {
-                return None;
-            }
-            let (first, last) = (fold(pair[0]), fold(pair[1]));
-            let phrase = format!("{first} {last}");
-            if last.chars().count() < 4
-                || place(&phrase, "").is_some()
-                || stem(
-                    &phrase,
-                    "prime premier minister president former return border entry denied exile live",
-                )
-            {
-                return None;
-            }
-            Some((first, last))
-        })
-        .collect()
-}
-
 // Two visible outlets must name the same person in a report of refusal.
 // A preview can only join a nearby, corroborated outcome. The common
 // grouping pass rechecks the outlets within each three-day window.
@@ -95,7 +69,7 @@ pub(super) fn resolve(members: Vec<Member>, events: &[Event]) -> Vec<Member> {
     for (day, i, item) in &members {
         if item.strong && item.step == "entry-denied" {
             let s = &events[*i].sources[0];
-            for name in names(&s.title) {
+            for name in super::person_names(&s.title) {
                 anchors
                     .entry(name)
                     .or_default()
@@ -121,14 +95,32 @@ pub(super) fn resolve(members: Vec<Member>, events: &[Event]) -> Vec<Member> {
                 };
                 nearby.any(|(_, other)| other != outlet)
             });
-            let ((first, last), _) = matches.next()?;
-            if matches.next().is_some() || names(title).iter().any(|(f, l)| l == last && f != first)
+            let ((first, last), sources) = matches.next()?;
+            if matches.next().is_some()
+                || super::person_names(title)
+                    .iter()
+                    .any(|(f, l)| l == last && f != first)
             {
                 return None;
             }
             item.strong &= item.step == "entry-denied" && has(&h, &format!("{first} {last}"));
             item.family.push_str(&format!("-{first}-{last}"));
-            Some((day, i, item))
+            // Group a follow-up with the most recent corroborated refusal.
+            // Keep the real article date for sorting and reading checkpoints.
+            let group_day = if item.step == "retry-announced" {
+                let latest = sources
+                    .iter()
+                    .map(|(d, _)| *d)
+                    .filter(|d| *d <= day)
+                    .max()?;
+                if (day - latest).num_days() > 2 {
+                    return None;
+                }
+                latest
+            } else {
+                day
+            };
+            Some((group_day, i, item))
         })
         .collect()
 }

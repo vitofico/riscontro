@@ -160,6 +160,14 @@ fn number(h: &str) -> Option<String> {
 fn value(words: &[&str]) -> Option<String> {
     let next = words.get(1).copied().unwrap_or_default();
     let n = match *words.first()? {
+        "one" | "un" | "una" | "une" | "ein" | "eine"
+            if has(
+                next,
+                "dead|killed|injured|wounded|morto|morta|ferito|ferita|herido|herida|muerto|muerta|mort|morte|blesse|blessee|toter|tote|verletzter|verletzte",
+            ) =>
+        {
+            1
+        }
         "two" | "zwei" | "deux" | "due" | "dos" => 2,
         "three" | "drei" | "trois" | "tre" | "tres" => 3,
         "four" | "vier" | "quatre" | "quattro" | "cuatro" => 4,
@@ -181,14 +189,17 @@ fn value(words: &[&str]) -> Option<String> {
 // Use the number next to the outcome, or one word away as in "12 people
 // killed". A time, year or aircraft model elsewhere in the headline does
 // not identify a new casualty count.
+const FATALITIES: &str = "dead death killed getotet mort muert tot deces vittim";
+const INJURIES: &str = "injur wound ferit herid bless verletzt";
+
 fn casualty_count(h: &str) -> Option<String> {
+    count_near(h, |w| {
+        stem(w, FATALITIES) || stem(w, INJURIES) || w == "kills"
+    })
+}
+
+fn count_near(h: &str, outcome: impl Fn(&str) -> bool) -> Option<String> {
     let words = h.split_whitespace().collect::<Vec<_>>();
-    let outcome = |w: &str| {
-        stem(
-            w,
-            "dead death killed getotet mort muert tot deces vittim injur wound ferit herid bless verletzt",
-        )
-    };
     let victim = |w: &str| {
         stem(
             w,
@@ -196,8 +207,8 @@ fn casualty_count(h: &str) -> Option<String> {
         )
     };
     (0..words.len()).find_map(|i| match &words[i..] {
-        [_, next, ..] if outcome(next) => value(&words[i..]),
-        [first, rest @ ..] if outcome(first) || *first == "kills" => value(rest),
+        [_, next, ..] if *next != "kills" && outcome(next) => value(&words[i..]),
+        [first, rest @ ..] if outcome(first) => value(rest),
         [_, noun, next, ..] if victim(noun) && outcome(next) => value(&words[i..]),
         _ => None,
     })
@@ -215,6 +226,180 @@ fn quake(h: &str) -> bool {
         && !words.windows(2).any(|w| {
             stem(w[0], WORDS) && stem(w[1], FIGURE) || stem(w[0], FIGURE) && stem(w[1], WORDS)
         })
+}
+
+fn person_names(title: &str) -> Vec<(String, String)> {
+    let words = title
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>();
+    words
+        .windows(2)
+        .filter_map(|pair| {
+            if !pair
+                .iter()
+                .all(|w| w.starts_with(char::is_uppercase) && w.chars().count() >= 3)
+            {
+                return None;
+            }
+            let (first, last) = (fold(pair[0]), fold(pair[1]));
+            let phrase = format!("{first} {last}");
+            if last.chars().count() < 4
+                || place(&phrase, "").is_some()
+                || stem(
+                    &phrase,
+                    "prime premier minister president former return border entry denied exile live",
+                )
+            {
+                return None;
+            }
+            Some((first, last))
+        })
+        .collect()
+}
+
+// Reactions sometimes identify only the winner's surname. Require two
+// outlets reporting the result to agree on a full name in this country.
+fn corroborates_winner(
+    batch: &[(chrono::NaiveDate, usize, Match)],
+    events: &[Event],
+    i: usize,
+) -> bool {
+    let title = &events[i].sources[0].title;
+    let h = fold(title);
+    let mut names = BTreeMap::<_, BTreeSet<_>>::new();
+    for (_, j, m) in batch {
+        if m.step != "result" {
+            continue;
+        }
+        let s = &events[*j].sources[0];
+        for (first, last) in person_names(&s.title)
+            .into_iter()
+            .chain(person_names(&s.text))
+        {
+            if has(&h, &last) {
+                names
+                    .entry((first, last))
+                    .or_default()
+                    .insert(s.outlet.to_lowercase());
+            }
+        }
+    }
+    let mut supported = names.into_iter().filter(|(_, outlets)| outlets.len() >= 2);
+    let Some(((first, last), _)) = supported.next() else {
+        return false;
+    };
+    supported.next().is_none()
+        && !person_names(title)
+            .iter()
+            .any(|(f, l)| *l == last && *f != first)
+}
+
+// A scheduling request and a confirmed meeting are different developments.
+fn council(h: &str) -> Option<&'static str> {
+    if !has(
+        h,
+        "security council|consiglio di sicurezza|consejo de seguridad|conseil de securite|sicherheitsrat",
+    ) || !has(
+        h,
+        "emergency meeting|emergency session|riunione d emergenza|riunione d urgenza|reunion de emergencia|reunion d urgence|sondersitzung|dringlichkeitssitzung",
+    ) || (has(h, "se") && !has(h, "se tiendra"))
+        || has(
+            h,
+            "no|not|non|ne|nicht|could|may|if|si|wenn|cancelled|annullata|rinviata|postponed",
+        )
+    {
+        return None;
+    }
+    if has(
+        h,
+        "calls for|asks for|requests|chiede|chiedono|solicita|pide|demande|fordert",
+    ) {
+        return Some(
+            if has(h, "and|e|y|et|und")
+                && has(h, "russia|rusia|russie|russland")
+                && has(h, "china|cina|chine")
+            {
+                "council-joint-request"
+            } else {
+                "council-request"
+            },
+        );
+    }
+    has(
+        h,
+        "to hold|will hold|scheduled|convoca|alle|se tiendra|setzt",
+    )
+    .then_some("council-scheduled")
+}
+
+// Limit court coverage to an explicitly named attack and a trial.
+fn attack_trial(title: &str, h: &str) -> Option<Match> {
+    if !has(h, "processo|giudizio immediato")
+        || has(h, "non|nessun|rinviato|annullato|assolto|condannato")
+    {
+        return None;
+    }
+    let prefix = title.split([',', ':', '-', '–']).next()?.trim();
+    let name = prefix.split_whitespace().next_back()?;
+    if name.chars().count() < 4
+        || !name.starts_with(char::is_uppercase)
+        || !name.chars().all(char::is_alphabetic)
+    {
+        return None;
+    }
+    let anchor = fold(name);
+    let kind = fold(prefix);
+    let explicit = ["bomba a", "attentato a", "attacco a"]
+        .iter()
+        .any(|k| kind == format!("{k} {anchor}"));
+    let named_case = kind == format!("caso {anchor}") && has(h, "attentatori");
+    if !(explicit || named_case) || place(&anchor, "").is_some() {
+        return None;
+    }
+    let (step, rank) = if has(h, "ammette|confessa") {
+        ("admission", 1)
+    } else if has(h, "aggravante") {
+        ("aggravating-factor", 1)
+    } else {
+        ("trial", 2)
+    };
+    Some(Match {
+        family: format!("attack-trial-{anchor}"),
+        step: step.into(),
+        rank,
+        strong: true,
+    })
+}
+
+// A single capitalized word could also identify a city. Require a second
+// name shared by every report rather than joining unrelated local trials.
+fn shared_trial_detail(
+    batch: &[(chrono::NaiveDate, usize, Match)],
+    events: &[Event],
+    anchor: &str,
+) -> bool {
+    let details = |i: usize| {
+        let s = &events[i].sources[0];
+        let tail = s
+            .title
+            .split_once([',', ':', '-', '–'])
+            .map_or("", |(_, tail)| tail);
+        const COMMON: &str = "tribunale|processo|giudizio|procura|corte|cassazione|appello|udienza|decreto|attentato|domani|secondo|anche|dopo|arrestati|sono|italia";
+        [tail, s.text.as_str()]
+            .into_iter()
+            .flat_map(|t| t.split(|c: char| !c.is_alphabetic()))
+            .filter(|w| w.chars().count() >= 5 && w.starts_with(char::is_uppercase))
+            .map(fold)
+            .filter(|w| w != anchor && !has(w, COMMON))
+            .collect::<BTreeSet<_>>()
+    };
+    let mut shared = details(batch[0].1);
+    for (_, i, _) in &batch[1..] {
+        let names = details(*i);
+        shared.retain(|n| names.contains(n));
+    }
+    !shared.is_empty()
 }
 
 fn classify(s: &Source) -> Option<Match> {
@@ -267,6 +452,11 @@ fn classify(s: &Source) -> Option<Match> {
             true,
         );
     }
+    if s.lang == "it"
+        && let Some(item) = attack_trial(&s.title, &h)
+    {
+        return Some(item);
+    }
     let handover = hit("passaggio dei poteri|handover of power");
     if (handover
         || (stem(&both, "presiden prasiden")
@@ -304,6 +494,29 @@ fn classify(s: &Source) -> Option<Match> {
             ("coverage", 0)
         };
         return make(format!("vote-{country}"), step, rank, rank > 0);
+    }
+    let cooperation = hit("new leadership|nuova leadership|nuevo liderazgo|nouvelle direction")
+        && hit(
+            "ready to work|pronta a lavorare|pronto a lavorare|dispuesto a trabajar|prete a travailler",
+        );
+    if (cooperation
+        || (any("congratul felicit")
+            && any("elezion election eleccion")
+            && any("victory vittoria victoria victoire")))
+        && !any("parliamentary parlamentari legislative")
+        && !hit("non|no|not|if|se|si|wenn")
+        && let Some(country) = place(&h, "")
+    {
+        return make(
+            format!("vote-{country}"),
+            if cooperation {
+                "cooperation"
+            } else {
+                "congratulations"
+            },
+            1,
+            false,
+        );
     }
     if let Some((country, actor)) = strike_target(&h, &b)
         && (hit(actor) || !quake(&h))
@@ -350,7 +563,9 @@ fn classify(s: &Source) -> Option<Match> {
             has(&clause, "orders us diplomats out|orders american diplomats out|orders israeli diplomats out|caccia i diplomatici|espelle i diplomatici|expels diplomats|expels us diplomats|expulsa a los diplomaticos|expulse les diplomates")
                 && !has(&clause, "not|non|ne|nicht|if|se|si|wenn|could|may|podria|potrebbe|no expulsa|denies|niega|smentisce")
         });
-        let ancillary = diplomatic_break
+        let meeting = council(&h).filter(|_| place(&h, "") == Some(country));
+        let ancillary = meeting.is_some()
+            || diplomatic_break
             || expulsion
             || protection
             || truce
@@ -373,6 +588,8 @@ fn classify(s: &Source) -> Option<Match> {
             ("diplomatic-break", 1)
         } else if expulsion {
             ("diplomat-expulsion", 1)
+        } else if let Some(step) = meeting {
+            (step, 1)
         } else if protection {
             ("shelter", 1)
         } else if truce {
@@ -393,8 +610,16 @@ fn classify(s: &Source) -> Option<Match> {
             ("flights", 1)
         } else if warning {
             ("opposition", 1)
+        } else if hit("march in havana|march through havana|marcia all avana|marcha en la habana")
+            && core
+        {
+            ("local-march", 1)
         } else if any("factcheck bufala fake") || hit("non mostra|not from|no corresponde") {
-            ("verification", 1)
+            if any("missil") {
+                ("verification-missiles", 1)
+            } else {
+                ("verification", 1)
+            }
         } else if (hit("if|wenn|se|si responde|si hay") && !hit("as if|come se|als wenn"))
             || about("si hay respuesta|se reagiranno|if they retaliate")
         {
@@ -411,7 +636,12 @@ fn classify(s: &Source) -> Option<Match> {
             ("reaction", 0)
         } else if any("smentisc dementier denies desmiente niega dement") {
             ("denial", 1)
-        } else if any("dead deaths kills killed muertos morti vittime tote morts") {
+        } else if hit("deadly threat")
+            && any("question disput challeng")
+            && casualty_count(&h).is_none()
+        {
+            ("disputed-claim", 1)
+        } else if hit("dead|deaths|kills|killed|muertos|morti|vittime|tote|morts") {
             ("deaths", 1)
         } else if injury && any("ferit herid bless verletzt injur wound") && !hit("no injuries") {
             ("injuries", 1)
@@ -469,7 +699,9 @@ fn other(
             "edificio condominio building immeuble wohnhaus hauseinsturz mehrfamilienhaus eingesturzt",
         )) {
         "collapse"
-    } else if stem(h, "shooting sparatoria tiroteo fusillade schiesserei") {
+    } else if stem(h, "shooting sparatoria tiroteo fusillade schiesserei")
+        || (has(h, "attack") && has(both, "shooting"))
+    {
         "shooting"
     } else if stem(h, "helicopter elicott hubschrauber helicopte")
         && stem(both, "crash precipit accidente absturz")
@@ -481,7 +713,7 @@ fn other(
         "lift"
     } else if quake(h) {
         "quake"
-    } else if stem(h, "charges accusa inculp imputa klagt")
+    } else if stem(h, "charges accusa inculp imputa klagt incrimina")
         && stem(both, "chip puces export commerc trasfer")
     {
         "prosecution"
@@ -546,7 +778,25 @@ fn other(
         number(h)
     }
     .unwrap_or_default();
-    let step = if arrest {
+    // Keep distinct outcomes from the same incident, regardless of word order.
+    // The title describes the development. An excerpt may mention an old arrest.
+    let mut outcomes = Vec::new();
+    if kind == "shooting" && !stem(h, ARREST) {
+        for (label, terms) in [
+            ("death", FATALITIES),
+            ("injury", INJURIES),
+            ("hospital", "hospitalis hospitaliz"),
+        ] {
+            if let Some(n) = count_near(h, |w| {
+                (stem(w, terms) && w != "deadly") || (w == "kills" && label == "death")
+            }) {
+                outcomes.push(format!("{label}-{n}"));
+            }
+        }
+    }
+    let step = if !outcomes.is_empty() {
+        outcomes.join("-")
+    } else if arrest {
         "arrest".into()
     } else if kind == "collapse"
         && stem(h, "anwohner testimoni witness temoins")
@@ -586,6 +836,7 @@ pub fn annotate(events: &mut [Event]) {
         }
     }
     let mut groups = BTreeMap::<String, Vec<_>>::new();
+    let mut reactions = Vec::new();
     for (i, e) in events.iter_mut().enumerate() {
         let Some(day) = chrono::NaiveDate::parse_from_str(&e.date, "%Y-%m-%d").ok() else {
             continue;
@@ -594,15 +845,29 @@ pub fn annotate(events: &mut [Event]) {
         let Some(mut item) = classify(s) else {
             continue;
         };
-        // Keep revised tolls, denials, corrections and arrests independently reachable.
         let h = fold(&s.title);
-        if stem(
+        let correction = stem(
             &h,
             "correction rettifica correctiv correccion korrektur dementi smentit retract",
-        ) || e.claims.iter().any(|c| c.kind == "correction")
-        {
+        ) || e.claims.iter().any(|c| c.kind == "correction");
+        // Unconfirmed reactions must not move an election's time window.
+        if matches!(item.step.as_str(), "cooperation" | "congratulations") {
+            if !correction {
+                reactions.push((day, i, item));
+            }
+            continue;
+        }
+        if correction {
             item.step = format!("correction-{}-{}", e.id, e.version);
             item.rank = 2;
+        } else if item.step == "local-march"
+            && e.sources[1..].iter().any(|source| {
+                classify(source).is_some_and(|other| other.rank > 0 && other.step != item.step)
+            })
+        {
+            // One source may also cover an order. Keep the mixed report
+            // independently reachable even after the march was read.
+            item.step = format!("mixed-{}", e.id);
         } else if matches!(item.step.as_str(), "deaths" | "injuries")
             && let Some(n) = casualty_count(&h)
         {
@@ -640,8 +905,31 @@ pub fn annotate(events: &mut [Event]) {
             if strong.len() < required || family.starts_with("strike-") && n < 6 {
                 continue;
             }
+            if let Some(anchor) = family.strip_prefix("attack-trial-")
+                && !shared_trial_detail(batch, events, anchor)
+            {
+                continue;
+            }
             let key = format!("{family}-{day}");
-            for (_, i, m) in batch {
+            // A meeting can cover a different crisis in the same country.
+            // Require a visible link to the attack before attaching the agenda.
+            let linked = family.starts_with("strike-")
+                && batch.iter().any(|(_, i, m)| {
+                    m.step.starts_with("council-")
+                        && stem(&fold(&events[*i].sources[0].title), FORCE)
+                });
+            let related = reactions
+                .iter()
+                .filter(|(date, i, m)| {
+                    m.family == family
+                        && (0..=2).contains(&(*date - *day).num_days())
+                        && corroborates_winner(batch, events, *i)
+                })
+                .collect::<Vec<_>>();
+            for (_, i, m) in batch.iter().chain(related) {
+                if m.step.starts_with("council-") && !linked {
+                    continue;
+                }
                 events[*i].episode = Some(Episode {
                     key: key.clone(),
                     step: m.step.clone(),
@@ -759,6 +1047,196 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn reactions_need_two_result_outlets_and_an_unambiguous_name() {
+        let mut rows = [
+            event("a", "Lena Rivera wins presidential election in Italy"),
+            event("b", "Italy elects Lena Rivera as president"),
+            event(
+                "c",
+                "EU ready to work with Italy's new leadership under Rivera",
+            ),
+            event(
+                "d",
+                "Italy ready to work with Spain's new leadership under Ortiz",
+            ),
+            event(
+                "e",
+                "Italy's new leadership under Nina Rivera ready to work",
+            ),
+            event("f", "Spain ready to work with new leadership under Rivera"),
+            event(
+                "g",
+                "Elezioni in Italia, vittoria di Lena Rivera. Congratulazioni da Madrid",
+            ),
+        ];
+        annotate(&mut rows);
+        assert!(rows[3..6].iter().all(|e| e.episode.is_none()));
+        assert_eq!(rows[2].episode.as_ref().unwrap().step, "cooperation");
+        assert_eq!(rows[6].episode.as_ref().unwrap().step, "congratulations");
+        rows[1].sources[0].title = "Italy elects a new president".into();
+        annotate(&mut rows);
+        assert!(rows[..2].iter().all(|e| e.episode.is_some()));
+        assert!(rows[2..].iter().all(|e| e.episode.is_none()));
+    }
+
+    #[test]
+    fn trial_requires_a_shared_detail_and_distinct_outlets() {
+        let mut rows = [
+            event("a", "Bomba a Rivoli, processo alla banda di Verdi"),
+            event("b", "Attentato a Rivoli, giudizio immediato con aggravante"),
+            event(
+                "c",
+                "Caso Rivoli, processo agli attentatori. Verdi confessa",
+            ),
+            event("d", "Caso Rivoli, processo per frode a Verdi"),
+            event("e", "Attentato a Rivoli, processo rinviato per Verdi"),
+        ];
+        for e in &mut rows {
+            e.sources[0].lang = "it".into();
+        }
+        rows[1].sources[0].text = "Il giudice attende Verdi.".into();
+        annotate(&mut rows);
+        let key = rows[0].episode.as_ref().unwrap().key.clone();
+        for (i, step) in ["trial", "aggravating-factor", "admission"]
+            .iter()
+            .enumerate()
+        {
+            let episode = rows[i].episode.as_ref().unwrap();
+            assert_eq!(episode.key, key);
+            assert_eq!(&episode.step, step);
+        }
+        assert!(rows[3..].iter().all(|e| e.episode.is_none()));
+        rows[1].sources[0].text.clear();
+        annotate(&mut rows[..2]);
+        assert!(rows[..2].iter().all(|e| e.episode.is_none()));
+        rows[1].sources[0].text = "Verdi è presente.".into();
+        rows[1].sources[0].outlet = "a".into();
+        annotate(&mut rows[..2]);
+        assert!(rows[..2].iter().all(|e| e.episode.is_none()));
+    }
+
+    #[test]
+    fn emergency_session_requires_a_link_and_preserves_its_stages() {
+        let mut rows = [
+            "US strikes Cuba",
+            "US jets attack Cuba",
+            "US bombs Cuba",
+            "US military raids in Cuba",
+            "US military strikes on Cuba",
+            "US attacks targets in Cuba",
+            "UN Security Council to hold emergency meeting on Cuba",
+            "Cuba, une réunion d’urgence du Conseil de sécurité se tiendra jeudi",
+            "Cuba calls for emergency meeting of Security Council after US strikes",
+            "Russia and China call for talks on Cuba",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, h)| event(&i.to_string(), h))
+        .collect::<Vec<_>>();
+        annotate(&mut rows[..8]);
+        assert!(rows[6..8].iter().all(|e| e.episode.is_none()));
+        annotate(&mut rows);
+        for e in &rows[6..8] {
+            assert_eq!(e.episode.as_ref().unwrap().step, "council-scheduled");
+        }
+        assert_eq!(rows[8].episode.as_ref().unwrap().step, "council-request");
+        assert_eq!(council("china and russia ask for talks"), None);
+        assert_eq!(
+            council("cina e russia chiedono una riunione d urgenza del consiglio di sicurezza"),
+            Some("council-joint-request")
+        );
+        for headline in [
+            "security council meeting to hold talks",
+            "security council will not hold an emergency meeting",
+            "emergency meeting of security council scheduled then cancelled",
+        ] {
+            assert_eq!(council(headline), None);
+        }
+    }
+
+    #[test]
+    fn changed_counts_and_competing_reports_remain_reachable() {
+        let mut rows = [
+            event(
+                "a",
+                "Five injured, one dead in attack at Sikh temple in California",
+            ),
+            event("b", "California Sikh temple shooting leaves six wounded"),
+            event(
+                "c",
+                "Six people hospitalised after California Sikh temple shooting",
+            ),
+            event(
+                "d",
+                "One dead, five injured in California Sikh temple shooting",
+            ),
+            event(
+                "e",
+                "Correction: five injured in California Sikh temple shooting",
+            ),
+        ];
+        rows[0].sources[0].text = "Police describe the shooting.".into();
+        rows[1].sources[0].text = "Officers had detained a suspect.".into();
+        annotate(&mut rows);
+        for (i, step) in [
+            "death-1-injury-5",
+            "injury-6",
+            "hospital-6",
+            "death-1-injury-5",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(&rows[i].episode.as_ref().unwrap().step, step);
+        }
+        assert!(
+            rows[4]
+                .episode
+                .as_ref()
+                .unwrap()
+                .step
+                .starts_with("correction-")
+        );
+        assert_eq!(
+            casualty_count("alle 3 lanciate 22 bombe un ferito"),
+            Some("1".into())
+        );
+        let mut report = event("f", "US analysts dispute the deadly threat from Cuba");
+        assert!(classify(&report.sources[0]).is_none());
+        report.sources[0].text = "The debate follows a military strike.".into();
+        let claim = classify(&report.sources[0]).unwrap();
+        assert_eq!(claim.step, "disputed-claim");
+    }
+
+    #[test]
+    fn preview_does_not_cut_off_a_corroborated_follow_up() {
+        let mut rows = [
+            event("a", "Reports on Lena Rivera's return to Italy"),
+            event("b", "Former minister Lena Rivera denied entry to Italy"),
+            event("c", "Italia, ex premier Lena Rivera respinta al rientro"),
+            event(
+                "d",
+                "Barred at the border, Lena Rivera vows to try again to return to Italy",
+            ),
+            event(
+                "e",
+                "Dos muertos en las revueltas por el regreso de Lena Rivera a Italia",
+            ),
+        ];
+        for e in &mut rows[1..] {
+            e.date = "2026-03-03".into();
+        }
+        rows[3].date = "2026-03-04".into();
+        annotate(&mut rows);
+        assert_eq!(rows[3].date, "2026-03-04");
+        assert_eq!(rows[3].episode.as_ref().unwrap().step, "retry-announced");
+        assert_eq!(rows[4].episode.as_ref().unwrap().step, "unrest-2");
+        rows[3].date = "2026-03-07".into();
+        annotate(&mut rows);
+        assert!(rows[3].episode.is_none());
+    }
+
     #[test]
     fn denied_entry_requires_name_place_and_two_visible_outlets() {
         let mut rows = [
