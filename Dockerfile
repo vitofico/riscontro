@@ -33,7 +33,7 @@ RUN npm run build && echo "$RISCONTRO_REVISION" >dist/revision.txt
 
 # The optional translation sidecar uses this same verified image. Models
 # are installed by the sidecar only, never redistributed in the image.
-FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2 AS server
+FROM python:3.15-slim-bookworm@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017 AS server
 LABEL org.opencontainers.image.source="https://github.com/vitofico/riscontro" org.opencontainers.image.licenses="AGPL-3.0-only"
 WORKDIR /app
 COPY --from=backend /app/target/release/riscontro /usr/local/bin/
