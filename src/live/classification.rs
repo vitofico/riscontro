@@ -654,6 +654,9 @@ mod tests {
             ("US to send aid to island", "US"),
             ("U.S. senators debate new bill", "US"),
             ("Les États-Unis renoncent", "US"),
+            ("Colombie-Britannique : un feu de forêt", "CA"),
+            ("Incendio en Colombia Británica", "CA"),
+            ("Polen wählt einen Präsidenten", "PL"),
         ] {
             let card = classify(headline, "", "en");
             assert_eq!(card.places, [code], "{headline}");
@@ -661,6 +664,7 @@ mod tests {
         }
         for headline in [
             "Chile pepper prices rise",
+            "El polen dispara las alergias",
             "Please tell us more",
             "TELL US MORE",
             "Eine Insel, an island",

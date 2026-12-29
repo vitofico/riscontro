@@ -71,7 +71,12 @@ const COUNTRIES: &[Country] = &[
         "united states|stati uniti|estados unidos|etats unis|vereinigte staaten|vereinigten staaten|usa|eeuu|ee uu",
         "american|americans|americani|statunitense|statunitensi|estadounidense|estadounidenses|americain|americaine|americains|amerikanisch|amerikanische|amerikanischen|amerikanischer",
     ),
-    country("canada", "CA", "canada|kanada|british columbia", ""),
+    country(
+        "canada",
+        "CA",
+        "canada|kanada|british columbia|colombie britannique|columbia britannica|colombia britanica",
+        "",
+    ),
     country("mexico", "MX", "mexico|messico|mexique|mexiko", ""),
     country(
         "ukraine",
@@ -332,6 +337,8 @@ const COUNTRIES: &[Country] = &[
 const OTHERS: &[(&str, &str)] = &[
     ("korea", "corea|coree"),
     ("chilepepper", "chile pepper|chile peppers|chile sauce"),
+    // Spanish "polen" is also pollen.
+    ("pollen", "el polen|al polen|del polen|de polen|polen en"),
     ("crete", "creta|kreta"),
     ("roma", "rome|rom"),
     ("milano", "milan"),
@@ -442,6 +449,11 @@ pub(super) fn codes(folded: &str) -> Vec<&'static str> {
         rest = &rest[n..];
     }
     found
+}
+
+/// Every country with its names, for a scan of running text.
+pub(crate) fn countries() -> impl Iterator<Item = (&'static str, &'static str)> {
+    COUNTRIES.iter().map(|c| (c.key, c.names))
 }
 
 /// Every name of one country, for a scan of running text.

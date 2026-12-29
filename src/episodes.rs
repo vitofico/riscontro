@@ -507,7 +507,18 @@ fn other(
     let anchor = match kind {
         // Crete is more precise than the country around it.
         "quake" if has(h, "creta|kreta|crete") => Some("crete".to_string()),
-        "helicopter" | "vessel" | "quake" => place(h, both).map(str::to_owned),
+        // Any country of the shared table can have an earthquake.
+        "quake" => [h, both]
+            .into_iter()
+            .find_map(|text| {
+                places(text).next().or_else(|| {
+                    crate::live::places::countries()
+                        .find(|(_, names)| has(text, names))
+                        .map(|(country, _)| country)
+                })
+            })
+            .map(str::to_owned),
+        "helicopter" | "vessel" => place(h, both).map(str::to_owned),
         "shooting" if has(h, "sikh|gurdwara") && has(h, "california|kalifornien|californie") => {
             Some("california-sikh".to_string())
         }
@@ -528,7 +539,13 @@ fn other(
             )
         }),
     }?;
-    let count = number(h).unwrap_or_default();
+    // A quake headline often starts with the magnitude, which is not a toll.
+    let count = if kind == "quake" {
+        casualty_count(h)
+    } else {
+        number(h)
+    }
+    .unwrap_or_default();
     let step = if arrest {
         "arrest".into()
     } else if kind == "collapse"
@@ -1059,6 +1076,13 @@ mod tests {
         assert_eq!(key(3), Some("quake-mexico-2026-03-01"));
         assert_eq!(key(4), key(3));
         assert!([2, 5, 6].iter().all(|&i| key(i).is_none()));
+        // The magnitude is not a toll, and every country of the shared table counts.
+        let turkey = event("i", "Magnitude 7.1 earthquake hits Turkey, 20 dead");
+        let turkey = classify(&turkey.sources[0]).unwrap();
+        assert_eq!(
+            (turkey.family.as_str(), turkey.step.as_str()),
+            ("quake-turkey", "death-20")
+        );
         let crete = event("h", "Earthquake in Crete, Greece kills 5");
         assert_eq!(classify(&crete.sources[0]).unwrap().family, "quake-crete");
     }

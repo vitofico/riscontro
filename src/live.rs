@@ -212,13 +212,45 @@ fn agency_credits(text: &str, author: bool) -> Vec<&'static str> {
             Vec::new()
         }
     };
+    // "Pakistan Tehreek-e-Insaf (PTI)" explains its own initials, unless the
+    // name is the agency's. A dateline in capitals explains nothing.
+    let glossed = |before: &str| -> String {
+        if ["Press Trust", "Presse Agentur", "News International"]
+            .iter()
+            .any(|name| named(name))
+        {
+            return String::new();
+        }
+        let name = before
+            .rsplit([',', ':', ';', '.'])
+            .next()
+            .unwrap_or_default();
+        let mut initials: Vec<char> = split(name)
+            .iter()
+            .rev()
+            .filter(|w| w.as_str() != "e")
+            .map_while(|w| {
+                let first = w.chars().next()?;
+                (first.is_uppercase() && w.chars().any(char::is_lowercase)).then_some(first)
+            })
+            .collect();
+        initials.reverse();
+        initials.into_iter().collect()
+    };
     let initials = if author {
         credit(text)
     } else {
-        text.split(['(', '['])
-            .skip(1)
-            .filter_map(|s| s.split([')', ']']).next())
-            .flat_map(credit)
+        text.match_indices(['(', '['])
+            .filter_map(|(at, open)| {
+                let inside = text[at + open.len()..].split([')', ']']).next()?;
+                let explained = glossed(&text[..at]);
+                Some(
+                    credit(inside)
+                        .into_iter()
+                        .filter(move |w| !explained.ends_with(w.as_str())),
+                )
+            })
+            .flatten()
             // In a headline this usually means artificial general intelligence.
             .filter(|w| w != "AGI")
             .collect()
@@ -2300,6 +2332,12 @@ mod tests {
             ("The (ap) store", None),
             ("Protection for animals", None),
             ("What general intelligence (AGI) means", None),
+            ("Pakistan Tehreek-e-Insaf (PTI) wins seats", None),
+            ("La Autoridad Palestina (AP) protesta", None),
+            ("Press Trust of India (PTI)", Some("PTI")),
+            ("Austria Presse Agentur (APA)", Some("APA")),
+            ("Abbas meets Putin (AP)", Some("Associated Press")),
+            ("PORT-AU-PRINCE (AP)", Some("Associated Press")),
         ] {
             assert_eq!(agency(text, ""), name, "{text}");
         }
@@ -2412,6 +2450,7 @@ mod tests {
             "Condenado a 10 años de cárcel",
             "Il y a dix candidats",
             "Vor Gericht nach 10 Jahren Haft",
+            "Man freed after 20 years on death row",
         ] {
             assert!(!retrospective(title), "{title}");
         }
@@ -2848,7 +2887,7 @@ fn years_since(folded: &str) -> bool {
         ["hace", n, "anos", ..]
         | ["il", "y", "a", n, "ans", ..]
         | ["vor", n, "jahren", ..]
-        | [n, "years", "after" | "on", ..]
+        | [n, "years", "after", ..]
         | [n, "anni", "dopo", ..]
         | [n, "anos", "despues", ..]
         | [n, "ans", "apres", ..]

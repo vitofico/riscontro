@@ -52,9 +52,11 @@ class ComparisonReaderTest {
     }
 
     private fun tap(text: String) {
-        var node = awaitText(text)
-        while (!node.isClickable) node = node.parent ?: error("No action for $text")
-        assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        // A redraw can replace the node between finding and pressing it.
+        await("a press on $text") {
+            generateSequence(find(text)) { it.parent }.firstOrNull { it.isClickable }
+                ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        }
     }
 
     private fun nodes(node: AccessibilityNodeInfo? = automation.rootInActiveWindow): List<AccessibilityNodeInfo> =
@@ -1647,8 +1649,9 @@ class ComparisonReaderTest {
             capture("locked")
             for (button in listOf("Lokale Daten erneut öffnen", "Lokale Daten löschen und erneut anmelden")) {
                 repeat(6) {
-                    // A fast fling can pass the button, so look above it as well.
-                    if (find(button) == null) swipe(down = it != 2)
+                    // One page at a time. A swipe can fling past the button.
+                    if (find(button) == null) nodes().firstOrNull { it.isScrollable }
+                        ?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
                     automation.waitForIdle(300, 3000)
                 }
                 inside(button)
