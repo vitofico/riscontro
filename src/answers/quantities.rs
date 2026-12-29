@@ -99,12 +99,29 @@ fn unit(words: &[&str]) -> &'static str {
 
 // A headline can name the toll before the count, as in "Strike kills 40".
 fn toll(verb: &str, next: Option<&&str>, lang: &str) -> &'static str {
-    // "Killed 12 hours later" counts time, not people.
+    // "Killed 12 hours later" counts time, and "uccide 19enne" gives an age.
     let time = next.is_some_and(|word| {
         matches!(
             word.trim_end_matches('s'),
             "second" | "minute" | "hour" | "day" | "week" | "month" | "year" | "decade"
-        )
+        ) || match lang {
+            "it" => {
+                word.starts_with("enn")
+                    || matches!(
+                        *word,
+                        "anni" | "mesi" | "settimane" | "giorni" | "ore" | "minuti"
+                    )
+            }
+            "es" => matches!(
+                *word,
+                "años" | "meses" | "semanas" | "días" | "horas" | "minutos"
+            ),
+            "fr" => matches!(
+                *word,
+                "ans" | "mois" | "semaines" | "jours" | "heures" | "minutes"
+            ),
+            _ => false,
+        }
     });
     match verb {
         _ if time => "",
@@ -402,10 +419,17 @@ fn financial_units_survive_translation_without_conversions() {
 pub(crate) fn numbers(text: &str, lang: &str) -> HashSet<String> {
     // The exponent of a unit and the index of a formula are not figures of
     // their own. CO₂ and CO2 must read alike.
+    let mut text = text.to_lowercase().replace("km²", "quadratkilometer");
+    // "km2" is an area, "km21" a place on a road.
+    let areas: Vec<_> = text
+        .match_indices("km2")
+        .map(|(at, unit)| (at, at + unit.len()))
+        .filter(|&(_, end)| !text[end..].starts_with(|c: char| c.is_ascii_digit()))
+        .collect();
+    for (at, end) in areas.into_iter().rev() {
+        text.replace_range(at..end, "quadratkilometer");
+    }
     let text: String = text
-        .to_lowercase()
-        .replace("km²", "quadratkilometer")
-        .replace("km2", "quadratkilometer")
         .chars()
         .map(|c| match c {
             '₀'..='₉' => char::from(b'0' + (c as u32 - '₀' as u32) as u8),
@@ -560,6 +584,12 @@ fn areas_differ_from_distances() {
         assert_eq!(numbers(text, lang), area, "{text}");
     }
     assert_ne!(numbers("100 km", "it"), area);
+    assert_eq!(numbers("al km21 della A1", "it").len(), 2);
+    assert_eq!(
+        numbers("al km21", "it"),
+        numbers("al km 21", "it"),
+        "a road marker is not an area"
+    );
     let miles = numbers("100 square miles", "en");
     assert_ne!(miles, area);
     assert_eq!(numbers("100 miglia quadrate", "it"), miles);
@@ -598,5 +628,14 @@ fn tolls_match_across_languages_and_stay_apart() {
     assert_ne!(numbers("40 displaced", "en"), deaths);
     // Neither elapsed time nor a displaced person is a death.
     assert_eq!(numbers("killed 12 hours later", "en"), numbers("12", "en"));
+    // The age of a victim must never read as a toll.
+    for (text, lang) in [
+        ("Ubriaco uccide 19enne", "it"),
+        ("Uccide 19 anni dopo", "it"),
+        ("Un rayo mata 19 días después", "es"),
+        ("Police killed 19-year-old", "en"),
+    ] {
+        assert_eq!(numbers(text, lang), numbers("19", lang), "{text}");
+    }
     assert_ne!(numbers("Strike kills 40", "en"), injuries);
 }

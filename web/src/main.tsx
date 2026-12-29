@@ -846,12 +846,15 @@ function App({ access }: { access: Access }) {
   latestLoad.current = load;
   const revisit = useRef((_?: Event) => {});
   revisit.current = (event) => {
-    // Coming back fires several events. Let one of them ask.
-    if (document.hidden || busy || Date.now() - loadStarted.current < 5000) return;
+    // Coming back fires several events. Let one of them ask. The end of an
+    // outage is a single event, and a reader without an edition waits for it.
+    if (document.hidden || busy || edition && Date.now() - loadStarted.current < 5000) return;
     overdue.current = edition ? !!checked && Date.now() - checked.getTime() > staleAfter
       : !!error && event?.type === "online";
     if (!overdue.current || detail || panel || settings || manage ||
-        document.querySelector("dialog[open], [aria-modal=true]")) return;
+        document.querySelector("dialog[open], [aria-modal=true]") ||
+        // New stories would cut off the briefing that is being read aloud.
+        window.speechSynthesis?.speaking) return;
     overdue.current = false;
     load();
   };
@@ -869,7 +872,7 @@ function App({ access }: { access: Access }) {
   // The reader came back with something open. Refresh once that is closed.
   useEffect(() => {
     if (overdue.current) revisit.current();
-  }, [detail, panel, settings, manage]);
+  }, [detail, panel, settings, manage, busy]);
   function choose(id: string) {
     const item = events.find((e) => e.id === id);
     if (!item) return;

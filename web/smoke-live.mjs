@@ -1377,7 +1377,17 @@ try {
     const more = page.locator(".open-more");
     const filters = page.locator('.filter > [aria-controls="filter-panel"]');
 
+    // Without a network at the start, the list arrives when the network does.
+    drop = 2;
+    await page.goto(home);
+    await alerts.filter({ hasText: "No connection" }).waitFor();
+    assert.equal(editions, 2);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await card("one").waitFor();
+    assert.equal(editions, 3);
+
     // A dropped first request is tried again without a word.
+    editions = 0;
     drop = 1;
     await page.goto(home);
     await card("one").waitFor();
@@ -1441,6 +1451,12 @@ try {
     await comeBack(5);
     await page.waitForTimeout(100);
     assert.equal(editions, asked);
+    // A briefing that is being read aloud is not cut off.
+    await page.evaluate(() => Object.defineProperty(speechSynthesis, "speaking", { value: true, configurable: true }));
+    await comeBack(20);
+    await page.waitForTimeout(100);
+    assert.equal(editions, asked);
+    await page.evaluate(() => { delete speechSynthesis.speaking; });
     let sent = page.waitForRequest("**/api/v1/edition?**");
     await comeBack(20);
     await sent;

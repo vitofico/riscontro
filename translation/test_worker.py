@@ -172,9 +172,15 @@ class WorkerTest(unittest.TestCase):
             ("fr_en", "Aucun survivant", "No survivors"),
             ("it_en", "Nessuno sapeva", "Nobody knew"),
             ("es_en", "Ninguna víctima", "No victims"),
+            ("fr_en", "Personne n’a été blessé", "Nobody was injured"),
+            ("en_fr", "Nobody was hurt", "Personne n'a été blessé"),
+            ("fr_en", "Une personne blessée à Lyon", "One person injured in Lyon"),
+            ("fr_en", "Pas-de-Calais : deux morts", "Pas-de-Calais: two dead"),
+            ("de_en", "Gericht lehnt Klage ab", "Court dismisses lawsuit"),
         ], [
             ("en_it", "Senate won't approve the budget", "Il Senato approva il bilancio"),
             ("de_en", "Niemand verletzt", "Several injured"),
+            ("fr_en", "Personne n’a été blessé", "One person was injured"),
         ])
 
     def test_verbs_agree_in_present_and_past(self):

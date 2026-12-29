@@ -164,7 +164,7 @@ MARKERS = {
 # Words that carry a condition or a plan only in some sentences. They agree
 # with a text that has the marker and with one that does not.
 OPEN = {
-    "en": ("", "should expected", "plan", "", ""),
+    "en": ("dismiss(?:es|ed|al)? declin(?:es?|ed)", "should expected", "plan", "", ""),
     "it": ("", "", "pian[oi]", "", ""),
     "es": ("", "", "plan(?:es)?", "", ""),
     "fr": ("", "", "plans?", "", ""),
@@ -178,7 +178,12 @@ def flags(lang, text):
     lower = unicodedata.normalize("NFC", text.lower())
     if lang == "en":
         lower = re.sub(r"n['’]t\b", " not", lower)
+    if lang == "fr":
+        lower = lower.replace("pas-de-calais", "")
     words = set(re.findall(r"\w+", lower))
+    # "Personne" means nobody only next to "ne". Otherwise it is a person.
+    if lang == "fr" and "personne" in words and words & {"ne", "n"}:
+        words.add("aucun")
     # A separated German verb means rejects only with both of its parts.
     if lang == "de" and words & {"weist", "weisen", "wies", "wiesen"} and "zurück" in words:
         words.add("zuruckweisen")
