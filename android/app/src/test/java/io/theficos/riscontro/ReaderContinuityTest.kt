@@ -118,6 +118,33 @@ class ReaderContinuityTest {
         assertEquals(story, current.edit(Edit("chronological", enabled = true)).ranked(100).first())
     }
 
+    @Test fun headlineWithMetadataFinishesAtFirstCheckpointOnlyWhenItsEndWasSeen() {
+        val headline = story.copy(title = "Il futuro della tecnologia e i timori di una bolla",
+            summary = "Solo titolo · Testata · Tecnologia", summary_kind = "metadata")
+        assertTrue(headline.titleOnlyPreview)
+        assertTrue(headline.copy(summary = "", summary_kind = "").titleOnlyPreview)
+        assertFalse(headline.copy(summary_kind = "headline").titleOnlyPreview)
+        assertFalse(headline.copy(sources = listOf(source.copy(text = "An excerpt"))).titleOnlyPreview)
+        val time = ActiveReading(headline.title.length, headline.titleOnlyPreview)
+        repeat(5) { assertFalse(time.sample(500, true)) }
+        assertFalse(time.finished)
+        assertTrue(time.sample(500, true))
+        assertTrue(time.finished)
+        val clipped = ActiveReading(65, titleOnly = true)
+        val long = ActiveReading(200, titleOnly = true)
+        repeat(6) { clipped.sample(500, false); long.sample(500, true) }
+        assertFalse(clipped.finished)
+        assertFalse(long.finished)
+        val initial = Snapshot(edition = edition, profile = profile)
+            .checkpoint(headline, Checkpoint(100, headline.version, 0, 0))
+        assertEquals(ReadingState.IN_PROGRESS, initial.readingState(headline))
+        val done = initial.edit(Edit("read", headline.id, cursor = headline.cursor()))
+        assertEquals(ReadingState.READ, done.readingState(headline))
+        assertFalse(headline in refineEdition(listOf(headline), done.profile, Refinements(unread = true)) {
+            done.unfinished(it) != null
+        })
+    }
+
     @Test fun activeTimeAndEndAreBothRequired() {
         val time = ActiveReading(10)
         repeat(5) { assertFalse(time.sample(500, true)) }

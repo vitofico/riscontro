@@ -41,8 +41,14 @@ internal fun Snapshot.checkpoint(story: Story, point: Checkpoint): Snapshot {
         .take(100).associate { it.key to it.value })
 }
 
-internal class ActiveReading(chars: Int) {
-    private val required = (chars * 28L).coerceIn(6000L, 60000L)
+// Source and topic labels add no reading text. An alternate headline or an
+// excerpt, even a short one, still uses the normal preview rules.
+internal val Story.titleOnlyPreview: Boolean
+    get() = title.isNotBlank() && headlineOnly && claims.isEmpty() &&
+        (summary.isBlank() || summary_kind == "metadata")
+
+internal class ActiveReading(chars: Int, titleOnly: Boolean = false) {
+    private val required = (chars * 28L).coerceIn(if (titleOnly) 3000L else 6000L, 60000L)
     private var elapsed = 0L
     var finished = false
         private set
@@ -63,7 +69,7 @@ internal class ReadingArea {
 
 @Composable
 internal fun ObserveReading(reader: Reader, snapshot: Snapshot, story: Story, answer: Answer?,
-    list: LazyListState, area: ReadingArea, blocked: Boolean, chars: Int) {
+    list: LazyListState, area: ReadingArea, blocked: Boolean, chars: Int, titleOnly: Boolean) {
     val session = snapshot.session?.id
     val window = LocalWindowInfo.current
     var resumed by remember { mutableStateOf(false) }
@@ -72,7 +78,7 @@ internal fun ObserveReading(reader: Reader, snapshot: Snapshot, story: Story, an
         onPauseOrDispose { resumed = false }
     }
     val paused = snapshot.profile.paused
-    val state = remember(area, paused) { ActiveReading(chars) }
+    val state = remember(area, paused, chars, titleOnly) { ActiveReading(chars, titleOnly) }
     val current by rememberUpdatedState(snapshot)
     LaunchedEffect(state, blocked, resumed, session, window.isWindowFocused) {
         if (blocked || !resumed || !window.isWindowFocused || paused || session == null || state.finished) return@LaunchedEffect

@@ -21,11 +21,15 @@ export function unfinished(profile: Profile, story: Story) {
   if (!profile.paused && pos?.version === story.version &&
     ![story.id,...(story.aliases ?? [])].some(id=>profile.read[id]?.at >= pos.at)) return pos;
 }
-function readingTime(chars: number) {
-  return Math.max(6000, Math.min(60000, chars * 28));
+// A metadata summary is an outlet and topic label, not a second passage.
+export function titleOnlyPreview(story: Story) {
+  return !!story.title.trim() && story.sources.length > 0 && !story.claims.length &&
+    (!story.summary?.trim() || story.summary_kind === "metadata") &&
+    story.sources.every(s => !s.text.trim());
 }
-export function nextStep(ms: number, chars: number, end: boolean) {
-  if (end && ms >= readingTime(chars)) return "finished";
+export function nextStep(ms: number, chars: number, end: boolean, titleOnly = false) {
+  const required = Math.max(titleOnly ? 3000 : 6000, Math.min(60000, chars * 28));
+  if (end && ms >= required) return "finished";
   return ms >= 3000 ? "partial" : "preview";
 }
 export function useProgress(story: Story|undefined, blocked: boolean,
@@ -61,9 +65,11 @@ export function useProgress(story: Story|undefined, blocked: boolean,
         previousVisible = false;
         return;
       }
+      const changes = pane.querySelector<HTMLElement>(".return-news");
+      const titleOnly = !answer && !changes && titleOnlyPreview(target);
+      const preview = changes ?? (!titleOnly && pane.querySelector<HTMLElement>(".dek"));
       const body = answer ? Array.from(pane.querySelectorAll<HTMLElement>('p[id^="answer-ref-text-"]'))
-        : [pane.querySelector<HTMLElement>(".return-news") ?? pane.querySelector<HTMLElement>(".dek") ??
-          pane.querySelector<HTMLElement>("#story-title")!];
+        : [preview || pane.querySelector<HTMLElement>("#story-title")!];
       if (!body.length) return;
       if (first !== body[0]) {
         first = body[0]; elapsed = 0; paragraph = -1; finished = false; previousVisible = false;
@@ -81,7 +87,7 @@ export function useProgress(story: Story|undefined, blocked: boolean,
       const atEnd=end.bottom<=bottom+1 && end.bottom>top;
       endSince=atEnd ? endSince||now : 0;
       const step=nextStep(elapsed,body.reduce((sum,node)=>sum+(node.textContent?.length??0),0),
-        atEnd && now-endSince>=900);
+        atEnd && now-endSince>=900, titleOnly);
       if(step==="finished") {
         finished=true;
         latest.current.report(target,null);

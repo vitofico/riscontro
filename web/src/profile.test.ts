@@ -1,4 +1,4 @@
-import { nextStep, positions, unfinished } from "./progress";
+import { nextStep, positions, titleOnlyPreview, unfinished } from "./progress";
 import { merge, preferences } from "./sync";
 import { returnReports } from "./ReturnNews";
 import { refineEdition, initialRefinements } from "./editionFilter";
@@ -123,6 +123,20 @@ it("offers multiple alias owners without opening one by accident",()=>{
   expect(linkedStory(owners,owners[0].id)).toBe(owners[0]);
 });
 
+it("finishes a short title with source metadata once the end is visible", () => {
+  const source = { id:"x", outlet:"Desk", origin:"Desk", lang:"it", title:"News",
+    date:fixtures[0].date, social:false, text:"", url:"" };
+  const story = { ...fixtures[0], sources:[source], title:"Il futuro della tecnologia e i timori di una bolla",
+    summary_kind:"metadata", summary:"Solo titolo · Desk · Tecnologia" };
+  expect(titleOnlyPreview(story)).toBe(true);
+  expect(titleOnlyPreview({...story, summary_kind:"", summary:""})).toBe(true);
+  expect(titleOnlyPreview({...story, summary_kind:"headline"})).toBe(false);
+  expect(titleOnlyPreview({...story, sources:[{...source, text:"Excerpt"}]})).toBe(false);
+  expect(nextStep(2999, story.title.length, true, true)).toBe("preview");
+  expect(nextStep(3000, story.title.length, true, true)).toBe("finished");
+  expect(nextStep(3000, story.title.length, false, true)).toBe("partial");
+  expect(nextStep(3000, 200, true, true)).toBe("partial");
+});
 it("requires active time and the end, even for a short digest",()=>{
   expect(nextStep(2999,15,true)).toBe("preview");
   expect(nextStep(3500,15,true)).toBe("partial");

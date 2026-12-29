@@ -398,7 +398,12 @@ try {
     });
     await page.locator(".back").click();
     await page.locator(".account-open").click();
-    assert.doesNotMatch(await sheet.innerText(), /:27/);
+    // Only the six fixture sessions have a known timestamp. The sync clock
+    // elsewhere on the sheet can legitimately show minute 27.
+    const devices = sheet.locator(".device");
+    await devices.nth(5).waitFor();
+    assert.equal(await devices.count(), 6);
+    for (const text of await devices.allInnerTexts()) assert.doesNotMatch(text, /:27/);
     await sheet.locator(".device button").first().click();
     assert.match(await sheet.locator("#account-error").innerText(), /request failed/);
     const submit = async (form, values) => {

@@ -1567,9 +1567,12 @@ try {
     if (!await field.isVisible()) await openSearch.click();
     await field.fill("number three");
     await empty.getByRole("button", { name: "Top stories · 1" }).click();
+    // Let the scheduled focus move finish before returning to the search field.
+    await page.locator("#collection-title:focus").waitFor();
     assert.deepEqual(await order(), ["three"]);
     assert.equal(await field.inputValue(), "number three");
     await field.press("Escape");
+    assert.equal(await field.inputValue(), "");
     await filters.click();
     await page.locator(".edition-filters select").first().selectOption("Politics");
     await page.locator(".regions button").nth(2).click();

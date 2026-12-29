@@ -173,14 +173,17 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             }
         }
     }
-    val chars = remember(story, answers, display) {
+    val titleOnly = answers == null && (previous == null || previous.version == story.readingVersion) &&
+        story.titleOnlyPreview
+    val chars = remember(story, answers, display, titleOnly) {
+        if (titleOnly) return@remember story.title.length
         answers?.claims?.sumOf { it.text.length } ?: story.summary.ifBlank {
             story.originalExcerpt()?.takeIf { display != "it" || it.lang == display }?.text.orEmpty()
         }.ifBlank { story.title }.length
     }
     ObserveReading(reader, snapshot, story, answers, list, area,
         covered || restoring || lookup || screen.busy || research.loading || (answers != null &&
-            (!answers.article || answers.fallback || answers.insufficient || answers.claims.isEmpty())), chars)
+            (!answers.article || answers.fallback || answers.insufficient || answers.claims.isEmpty())), chars, titleOnly)
     val extras: SourceExtras = { dismiss ->
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (sections.isEmpty()) {
@@ -224,11 +227,12 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     }, state = list, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             if (archived) Text(tr(R.string.archive), fontWeight = FontWeight.Bold)
-            Column(if (answers == null) area.modifier else Modifier) {
+            Column(if (answers == null && !titleOnly) area.modifier else Modifier) {
                 val state = snapshot.readingState(story)
                 StoryKicker(story, if (state == ReadingState.IN_PROGRESS) ReadingState.NEW else state)
                 ReadingText(passage(story.title, display), actions?.takeUnless { lookup || answers?.insufficient == true },
-                    Modifier.padding(top = 8.dp, bottom = 4.dp).semantics { heading() }, MaterialTheme.typography.headlineLarge,
+                    Modifier.padding(top = 8.dp, bottom = 4.dp).then(if (titleOnly) area.modifier else Modifier)
+                        .semantics { heading() }, MaterialTheme.typography.headlineLarge,
                     original = reports.any { it.title == story.title })
                 if (edition.live) reports.firstOrNull()?.let { OriginalLink(it, byline = true) }
                 if (!lookup && (answers == null || answers.claims.isEmpty() && answers.reading.isEmpty()))
