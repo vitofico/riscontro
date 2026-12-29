@@ -73,60 +73,68 @@ const FORCE: &str = "attack attacc atac ataqu attaqu angriff luftangriff einschl
 const RESPONSE: &str = "condemn condann condena condamn verurteilt denounc";
 const ARREST: &str =
     "arrest detain fermato fermata festgenomm festnahme detenido detenida interpell";
+// Countries in order of preference, with the forms that the shared table does
+// not use to locate an incident.
 const PLACE: &[(&str, &str)] = &[
     (
         "cuba",
-        "cuba|kubas|kuba|habana|havana|havanna|havane|avana|cubano|cubani|cubana|cuban|cubans|cubanos|kubanischen",
+        "kubas|habana|havana|havanna|havane|avana|cubano|cubani|cubana|cuban|cubans|cubanos|kubanischen",
     ),
     (
         "serbia",
-        "serbia|serbien|serbiens|serbie|serba|serbian|serbo|serbischer|serbischen",
+        "serbiens|serba|serbian|serbo|serbischer|serbischen",
     ),
-    ("cameroon", "cameroon|cameroun|kamerun|camerun|yaounde"),
-    ("nigeria", "nigeria|nigerien|nigerian|nigeriana"),
-    ("lebanon", "libano|lebanon|liban|libanon|beirut|beyrouth"),
-    ("france", "francia|france|frankreich|francais|french"),
-    ("germany", "germania|germany|deutschland|allemagne|alemania"),
-    ("italy", "italia|italy|italien|italie"),
-    ("spain", "spain|espana|spagna|espagne|spanien"),
-    ("portugal", "portugal|portogallo"),
-    ("mexico", "mexico|messico|mexique|mexiko"),
-    ("ecuador", "ecuador|equateur"),
-    ("nepal", "nepal"),
-    ("brazil", "brasil|brazil|brasile|bresil|brasilien"),
-    ("poland", "poland|polonia|pologne|polen"),
-    ("colombia", "colombia|colombie|kolumbien"),
-    ("bangladesh", "bangladesh|bangladesch|bangladeshi|banglades"),
-    ("india", "india|indien|inde"),
-    ("pakistan", "pakistan"),
-    ("tunisia", "tunisia|tunesien|tunisie|tunez"),
-    ("venezuela", "venezuela"),
-    ("panama", "panama"),
-    ("haiti", "haiti"),
-    ("greece", "grecia|greece|grece|griechenland"),
-    ("chile", "chile|chili|cile"),
-    ("argentina", "argentina|argentine|argentinien"),
-    ("romania", "romania|rumania|roumanie|rumanien"),
-    ("hungary", "hungary|ungheria|hungria|hongrie|ungarn"),
-    ("peru", "peru|perou"),
-    ("usa", "united states|stati uniti|usa|etats unis|eeuu|ee uu"),
+    ("cameroon", "yaounde"),
+    ("nigeria", "nigerien|nigerian|nigeriana"),
+    ("lebanon", "beirut|beyrouth"),
+    ("france", "francais|french"),
+    ("germany", ""),
+    ("italy", ""),
+    ("spain", ""),
+    ("portugal", ""),
+    ("mexico", ""),
+    ("ecuador", ""),
+    ("nepal", ""),
+    ("brazil", ""),
+    ("poland", ""),
+    ("colombia", ""),
+    ("bangladesh", "bangladeshi"),
+    ("india", ""),
+    ("pakistan", ""),
+    ("tunisia", ""),
+    ("venezuela", ""),
+    ("panama", ""),
+    ("haiti", ""),
+    ("greece", ""),
+    ("chile", "chili"),
+    ("argentina", ""),
+    ("romania", ""),
+    ("hungary", ""),
+    ("peru", ""),
+    ("usa", ""),
 ];
-fn place(h: &str, b: &str) -> Option<&'static str> {
-    [h, b].into_iter().find_map(|text| {
+// Every country named in the text, in the order above.
+fn places(text: &str) -> impl Iterator<Item = &'static str> {
+    static NAMES: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| {
         PLACE
             .iter()
-            .find(|(_, words)| has(text, words))
-            .map(|p| p.0)
-    })
+            .map(|(country, _)| crate::live::places::names(country))
+            .collect()
+    });
+    PLACE
+        .iter()
+        .zip(NAMES.iter())
+        .filter(move |((_, extra), names)| has(text, names) || has(text, extra))
+        .map(|((country, _), _)| *country)
+}
+fn place(h: &str, b: &str) -> Option<&'static str> {
+    [h, b].into_iter().find_map(|text| places(text).next())
 }
 // Never turn a country, politician or an entire war into a single event.
 // A strike needs a burst of independent headlines with the same counterpart.
 fn strike_target(h: &str, b: &str) -> Option<(&'static str, &'static str)> {
     [h, b].into_iter().find_map(|t| {
-        PLACE.iter().find_map(|&(country, names)| {
-            if !has(t, names) {
-                return None;
-            }
+        places(t).find_map(|country| {
             let actor = match country {
                 "lebanon" => "israel|israele|israeli|israelische|israels|israeliens|israelies|idf",
                 "cuba" | "venezuela" | "panama" | "haiti" | "mexico" => US,

@@ -128,6 +128,7 @@ async fn translations(events: &[Event], lang: &str, warm: Option<usize>) -> Opti
         .collect::<Vec<_>>();
     let total = entries.len();
     let page = translation_page(&entries, warm.unwrap_or(0));
+    let (mut rejected, mut rejected_warm) = (BTreeSet::new(), BTreeSet::new());
     // Keep interactive priority on the first page. Fetch already warm overflow
     // without queueing extra translation work or extending the request deadline.
     let cached = async {
@@ -139,7 +140,7 @@ async fn translations(events: &[Event], lang: &str, warm: Option<usize>) -> Opti
                 let end = start + translation_page(&entries[start..], 0).end;
                 let Ok(Some(found)) = tokio::time::timeout_at(
                     deadline,
-                    checked_lookup(entries[start..end].to_vec(), &mut BTreeSet::new(), true),
+                    checked_lookup(entries[start..end].to_vec(), &mut rejected_warm, true),
                 )
                 .await
                 else {
@@ -151,15 +152,20 @@ async fn translations(events: &[Event], lang: &str, warm: Option<usize>) -> Opti
         }
         texts
     };
-    let (mut result, overflow) =
-        tokio::join!(ordered_lookup(entries[page.clone()].to_vec()), cached);
+    let (mut result, overflow) = tokio::join!(
+        checked_lookup(entries[page.clone()].to_vec(), &mut rejected, false),
+        cached
+    );
     if !overflow.is_empty() {
         result.get_or_insert_with(Texts::new).extend(overflow);
     }
+    // A withheld text has an answer that failed the check. It will not improve
+    // by waiting, so never report it as pending.
     let translated = result.as_ref().map_or(0, Texts::len);
+    let withheld = rejected.len() + rejected_warm.len();
     eprintln!(
-        "Edition translation target={lang} translated={translated} pending={} unsupported={}",
-        total - translated,
+        "Edition translation target={lang} translated={translated} withheld={withheld} pending={} unsupported={}",
+        total - translated - withheld,
         events
             .iter()
             .flat_map(|e| &e.sources)
@@ -301,10 +307,7 @@ fn translated_posts_preserve_links_and_drop_missing_translations() {
 }
 
 async fn lookup(entries: BTreeSet<(&str, &str, &str)>) -> Option<Texts> {
-    ordered_lookup(entries.into_iter().collect()).await
-}
-async fn ordered_lookup(entries: Vec<(&str, &str, &str)>) -> Option<Texts> {
-    checked_lookup(entries, &mut BTreeSet::new(), false).await
+    checked_lookup(entries.into_iter().collect(), &mut BTreeSet::new(), false).await
 }
 
 async fn checked_lookup(
@@ -375,20 +378,45 @@ async fn checked_lookup(
             }
         }
     }
-    Some(
-        entries
-            .into_iter()
-            .zip(results)
-            .filter_map(|((from, _, original), value)| {
-                let output = value?;
-                if !usable(original, &output) {
-                    rejected.insert((from.to_string(), original.to_string()));
-                    return None;
-                }
-                Some(((from.into(), original.into()), output))
-            })
-            .collect(),
-    )
+    Some(accept(entries, results, rejected))
+}
+
+// The worker sends an empty text for a translation it withheld and null for
+// one that is not ready.
+fn accept(
+    entries: Vec<(&str, &str, &str)>,
+    results: Vec<Option<String>>,
+    rejected: &mut BTreeSet<(String, String)>,
+) -> Texts {
+    entries
+        .into_iter()
+        .zip(results)
+        .filter_map(|((from, _, original), value)| {
+            let output = value?;
+            if !usable(original, &output) {
+                rejected.insert((from.to_string(), original.to_string()));
+                return None;
+            }
+            Some(((from.into(), original.into()), output))
+        })
+        .collect()
+}
+
+#[test]
+fn withheld_translations_are_not_pending() {
+    let entries = vec![
+        ("en", "it", "Rain"),
+        ("en", "it", "Snow"),
+        ("en", "it", "Wind"),
+    ];
+    let mut rejected = BTreeSet::new();
+    let texts = accept(
+        entries,
+        vec![Some("Pioggia".into()), Some(String::new()), None],
+        &mut rejected,
+    );
+    assert_eq!(texts.len(), 1);
+    assert_eq!(rejected, BTreeSet::from([("en".into(), "Snow".into())]));
 }
 
 fn usable(original: &str, output: &str) -> bool {

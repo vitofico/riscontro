@@ -19,17 +19,30 @@ struct Signature {
     time: Option<i64>,
 }
 
+// A chief runs a bank only beside its name, as in "Fed chief" or "chief of
+// the central bank". A police chief is not a governor.
+fn bank_chief(words: &[String]) -> bool {
+    let bank = |w: &String| matches!(w.as_str(), "bank" | "fed");
+    (0..words.len()).any(|i| {
+        words[i] == "chief"
+            && (words[i.saturating_sub(2)..i].iter().any(bank)
+                || (words.get(i + 1).is_some_and(|w| w == "of")
+                    && words.iter().skip(i + 2).take(3).any(bank)))
+    })
+}
+
 impl Signature {
     fn new(s: &Source, pivot: Option<&String>) -> Option<Self> {
         if s.clipped_title || s.primary || s.social || s.title.contains('?') {
             return None;
         }
-        let words: Terms = s
+        let ordered: Vec<_> = s
             .title
             .split(|c: char| !c.is_alphanumeric())
             .filter(|w| !w.is_empty())
             .map(normalized)
             .collect();
+        let words: Terms = ordered.iter().cloned().collect();
         let phrases = s
             .title
             .split(|c: char| !c.is_alphanumeric())
@@ -100,11 +113,11 @@ impl Signature {
                 "prohibe" | "vietano" | "interdit" | "verbietet" | "bans" | "stop" => "banned",
                 "privacidad" | "datenschutz" => "privacy",
                 "ralentizo" | "rallentato" | "gedrosselt" | "ralenti" => "slowed",
-                "serbi" | "serbe" | "serbien" | "serbes" => "serbia",
-                "scelgono" | "scelto" | "pick" | "eligen" | "wahlen" | "choisissent" => "chosen",
+                "serbi" | "serbe" | "serbes" => "serbia",
+                "scelgono" | "scelto" | "pick" | "eligen" | "choisissent" => "chosen",
                 "studenti" | "estudiantes" | "etudiants" | "studierende" => "students",
                 "banca" | "banco" | "banque" => "bank",
-                "gouverneur" | "governatore" | "gobernador" | "chief" => "governor",
+                "gouverneur" | "governatore" | "gobernador" => "governor",
                 "premier" | "kanzler" => "premier",
                 "suicida" => "suicide",
                 "dutch" | "neerlandes" | "olandese" => "netherlands",
@@ -113,8 +126,8 @@ impl Signature {
                 "explosion" | "atentado" | "attentat" | "anschlag" => "attack",
                 "trauerfeier" | "funebre" | "funerailles" => "funeral",
                 "rescatados" | "salvati" | "gerettet" | "secourus" => "rescued",
-                "mineros" | "minatori" | "mineurs" | "bergleute" => "miners",
-                "bolivian" | "bolivie" | "bolivien" => "bolivia",
+                "mineros" | "minatori" | "bergleute" => "miners",
+                "bolivian" => "bolivia",
                 "atrapados" | "intrappolati" | "eingeschlossen" => "trapped",
                 "flashflood" | "flooded" | "inundado" | "sturzflut" | "uberfluteter" | "riada"
                 | "inundada" | "inondation" | "alluvione" => "floods",
@@ -128,12 +141,18 @@ impl Signature {
             terms.insert(topic.to_owned());
         }
         let has = |word: &str| words.contains(word);
-        if (has("paises") && has("bajos"))
-            || (has("paesi") && has("bassi"))
-            || (has("pays") && has("bas"))
-            || has("niederlande")
+        if bank_chief(&ordered) {
+            terms.insert("governor".into());
+        }
+        // The French word is also "minors".
+        if has("mineurs")
+            && [
+                "mine", "mines", "puits", "piege", "pieges", "bloques", "coinces",
+            ]
+            .into_iter()
+            .any(has)
         {
-            terms.insert("netherlands".into());
+            terms.insert("miners".into());
         }
         for place in ["netherlands", "serbia", "bolivia", "valencia"] {
             if terms.contains(place) {
@@ -453,4 +472,33 @@ pub(super) fn combine(groups: Partition, pivot: &crate::live::Pivot) -> Partitio
         }
     }
     result
+}
+
+#[test]
+fn aliases_need_the_right_context() {
+    let terms = |title: &str| {
+        let source = Source {
+            title: title.into(),
+            date: "2026-12-03".into(),
+            ..Default::default()
+        };
+        Signature::new(&source, None).unwrap().terms
+    };
+    for (title, key, expected) in [
+        ("Police chief resigns in Rome", "governor", false),
+        ("Fed chief resigns", "governor", true),
+        ("Central bank's chief resigns", "governor", true),
+        ("Chief of the central bank resigns", "governor", true),
+        ("Deux mineurs blessés à Lyon", "miners", false),
+        ("Trois mineurs piégés dans une mine", "miners", true),
+        ("Wahlen in Berlin", "chosen", false),
+        ("Wahlen in Berlin", "election", true),
+        (
+            "Olandesi, niederländische Truppen in den Niederlanden",
+            "netherlands",
+            true,
+        ),
+    ] {
+        assert_eq!(terms(title).contains(key), expected, "{title}");
+    }
 }

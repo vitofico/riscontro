@@ -591,9 +591,20 @@ mod intake_tests {
             ),
             Some(super::digest("https://news.example.org/story"))
         );
-        assert!(
-            linked_article(&post("https://other.example.org/story"), "news.example.org").is_none()
-        );
+        for host in ["www.eldiario.es", "eldiario.es", "blog.eldiario.es"] {
+            let link = format!("https://{host}/x");
+            assert_eq!(
+                linked_article(&post(&link), "eldiario.es"),
+                Some(super::digest(&link))
+            );
+        }
+        for link in [
+            "https://other.example.org/story",
+            "https://fakenews.example.org/story",
+            "https://news.example.org.other.org/story",
+        ] {
+            assert!(linked_article(&post(link), "news.example.org").is_none());
+        }
     }
 }
 

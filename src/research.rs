@@ -333,14 +333,15 @@ pub(crate) fn coverage_terms(title: &str) -> TitleTerms {
     let mut matched: TitleTerms = live::terms(title)
         .into_iter()
         .filter_map(|word| match word.as_str() {
-            "cina" | "chine" | "chinas" => Some("china".into()),
+            "chinas" => Some("china".into()),
             "chips" | "microchips" | "microchip" => Some("chip".into()),
             "russi" | "russes" | "russischen" | "russische" => Some("russia".into()),
-            "missili" | "misil" | "misiles" | "missiles" | "marschflugkörper" => {
+            "missili" | "misil" | "misiles" | "missiles" | "marschflugkorper" => {
                 Some("missile".into())
             }
-            "truce" | "ceasefires" | "treguas" | "trêve" | "treve" | "waffenruhe"
-            | "waffenstillstand" => Some("ceasefire".into()),
+            "truce" | "ceasefires" | "treguas" | "treve" | "waffenruhe" | "waffenstillstand" => {
+                Some("ceasefire".into())
+            }
             "acqua" | "agua" | "wasser" => Some("water".into()),
             "attacchi" | "offensiva" | "attaque" | "attaques" | "angriff" | "angriffe"
             | "bombardata" | "bombardamento" | "frappes" | "strikes" => Some("attack".into()),
@@ -348,15 +349,11 @@ pub(crate) fn coverage_terms(title: &str) -> TitleTerms {
                 Some("explosion".into())
             }
             "missilistico" | "missilistici" | "raketen" => Some("missile".into()),
-            "noël" | "weihnachten" => Some("christmas".into()),
+            "noel" | "weihnachten" => Some("christmas".into()),
             "frana" | "frane" | "deslizamiento" | "eboulement" | "erdrutsch" | "landslides" => {
                 Some("landslide".into())
             }
-            "erdbeben" | "seisme" | "terremotos" => Some("earthquake".into()),
-            "flood" | "inondations" | "hochwasser" => Some("floods".into()),
-            "sanktionen" => Some("sanctions".into()),
-            "zölle" => Some("tariffs".into()),
-            "finlandia" | "finnland" | "finlande" => Some("finland".into()),
+            "zolle" => Some("tariffs".into()),
             "anni" | "anos" | "years" | "jahre" => None,
             "contra" | "dans" | "pour" | "avec" | "eine" | "einen" | "auch" | "nicht" | "noch"
             | "aber" | "neue" | "dopo" | "oggi" | "news" | "live" => None,
