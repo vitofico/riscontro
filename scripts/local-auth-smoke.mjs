@@ -108,6 +108,11 @@ async function request(client, path, body, expected = [200], extra = {}) {
   if (path.startsWith("/auth/"))
     assert.equal(response.headers.get("content-encoding"), null);
   const raw = await response.text();
+  if (path === edition && response.ok)
+    assert.equal(
+      Number(response.headers.get("x-riscontro-size")),
+      Buffer.byteLength(raw),
+    );
   // Never emit credentials, cookies, session IDs or raw response payloads.
   assert.ok(
     expected.includes(response.status),

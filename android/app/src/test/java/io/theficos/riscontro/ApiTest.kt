@@ -238,6 +238,20 @@ class ApiTest {
         assertEquals(listOf(-1),percentages)
     }
 
+    @Test fun compressedEditionReportsProgressFromItsUncompressedSize() {
+        val percentages = mutableListOf<Int>()
+        val text = " ".repeat(32768) + edition
+        val bytes = Buffer().writeUtf8(text)
+        val body = object:ResponseBody() {
+            override fun contentType():MediaType? = null
+            override fun contentLength() = -1L
+            override fun source() = bytes
+        }
+        Api(host,progress={percentages.add(it)}).streamEdition(body, size = text.encodeToByteArray().size.toLong())
+        assertTrue(percentages.first() in 1..99)
+        assertEquals(100,percentages.last())
+    }
+
     @Test fun responseLimitsApplyBeforeDecodingAndPreserveCache() {
         val snapshot = Snapshot(edition = Edition(emptyList(), Budget(0, 9, 0)))
         val client = api { it.response("x".repeat(EDITION_BYTES.toInt() + 1)) }

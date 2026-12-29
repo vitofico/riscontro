@@ -432,7 +432,19 @@ async fn edition(
     let mut res = if unchanged {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        ([(header::CONTENT_TYPE, "application/json")], bytes).into_response()
+        // Compression hides the length that Android needs for its progress bar.
+        let size = bytes.len().to_string();
+        (
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (
+                    header::HeaderName::from_static("x-riscontro-size"),
+                    size.as_str(),
+                ),
+            ],
+            bytes,
+        )
+            .into_response()
     };
     res.headers_mut()
         .insert(header::ETAG, tag.parse().expect("hex etag"));
@@ -890,7 +902,16 @@ fn database(adapter: String) -> std::result::Result<Database, &'static str> {
     Ok(db)
 }
 
-fn managed_token() -> std::result::Result<Option<Arc<String>>, &'static str> {
+type ManagedToken = std::result::Result<Option<Arc<String>>, &'static str>;
+
+// Read the file once. A later rotation or remount must not look like a missing
+// token to the headline index, which would discard its stored vectors.
+fn managed_token() -> ManagedToken {
+    static TOKEN: std::sync::LazyLock<ManagedToken> = std::sync::LazyLock::new(read_token);
+    TOKEN.clone()
+}
+
+fn read_token() -> ManagedToken {
     let direct = env::var("SVINCOLO_TOKEN")
         .ok()
         .filter(|s| !s.trim().is_empty());
