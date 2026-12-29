@@ -1648,12 +1648,72 @@ fn cluster(sources: &[Source], vectors: &Vectors, previous: &[Event]) -> Catalog
     DayCache::default().build(sources, vectors, previous)
 }
 
+// The same words by two British finance ministers are two stories. Sunak and
+// Zahawi held other offices as well, so their titles have to name this one.
+fn named_terms(title: &str) -> Terms {
+    let mut keys = pairing::headline(title);
+    let title = title.to_lowercase();
+    let chancellor = title.contains("chancellor");
+    for (name, key, known) in [
+        ("jeremy hunt", "hunt", true),
+        ("nadhim zahawi", "zahawi", chancellor),
+        ("rishi sunak", "sunak", chancellor),
+        ("kwasi kwarteng", "kwarteng", true),
+    ] {
+        if known && title.contains(name) {
+            keys.insert(format!("chancellor:{key}"));
+            break;
+        }
+    }
+    keys
+}
+
+#[test]
+fn statements_by_two_finance_ministers_stay_apart() {
+    let today = Utc::now().format("%Y-%m-%d").to_string();
+    for (titles, stories) in [
+        (
+            [
+                "Jeremy Hunt criticises UK tax plan",
+                "Kwasi Kwarteng criticises UK tax plan",
+            ],
+            2,
+        ),
+        (
+            [
+                "Jeremy Hunt says budget will raise taxes for pensioners",
+                "Former chancellor Rishi Sunak says budget will raise taxes for pensioners",
+            ],
+            2,
+        ),
+        (
+            [
+                "Jeremy Hunt criticises UK tax plan",
+                "Jeremy Hunt criticises the UK tax plan",
+            ],
+            1,
+        ),
+    ] {
+        let sources = [0, 1].map(|i| Source {
+            id: format!("report-{i}"),
+            outlet: format!("Outlet {i}"),
+            origin: format!("origin-{i}"),
+            lang: "en".into(),
+            title: titles[i].into(),
+            date: today.clone(),
+            ..Default::default()
+        });
+        let found = cluster(&sources, &Vectors::new(), &[]);
+        assert_eq!(found.cards.len(), stories, "{titles:?}");
+    }
+}
+
 fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
     let mut groups: Vec<(Vec<Terms>, Vec<Source>)> = vec![];
     let mut index = Index::default();
     let mut prepared: Vec<_> = articles
         .into_iter()
-        .map(|s| (s, pairing::headline(&s.title)))
+        .map(|s| (s, named_terms(&s.title)))
         .collect();
     // Form named incident groups before a vague report can attach to one
     // newsroom and prevent the other reports passing the all-member check.
