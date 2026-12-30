@@ -107,7 +107,7 @@ fn prioritize(events: &mut [Event], profile: &Value, defaults: &[String]) {
             .claims
             .iter()
             .any(|claim| claim.kind == "correction" && !claim.sources.is_empty());
-        let unseen = if direct.is_null() && correction {
+        let unseen = if direct.is_null() && (correction || event.episode.is_some()) {
             true
         } else if direct.is_null() {
             !event.timeline.iter().any(|id| {
@@ -200,6 +200,12 @@ impl Database {
             });
         }
         prioritize(&mut events, &profile, &defaults());
+        let mut seen = std::collections::BTreeSet::new();
+        events.retain(|e| {
+            e.episode
+                .as_ref()
+                .is_none_or(|p| seen.insert(p.key.clone()))
+        });
         Ok(events)
     }
 }

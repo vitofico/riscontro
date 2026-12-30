@@ -17,6 +17,9 @@ services:
       LOCAL_AUTH: "true"
       OWNER_PASSWORD:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://127.0.0.1:3917}
+      SVINCOLO_FEED_DAILY: ${SVINCOLO_FEED_DAILY:-0}
+      SVINCOLO_FEED_ROUTE: ${SVINCOLO_FEED_ROUTE:-gpt-6-luna}
+      SVINCOLO_FEED_LANGUAGE: ${SVINCOLO_FEED_LANGUAGE:-it}
       RISCONTRO_MODE: ${RISCONTRO_MODE:-live}
     depends_on:
       db: {condition: service_healthy}

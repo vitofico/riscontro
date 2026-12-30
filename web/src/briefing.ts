@@ -15,7 +15,7 @@ export function briefing(events: Story[], profile: Profile, limit = 5) {
   const reports = new Set<string>();
   const add = (story: Story | undefined) => {
     if (!story || result.length >= limit || result.includes(story)) return;
-    if(reports.has(reportKey(story)))return;
+    if(reports.has(reportKey(story)) || story.episode && result.some(e=>e.episode?.key===story.episode?.key))return;
     reports.add(reportKey(story));
     result.push(story);
     for (const id of threadIds(story)) represented.add(id);

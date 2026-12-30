@@ -175,15 +175,10 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     }
     val titleOnly = answers == null && (previous == null || previous.version == story.readingVersion) &&
         story.titleOnlyPreview
-    val chars = remember(story, answers, display, titleOnly) {
-        if (titleOnly) return@remember story.title.length
-        answers?.claims?.sumOf { it.text.length } ?: story.summary.ifBlank {
-            story.originalExcerpt()?.takeIf { display != "it" || it.lang == display }?.text.orEmpty()
-        }.ifBlank { story.title }.length
-    }
+    var undone by remember(story.id, story.version) { mutableStateOf(false) }
     ObserveReading(reader, snapshot, story, answers, list, area,
-        covered || restoring || lookup || screen.busy || research.loading || (answers != null &&
-            (!answers.article || answers.fallback || answers.insufficient || answers.claims.isEmpty())), chars, titleOnly)
+        undone || covered || restoring || lookup || screen.busy || research.loading || (answers != null &&
+            (!answers.article || answers.fallback || answers.insufficient || answers.claims.isEmpty())))
     val extras: SourceExtras = { dismiss ->
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (sections.isEmpty()) {
@@ -243,6 +238,19 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                         token = ""
                     }
             }
+            if (!lookup) {
+                InsightLine(story, profile, edition.events, true)
+                if (!profile.paused && story.lastCursor(profile)?.version == story.readingVersion) {
+                    TextButton({
+                        undone = true
+                        val ids = story.eventSnapshot(edition).flatMap { it.aliases + it.id }.distinct()
+                        val edits = ids.mapNotNull { id ->
+                            profile.read[id]?.let { Edit("unread", id, cursor = it) }
+                        }
+                        if (edits.isNotEmpty()) reader.edit(*edits.toTypedArray())
+                    }) { Text(tr(R.string.desk_unread)) }
+                }
+            }
             if (edition.live && story.signal() in listOf(R.string.signal_correction,
                     R.string.signal_conflict, R.string.signal_uncertain)) EvidenceSignal(story)
         }
@@ -273,6 +281,9 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     extras = extras)
             }
             if (!lookup && (edition.route == null || !available && answers == null)) ReadingSources(sources, actions, extras)
+        }
+        if (!archived && !lookup) item(key = "connections:" + story.id) {
+            EventGraph(story, edition.events, open)
         }
         if (!archived && story.episode != null) item(key = "event:" + story.id) {
             val group = remember(edition.events, story.id, readAtOpen) {

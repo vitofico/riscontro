@@ -39,8 +39,17 @@ export function selectWindow(
     const last = Math.max(0, ...read.map((c) => c.at));
     if (!Number.isFinite(last) || last <= 0) return [];
     const lower = Math.min(last,now);
+    const visited = new Map<string, Set<string>>();
+    for (const e of events) if (e.episode && lastRead(profile,e)) {
+      const steps=visited.get(e.episode.key)??new Set<string>();
+      steps.add(e.episode.step);
+      visited.set(e.episode.key,steps);
+    }
     return events.filter((s) => {
       const cursor = lastRead(profile, s);
+      const known=s.episode&&visited.get(s.episode.key);
+      if(!cursor && s.episode && known && !unfinished(profile,s))
+        return published(s)<=now && s.episode.rank>0 && !known.has(s.episode.step);
       return (
         published(s) <= now &&
         (!!unfinished(profile,s) || (cursor ? cursor.version !== (s.read_version ?? s.version) : storyDay(s)===upper || published(s)>=lower))

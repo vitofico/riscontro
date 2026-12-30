@@ -12,6 +12,17 @@ fn relation(a: &Terms, b: &Terms, same_day: bool, score: f32) -> Option<(usize, 
         return None;
     }
     let shared = |w: &str| a.contains(w) && b.contains(w);
+    if (shared("airport")
+        && matching::common_city(a, b)
+        && shared("fire")
+        && a.contains("reopens") != b.contains("reopens"))
+        || (shared("walkout")
+            && (shared("rail") || shared("aviation"))
+            && matching::common_country(a, b)
+            && a.contains("cancelled") != b.contains("cancelled"))
+    {
+        return Some((175, "reversal"));
+    }
     if shared("milleproroghe") && (a.contains("cabinet") || b.contains("cabinet")) {
         return Some((180, "decree"));
     }
@@ -98,6 +109,13 @@ fn same_day_direction_needs_two_known_times() {
 }
 
 fn kind(source: &Terms, target: &Terms, reason: &str, order: std::cmp::Ordering) -> &'static str {
+    if reason == "reversal" {
+        return if has(target, "reopens cancelled") {
+            "follow-up"
+        } else {
+            "background"
+        };
+    }
     if target.contains("phonecall") && reason == "truce" {
         return "reaction";
     }

@@ -1,3 +1,6 @@
+import { EventGraph } from "./EventGraph";
+import { InsightLine, todayRows } from "./Today";
+import { deskCopy } from "./deskCopy";
 import { unfinished, useProgress } from "./progress";
 import { ReturnNews } from "./ReturnNews";
 import { FollowUntil } from "./FollowUntil";
@@ -411,16 +414,24 @@ function App({ access }: { access: Access }) {
   const sorted = scope === "all" && refinements.sort !== "default";
   const newestFirst = sorted ? refinements.sort === "newest" : profile.chronological;
   const grouping = scope === "all" && !query.trim();
+  const eventList = grouping || scope === "updates" || scope === "following" || (scope === "all" && !!query.trim());
   const matchingReports = daily ? daily.stories : scope === "all" ? refineEdition(filtered, profile,
     grouping ? {...refinements,unread:false} : refinements) : filtered;
-  const grouped = useMemo(() => coverageIndex(grouping ? matchingReports : [],profile),[grouping,matchingReports,profile]);
+  const grouped = useMemo(() => coverageIndex(eventList ? matchingReports : [],profile),[eventList,matchingReports,profile]);
   const allGroups = useMemo(() => coverageIndex(detail ? events : [],profile),[detail,events,profile]);
-  const baseFeed = grouping ? groupStories(matchingReports,grouped,profile,refinements.unread) : matchingReports;
+  const baseFeed = eventList ? groupStories(matchingReports,grouped,profile,
+    scope === "updates" || scope === "all" && refinements.unread) : matchingReports;
+  const editionRows = grouping && !sorted && !profile.chronological && baseFeed.some(s=>s.insight)
+    ? !edition?.live ? {rows:baseFeed, count:Math.min(3,baseFeed.length)} : todayRows(baseFeed.map(row=>{
+      const group = row.episode && grouped.get(row.episode.key);
+      return group && !unfinished(profile,row) ? group.updates[0] ?? group.developments[0] ?? row : row;
+    }),grouped,true) : undefined;
   const feed=useMemo(()=>{
+    if (editionRows) return editionRows.rows;
     if(!relevance||!query.trim())return baseFeed;
     const scores=new Map(baseFeed.map(s=>[s,Number(!!searchHit(s,query)?.title)]));
     return [...baseFeed].sort((a,b)=>scores.get(b)!-scores.get(a)!);
-  },[relevance,query,baseFeed]);
+  },[relevance,query,baseFeed,editionRows]);
   function whyMatched(event:Story, id:string){
     if(!query.trim()||profile.soften&&sensitive(event))return;
     const hit=searchHit(event,query);
@@ -590,15 +601,21 @@ function App({ access }: { access: Access }) {
   useImpressions(daily ? feed : cards, pass, daily && !detail ? "front" : "list");
   useReading(detail && !missing && !profile.paused ? story : undefined, engage);
   const remembered = useRef(new WeakMap<ReadingTurn,number>());
+  // Freeze membership for the visit. A refresh during reading must not clear a later step.
+  const readingSnapshot = useRef<{key:string, rows:Story[], undone?:boolean}>({key:"",rows:[]});
+  const visit = detail && story ? JSON.stringify([story.id, story.version, profile.paused]) : "";
+  if (readingSnapshot.current.key !== visit)
+    readingSnapshot.current = {key:visit, rows:activeGroup?.members ??
+      (!live && story ? events.filter(s=>story.timeline.includes(s.id)) : [])};
   useProgress(detail && !missing && !profile.paused ? story : undefined,
-    !!(busy || panel || settings || manage || citation || tab!=="compare" || moreStory), (item,pos)=>{
+    !!(readingSnapshot.current.undone || busy || panel || settings || manage || citation || tab!=="compare" || moreStory), (item,pos)=>{
       const turns = conversations.get(JSON.stringify([item.id,item.version]));
       const turn = turns?.at(-1);
       if (pos?.article && turn) remembered.current.set(turn,pos.at);
       // When a cached article expires, let the free preview count again.
       // A reader must never need another generation to finish a story.
       if (!pos && turn?.article && unfinished(profile,item)?.article && !document.getElementById("story-answer")) return;
-      progress(item,pos?.article&&turn?.receipt?{...pos,receipt:turn.receipt}:pos);
+      progress(item,pos?.article&&turn?.receipt?{...pos,receipt:turn.receipt}:pos, readingSnapshot.current.rows);
     });
   function allowed() {
     if (needsToken && !token) {
@@ -989,7 +1006,8 @@ function App({ access }: { access: Access }) {
   }
   const areas = scopes.filter(s => live || (s !== "discover" && s !== "briefing"));
   const updates = useMemo(() =>
-    search(filterStories(events, country), "updates", query, profile, discoveries).length,
+    new Set(search(filterStories(events, country), "updates", query, profile, discoveries)
+      .map(e=>e.episode?.key ?? e.id)).size,
     [events, country, query, profile, discoveries]);
   function filterOrigins(only: boolean) {
     if (detail) clear();
@@ -1577,8 +1595,8 @@ function App({ access }: { access: Access }) {
               <ol className="reader-list" role="list">
                 {cards.map((e, index) => {
                   const group = e.episode && grouped.get(e.episode.key);
-                  const headline = group?.lead ?? e;
-                  const extra = headline !== e ? e : group?.highlight;
+                  const headline = editionRows ? e : group?.lead ?? e;
+                  const extra = headline !== e ? e : group?.highlight?.id !== e.id ? group?.highlight : undefined;
                   const showExtra = extra && !(live && profile.soften && sensitive(extra));
                   const hideHeadline = live && profile.soften && (sensitive(headline) || sensitive(e));
                   const state = !group || unfinished(profile,e) ? readingState(profile,e)
@@ -1591,6 +1609,8 @@ function App({ access }: { access: Access }) {
                   const why = whyMatched(e, "card-match-" + index);
                   const reported = cardDate(e, lang);
                   return <li key={group?.lead.episode?.key ?? e.id}>
+                    {editionRows && (index===0 || index===editionRows.count) &&
+                      <h2 className="today-section">{index===0 && editionRows.count ? deskCopy[lang].top : deskCopy[lang].latest}</h2>}
                     <button
                       key={e.id}
                       className="card"
@@ -1641,7 +1661,9 @@ function App({ access }: { access: Access }) {
                             {extra.episode?.rank === 1 && <span className="episode-step">{ux("developments")} · </span>}
                             <span lang={extra.display_lang || extra.sources[0]?.lang}>{extra.title}</span>
                           </span>}
-                        {live && !showExtra && headline === e &&
+                        {headline.insight?.brief && !hideHeadline &&
+                          <span className="card-excerpt">{deskCopy[lang].summary} · {headline.insight.brief.summary}</span>}
+                        {live && !headline.insight?.brief && !showExtra && headline === e &&
                           e.summary_kind !== "related" && e.summary && e.summary.trim() !== e.title.trim() &&
                           !(profile.soften && sensitive(e)) && (
                             <span
@@ -1663,6 +1685,8 @@ function App({ access }: { access: Access }) {
                       </div>
                       {!live && <Artwork id={e.id} small />}
                     </button>
+                    {!hideHeadline && !(profile.soften && group?.members.some(sensitive)) &&
+                      <InsightLine story={headline} members={group?.members} lang={lang} profile={profile}/>}
                   </li>;
                 })}
               </ol>
@@ -1747,6 +1771,18 @@ function App({ access }: { access: Access }) {
                     {preview(summary || extract || "")}
                   </p>
                 )}
+                {detail && <InsightLine story={story} members={activeGroup?.members} lang={lang} profile={profile} detail/>}
+                {detail && !profile.paused && readingState(profile,story)==="read" &&
+                  <button onClick={()=>{
+                    readingSnapshot.current.undone=true;
+                    const ids=[story,...readingSnapshot.current.rows].flatMap(storyIds);
+                    patch(p=>{
+                      const read={...p.read};
+                      for (const id of ids) if (read[id]?.at===profile.read[id]?.at) delete read[id];
+                      return {read};
+                    });
+                  }}>{deskCopy[lang].unread}</button>}
+                {detail && <EventGraph key={story.id} story={story} events={profile.soften ? events.filter(s=>!sensitive(s)) : events} lang={lang} open={choose}/>}
                 {activeGroup && !(profile.soften && activeGroup.members.some(sensitive)) &&
                   <EventCoverage key={JSON.stringify([story.id,profile.clearAt,profile.paused,profile.retention])} group={activeGroup} current={story} lang={lang} open={choose}/>}
                 {detail && !profile.paused && earlier && earlier.version !== (story.read_version ?? story.version) &&

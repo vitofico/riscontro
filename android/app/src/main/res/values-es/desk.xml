@@ -1,0 +1,18 @@
+<resources>
+    <string name="desk_top">Noticias destacadas</string>
+    <string name="desk_latest">Últimas novedades</string>
+    <string name="desk_safety">Impacto alto · Seguridad</string>
+    <string name="desk_policy">Impacto amplio · Decisiones públicas</string>
+    <string name="desk_other">Interés general</string>
+    <string name="desk_reliability">Fiabilidad</string>
+    <string name="desk_unrated">Sin evaluar</string>
+    <string name="desk_separate">Varios relatos distintos respaldan el hecho. Faltan pruebas directas.</string>
+    <string name="desk_summary">Resumen de IA</string>
+    <string name="desk_follows">Sigues esta historia</string>
+    <string name="desk_pinned">Región favorita</string>
+    <string name="desk_through">Fuentes hasta el</string>
+    <string name="desk_matched">Alerta coincidente</string>
+    <string name="desk_unread">Marcar como no leído</string>
+    <string name="desk_graph">Conexiones del evento</string>
+    <string name="desk_origins">Orígenes de los informes</string>
+</resources>

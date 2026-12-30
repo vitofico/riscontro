@@ -47,15 +47,14 @@ internal val Story.titleOnlyPreview: Boolean
     get() = title.isNotBlank() && headlineOnly && claims.isEmpty() &&
         (summary.isBlank() || summary_kind == "metadata")
 
-internal class ActiveReading(chars: Int, titleOnly: Boolean = false) {
-    private val required = (chars * 28L).coerceIn(if (titleOnly) 3000L else 6000L, 60000L)
+internal class ActiveReading {
     private var elapsed = 0L
     var finished = false
         private set
     fun sample(delta: Long, atEnd: Boolean): Boolean {
         if (delta in 1..1500) elapsed += delta
-        if (atEnd && elapsed >= required) finished = true
-        return elapsed >= 3000
+        if (atEnd) finished = true
+        return finished || elapsed >= 3000
     }
 }
 
@@ -69,7 +68,7 @@ internal class ReadingArea {
 
 @Composable
 internal fun ObserveReading(reader: Reader, snapshot: Snapshot, story: Story, answer: Answer?,
-    list: LazyListState, area: ReadingArea, blocked: Boolean, chars: Int, titleOnly: Boolean) {
+    list: LazyListState, area: ReadingArea, blocked: Boolean) {
     val session = snapshot.session?.id
     val window = LocalWindowInfo.current
     var resumed by remember { mutableStateOf(false) }
@@ -78,7 +77,11 @@ internal fun ObserveReading(reader: Reader, snapshot: Snapshot, story: Story, an
         onPauseOrDispose { resumed = false }
     }
     val paused = snapshot.profile.paused
-    val state = remember(area, paused, chars, titleOnly) { ActiveReading(chars, titleOnly) }
+    val state = remember(area, paused, session) { ActiveReading() }
+    // A refresh while reading must leave newly arrived developments pending.
+    val atOpen = remember(story.id, story.version, session, paused) {
+        story.eventSnapshot(snapshot.edition)
+    }
     val current by rememberUpdatedState(snapshot)
     LaunchedEffect(state, blocked, resumed, session, window.isWindowFocused) {
         if (blocked || !resumed || !window.isWindowFocused || paused || session == null || state.finished) return@LaunchedEffect
@@ -86,12 +89,11 @@ internal fun ObserveReading(reader: Reader, snapshot: Snapshot, story: Story, an
         var active = last
         var previous = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
         var saved: Pair<Int, Int>? = null
-        var endSince = 0L
         var lastSaved = 0L
         var unsaved: Checkpoint? = null
         try {
             while (!state.finished) {
-                delay(500)
+                delay(100)
                 val now = SystemClock.elapsedRealtime()
                 val delta = now - last
                 last = now
@@ -100,15 +102,14 @@ internal fun ObserveReading(reader: Reader, snapshot: Snapshot, story: Story, an
                 previous = position
                 val layout = area.layout?.takeIf { it.isAttached } ?: continue
                 val visible = layout.boundsInWindow()
-                if (now - active > 30000L || visible.height < 12f || list.isScrollInProgress) { endSince = 0L; continue }
+                if (now - active > 30000L || visible.height < 12f) continue
                 val bottom = layout.localToWindow(Offset(0f, layout.size.height.toFloat())).y
-                endSince = if (bottom > visible.bottom + 1f) 0L else if (endSince == 0L) now else endSince
-                if (!state.sample(delta, endSince > 0 && now - endSince >= 900)) continue
+                if (!state.sample(delta, bottom <= visible.bottom + 1f && bottom > visible.top)) continue
                 if (state.finished) {
-                    val partial = current.unfinished(story)
-                    // Once the article expires, a free preview can finish the story again.
-                    if (partial != null || story.lastCursor(current.profile)?.version != story.readingVersion)
-                        reader.edit(Edit("read", story.id, cursor = story.cursor()))
+                    val edits = atOpen.filter {
+                        current.unfinished(it) != null || it.lastCursor(current.profile)?.version != it.readingVersion
+                    }.map { Edit("read", it.id, cursor = it.cursor()) }
+                    if (edits.isNotEmpty()) reader.edit(*edits.toTypedArray())
                 } else {
                     unsaved = if (position == saved) null else Checkpoint(System.currentTimeMillis(), story.version,
                         position.first, position.second, answer?.readingId, area.first(), answer?.receipt)
@@ -166,4 +167,12 @@ internal fun ReturnNews(story: Story, previous: Cursor, enabled: Boolean, change
             }
         }
     }
+}
+
+internal fun Story.eventSnapshot(edition: Edition?): List<Story> {
+    val key = episode?.key
+    val known = edition?.events.orEmpty().filter {
+        it.id != id && (if (key != null) it.episode?.key == key else edition?.live == false && it.id in timeline)
+    }
+    return known + this
 }

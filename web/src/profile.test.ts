@@ -132,16 +132,16 @@ it("finishes a short title with source metadata once the end is visible", () => 
   expect(titleOnlyPreview({...story, summary_kind:"", summary:""})).toBe(true);
   expect(titleOnlyPreview({...story, summary_kind:"headline"})).toBe(false);
   expect(titleOnlyPreview({...story, sources:[{...source, text:"Excerpt"}]})).toBe(false);
-  expect(nextStep(2999, story.title.length, true, true)).toBe("preview");
+  expect(nextStep(2999, story.title.length, true, true)).toBe("finished");
   expect(nextStep(3000, story.title.length, true, true)).toBe("finished");
   expect(nextStep(3000, story.title.length, false, true)).toBe("partial");
-  expect(nextStep(3000, 200, true, true)).toBe("partial");
+  expect(nextStep(3000, 200, true, true)).toBe("finished");
 });
-it("requires active time and the end, even for a short digest",()=>{
-  expect(nextStep(2999,15,true)).toBe("preview");
-  expect(nextStep(3500,15,true)).toBe("partial");
+it("reaching the end finishes a digest without a dwell timer",()=>{
+  expect(nextStep(2999,15,true)).toBe("finished");
+  expect(nextStep(3500,15,true)).toBe("finished");
   expect(nextStep(6000,15,true)).toBe("finished");
-  expect(nextStep(6000,1000,true)).toBe("partial");
+  expect(nextStep(6000,1000,true)).toBe("finished");
   expect(nextStep(60000,1000,false)).toBe("partial");
   expect(nextStep(30000,1000,true)).toBe("finished");
 });

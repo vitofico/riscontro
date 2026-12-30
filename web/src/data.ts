@@ -17,6 +17,7 @@ export type ReadingDetails = {
   sections?: ReadingSection[];
 };
 export type FactCheck = {
+  revision?: number;
   status: string; fact: string; level?: number; detail?: string; checked_at: string;
   proofs: { source: string; basis: string; passage: string; translated: boolean }[];
 };
@@ -77,6 +78,11 @@ export type Story = ReadingDetails & {
   id: string;
   version: number;
   read_version?: number;
+  insight?: {
+    impact:"safety"|"policy"|"other";
+    check: FactCheck;
+    brief?: { summary:string; sources:string[]; impact:string };
+  };
   episode?: { key: string; step: string; rank: number };
   date: string;
   country: "IT" | "ES" | "EU" | "WORLD";

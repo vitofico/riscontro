@@ -56,7 +56,7 @@ export function coverageIndex(rows: Story[], profile: Profile) {
     const developments: Story[] = [], updates: Story[] = [];
     // Sort developments by their first appearance. Keep the report archive
     // newest first, including reprints and superseded preliminary accounts.
-    for (const {reports,at} of chronological) {
+    for (const {reports} of chronological) {
       const revised = reports.find(s => {
         const previous = lastRead(profile,s);
         return previous && previous.version !== (s.read_version ?? s.version);
@@ -68,7 +68,7 @@ export function coverageIndex(rows: Story[], profile: Profile) {
       if ((!rank || superseded) && !revised) continue;
       const representative = revised ?? (rank === 2 ? mainReport(reports) : first);
       developments.push(representative);
-      if (revised || (Number.isFinite(cursor) && at > cursor &&
+      if (revised || (Number.isFinite(cursor) &&
           !reports.some(s => lastRead(profile,s)?.version === (s.read_version ?? s.version))))
         updates.push(representative);
     }

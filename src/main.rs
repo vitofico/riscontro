@@ -8,6 +8,7 @@ mod answers;
 mod briefing;
 mod catalogue;
 mod edition_delta;
+mod editor;
 mod embeddings;
 mod episodes;
 mod ingest;
@@ -238,6 +239,7 @@ impl App {
             );
             translation::retain_readable(&mut events, lang);
         }
+        editor::present(&self.db, &mut events, lang).await;
         social::relate(&mut leads, &events);
         Ok(EditionResponse {
             coverage: briefing::coverage(&events),
@@ -520,9 +522,11 @@ fn preparation_targets<'a>(
             return Err(Error("invalid"));
         }
         let now = chrono::Utc::now();
+        let mut stories = std::collections::BTreeSet::new();
         return Ok(events
             .iter()
             .filter(|e| !live || (e.recent_comparison(now) && answers::can_use(e)))
+            .filter(|e| e.episode.as_ref().is_none_or(|p| stories.insert(&p.key)))
             .take(3)
             .collect());
     };
@@ -1087,6 +1091,9 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         workers.spawn(translation::warm(app.db.clone()));
     }
     if app.db.live {
+        if app.managed.is_some() {
+            workers.spawn(editor::run(app.clone()));
+        }
         let feeds = app.db.clone();
         workers.spawn(async move {
             let mut vectors = std::collections::HashMap::new();

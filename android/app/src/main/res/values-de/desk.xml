@@ -1,0 +1,18 @@
+<resources>
+    <string name="desk_top">Topmeldungen</string>
+    <string name="desk_latest">Neueste Entwicklungen</string>
+    <string name="desk_safety">Hohe Tragweite · Sicherheit</string>
+    <string name="desk_policy">Breite Wirkung · Politik</string>
+    <string name="desk_other">Allgemeines Interesse</string>
+    <string name="desk_reliability">Verlässlichkeit</string>
+    <string name="desk_unrated">Unbewertet</string>
+    <string name="desk_separate">Getrennte Berichte stützen die Aussage. Direkte Belege fehlen.</string>
+    <string name="desk_summary">KI-Zusammenfassung</string>
+    <string name="desk_follows">Du folgst diesem Thema</string>
+    <string name="desk_pinned">Angeheftete Region</string>
+    <string name="desk_through">Quellen bis</string>
+    <string name="desk_matched">Passender Hinweis</string>
+    <string name="desk_unread">Als ungelesen markieren</string>
+    <string name="desk_graph">Ereignisverlauf</string>
+    <string name="desk_origins">Berichtsquellen</string>
+</resources>

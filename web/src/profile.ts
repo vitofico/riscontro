@@ -175,6 +175,8 @@ export function updated(profile: Profile, story: Story, now = Date.now()) {
 }
 export function coveredBy(profile:Profile,story:Story){
   if(lastRead(profile,story)||story.claims.some(c=>c.kind==="correction"&&c.sources.length))return;
+  // Episode membership is acknowledged explicitly, including late arrivals.
+  if(story.episode)return;
   return threadIds(story).find((id) => {
       const cursor = profile.read[id];
       if (!cursor) return false;
@@ -731,7 +733,7 @@ export function useProfile(account?: AccountSync) {
   function open(event: Story) {
     if (!latest.current.paused) opened.current.add(revision(event));
   }
-  function progress(event:Story, pos:Checkpoint|null) {
+  function progress(event:Story, pos:Checkpoint|null, snapshot: Story[] = []) {
     setProfile(p=>{
       if (p.paused) return p;
       const done = lastRead(p,event)?.version === (event.read_version ?? event.version);
@@ -746,8 +748,13 @@ export function useProfile(account?: AccountSync) {
         }
         return {...p,places, positions:positions({...p.positions,[event.id]:pos})};
       }
-      if (done && !deep) return p;
-      return record(p,event);
+      const at = Date.now();
+      let next = p;
+      for (const row of snapshot) {
+        if (row.id === event.id || lastRead(p,row)?.version === (row.read_version ?? row.version)) continue;
+        next = record(next,row,at);
+      }
+      return done && !deep && next === p ? p : record(next,event,at);
     });
   }
   function engage(event: Story, score: number) {

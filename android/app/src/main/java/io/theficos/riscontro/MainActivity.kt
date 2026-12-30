@@ -557,7 +557,8 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     val page = remember(base, tab, snapshot.profile, snapshot.checkpoints, refinements, dismissed) {
         if (tab == Section.TODAY) snapshot.frontPage(base, refinements, dismissed) else null
     }
-    val stories = page?.stories ?: base
+    val stories = page?.stories ?: if (tab == Section.UPDATES || tab == Section.SEARCH || tab == Section.WATCH)
+        groupStories(base, coverageIndex(base, snapshot.profile)) { snapshot.unfinished(it) != null } else base
     fun rowKey(story: Story) = if (page != null) story.episode?.key ?: story.id else story.id
     // Reading can remove a story from Unread or Updates. Keep the current
     // order while in the article, but skip items removed by a source change.
@@ -680,6 +681,11 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                         }
                         itemsIndexed(stories, key = { _, story -> rowKey(story) }) { index, story ->
                             val group = page?.coverage?.get(story.episode?.key)
+                            if (page != null && page.featured > 0 && (index == 0 || index == page.featured)) {
+                                Text(tr(if (index == 0) R.string.desk_top else R.string.desk_latest),
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp).semantics { heading() },
+                                    style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                            }
                             val state = when {
                                 group == null || snapshot.unfinished(story) != null -> snapshot.readingState(story)
                                 group.caughtUp -> ReadingState.READ
@@ -714,7 +720,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     Text(tr(R.string.matches_watch, it), style = MaterialTheme.typography.labelMedium)
                                 }
                                 val display = story.readingLanguage(snapshot.editionLanguage, snapshot.edition.live)
-                                val headline = group?.lead ?: story
+                                val headline = if (page != null && page.featured > 0) story else group?.lead ?: story
                                 Text(passage(headline.title, headline.readingLanguage(snapshot.editionLanguage, snapshot.edition.live)), Modifier.semantics { heading() },
                                     color = if (finished) colors.onSurfaceVariant else colors.onSurface,
                                     style = when {
@@ -722,13 +728,14 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                         compact || finished -> MaterialTheme.typography.titleLarge
                                         else -> MaterialTheme.typography.headlineSmall
                                     })
-                                val extra = if (headline.id != story.id) story else group?.highlight
+                                val extra = if (headline.id != story.id) story else group?.highlight?.takeUnless { it.id == headline.id }
                                 if (extra != null) {
                                     if (extra.episode?.rank == 1) Text(EditionLabels(snapshot.editionLanguage)("developments"),
                                         style = MaterialTheme.typography.labelMedium, color = colors.primary)
                                     Text(passage(extra.title, extra.readingLanguage(snapshot.editionLanguage, snapshot.edition.live)), style = MaterialTheme.typography.bodyLarge,
                                         color = colors.onSurface, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                } else if (!finished) StoryExtract(story, display, if (lead) 3 else 2)
+                                } else if (!finished && headline.insight?.brief == null) StoryExtract(story, display, if (lead) 3 else 2)
+                                InsightLine(headline, snapshot.profile, group?.members.orEmpty(), false)
                                 if (group != null) CoverageLabel(group, snapshot.editionLanguage)
                                 else CardStatus(story, snapshot.profile, finished)
                             }

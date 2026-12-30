@@ -466,6 +466,72 @@ fn classify(fact: &str, rows: &[(&Source, &str)], detail: String) -> Check {
     result
 }
 
+pub(crate) fn is_correction(s: &Source) -> bool {
+    correction(&s.title) || correction(&s.text)
+}
+
+/// Only the bundled fictional edition has human-reviewed agreement claims.
+/// Its reports have no external URLs. Never use this shortcut for live content.
+pub(crate) fn reviewed(event: &Event) -> Option<Check> {
+    let claim = event.claims.first().filter(|c| c.kind == "agreement")?;
+    let mut chains = crate::types::Reporting::default();
+    let mut proofs = Vec::new();
+    for s in &event.sources {
+        if !claim.sources.contains(&s.id) || !readable(s) || s.primary {
+            continue;
+        }
+        let before = chains.count();
+        chains.add(&s.outlet, &s.origin);
+        if chains.count() > before {
+            proofs.push(Proof {
+                source: s.id.clone(),
+                basis: "report".into(),
+                passage: s.text.clone(),
+                translated: false,
+            });
+        }
+    }
+    (chains.count() >= 2).then(|| Check {
+        fact: claim.text.clone(),
+        revision: 2,
+        level: Some(2),
+        status: "scored".into(),
+        checked_at: event.date.clone(),
+        proofs,
+        detail: String::new(),
+    })
+}
+
+/// The feed uses an explicit second revision. Keep cached article checks on
+/// their original four-point scale. Only score attributable supporting prose.
+pub(crate) fn feed_check(fact: &str, sources: &[&Source]) -> Check {
+    let rows: Vec<_> = sources
+        .iter()
+        .filter(|s| {
+            !s.origin.trim().is_empty()
+                && !s.origin.eq_ignore_ascii_case("unknown")
+                && s.joint_agencies.is_empty()
+        })
+        .map(|&s| (s, s.text.as_str()))
+        .collect();
+    let mut check = classify(fact, &rows, String::new());
+    check.revision = 2;
+    // The evidence date stays stable across requests for an unchanged edition.
+    check.checked_at = sources
+        .iter()
+        .map(|s| s.date.as_str())
+        .max()
+        .unwrap_or_default()
+        .into();
+    check.level = match check.level {
+        Some(1) => Some(if check.proofs.len() > 1 { 2 } else { 1 }),
+        Some(n) => Some(n + 1),
+        None if check.status == "documented" => Some(3),
+        _ => None,
+    };
+    check
+}
+
 pub async fn attach(claims: &mut [Claim], event: &Event, links: &[Source], lang: &str, web: bool) {
     let Some(lead) = claims.first() else { return };
     let Some(fact) = sentences(&lead.text).next() else {
@@ -612,6 +678,26 @@ mod tests {
             "journal",
             "I documenti consultati nel registro comunale indicano che la piena travolge il ponte ferroviario di Parma.",
         );
+        let other = report(
+            "metro",
+            "A causa del maltempo la piena travolge il ponte ferroviario di Parma, interrotto il servizio.",
+        );
+        let copy = Source {
+            id: "wire".into(),
+            ..dispatch.clone()
+        };
+        for (reports, level) in [
+            (vec![], None),
+            (vec![&dispatch, &copy], Some(1)),
+            (vec![&dispatch, &other], Some(2)),
+            (vec![&witness], Some(3)),
+            (vec![&witness, &video], Some(4)),
+            (vec![&witness, &records], Some(5)),
+        ] {
+            let check = feed_check(FACT, &reports);
+            assert_eq!(check.level, level, "{check:?}");
+            assert_eq!(check.revision, 2);
+        }
         assert_eq!(judge(FACT, &[dispatch]).level, Some(1));
         assert_eq!(judge(FACT, std::slice::from_ref(&witness)).level, Some(2));
         assert_eq!(judge(FACT, &[witness.clone(), video]).level, Some(3));

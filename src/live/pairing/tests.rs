@@ -1070,3 +1070,32 @@ fn stages_negations_and_months_agree_across_languages() {
         assert_eq!(h(title).contains("negation"), negative, "{title}");
     }
 }
+
+#[test]
+fn separate_reversals_routes_and_neighboring_cities() {
+    for (a, b) in [
+        (
+            "Sospeso lo sciopero ferroviario nazionale in Italia",
+            "Revocato lo sciopero ferroviario nazionale in Italia",
+        ),
+        (
+            "Sciopero nazionale dei voli venerdì a Roma",
+            "Sciopero nazionale dei treni venerdì a Roma",
+        ),
+        (
+            "Un incendie ferme le port de Marseille",
+            "Un incendie ferme le port de Bordeaux",
+        ),
+        (
+            "Incendio, chiuso aeroporto di Palermo",
+            "Incendio, riapre aeroporto di Palermo",
+        ),
+    ] {
+        let first = row("first", a, "it", 8);
+        let mut next = row("second", b, "it", 8);
+        next.outlet = "News".into();
+        next.origin = "News".into();
+        let cards = events("it", &[first, next]);
+        assert_eq!(cards.len(), 2, "{a} and {b}");
+    }
+}

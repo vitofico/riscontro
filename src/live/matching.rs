@@ -10,6 +10,15 @@ const COUNTRIES: &[&str] = &[
     "angola", "cameroon",
 ];
 const CITIES: &[&str] = &[
+    "malaga",
+    "brest",
+    "nantes",
+    "hamburg",
+    "lyon",
+    "marseille",
+    "bordeaux",
+    "palermo",
+    "catania",
     "madrid",
     "bilbao",
     "toledo",
@@ -75,6 +84,9 @@ const STAGES: &[&str] = &[
     "votesfor",
     "firstreading",
     "secondreading",
+    "cancelled",
+    "reopens",
+    "appeal",
 ];
 const MONTHS: &[&str] = &[
     "january",
@@ -424,6 +436,10 @@ pub(super) fn conflict(a: &Terms, b: &Terms) -> bool {
         || distinct_values(a, b, "incident:")
         || different_place(a, b)
         || different_years(a, b)
+        || (a.contains("walkout") && b.contains("walkout") && disjoint(a, b, &["rail", "aviation"]))
+        || (a.contains("rates")
+            && b.contains("rates")
+            && a.contains("minutes") != b.contains("minutes"))
         || conflicting_details(a, b)
         || disjoint(a, b, INSTITUTIONS)
         || disjoint(a, b, PEOPLE)
@@ -437,6 +453,32 @@ pub(super) fn conflict(a: &Terms, b: &Terms) -> bool {
         || ["negation", "phonecall", "question", "scheduled"]
             .iter()
             .any(|k| a.contains(*k) != b.contains(*k))
+}
+
+/// Require a shared actor or location plus an action and a specific subject.
+/// Vectors alone confuse cancellations with announcements and nearby cities.
+pub(super) fn same_action(a: &Terms, b: &Terms) -> bool {
+    if conflict(a, b)
+        || different_subject(a, b)
+        || a.symmetric_difference(b)
+            .any(|s| s.contains(':') || s.chars().any(|c| c.is_ascii_digit()))
+    {
+        return false;
+    }
+    let shared = |s: &str| a.contains(s) && b.contains(s);
+    let anchor =
+        common_city(a, b) || common_country(a, b) || INSTITUTIONS.iter().any(|w| shared(w));
+    let action = [
+        "opens", "closes", "launches", "reviews", "walkout", "results", "fire", "repeals", "floods",
+    ]
+    .iter()
+    .chain(STAGES)
+    .any(|w| shared(w));
+    anchor
+        && action
+        && a.intersection(b).count() >= 3
+        && a.intersection(b)
+            .any(|w| specific(w) && !is_city(w) && !is_country(w) && !STAGES.contains(&w.as_str()))
 }
 
 fn incident(a: &Terms, b: &Terms) -> bool {

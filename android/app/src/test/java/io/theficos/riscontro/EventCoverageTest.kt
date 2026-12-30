@@ -19,10 +19,10 @@ class EventCoverageTest {
         val news = report("new","decision","14")
         for ((specific,vague) in listOf("result" to "forecast","toll-21" to "toll-","death-2" to "death-")) {
             val rows = listOf(first,report("b",specific,"11"),updated,report("d",vague,"15"),news)
-            assertEquals(listOf(news),coverageIndex(rows,latest).getValue("incident").updates)
+            assertEquals(listOf(news,updated),coverageIndex(rows,latest).getValue("incident").updates)
             assertTrue(updated in coverageIndex(rows,read).getValue("incident").updates)
             val correction = rows[3].copy(id="a",version=2)
-            assertEquals(listOf(correction),coverageIndex(listOf(rows[1],updated,correction),latest).getValue("incident").updates)
+            assertEquals(listOf(correction,updated),coverageIndex(listOf(rows[1],updated,correction),latest).getValue("incident").updates)
         }
     }
     @Test fun repetitionDoesNotReopenAnEvent() {
@@ -56,7 +56,7 @@ class EventCoverageTest {
         assertEquals(listOf(main),groupStories(rows,index))
         assertEquals(listOf(updated),groupStories(rows,coverageIndex(rows,read)))
         val late = Profile(read=mapOf("a" to Cursor(Instant.parse(date+"T14:00:00Z").toEpochMilli(),1,date,listOf("a"))))
-        assertNull(coverageIndex(rows,late).getValue("incident").highlight)
+        assertEquals(updated,coverageIndex(rows,late).getValue("incident").highlight)
         assertEquals(copy,coverageIndex(listOf(copy,updated),Profile()).getValue("incident").lead)
     }
     @Test fun firstAppearanceOrdersStepsEvenWhenSourcesArriveLate() {
@@ -73,7 +73,7 @@ class EventCoverageTest {
         assertEquals(listOf(latest),groupStories(rows,index))
         val earlier=report("z","background","08",0)
         val previous=read.copy(read=mapOf("z" to read.read.getValue("a").copy(ids=listOf("z"))))
-        assertEquals(listOf(latest,repeat),coverageIndex(rows+earlier,previous).getValue("incident").updates)
+        assertEquals(listOf(latest,repeat,padded),coverageIndex(rows+earlier,previous).getValue("incident").updates)
     }
 
     @Test fun conciseLeadAndNoForecastAfterResult() {
@@ -86,5 +86,21 @@ class EventCoverageTest {
         assertEquals(listOf(votes.first()),group.developments)
         assertEquals(4,group.members.size)
         assertNull(group.highlight)
+    }
+
+    @Test fun graphAndCatchUpKeepSeparateDevelopments() {
+        val wire = copy.copy(sources = copy.sources.map { it.copy(origin = "a") })
+        val rows = listOf(first, wire, updated)
+        val nodes = graphNodes(first, rows)
+        assertEquals(listOf("a","c"), nodes.map { it.lead.id })
+        assertEquals(2, nodes.first().chains.single().size)
+        val profile = Profile(read = rows.associate { it.id to it.cursor() })
+        assertTrue(coverageIndex(rows,profile).getValue("incident").caughtUp)
+        val late = report("late","detour","08")
+        assertEquals(listOf(late), coverageIndex(rows + late,profile).getValue("incident").updates)
+        val undo = Edit("unread",first.id,cursor = profile.read[first.id])
+        assertNull(first.lastCursor(undo.applyTo(profile)))
+        val newer = profile.copy(read = mapOf(first.id to first.cursor().copy(at = Long.MAX_VALUE)))
+        assertEquals(newer, undo.applyTo(newer))
     }
 }

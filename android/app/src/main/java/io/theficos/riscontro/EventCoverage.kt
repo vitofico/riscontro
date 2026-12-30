@@ -43,7 +43,7 @@ internal fun coverageIndex(stories: List<Story>, profile: Profile): Map<String,C
             }
             reports to at
         }.sortedByDescending { it.second }
-        val steps = chronological.mapNotNull { (reports, at) ->
+        val steps = chronological.mapNotNull { (reports, _) ->
             val revised = reports.firstOrNull { s -> s.lastCursor(profile)?.let { it.version != s.readingVersion } == true }
             val first = reports.first()
             val (_, step, rank) = first.episode!!
@@ -51,7 +51,7 @@ internal fun coverageIndex(stories: List<Story>, profile: Profile): Map<String,C
                 ((step == "death-" || step == "toll-") && byStep.keys.any { it != step && it.startsWith(step) })
             if ((rank == 0 || superseded) && revised == null) return@mapNotNull null
             val representative = revised ?: if (rank == 2) mainReport(reports) else first
-            if (revised != null || (cursor != null && at > cursor &&
+            if (revised != null || (cursor != null &&
                     reports.none { it.lastCursor(profile)?.version == it.readingVersion })) updates.add(representative)
             representative
         }

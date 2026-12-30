@@ -942,6 +942,69 @@ pub fn annotate(events: &mut [Event]) {
         members.retain(|&i| events[i].episode.is_none());
         mark_repeats(events, &members);
     }
+    linked_steps(events);
+}
+
+// A timeline can include weak context. Promote only specific, reciprocal
+// developments, and require every pair to agree to avoid transitive bridges.
+fn linked_steps(events: &mut [Event]) {
+    let positions: BTreeMap<_, _> = events
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.id.as_str(), i))
+        .collect();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut assigned = BTreeSet::new();
+    for &i in positions.values() {
+        if events[i].episode.is_some() || assigned.contains(&i) {
+            continue;
+        }
+        let mut group = vec![i];
+        let mut links: Vec<_> = events[i].links.iter().collect();
+        links.sort_by_key(|l| &l.id);
+        for link in links {
+            if !matches!(
+                link.reason.as_str(),
+                "budget" | "decree" | "truce" | "visit" | "walkout" | "policy" | "reversal"
+            ) {
+                continue;
+            }
+            let Some(&j) = positions.get(link.id.as_str()) else {
+                continue;
+            };
+            if events[j].episode.is_some() || assigned.contains(&j) || group.contains(&j) {
+                continue;
+            }
+            let agrees = group.iter().all(|&k| {
+                let connects = |a: &Event, b: &Event, kind: &str| {
+                    a.links
+                        .iter()
+                        .any(|l| l.id == b.id && l.kind == kind && l.reason == link.reason)
+                };
+                let a = &events[k];
+                let b = &events[j];
+                (connects(a, b, "follow-up") && connects(b, a, "background"))
+                    || (connects(b, a, "follow-up") && connects(a, b, "background"))
+            });
+            if agrees {
+                group.push(j)
+            }
+        }
+        if group.len() > 1 {
+            assigned.extend(group.iter().copied());
+            groups.push(group);
+        }
+    }
+    for group in groups {
+        let key = format!("timeline-{}", crate::live::digest(&events[group[0]].id));
+        for i in group {
+            events[i].episode = Some(Episode {
+                key: key.clone(),
+                step: events[i].id.clone(),
+                rank: 2,
+            });
+        }
+    }
 }
 
 pub fn context(event: &Event, events: &[Event]) -> Vec<Event> {

@@ -1,3 +1,6 @@
+import { graphNodes } from "./EventGraph";
+import { todayRows } from "./Today";
+import { record } from "./profile";
 import { expect, test } from "vitest";
 import { coverageIndex, groupStories } from "./EventCoverage";
 import { empty } from "./profile";
@@ -39,7 +42,7 @@ test("a well-covered event keeps its headline beside a recent development", () =
   expect(groupStories(rows,index,empty,false)).toEqual([main]);
   expect(groupStories(rows,coverageIndex(rows,profile),profile,false)).toEqual([change]);
   const late = {...profile,read:{a:{...profile.read.a,at:Date.parse(date+"T14:00:00Z")}}};
-  expect(coverageIndex(rows,late).get("incident")?.highlight).toBeUndefined();
+  expect(coverageIndex(rows,late).get("incident")?.highlight).toBe(change);
   expect(coverageIndex([repeat,change],empty).get("incident")?.lead).toBe(repeat);
 });
 test("a previous day's stronger account does not displace today's report", () => {
@@ -53,10 +56,10 @@ test("use the most recent visit and skip superseded details unless corrected",()
   const news = report("new","decision","14");
   for (const [specific,vague] of [["result","forecast"],["toll-21","toll-"],["death-2","death-"]]) {
     const rows=[first,report("b",specific,"11"),report("c","search","12"),report("d",vague,"15"),news];
-    expect(coverageIndex(rows,latest).get("incident")?.updates).toEqual([news]);
+    expect(coverageIndex(rows,latest).get("incident")?.updates).toEqual([news,rows[2]]);
     expect(coverageIndex(rows,profile).get("incident")?.updates).toContain(rows[2]);
     const correction={...rows[3],id:"a",version:2};
-    expect(coverageIndex([...rows.slice(1,3),correction],latest).get("incident")?.updates).toEqual([correction]);
+    expect(coverageIndex([...rows.slice(1,3),correction],latest).get("incident")?.updates).toEqual([correction,rows[2]]);
   }
 });
 
@@ -71,7 +74,7 @@ test("late repeats and secondary sources cannot reorder developments",()=>{
   expect(groupStories(rows,index,profile,true)).toEqual([latest]);
   const late={...profile,read:{z:{...profile.read.a,ids:["z"]}}};
   const before=report("z","background","08",0);
-  expect(coverageIndex([before,...rows],late).get("incident")?.updates).toEqual([latest,repeat]);
+  expect(coverageIndex([before,...rows],late).get("incident")?.updates).toEqual([latest,repeat,padded]);
 });
 test("prefer concise corroborated leads and leave forecasts in full coverage",()=>{
   const votes=[report("a","result","11",2),report("longer","result","12",2)]
@@ -82,4 +85,26 @@ test("prefer concise corroborated leads and leave forecasts in full coverage",()
   expect(group.developments).toEqual([votes[0]]);
   expect(group.members).toHaveLength(4);
   expect(group.highlight).toBeUndefined();
+});
+
+test("one node per development with reports attached to their origin",()=>{
+  const next=report("c","reopening","13");
+  const wire={...repeat,sources:[{...repeat.sources[0],origin:first.sources[0].origin}]};
+  const nodes=graphNodes(first,[next,first,wire]);
+  expect(nodes.map(n=>n.lead.id)).toEqual(["a","c"]);
+  expect([...nodes[0].chains.values()][0].map(r=>r.id)).toEqual(["a","b"]);
+});
+test("finishing an event clears only its snapshot, including a late arrival on the next visit",()=>{
+  const late=report("late","detour","08");
+  const atOpen=[first,repeat];
+  const completed=atOpen.reduce((p,s)=>record(p,s,Date.parse(date+"T14:00:00Z")),empty);
+  expect(coverageIndex(atOpen,completed).get("incident")?.caughtUp).toBe(true);
+  expect(coverageIndex([...atOpen,late],completed).get("incident")?.updates).toEqual([late]);
+});
+test("top selection does not repeat below and wires cannot promote a stage",()=>{
+  const single=(id:string,hour:string)=>({...report(id,id,hour),episode:undefined});
+  const rows=[repeat,single("mid","10"),single("last","16"),single("second","14"),single("third","13")];
+  const ordered=todayRows(rows,coverageIndex([...rows,first],empty),true);
+  expect(ordered.count).toBe(3);
+  expect(ordered.rows.map(s=>s.id)).toEqual(["last","second","third","mid","b"]);
 });

@@ -145,6 +145,8 @@ pub struct Claim {
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Event {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insight: Option<crate::editor::Insight>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub episode: Option<crate::episodes::Episode>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub series_id: String,
@@ -353,8 +355,15 @@ pub fn reading_revision(old: &Event, new: &Event) -> Option<i32> {
                         && !s.title.trim().is_empty()
                         && s.lang == added.lang
                         && s.date == added.date
-                        && clean(&s.title) == clean(&added.title)
+                        && !crate::verification::is_correction(added)
                         && clean(&s.text) == clean(&added.text)
+                        && (clean(&s.title) == clean(&added.title)
+                            || (!added.origin.is_empty()
+                                && added.origin != "unknown"
+                                && s.origin == added.origin
+                                && s.text.split_whitespace().count() >= 12
+                                && crate::live::terms(&s.title)
+                                    == crate::live::terms(&added.title)))
                 })
         });
     }

@@ -41,7 +41,33 @@ fn word(raw: &str) -> &str {
         "engulfs" => "engulf",
         "ferite" | "heridas" | "injuries" | "injures" | "wounds" => "injured",
         "muertas" | "deaths" | "kills" => "dead",
-        "trenes" | "treni" | "train" | "trains" => "rail",
+        "trenes" | "treni" | "train" | "trains" | "ferroviario" | "ferroviaria" | "cheminots"
+        | "bahnstreik" => "rail",
+        "volo" | "voli" | "vuelos" | "flight" | "flights" | "fluge" | "vols" => "aviation",
+        "revocato" | "revocata" | "revoca" | "revocada" | "cancelado" | "cancelada" | "annulee"
+        | "abgesagt" | "cancelled" | "canceled" => "cancelled",
+        "riaperto" | "riapre" | "riapertura" | "reabre" | "rouvre" | "reopened" | "reopening" => {
+            "reopens"
+        }
+        "aeroporto" | "aeropuerto" | "aeroport" | "flughafen" => "airport",
+        "incendio" | "incendie" | "brand" | "fuego" | "fiamme" => "fire",
+        "cierra" | "cerrado" | "chiuso" | "chiude" | "gesperrt" | "fermeture" | "ferme"
+        | "closed" => "closes",
+        "tramlinie" | "strassenbahnlinie" | "tranvia" | "tramway" => "tram",
+        "inaugure" | "inaugura" | "eroffnet" | "inaugurates" => "opens",
+        "berlino" | "berliner" => "berlin",
+        "resultats" | "resultados" | "risultati" | "ergebnisse" => "results",
+        "finales" | "definitivi" | "definitivos" | "endgultig" => "final",
+        "kenia" => "kenya",
+        "eolico" | "eolien" | "eolica" => "wind",
+        "permis" | "permiso" | "permesso" | "permission" => "permit",
+        "parque" | "parc" | "parco" => "park",
+        "appel" | "appello" | "ricorso" | "appeals" => "appeal",
+        "ponte" | "pont" | "puente" | "brucke" => "bridge",
+        "crue" | "alluvioni" => "floods",
+        "approuvent" | "beschliesst" => "approves",
+        "vendredi" | "venerdi" | "viernes" | "freitag" => "friday",
+        "protocole" | "protokoll" | "verbale" | "minutes" => "minutes",
         "lanza" | "vara" => "launches",
         "abre" | "apre" => "opens",
         "estudia" | "esamina" => "reviews",
@@ -342,7 +368,14 @@ pub(super) fn tokens(title: &str) -> Terms {
         && words.iter().any(|w| {
             matches!(
                 *w,
-                "tope" | "tetto" | "cap" | "limite" | "controls" | "limitar"
+                "tope"
+                    | "tetto"
+                    | "cap"
+                    | "limite"
+                    | "controls"
+                    | "limitar"
+                    | "plafonnement"
+                    | "stretta"
             )
         })
     {

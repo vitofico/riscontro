@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Today presents top events and a chronological feed. Expand Event connections to trace developments and reports by origin. Inspect the five-point reliability assessment separately from personal relevance.
+- Reaching the end of the current sheet completes the event as opened. Mark unread reverses completion. Late developments and corrections remain available.
+- Live operators can enable a capped, shared Svincolo event editor. Database migration 2 adds its cache. See [the event feed](docs/event-feed.md).
+
 - Account changes are safer on a weak connection. A request that never answers ends after 20 to 30 seconds and can be tried again, an edit made just before you close the tab is still sent, and the browser asks before you leave while a change could not be saved. AI requests keep running without a limit.
 - Web settings list the preparation hours in your local time, show pins for Europe and the world, find the reading history choice in the search and open again after Escape. A follow date conflict names the story.
 - Watched phrases confirm saved options, offer Undo where the phrase was and explain an alias that cannot be saved. The reading tools announce the paragraph, say when the browser blocks copying and no longer count a date such as 12 May as a measurement.

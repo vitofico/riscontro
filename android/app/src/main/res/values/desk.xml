@@ -1,0 +1,18 @@
+<resources>
+    <string name="desk_top">Top stories</string>
+    <string name="desk_latest">Latest developments</string>
+    <string name="desk_safety">High impact · Public safety</string>
+    <string name="desk_policy">Broad impact · Public policy</string>
+    <string name="desk_other">General interest</string>
+    <string name="desk_reliability">Reliability</string>
+    <string name="desk_unrated">Unrated</string>
+    <string name="desk_separate">Separate reports support this claim. Direct evidence is missing.</string>
+    <string name="desk_summary">AI summary</string>
+    <string name="desk_follows">You follow this story</string>
+    <string name="desk_pinned">Pinned region</string>
+    <string name="desk_through">Evidence through</string>
+    <string name="desk_matched">Matched alert</string>
+    <string name="desk_unread">Mark unread</string>
+    <string name="desk_graph">Event connections</string>
+    <string name="desk_origins">Reporting origins</string>
+</resources>

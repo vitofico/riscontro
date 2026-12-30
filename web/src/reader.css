@@ -439,3 +439,41 @@ article .byline { margin-block:.3rem; }
 
 .paired-sentences>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.5rem;border-block-start:1px solid var(--rule)}
 .paired-sentences>div:hover{background:var(--mint)}
+
+.reader-list .today-section {
+  color: var(--green);
+  font-size: .91rem;
+  font-weight: 750;
+  letter-spacing: .04em;
+  margin: 1.15rem 0 0;
+  padding: .8rem 0 .45rem;
+  border-top: 2px solid currentColor;
+}
+.story-evidence {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  gap:.25rem .8rem;
+  margin: .25rem 0 .8rem;
+  font-size:.87rem;
+  overflow-wrap:anywhere;
+}
+.impact-line {display:flex;flex-wrap:wrap;gap:.3rem .8rem;color:var(--fade)}
+.impact-line [data-impact] {font-weight:700;color:var(--green)}
+.story-evidence .verification {flex:1 0 auto;max-width:100%;margin:0;border:0;padding:0}
+.story-evidence .verification[open],.desk-brief {flex-basis:100%}
+.story-evidence summary {font-weight:700; color:var(--ink);cursor:pointer;padding:.65rem 0;min-height:44px}
+.story-evidence .verification[open] {background:var(--mint);border-radius:.5rem;padding:0 .9rem .9rem;font-size:1rem}
+.story-evidence p {margin:.45rem 0;line-height:1.55}
+.desk-brief {border-inline-start:3px solid var(--green);padding:.6rem 1rem;margin-block:.6rem;font-size:1rem}
+.desk-brief a {display:inline-block;margin-inline-end:.8rem}
+.event-graph {border-block:1px solid var(--rule);margin:1rem 0;padding:.3rem 0;overflow-wrap:anywhere}
+.event-graph summary,.event-graph button {color:var(--green);font-weight:700;cursor:pointer;min-height:44px;padding:.7rem 0;text-align:start}
+.event-graph ol {list-style:none;padding-inline-start:.6rem}
+.event-graph li {border-inline-start:2px solid var(--rule);position:relative;padding:0 0 .85rem 1.15rem}
+.event-graph li::before {content:"";position:absolute;left:-.43rem;top:.3rem;width:.75rem;height:.75rem;border-radius:50%;border:2px solid var(--green);background:var(--paper)}
+.event-graph li[aria-current]::before {background:var(--green)}
+.event-graph li time,.event-graph li strong {display:block}
+.event-graph time {font-size:.84rem;color:var(--fade)}
+.event-graph li details>div {border-inline-start:2px solid var(--green);padding-inline-start:1rem;font-size:.94rem}
+.event-graph li p {font:inherit;line-height:1.55}

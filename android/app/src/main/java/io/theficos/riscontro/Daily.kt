@@ -53,12 +53,16 @@ internal fun Snapshot.digest(
 ): List<Story> {
     val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toString()
     val last = profile.read.values.maxOfOrNull { it.at }?.coerceAtMost(now)
+    val steps = edition?.events.orEmpty().filter { it.episode != null && it.lastCursor(profile) != null }
+        .groupBy { it.episode!!.key }.mapValues { (_, rows) -> rows.map { it.episode!!.step }.toSet() }
     val stories = ranked(now).filter { story ->
         if (since == null && edition?.live == true && story.localDay() != today) return@filter false
         val read = story.lastCursor(profile)
         when {
             unfinished(story) != null -> true
             read != null -> read.version != story.readingVersion
+            story.episode != null && story.episode.key in steps ->
+                story.episode.rank > 0 && story.episode.step !in steps.getValue(story.episode.key)
             since != null && last != null && edition?.live == true ->
                 story.localDay() == today || story.publicationMillis() in last..now
             since == null -> true
@@ -69,7 +73,8 @@ internal fun Snapshot.digest(
     val chosen = mutableListOf<Story>()
     val covered = mutableSetOf<String>()
     var available = minutes * 60
-    fun fits(story: Story) = story.reportKey() !in reports && story.id !in covered && story.thread.none { id -> chosen.any { it.id == id } } &&
+    fun fits(story: Story) = (story.episode == null || chosen.none { it.episode?.key == story.episode.key }) &&
+        story.reportKey() !in reports && story.id !in covered && story.thread.none { id -> chosen.any { it.id == id } } &&
         story.seconds() <= available
     fun add(story: Story?) {
         if (story == null) return

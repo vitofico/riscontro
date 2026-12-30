@@ -33,8 +33,10 @@ internal fun localTime(raw: String, locale: Locale, zone: ZoneId): String? = run
 @Composable
 internal fun VerificationLine(check: FactCheck, references: Map<String, Source>) {
     var open by remember(check) { mutableStateOf(false) }
-    val score = check.level?.takeIf { check.status == "scored" && it in 1..4 }
-    val label = tr(check.labelId()) + (score?.let { " · $it/4" } ?: "")
+    val feed = check.revision == 2
+    val score = check.level?.takeIf { if (feed) it in 1..5 else check.status == "scored" && it in 1..4 }
+    val label = if (feed) tr(R.string.desk_reliability) + " · " +
+        (score?.let { "$it/5" } ?: tr(R.string.desk_unrated)) else tr(check.labelId()) + (score?.let { " · $it/4" } ?: "")
     val style = MaterialTheme.typography.bodyMedium
     Column {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -51,7 +53,9 @@ internal fun VerificationLine(check: FactCheck, references: Map<String, Source>)
         if (check.detail.isNotBlank()) Text(tr(R.string.verify_detail) + " · " + check.detail, style = style)
         if (open) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(check.fact, style = MaterialTheme.typography.titleMedium)
-            if (score != null) Text(tr(when (score) {
+            if (feed && check.status in listOf("conflict", "correction")) Text(tr(check.labelId()))
+            if (feed && score == 2) Text(tr(R.string.desk_separate), style = style)
+            else if (score != null) Text(tr(when (if (feed && score > 2) score - 1 else score) {
                 1 -> R.string.verify_why1
                 2 -> R.string.verify_why2
                 3 -> R.string.verify_why3
@@ -64,23 +68,27 @@ internal fun VerificationLine(check: FactCheck, references: Map<String, Source>)
             }), style = style)
             for (proof in check.proofs) {
                 val source = references[proof.source]?.takeIf { it.aiEligible } ?: continue
-                val basis = when (proof.basis) {
-                    "document" -> R.string.verify_document
-                    "records" -> R.string.verify_records
-                    "imagery" -> R.string.verify_imagery
-                    "video" -> R.string.verify_video
-                    "witness" -> R.string.verify_witness
-                    "correction" -> R.string.verify_correction
-                    "opposed" -> R.string.verify_opposed
-                    else -> R.string.verify_report
-                }
-                if (proof.basis != "document" || check.status != "documented") OriginalLink(source, byline = true)
+                val basis = proofLabel(proof.basis)
+                if (source.url.isBlank()) Text(source.outlet)
+                else if (proof.basis != "document" || check.status != "documented") OriginalLink(source, byline = true)
                 Text(tr(basis) + if (proof.translated) " · " + tr(R.string.verify_translated) else "",
                     style = MaterialTheme.typography.labelMedium)
                 Text(proof.passage, style = style)
             }
+            if (feed) Text(tr(R.string.desk_through) + " " + check.checked_at, style = MaterialTheme.typography.labelSmall)
             val locale = LocalReaderResources.current.configuration.locales[0]
             localTime(check.checked_at, locale, ZoneId.systemDefault())?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
         }
     }
+}
+
+internal fun proofLabel(basis: String) = when (basis) {
+    "document" -> R.string.verify_document
+    "records" -> R.string.verify_records
+    "imagery" -> R.string.verify_imagery
+    "video" -> R.string.verify_video
+    "witness" -> R.string.verify_witness
+    "correction" -> R.string.verify_correction
+    "opposed" -> R.string.verify_opposed
+    else -> R.string.verify_report
 }

@@ -1,7 +1,7 @@
 <p align="center"><img src="web/public/mark.svg" width="56" alt=""></p>
 <h1 align="center">Riscontro</h1>
 <p align="center">
-  <strong>Follow a story across newspapers, languages and time.</strong><br>
+  <strong>Follow events across newspapers, languages and time.</strong><br>
   A self-hosted reader in Italiano, Español, English, Français and Deutsch. Optional AI through Svincolo.
 </p>
 <p align="center">
@@ -15,6 +15,14 @@
 ![Italian reader showing a fictional Spanish housing vote, the original languages and a cited comparison](docs/assets/reader.png)
 
 *The sample edition uses fictional reporting.* [See the mobile reader](docs/assets/mobile.png)
+
+## Follow the event
+
+Riscontro organizes the edition around events. Each event has a timeline of developments. Reports from individual publications supply evidence for those developments. A new copy of a report should add a link without creating another event.
+
+**Today** opens with up to three top events followed by the latest developments, newest first. **Event connections** shows which reports cover each step. Tap **Reliability** for the evidence behind the central claim. A number out of five describes the supporting evidence. Thin, disputed or ambiguous evidence can leave a claim **Unrated**. The public impact label and your personal reason for following an event are separate.
+
+See [how the event feed works](docs/event-feed.md) for a diagram, the evidence scale, and optional shared AI summaries.
 
 ## One story, several perspectives
 
@@ -98,7 +106,7 @@ The browser stores public interface files for reconnecting. Opening a story with
 
 ## Picking up a story
 
-Opening a story for a quick look leaves it unread. After a few seconds of active reading, **Continue reading** appears in the feed and the story enters your history. Reaching the end of the visible text after enough reading time marks that version read. Finishing the short preview counts as catching up on the story. You can still start a longer reading and find it in **Unread** if you leave midway.
+When the end of the current text is visible, the event is read through the developments available when you opened it. A short sheet that fits the screen can finish immediately. A partial reading can still be resumed. **Mark unread** reverses completion. A correction or a new step can return to Unread even if its publication time predates your visit.
 
 When a story changes, **Since you last read** links to newly available reporting or a sourced correction. A new report may repeat facts you know. The full **Approfondisci** reading, its citations and follow-up questions work as before. Progress never starts a generation.
 
