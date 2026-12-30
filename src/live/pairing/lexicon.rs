@@ -59,6 +59,10 @@ fn word(raw: &str) -> &str {
         "resultats" | "resultados" | "risultati" | "ergebnisse" => "results",
         "finales" | "definitivi" | "definitivos" | "endgultig" => "final",
         "kenia" => "kenya",
+        "provisionales" | "provvisori" | "provisoires" | "preliminary" | "vorlaufige" => {
+            "provisional"
+        }
+        "recounts" | "reconteo" | "riconteggio" | "recomptage" | "neuauszahlung" => "recount",
         "eolico" | "eolien" | "eolica" => "wind",
         "permis" | "permiso" | "permesso" | "permission" => "permit",
         "parque" | "parc" | "parco" => "park",
@@ -104,6 +108,13 @@ fn phrase(words: &[&str]) -> Option<(&'static str, usize)> {
         }
         ["banco", "de", "semillas", ..] | ["banca", "dei", "semi", ..] => Some(("seedbank", 3)),
         ["seed", "bank", ..] => Some(("seedbank", 2)),
+        ["federal", "reserve", ..] | ["reserve", "federale", ..] => Some(("bank:fed", 2)),
+        ["european", "central", "bank", ..]
+        | ["banque", "centrale", "europeenne", ..]
+        | ["banca", "centrale", "europea", ..]
+        | ["banco", "central", "europeo", ..] => Some(("bank:ecb", 3)),
+        ["europaische" | "europaischen", "zentralbank", ..] => Some(("bank:ecb", 2)),
+        ["bank", "of", "england", ..] => Some(("bank:boe", 3)),
         ["red", "electrica", ..] | ["rete", "elettrica", ..] | ["power", "grid", ..] => {
             Some(("grid", 2))
         }
@@ -218,6 +229,69 @@ fn percentages(input: &str, keys: &mut Terms) -> String {
     out
 }
 
+// Normalize the decision together with its subject. The same institution
+// can announce a decision and publish minutes about it on separate occasions.
+fn decision_terms(words: &[&str], keys: &mut Terms) {
+    let has = |choices: &str| choices.split_whitespace().any(|w| words.contains(&w));
+    if keys.contains("election") && keys.contains("results") {
+        // "Vote" is a noun in this phrase, not another legislative action.
+        if words.windows(2).any(|p| p == ["vote", "results"]) {
+            keys.remove("vote");
+        }
+        if keys.contains("final") {
+            keys.insert("final-results".into());
+        }
+    }
+    if keys.contains("permit") && keys.contains("wind") {
+        if keys.remove("justice") {
+            keys.insert("court".into());
+        }
+        if has("annule annulla anula revokes") || has("loses") && keys.contains("court") {
+            keys.insert("repeals".into());
+        }
+    }
+    if !has("rates rate taux tassi tasso tipos zinsen zinssatz einlagensatz leitzins leitzinsen")
+        && !keys.iter().any(|k| k.starts_with("movement:"))
+    {
+        return;
+    }
+    for (aliases, key) in [
+        ("ecb bce ezb", "bank:ecb"),
+        ("fed", "bank:fed"),
+        ("boe", "bank:boe"),
+    ] {
+        if has(aliases) {
+            keys.insert(key.into());
+        }
+    }
+    if !keys.iter().any(|k| k.starts_with("bank:")) {
+        return;
+    }
+    keys.insert("rates".into());
+    for (aliases, key) in [
+        (
+            "cuts cut lowers lowered reduces baisse reduit baja recorta taglia riduce senkt",
+            "rate-cut",
+        ),
+        (
+            "raises raised hikes hiked augmente releve sube eleva aumenta alza erhoht",
+            "rate-hike",
+        ),
+        (
+            "holds keeps unchanged mantiene invariati inalterados inchange lasst",
+            "rate-hold",
+        ),
+        (
+            "could would may might expected expects considers plans prevede podria pourrait konnte",
+            "rate-outlook",
+        ),
+    ] {
+        if has(aliases) {
+            keys.insert(key.into());
+        }
+    }
+}
+
 pub(super) fn tokens(title: &str) -> Terms {
     let mut keys = Terms::new();
     let folded: String = title.nfd().filter(|c| !is_combining_mark(*c)).collect();
@@ -238,7 +312,9 @@ pub(super) fn tokens(title: &str) -> Terms {
         .to_lowercase();
     let text = french_prices(negations(&text))
         .replace("quarter-point", "25 bp")
-        .replace("quarter point", "25 bp");
+        .replace("quarter point", "25 bp")
+        .replace("viertelpunkt", "25 bp")
+        .replace("points de base", "bp");
     let parts: Vec<_> = text.split_whitespace().collect();
     let mut cleaned = Vec::new();
     let mut i = 0;
@@ -307,6 +383,8 @@ pub(super) fn tokens(title: &str) -> Terms {
         }
         rest = tail;
     }
+
+    decision_terms(&words, &mut keys);
 
     if keys.contains("sumar")
         && !title

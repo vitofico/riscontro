@@ -4,8 +4,8 @@
 use super::Terms;
 
 const COUNTRIES: &[&str] = &[
-    "italy", "spain", "france", "germany", "ukraine", "russia", "america", "israel", "iran",
-    "china", "peru", "mexico", "bosnia", "kosovo", "ghana", "kenya", "ethiopia", "nigeria",
+    "britain", "italy", "spain", "france", "germany", "ukraine", "russia", "america", "israel",
+    "iran", "china", "peru", "mexico", "bosnia", "kosovo", "ghana", "kenya", "ethiopia", "nigeria",
     "senegal", "uganda", "tanzania", "algeria", "morocco", "tunisia", "egypt", "sudan", "rwanda",
     "angola", "cameroon",
 ];
@@ -87,6 +87,13 @@ const STAGES: &[&str] = &[
     "cancelled",
     "reopens",
     "appeal",
+    "final-results",
+    "provisional",
+    "recount",
+    "rate-cut",
+    "rate-hike",
+    "rate-hold",
+    "rate-outlook",
 ];
 const MONTHS: &[&str] = &[
     "january",
@@ -417,7 +424,8 @@ fn conflicting_details(a: &Terms, b: &Terms) -> bool {
             return true;
         }
     }
-    distinct_values(a, b, "sanctions:")
+    distinct_values(a, b, "bank:")
+        || distinct_values(a, b, "sanctions:")
         || distinct_values(a, b, "chancellor:")
         || distinct_values(a, b, "movement:")
         || conflicting_rate(a, b)
@@ -537,6 +545,43 @@ pub(super) fn rank(a: &Terms, b: &Terms, score: f32, mode: Mode) -> Option<usize
     // Broad themes recur independently. They need a shared place, actor,
     // policy or event anchor, even when vector similarity is high.
     let shared = |k: &str| a.contains(k) && b.contains(k);
+    if same_day && shared("rates") {
+        let exact = |prefix: &str| {
+            let mut ids = a.iter().filter(|w| w.starts_with(prefix));
+            ids.next().is_some_and(|id| b.contains(id))
+                && ids.next().is_none()
+                && b.iter().filter(|w| w.starts_with(prefix)).count() == 1
+        };
+        if exact("bank:")
+            && exact("movement:")
+            && (shared("rate-cut") ^ shared("rate-hike"))
+            && !any(
+                a,
+                &[
+                    "minutes",
+                    "rate-outlook",
+                    "rate-hold",
+                    "negation",
+                    "question",
+                ],
+            )
+            && !distinct_values(a, b, "percent:")
+        {
+            return Some(160);
+        }
+    }
+    if same_day
+        && common_city(a, b)
+        && shared("permit")
+        && shared("court")
+        && shared("wind")
+        && shared("repeals")
+        && !a
+            .symmetric_difference(b)
+            .any(|t| t.chars().any(|c| c.is_ascii_digit()))
+    {
+        return Some(150);
+    }
     if (shared("war") || shared("peace"))
         && !COUNTRIES
             .iter()
