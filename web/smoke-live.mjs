@@ -173,6 +173,9 @@ try {
         edition.sources.muted = body.muted;
         return route.fulfill({ json: edition.sources });
       }
+      // Reading history can change the feed order. Cite the opened event.
+      const askedId = new URL(route.request().url()).pathname.match(/\/events\/([^/]+)\/ask$/)?.[1];
+      const reference = events.find(event => event.id === askedId)?.sources[0]?.id ?? "ref1";
       const reply =
         body?.question === "???"
           ? { events: [], budget, claims: [], status: "insufficient_query" }
@@ -182,7 +185,7 @@ try {
                 events,
                 budget,
                 claims: [
-                  { kind: "answer", text: "Approvato", sources: ["ref1"] },
+                  { kind: "answer", text: "Approvato", sources: [reference] },
                 ],
               };
       if (body?.reading?.web) {
@@ -202,7 +205,7 @@ try {
       }
       if (longArticle && body?.reading?.article) {
         reply.claims = Array.from({length:15}, (_,i)=>({
-          kind:"answer", text:"Paragrafo " + i + ". " + "Un resoconto della votazione in aula. ".repeat(6), sources:["ref1"]
+          kind:"answer", text:"Paragrafo " + i + ". " + "Un resoconto della votazione in aula. ".repeat(6), sources:[reference]
         }));
       }
       await route.fulfill({
@@ -774,12 +777,14 @@ try {
     assert.equal(await page.locator(".export-saved [role=status] a").count(), 0);
     await collection("updates");
     await page.locator(".card[data-story='1']").click();
+    // A short sheet can already be at its end on the first frame.
+    await page.locator(".read-state .read-check").waitFor();
     await storyMore.click();
     await page.locator(".thread-links button").first().click();
     assert.match(page.url(), /story=0/);
     await collection("updates");
-    // Tapping through the timeline is not reading either development.
-    await page.locator(".card[data-story='1']").waitFor();
+    // The completed sheet should no longer be offered as a pending update.
+    await page.locator(".card[data-story='1']").waitFor({state:"detached"});
     await fits();
     await collection("following");
     await page.locator(".watch-settings input").fill("Politica");
@@ -857,8 +862,15 @@ try {
     await page.locator("#evidence").waitFor();
     assert.equal(await page.locator(".selected-claim, .citation-return").count(), 0);
     await page.goBack();
-    // Quick navigation preserves Unread. Only finishing a story consumes the cursor.
+    // Start from a fresh history. Extend the layout so the end stays below
+    // the viewport when testing interrupted reading and keyboard navigation.
+    await page.evaluate(()=>{
+      const key="riscontro.profile.1";
+      const p=JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key,JSON.stringify({...p,read:{},positions:{}}));
+    });
     await page.reload();
+    const belowFold = await page.addStyleTag({content:"article .dek { min-height: 150vh; }"});
     await refineToggle.click();
     await page.locator(".edition-filters [aria-pressed]").first().click();
     await page.locator(".apply-filters").click();
@@ -867,17 +879,20 @@ try {
     await page.locator(".card").first().click();
     const footer = page.locator(".story-footer button");
     for (const id of unread.slice(1,3)) {
-      await footer.last().click();
+      // Trigger navigation without scrolling past the end to reach the footer.
+      await footer.last().evaluate(button=>button.click());
+      await page.waitForURL(u=>u.searchParams.get("story")===id);
       assert.equal(new URL(page.url()).searchParams.get("story"),id);
     }
-    await footer.nth(1).click();
+    await footer.nth(1).evaluate(button=>button.click());
+    await page.waitForURL(u=>u.searchParams.get("story")===unread[1]);
     assert.equal(new URL(page.url()).searchParams.get("story"),unread[1]);
     await page.locator(".back").click();
     await page.waitForURL(u => !u.searchParams.has("story"));
     assert.equal(await page.locator(".card").count(), unread.length);
     await page.bringToFront();
     await page.locator(".card[data-story='6']").click();
-    await page.locator("article .dek").scrollIntoViewIfNeeded();
+    await page.locator("article .dek").evaluate(node=>node.scrollIntoView({block:"start"}));
     const savedProgress = key => JSON.parse(localStorage.getItem("riscontro.profile.1"))?.[key]?.["6"];
     await page.waitForFunction(savedProgress,"positions",{timeout:8000});
     const capture=async (state)=>{
@@ -885,7 +900,9 @@ try {
     };
     assert.equal(await page.locator(".read-state .read-check").count(),0);
     await capture("partial");
-    await page.waitForFunction(savedProgress,"read",{timeout:10000});
+    await page.locator("article .dek").evaluate(node=>node.scrollIntoView({block:"end"}));
+    await page.waitForFunction(savedProgress,"read",{timeout:2000});
+    await belowFold.evaluate(node=>node.remove());
     await page.locator(".read-state .read-check").waitFor();
     await capture("completed");
     await page.locator(".back").click();
@@ -1066,6 +1083,7 @@ try {
     const beforeUpdate = writes.filter(w=>w.path==="ask").length;
     edition.events = [{...events[6],version:2,sources:[...events[6].sources,events[1].sources[0]]}];
     await page.reload();
+    await page.addStyleTag({content:".return-news { min-height: 150vh; }"});
     await page.locator(".card").first().click();
     await page.locator(".return-news button").first().waitFor();
     assert.equal(await page.locator(".card[data-story='6'] .read-check").count(),0);
@@ -1073,6 +1091,12 @@ try {
     await capture("revised");
     assert.match(await page.locator(".return-news").innerText(),/Il Quotidiano/);
     await fits();
+    // Finish the revision before inspecting its source. Its optional long
+    // article has an independent checkpoint, even on a completed event.
+    assert.equal((await page.evaluate(savedProgress,"read")).version,1);
+    await page.locator(".return-news").evaluate(node=>node.scrollIntoView({block:"end"}));
+    await page.locator(".read-state .read-check").waitFor();
+    assert.equal((await page.evaluate(savedProgress,"read")).version,2);
     await page.locator(".return-news button").first().press("Enter");
     await page.locator("#evidence").waitFor();
     assert.equal(writes.filter(w=>w.path==="ask").length,beforeUpdate);
@@ -1086,9 +1110,16 @@ try {
       await anchor.evaluate(node=>node.scrollIntoView({block:"start"}));
       await page.waitForFunction(()=>JSON.parse(localStorage.getItem("riscontro.profile.1"))
         ?.positions?.["6"]?.paragraph>3,undefined,{timeout:8500});
-      const checkpoint=await page.evaluate(savedProgress,"positions");
-      assert.equal((await page.evaluate(savedProgress,"read")).version,1);
+      const visible=await page.evaluate(savedProgress,"positions");
+      assert.equal((await page.evaluate(savedProgress,"read")).version,2);
       await page.locator(".back").click();
+      await page.waitForURL(u => !u.searchParams.has("story"));
+      // Revealing Back can scroll the sticky bar into view. Reopen at the
+      // final saved paragraph and ensure leaving didn't lose our place.
+      const checkpoint=await page.evaluate(savedProgress,"positions");
+      assert.equal(checkpoint.article,true);
+      assert.equal(checkpoint.version,2);
+      assert.ok(Math.abs(checkpoint.paragraph-visible.paragraph)<=1);
       await page.locator(".card").first().click();
       await page.locator("#answer-ref-text-"+checkpoint.paragraph+":focus").waitFor();
       assert.equal(writes.filter(w=>w.path==="ask").length,beforeUpdate+1);
