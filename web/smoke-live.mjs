@@ -1298,7 +1298,12 @@ try {
     assert.equal(new Set(names).size, 2);
     assert.ok(names.every((name) => name.includes("Se abre en una pestaña nueva")));
 
-    // Updates and search results explain themselves to screen readers.
+    // The short sheet for tres has already been read. Give Updates a
+    // real later development to describe to screen readers.
+    events[2].version++;
+    events[2].sources.push(report("tres-c", "El Senado ratifica el texto"));
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.locator(".card[data-story='tres']").waitFor();
     const described = (card) => card.evaluate((e) => e.getAttribute("aria-describedby").split(" ")
       .map((id) => document.getElementById(id).textContent).join(" "));
     await show("updates");
@@ -1611,6 +1616,17 @@ try {
     assert.equal(await page.locator(".card").count(), 9);
     await page.locator(".edition-filters select").first().selectOption("");
 
+    // Previous navigation completed short stories. Start the focus test
+    // with an entirely unread list, retaining the saved stories and follows.
+    await page.evaluate(()=>{
+      const key="riscontro.profile.1";
+      const p=JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key,JSON.stringify({...p,read:{},positions:{}}));
+    });
+    await page.goto(home);
+    await card("one").waitFor();
+    await filters.click();
+
     // Going back lands on the next story when the one just read is gone.
     const read = (id, version = 1) => page.evaluate(([id, version, date]) => {
       const key = "riscontro.profile.1";
@@ -1653,6 +1669,8 @@ try {
     const lead = await event.getAttribute("data-story");
     const revised = edition.events.find((e) => e.id === (lead === "vote-result" ? "vote-opening" : "vote-result"));
     await event.click();
+    await page.locator(".read-state .read-check").waitFor();
+    assert.equal((await profile()).read[revised.id]?.version, revised.version);
     await read(revised.id, 0);
     await page.locator(".back").click();
     await page.waitForFunction((id) => document.activeElement?.dataset.story === id, revised.id);
