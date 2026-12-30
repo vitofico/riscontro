@@ -26,6 +26,13 @@ flowchart TD
     O --> R[Completed versions at opening]
     R --> P
     R --> O
+    I --> U[Extract candidate quotes from visible reports]
+    U --> V[Match questions on this device]
+    V --> W[My questions on Today]
+    I --> X[Quiet reading]
+    R --> Y[Only changed steps]
+    Y --> X
+    X --> R
     S[Private follows, pins and watch phrases] --> O
 ```
 
@@ -38,6 +45,22 @@ The Rust matcher uses local headline concepts and optional existing vectors. Pla
 The matcher recognizes multilingual expressions of the same central bank decision, including equivalent changes in basis points. A different institution, a rate increase instead of a cut, or meeting minutes can separate two similar headlines. Election counts distinguish provisional results, final declarations and recounts. These rules use only the headline and incur no model call.
 
 Today selects up to three events from the leading day with preference for public safety and civic impact and room for distinct topics. The other events are ordered by the first report of their current development. A follow, alert or pinned country can explain personal relevance. Live cards and their sheets open on an unfinished step first, then an unread change, then the latest development. This order also applies after switching to chronological or other explicit sorts. A cached summary of an earlier step stays on that step. The fictional edition keeps its curated lead order. Its seven developments appear under five events. The housing example puts the proposal, vote and Senate review under one card and leaves all ten reports available.
+
+## Quiet reading and catch-up
+
+Today uses the current filters. When an event you read has changed, **Since you last read** collects its changed steps in chronological order. A revision to a standalone story also counts. The launch button shows the number of events and estimated minutes. Estimates allow 180 words per minute plus a short pause between developments. With no updates, **Quiet reading** offers up to five unread events in feed order. With reading history paused it offers a selection without recording completion. Inside a sheet the same reader opens that event’s full visible sequence.
+
+Swipe left or right, use **Previous** and **Next**, or use the arrow keys on the web. The forward action becomes available when the current text has reached its end. Expand **Reliability** or **Sources** to check the reporting. The small country outlines locate Spain and Italy at national level. They do not indicate where an incident occurred.
+
+Finishing the last step completes the event even when you close the reader before the final screen. Earlier steps alone leave the event open. The session keeps its initial list. Completion skips removed and changed versions, respects paused history and preserves positions in unfinished long articles. The end screen refers to this selection.
+
+## Follow a question
+
+In a sheet, expand **Follow a question**. Choose price, start date, coverage or outcome. A report that already contains a matching quotation appears immediately. Otherwise select **Follow**. The device keeps up to 40 question choices per reader, including answered ones. Each contains the question category, story identifier and available event key. No question text or answer is saved in the synchronized profile. **Remove** clears the choice.
+
+For each development the server looks for short, direct statements in visible reporting in the five supported languages. The rules exclude social, personal, retrospective and context-only material, skip uncertain wording and withhold conflicting amounts. The device checks the quotation against the current source text and lists it in **My questions** with the outlet, date and available link. A late reprint keeps the first appearance time of its step. An answer leaves the waiting list automatically. If the quotation disappears, the device reevaluates the question using the remaining evidence. A missing event can still be removed.
+
+These are language heuristics. They can miss answers, match a quotation about another detail or miss a disagreement. A quotation records what a publisher said. Inspect the cited report to assess its meaning. This feature runs on edition updates, uses no model requests and sends no separate notification.
 
 ## Evidence behind the number
 

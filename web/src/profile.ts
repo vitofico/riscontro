@@ -34,7 +34,17 @@ type Signal = { score: number; at: number };
 type Cursor = { at: number; version: number; date: string; ids: string[] };
 export type FollowRule = { until?: string; confirm?: boolean };
 export type Correction = "wrongCountry" | "duplicate" | "fewerVideos";
+export const questionKinds = ["price","start","scope","outcome"] as const;
+export type QuestionKind = typeof questionKinds[number];
+export type Question = {id:string; event?:string; kind:QuestionKind};
+export function validQuestions(value:unknown): Question[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(q => q && questionKinds.includes(q.kind) && typeof q.id === "string" && q.id &&
+    q.id.length <= 256 && (q.event === undefined || typeof q.event === "string" && q.event.length <= 512))
+    .slice(0,40).map(({id,event,kind})=>({id,event,kind}));
+}
 export type Profile = {
+  questions?: Question[];
   rules?: Record<string, FollowRule>;
   soften?: boolean;
   savedDays?: Record<string,string>;
@@ -569,7 +579,7 @@ function localChoices(raw: string | null) {
     const savedVersions=Object.fromEntries(Object.entries(saved.savedVersions??{}).filter(([id,value])=>
       Object.hasOwn(savedDays,id)&&typeof value==="number"&&Number.isSafeInteger(value)&&value>=0
     )) as Record<string,number>;
-    return { positions:positions(saved.positions), soften: saved.soften === true, corrections, exports, savedDays, savedVersions };
+    return { questions: validQuestions(saved.questions), positions:positions(saved.positions), soften: saved.soften === true, corrections, exports, savedDays, savedVersions };
   } catch {
     return {};
   }
@@ -637,6 +647,7 @@ export function mergeGuest(before: Profile, mine: Profile, theirs: Profile): Pro
     signals: learned((p) => p.signals),
     positions: learned((p) => p.positions),
     corrections: learned((p) => p.corrections),
+    questions: sameValue(mine.questions, before.questions) ? theirs.questions : mine.questions,
     soften: mine.soften === before.soften ? theirs.soften : mine.soften,
     exports: mergeRecords(before.exports, mine.exports, theirs.exports),
     savedDays: mergeRecords(before.savedDays, mine.savedDays, theirs.savedDays),
@@ -695,6 +706,7 @@ export function useProfile(account?: AccountSync) {
         localStorage.setItem(
           localChoicesKey(account.id),
           JSON.stringify({
+            questions: profile.questions,
             positions: profile.positions,
             soften: profile.soften,
             corrections: profile.corrections,

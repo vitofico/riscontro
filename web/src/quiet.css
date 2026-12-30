@@ -1,0 +1,90 @@
+.quiet-entry {
+  display:flex;
+  align-items:center;
+  gap:1rem;
+  background:var(--mint);
+  color:var(--green);
+  width:100%;
+  text-align:start;
+  padding:.9rem 1rem;
+  margin:.25rem 0 1rem;
+  border-radius:.6rem;
+}
+.quiet-entry span {flex:1}
+.quiet-entry strong {display:block;font:650 1.24rem/1.2 var(--serif)}
+.quiet-entry small {color:var(--ink);font-size:.87rem}
+.quiet-tools {display:flex;align-items:baseline;gap:0 1.25rem;flex-wrap:wrap}
+.quiet-tools>button,.question-list button,.question-list summary,.quiet-sources summary {
+  font-weight:700;
+  font-size:.95rem;
+  line-height:1.4;
+  color:var(--green);
+  text-align:start;
+  padding:.72rem 0;
+  min-height:44px;
+  cursor:pointer;
+}
+details.question-list {padding:0;margin:0;max-width:100%;overflow-wrap:anywhere}
+.question-list[open] {width:100%;padding-bottom:.75rem}
+.question-list summary span {display:inline-block;background:var(--mint);padding:.2rem .5rem;margin-inline-start:.6rem;border-radius:.3rem}
+.question-list>div {border-top:1px solid var(--rule);padding:.9rem 0 .45rem}
+.question-list>div>* {display:block}
+.question-list>div>strong {font:600 1.18rem/1.4 var(--serif);margin-bottom:.3rem}
+.question-list blockquote {margin:.75rem 0;padding-left:.9rem;border-left:2px solid var(--green);font:500 1.1rem/1.45 var(--serif)}
+.question-list>p,.question-list small {font:inherit;font-size:.92rem;line-height:1.5;color:var(--fade);margin:0 0 .55rem}
+.question-list button {text-decoration:underline;text-underline-offset:.18rem}
+.question-list a,.quiet-sources a {color:var(--green);font-weight:650}
+html:has(.quiet-reader[open]) {overflow:hidden}
+dialog.quiet-reader {
+  position:fixed;inset:0;
+  margin:auto;
+  border-radius:0;
+  padding:0;
+  width:100%;height:100%;
+  max-width:none;max-height:100dvh;
+  overflow:hidden;
+  color:var(--ink);
+  background:var(--paper);
+}
+.quiet-page {
+  display:flex;
+  flex-direction:column;
+  max-width:42rem;height:100%;
+  margin:auto;
+  padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  overflow-wrap:anywhere;
+}
+.quiet-page>* {padding-inline:clamp(1.15rem,5vw,2rem)}
+.quiet-bar,.quiet-nav {display:flex;align-items:center;justify-content:space-between;gap:.6rem}
+.quiet-bar {padding-top:.4rem;font-weight:700;color:var(--green)}
+.quiet-page button {display:inline-flex;align-items:center;justify-content:center;gap:.5rem;font-weight:650;min-height:44px;min-width:44px}
+.quiet-bar button {margin-right:-.5rem}
+.quiet-count {color:var(--fade);font-weight:550;font-size:.88rem}
+.quiet-count div {height:3px;margin:.7rem 0 1rem;background:var(--rule)}
+.quiet-count i {display:block;height:100%;border-radius:0;background:var(--green)}
+.quiet-scroll {flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y pinch-zoom;outline:none}
+.quiet-body {padding:0 0 1.4rem}
+.quiet-art {display:block;width:100%;margin-bottom:1.35rem;border-radius:.45rem}
+.quiet-meta {font-size:.78rem;line-height:1.55;letter-spacing:.065em;font-weight:700;text-transform:uppercase;color:var(--green)}
+.quiet-page h2 {font:630 clamp(1.9rem,7vw,2.7rem)/1.12 var(--serif);margin:.82rem 0 1.2rem;letter-spacing:-.025em;text-wrap:pretty}
+.quiet-body .quiet-text {font:inherit;font-size:calc(1.18rem * var(--reading-scale,1));line-height:1.72;white-space:pre-line}
+.quiet-body>small {display:block;font-weight:650;color:var(--green);margin-bottom:.5rem}
+.quiet-body hr {height:1px;margin:1.15rem 0 .5rem;border:0;background:var(--rule)}
+.quiet-body .story-evidence {display:block;margin:0}
+.quiet-sources>div {border-top:1px solid var(--rule);padding:1rem 0}
+.quiet-sources p {line-height:1.6;margin-top:.4rem}
+.quiet-nav {border-top:1px solid var(--rule);padding-block:.75rem}
+.quiet-nav button:first-child {color:var(--green)}
+.quiet-nav button:last-child,.quiet-finish button {background:var(--green);color:var(--on-accent);padding:.5rem 1.15rem;border-radius:1.6rem}
+.quiet-page button:disabled {opacity:.5;cursor:default}
+.quiet-finish {padding-top:8vh;text-align:center;line-height:1.55}
+.quiet-finish>svg:not(.quiet-art) {color:var(--green)}
+.quiet-finish button {margin-top:1.4rem}
+@media (max-height:480px) {
+  .quiet-art {display:none}
+  .quiet-count div {margin:.25rem 0 .6rem}
+  .quiet-nav {padding-block:.2rem}
+}
+@media (hover:hover) {
+  .quiet-entry:hover,.quiet-tools>button:hover,.quiet-page button:enabled:hover {text-decoration:underline;text-underline-offset:.22em}
+}

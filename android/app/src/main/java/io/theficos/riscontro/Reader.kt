@@ -504,6 +504,12 @@ internal class Reader(
         scheduleEdits()
     }
 
+    fun question(session:String?, q:FollowedQuestion, enabled:Boolean) = action(foreground = false) {
+        if (session == null || data.session?.id != session) return@action
+        val next = data.withQuestion(q, enabled)
+        if (next != data) persist(next)
+    }
+
     fun skipped(session: String?, ids: Set<String>) = action(foreground = false) {
         if (session == null || data.session?.id != session) return@action
         val learned = data.learnFromSkips(ids, System.currentTimeMillis())

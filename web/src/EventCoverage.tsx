@@ -4,7 +4,7 @@ import { lastRead, type Profile } from "./profile";
 import { editionCopy } from "./editionCopy";
 import { unfinished } from "./progress";
 
-type Coverage = {
+export type Coverage = {
   lead: Story;
   members: Story[];
   developments: Story[];

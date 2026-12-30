@@ -74,7 +74,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     showNavigation: (Boolean) -> Unit, advance: (String) -> Unit,
     research: StoryResearch = remember(screen.snapshot.session?.id, story.id, story.version,
         screen.snapshot.editionLanguage) { StoryResearch() },
-    open: (String) -> Unit) {
+    open: (String) -> Unit, quiet: ((QuietPlan) -> Unit)? = null) {
     val snapshot = screen.snapshot
     val profile = snapshot.profile
     val edition = snapshot.edition ?: return
@@ -243,6 +243,12 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             }
             if (!lookup) {
                 InsightLine(story, profile, edition.events, true)
+                if (!archived && quiet != null) {
+                    TextButton({
+                        quiet(quietPlan(listOf(story),coverageIndex(edition.events,profile),profile,single = true))
+                    }) { Text(EditionLabels(snapshot.editionLanguage)("quiet")) }
+                    Questions(reader, snapshot, story)
+                }
                 if (!profile.paused && story.lastCursor(profile)?.version == story.readingVersion) {
                     TextButton({
                         undone = true

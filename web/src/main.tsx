@@ -1,3 +1,5 @@
+import { QuietReader, QuietEntry, Questions } from "./QuietReader";
+import { readingPlan, finishPart, type ReadingPlan } from "./quiet";
 import { EventGraph } from "./EventGraph";
 import { InsightLine, todayRows } from "./Today";
 import { deskCopy } from "./deskCopy";
@@ -260,6 +262,8 @@ function App({ access }: { access: Access }) {
   const filtersButton = useRef<HTMLButtonElement>(null);
   const [resetCount, resetConversations] = useState(0);
   const sessionKey = JSON.stringify([account?.id, lang, profile.paused, profile.clearAt, profile.retention, edition?.sources?.muted, resetCount]);
+  const [sessionPlan,startQuiet] = useState<{key:string; plan:ReadingPlan}>();
+  const quiet = sessionPlan?.key === sessionKey ? sessionPlan.plan : undefined;
   const conversations = useMemo(() => new Map<string, ReadingTurn[]>(), [sessionKey]);
   const drafts = useMemo(() => new Map<string, string>(), [sessionKey]);
   const [moreStory, setMoreStory] = useState("");
@@ -587,6 +591,15 @@ function App({ access }: { access: Access }) {
     );
   useEffect(() => setLimit(40), [lang, country, scope, query, multiOnly, refinements]);
   const cards = feed.slice(0, limit);
+  const visibleEvents = useMemo(()=> profile.soften ? events.filter(s=>!sensitive(s)) : events, [profile.soften,events]);
+  const questionProps = {lang,events:visibleEvents,saved:profile.questions ?? [],
+    update:(questions:NonNullable<typeof profile.questions>)=>patch({questions})};
+  const plan = useMemo(()=> {
+    if (!grouping || detail) return undefined;
+    const rows = profile.soften ? feed.filter(s=>!sensitive(s) &&
+      !(s.episode && grouped.get(s.episode.key)?.members.some(sensitive))) : feed;
+    return readingPlan(rows,grouped,profile);
+  },[grouping,detail,feed,grouped,profile]);
   // Marking an item read can reorder Recent or remove it from Unread.
   // Keep the entry sequence until the reader returns to the live list.
   const [sequence, setSequence] = useState<string[]>([]);
@@ -597,7 +610,7 @@ function App({ access }: { access: Access }) {
   const order = readingOrder.length ? readingOrder : feed.map(item => item.id);
   const position = story ? order.indexOf(story.id) : -1;
   useImpressions(daily ? feed : cards, pass, daily && !detail ? "front" : "list");
-  useReading(detail && !missing && !profile.paused ? story : undefined, engage);
+  useReading(!quiet && detail && !missing && !profile.paused ? story : undefined, engage);
   const remembered = useRef(new WeakMap<ReadingTurn,number>());
   // Freeze membership for the visit. A refresh during reading must not clear a later step.
   const readingSnapshot = useRef<{key:string, rows:Story[], undone?:boolean}>({key:"",rows:[]});
@@ -606,7 +619,7 @@ function App({ access }: { access: Access }) {
     readingSnapshot.current = {key:visit, rows:activeGroup?.members ??
       (!live && story ? events.filter(s=>story.timeline.includes(s.id)) : [])};
   useProgress(detail && !missing && !profile.paused ? story : undefined,
-    !!(readingSnapshot.current.undone || busy || panel || settings || manage || citation || tab!=="compare" || moreStory), (item,pos)=>{
+    !!(quiet || readingSnapshot.current.undone || busy || panel || settings || manage || citation || tab!=="compare" || moreStory), (item,pos)=>{
       const turns = conversations.get(JSON.stringify([item.id,item.version]));
       const turn = turns?.at(-1);
       if (pos?.article && turn) remembered.current.set(turn,pos.at);
@@ -709,6 +722,7 @@ function App({ access }: { access: Access }) {
   }
   useEffect(() => {
     function back() {
+      startQuiet(undefined);
       setSelectedClaim(undefined);
       setMoreStory("");
       select(linkId());
@@ -887,7 +901,7 @@ function App({ access }: { access: Access }) {
   // The reader came back with something open. Refresh once that is closed.
   useEffect(() => {
     if (overdue.current) revisit.current();
-  }, [detail, panel, settings, manage, busy]);
+  }, [detail, panel, settings, manage, busy, quiet]);
   function choose(id: string) {
     const item = events.find((e) => e.id === id);
     if (!item) return;
@@ -1122,6 +1136,8 @@ function App({ access }: { access: Access }) {
       onBudget={budget=>setEdition(old=>old && {...old,budget})}/>;
   return (
     <>
+      {quiet && <QuietReader plan={quiet} lang={lang} close={()=>startQuiet(undefined)}
+        complete={part=>setProfile(p=>finishPart(part,events,p))}/>}
       <a
         className="skip-reader"
         href="#reading"
@@ -1552,6 +1568,10 @@ function App({ access }: { access: Access }) {
                   {listLabel}
                 </CollectionHeading>
               </div>
+              {plan && <>
+                <QuietEntry plan={plan} lang={lang} start={()=>startQuiet({key:sessionKey,plan})}/>
+                <Questions {...questionProps}/>
+              </>}
               {scope === "updates" && feed.length > 0 && (
                 <div className="brief-note">
                   <small>
@@ -1771,6 +1791,11 @@ function App({ access }: { access: Access }) {
                   </p>
                 )}
                 {detail && <InsightLine story={story} members={activeGroup?.members} lang={lang} profile={profile} detail/>}
+                {detail && !(profile.soften && activeGroup?.members.some(sensitive)) &&
+                  <div className="quiet-tools">
+                    <button onClick={()=>startQuiet({key:sessionKey,plan:readingPlan([story],allGroups,profile,true)})}>{ux("quiet")}</button>
+                    <Questions key={story.id} {...questionProps} story={story}/>
+                  </div>}
                 {detail && !profile.paused && readingState(profile,story)==="read" &&
                   <button onClick={()=>{
                     readingSnapshot.current.undone=true;

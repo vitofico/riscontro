@@ -19,6 +19,8 @@ pub struct Insight {
     #[serde(skip_serializing_if = "Option::is_none")]
     brief: Option<Brief>,
     check: verification::Check,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    answers: Vec<verification::questions::Answer>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -212,6 +214,7 @@ pub async fn present(db: &Database, events: &mut [Event], lang: &str) {
         {
             pending.push((key, group.clone()));
         }
+        let answers = verification::questions::extract(&rows, lang);
         let checks: Vec<_> = group
             .iter()
             .map(|&i| {
@@ -226,6 +229,11 @@ pub async fn present(db: &Database, events: &mut [Event], lang: &str) {
             e.insight = Some(Insight {
                 impact: impact(e).into(),
                 brief: None,
+                answers: if matches!(check.status.as_str(), "correction" | "conflict") {
+                    Vec::new()
+                } else {
+                    answers.clone()
+                },
                 check,
             });
         }

@@ -39,7 +39,9 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 @Serializable data class FactProof(val source: String, val passage: String, val basis: String, val translated: Boolean = false)
 @Serializable data class ReadingSection(val kind: String, val title: String, val claims: List<Claim>)
 @Serializable data class FeedBrief(val summary: String, val sources: List<String>, val impact: String)
-@Serializable data class Insight(val impact: String, val check: FactCheck, val brief: FeedBrief? = null)
+@Serializable data class QuestionAnswer(val kind: String, val source: String, val quote: String)
+@Serializable data class Insight(val impact: String, val check: FactCheck, val brief: FeedBrief? = null,
+    val answers: List<QuestionAnswer> = emptyList())
 @Serializable data class Story(
     val id: String, val version: Int, val title: String, val date: String, val topic: String,
     val country: String, val sources: List<Source>, val summary: String = "",
@@ -162,7 +164,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val announced: Set<String> = emptySet(), val lastRefresh: Long = 0,
     val followSystem: Boolean? = null, val multipleFirst: Boolean = false,
     val exportedVersions: Map<String, Int> = emptyMap(),
-    val lastDownload: Long = 0, val correctionsOnly: Boolean = false
+    val lastDownload: Long = 0, val correctionsOnly: Boolean = false,
+    val questions: List<FollowedQuestion> = emptyList()
 ) {
     init { require(session == null || pending == null) }
 

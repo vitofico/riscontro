@@ -1,6 +1,7 @@
 //! Assess the lead against inspectable evidence, independently of citation count.
 //! A score describes the available support, never a probability or a publisher.
 mod acts;
+pub(crate) mod questions;
 use crate::types::{Claim, Event, Source};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};

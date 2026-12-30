@@ -80,6 +80,7 @@ export type Story = ReadingDetails & {
   read_version?: number;
   insight?: {
     impact:"safety"|"policy"|"other";
+    answers?: {kind: string; source: string; quote: string}[];
     check: FactCheck;
     brief?: { summary:string; sources:string[]; impact:string };
   };

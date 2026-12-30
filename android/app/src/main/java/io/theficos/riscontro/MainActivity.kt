@@ -559,6 +559,9 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     }
     val stories = page?.stories ?: if (tab == Section.UPDATES || tab == Section.SEARCH || tab == Section.WATCH)
         groupStories(base, coverageIndex(base, snapshot.profile), preferLatest = snapshot.edition.live) { snapshot.unfinished(it) != null } else base
+    var quiet by remember(snapshot.session?.id, snapshot.editionLanguage, snapshot.profile.paused,
+        snapshot.profile.clearAt, snapshot.edition.sources?.muted) { mutableStateOf<QuietPlan?>(null) }
+    quiet?.let { QuietReader(it,snapshot,reader) { quiet = null } }
     fun rowKey(story: Story) = if (page != null) story.episode?.key ?: story.id else story.id
     // Reading can remove a story from Unread or Updates. Keep the current
     // order while in the article, but skip items removed by a source change.
@@ -657,6 +660,15 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 }
                             }
                         }
+                        if (tab == Section.TODAY && page != null) item(key = "quiet-entry") {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                val plan = remember(stories,page.coverage,snapshot.profile) {
+                                    quietPlan(stories,page.coverage,snapshot.profile)
+                                }
+                                QuietEntry(plan,snapshot.editionLanguage) { quiet = plan }
+                                Questions(reader,snapshot)
+                            }
+                        }
                         if (tab == Section.TODAY && page?.resume != null) item {
                             ContinueStory(page.resume) {
                                 order = stories.map { it.id }
@@ -750,12 +762,12 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
             }
             if (current != null) Box(Modifier.weight(if (wide) 1.35f else 1f), contentAlignment = Alignment.TopCenter) {
                 key(current.id, current.version) {
-                    Detail(reader, screen, current, account || leads || removing, next,
+                    Detail(reader, screen, current, account || leads || removing || quiet != null, next,
                         showNavigation = { navigation = wide || it },
-                        advance = { id -> selected = id }) { id ->
-                        trail = (trail + current.id).takeLast(10)
-                        selected = id
-                    }
+                        advance = { id -> selected = id }, quiet = { quiet = it }, open = { id ->
+                            trail = (trail + current.id).takeLast(10)
+                            selected = id
+                        })
                 }
             }
         }
