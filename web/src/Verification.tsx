@@ -1,4 +1,4 @@
-import {originLink,type FactCheck,type Language,type Article} from "./data";
+import {dateLabel,originLink,type FactCheck,type Language,type Article} from "./data";
 import { SourceLink } from "./SourceLink";
 import {deskCopy} from "./deskCopy";
 import {verificationCopy} from "./verificationCopy";
@@ -9,13 +9,15 @@ export function Verification({check,sources,lang}:{check:FactCheck;sources:Artic
   const copy = deskCopy[lang];
   const levels=[t.unknown,t.one,t.two,t.three,t.four];
   const level=check.status==="scored" && check.level && levels[check.level] ? check.level : 0;
-  const n = check.level && check.level>=1 && check.level<=5 ? check.level : 0;
-  const label=feed ? copy.reliability+" · "+(n ? n+"/5" : copy.unrated) : level ? levels[level]+" · "+level+"/4" :
+  const n = (check.status==="scored" || check.status==="documented") &&
+    check.level && Number.isInteger(check.level) && check.level>=1 && check.level<=5 ? check.level : 0;
+  const label=level ? levels[level]+" · "+level+"/4" :
     check.status==="documented" ? t.documented : check.status==="conflict" ? t.conflict :
     check.status==="correction" ? t.correction : t.unknown;
   return <>
     <details className="reading-section verification">
-      <summary>{label}</summary>
+      <summary>{feed ? <span className="reliability-label">{copy.reliability}{" "}
+        <b data-rated={!!n}>{n ? n+"/5" : copy.unrated}</b></span> : label}</summary>
       <strong>{check.fact}</strong>
       {feed && n>0 && <p>{[t.why1,copy.separate,t.why2,t.why3,t.why4][n-1]}</p>}
       {feed && (check.status==="conflict" || check.status==="correction") && <p>{t[check.status]}</p>}
@@ -29,7 +31,7 @@ export function Verification({check,sources,lang}:{check:FactCheck;sources:Artic
         return <p key={proof.source}>{url ? <SourceLink href={url} lang={lang} source={source}/> : source.outlet}
           {" · "}{basis}{proof.translated && " · "+t.translated}<br/>{proof.passage}</p>;
       })}
-      <small>{feed ? copy.through+" "+check.checked_at : check.checked_at.slice(0,16).replace("T"," ")+" UTC"}</small>
+      <small>{feed ? copy.through+" "+dateLabel(check.checked_at, lang) : check.checked_at.slice(0,16).replace("T"," ")+" UTC"}</small>
     </details>
     {check.detail && <p><small>{t.detail} · {check.detail}</small></p>}
   </>;

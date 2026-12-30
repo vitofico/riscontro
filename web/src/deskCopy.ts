@@ -1,5 +1,9 @@
 export const deskCopy = {
   "en": {
+    "reading": "Reading now",
+    "newest": "Latest",
+    "fresh": "New since your last visit",
+    "unknown": "Origin unknown",
     "top": "Top stories",
     "latest": "Latest developments",
     "safety": "High impact · Public safety",
@@ -18,6 +22,10 @@ export const deskCopy = {
     "origins": "Reporting origins"
   },
   "it": {
+    "reading": "In lettura",
+    "newest": "Ultimo sviluppo",
+    "fresh": "Novità dalla tua ultima visita",
+    "unknown": "Origine sconosciuta",
     "top": "In primo piano",
     "latest": "Ultimi sviluppi",
     "safety": "Impatto alto · Sicurezza",
@@ -36,6 +44,10 @@ export const deskCopy = {
     "origins": "Origini dei resoconti"
   },
   "es": {
+    "reading": "En lectura",
+    "newest": "Última novedad",
+    "fresh": "Desde tu última visita",
+    "unknown": "Origen desconocido",
     "top": "Noticias destacadas",
     "latest": "Últimas novedades",
     "safety": "Impacto alto · Seguridad",
@@ -54,6 +66,10 @@ export const deskCopy = {
     "origins": "Orígenes de los informes"
   },
   "fr": {
+    "reading": "En lecture",
+    "newest": "Dernière évolution",
+    "fresh": "Depuis votre dernière visite",
+    "unknown": "Origine inconnue",
     "top": "À la une",
     "latest": "Derniers développements",
     "safety": "Impact élevé · Sécurité",
@@ -72,6 +88,10 @@ export const deskCopy = {
     "origins": "Origines des récits"
   },
   "de": {
+    "reading": "Aktuelle Ansicht",
+    "newest": "Neuester Stand",
+    "fresh": "Seit dem letzten Besuch",
+    "unknown": "Herkunft unbekannt",
     "top": "Topmeldungen",
     "latest": "Neueste Entwicklungen",
     "safety": "Hohe Tragweite · Sicherheit",

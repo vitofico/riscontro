@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { checkEventReader } from "./check-event-reader.mjs";
 import { preview } from "vite";
 import { readFile } from "node:fs/promises";
 import { strict as assert } from "node:assert";
@@ -12,6 +13,7 @@ try {
   browser = await chromium.launch({
     channel: process.env.CHROME_CHANNEL || "chrome",
   });
+  await checkEventReader(browser, server.resolvedUrls.local[0]);
   for (const [width, lang] of [
     [1280, "it"],
     [390, "en"],

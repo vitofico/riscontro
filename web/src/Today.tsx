@@ -1,4 +1,4 @@
-import {originLink,published,type Language,type Story} from "./data";
+import {originLink,developmentTime,type Language,type Story} from "./data";
 import {activeThread,type Profile} from "./profile";
 import {matchWatch} from "./watch";
 import {deskCopy} from "./deskCopy";
@@ -13,11 +13,10 @@ export function todayRows(rows:Story[], groups:Groups, featured:boolean) {
   for (const {members} of groups.values()) {
     for (const s of members) {
       const key=JSON.stringify([s.episode?.key,s.episode?.step]);
-      const first=Date.parse(s.sources[0]?.published_at ?? "");
-      stages.set(key,Math.min(stages.get(key)??Infinity,Number.isFinite(first)?first:published(s)));
+      stages.set(key,Math.min(stages.get(key)??Infinity,developmentTime(s)));
     }
   }
-  const time=(s:Story)=>stages.get(JSON.stringify([s.episode?.key,s.episode?.step])) ?? published(s);
+  const time=(s:Story)=>stages.get(JSON.stringify([s.episode?.key,s.episode?.step])) ?? developmentTime(s);
   const recent = [...rows].sort((a,b)=>time(b)-time(a)||a.id.localeCompare(b.id));
   const top:Story[]=[];
   if (featured && recent.length) {
@@ -45,9 +44,10 @@ export function InsightLine({story,lang,profile,members,detail=false}:{
   const personal=activeThread(profile,story)?t.follows:watch?t.matched+" · "+watch:
     profile.pins.includes(story.country)?t.pinned+" · "+story.country:undefined;
   const sources=(members??[story]).flatMap(s=>s.sources);
+  const [impact,reason]=t[insight.impact].split(" · ");
   return <div className="story-evidence">
     <div className="impact-line">
-      <span data-impact={insight.impact}>{t[insight.impact]}</span>
+      <span data-impact={insight.impact}>{impact}{reason && <span className="impact-reason"> · {reason}</span>}</span>
       {personal && <span>{personal}</span>}
     </div>
     {detail && insight.brief && <div className="desk-brief">

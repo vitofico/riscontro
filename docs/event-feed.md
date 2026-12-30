@@ -31,11 +31,13 @@ flowchart TD
 
 ## How to read the graph
 
-Open **Event connections** in a sheet. The vertical line orders developments by time. Select a step to open it. Expand its branches to compare source headlines and original links. A branch describes attribution. It does not imply independent confirmation or causation. The same outlet can publish more than one report. Unknown origins stay separate without increasing the evidence assessment.
+Open **Event connections** in a sheet. The vertical line orders developments by time. A reprint keeps the time of the earliest visible report for its step. The labels identify the open step and the latest one when its time is distinct. New steps stay labelled throughout a visit while the reader catches up. Select a step to open it. Expand its branches to compare source headlines and original links. A branch describes attribution. It does not imply independent confirmation or causation. The same outlet can publish more than one report. Unknown origins stay separate without increasing the evidence assessment.
 
 The Rust matcher uses local headline concepts and optional existing vectors. Place, actor, number and stage disagreements can veto a match. Only a clear nearest multilingual candidate can use the additional semantic rule. Every member must agree. Direct, reciprocal follow-up and background links from specific event families can build a timeline. A related topic alone is insufficient. Report identities remain available for citations.
 
-Today selects up to three events from the leading day with preference for public safety and civic impact and room for distinct topics. The other events are ordered by the first report of their current development. A follow, alert or pinned country can explain personal relevance. The chronological and explicit sort options remain available. The fictional edition keeps its curated lead order.
+The matcher recognizes multilingual expressions of the same central bank decision, including equivalent changes in basis points. A different institution, a rate increase instead of a cut, or meeting minutes can separate two similar headlines. Election counts distinguish provisional results, final declarations and recounts. These rules use only the headline and incur no model call.
+
+Today selects up to three events from the leading day with preference for public safety and civic impact and room for distinct topics. The other events are ordered by the first report of their current development. A follow, alert or pinned country can explain personal relevance. Live cards and their sheets open on an unfinished step first, then an unread change, then the latest development. This order also applies after switching to chronological or other explicit sorts. A cached summary of an earlier step stays on that step. The fictional edition keeps its curated lead order. Its seven developments appear under five events. The housing example puts the proposal, vote and Senate review under one card and leaves all ten reports available.
 
 ## Evidence behind the number
 

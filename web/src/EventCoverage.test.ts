@@ -40,6 +40,7 @@ test("a well-covered event keeps its headline beside a recent development", () =
   const index = coverageIndex(rows,empty);
   expect(index.get("incident")).toMatchObject({lead:main,highlight:change});
   expect(groupStories(rows,index,empty,false)).toEqual([main]);
+  expect(groupStories(rows,index,empty,false,true)).toEqual([change]);
   expect(groupStories(rows,coverageIndex(rows,profile),profile,false)).toEqual([change]);
   const late = {...profile,read:{a:{...profile.read.a,at:Date.parse(date+"T14:00:00Z")}}};
   expect(coverageIndex(rows,late).get("incident")?.highlight).toBe(change);
@@ -69,6 +70,12 @@ test("late repeats and secondary sources cannot reorder developments",()=>{
   const padded={...first,sources:[...first.sources,...report("new","strike","16").sources]};
   const rows=[padded,early,latest,repeat];
   const index=coverageIndex(rows,profile);
+  const nodes=graphNodes(padded,rows);
+  expect(nodes.map(n=>n.lead.id)).toEqual(["a","e","f"]);
+  expect(nodes[0].at).toBe(Date.parse(date+"T09:00:00Z"));
+  const current=graphNodes(repeat,rows)[1];
+  expect(current.lead.id).toBe("g");
+  expect(current.at).toBe(Date.parse(date+"T11:00:00Z"));
   expect(index.get("incident")).toMatchObject({lead:padded,highlight:latest,updates:[latest,repeat]});
   expect(index.get("incident")?.members).toEqual([padded,repeat,latest,early]);
   expect(groupStories(rows,index,profile,true)).toEqual([latest]);
@@ -107,4 +114,18 @@ test("top selection does not repeat below and wires cannot promote a stage",()=>
   const ordered=todayRows(rows,coverageIndex([...rows,first],empty),true);
   expect(ordered.count).toBe(3);
   expect(ordered.rows.map(s=>s.id)).toEqual(["last","second","third","mid","b"]);
+});
+
+test("shared agency credits, untranslated copies and unknown origins remain inspectable",()=>{
+  const base=first.sources[0];
+  const story={...first,sources:[
+    {...base,id:"x",joint_agencies:["Wire A","Wire B"]},
+    {...base,id:"y",joint_agencies:["Wire B","Wire A"]},
+    {...base,id:"z",origin:"unknown"},{...base,id:"q",origin:""},
+    {...base,id:"context",context_only:true},
+  ]};
+  const graph=graphNodes(story,[{...repeat,sources:[story.sources[0]]}]);
+  expect(graph[0].reports).toBe(4);
+  expect(graph[0].chains.size).toBe(3);
+  expect([...graph[0].chains.values()][0].map(s=>s.id)).toEqual(["x","y"]);
 });

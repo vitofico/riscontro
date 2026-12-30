@@ -5,7 +5,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import java.time.Instant
 
 /** A later reprint never promotes the whole story. Personal interests only
  * supply the separate reason below the headline. */
@@ -13,13 +12,11 @@ internal fun todayRows(rows: List<Story>, groups: Map<String,Coverage>): Pair<Li
     val times = mutableMapOf<Pair<String,String>,Long>()
     for (group in groups.values) for (story in group.members) {
         val ep = story.episode ?: continue
-        val time = story.sources.firstOrNull()?.published_at?.let {
-            runCatching { Instant.parse(it).toEpochMilli() }.getOrNull()
-        } ?: story.publicationMillis()
+        val time = story.developmentTime()
         val key = ep.key to ep.step
         times[key] = minOf(times[key] ?: Long.MAX_VALUE, time)
     }
-    fun time(s: Story) = s.episode?.let { times[it.key to it.step] } ?: s.publicationMillis()
+    fun time(s: Story) = s.episode?.let { times[it.key to it.step] } ?: s.developmentTime()
     val recent = rows.sortedWith(compareByDescending<Story> { time(it) }.thenBy { it.id })
     val day = recent.firstOrNull()?.date ?: return emptyList<Story>() to 0
     val pool = recent.filter { it.date == day }.sortedByDescending {
@@ -57,7 +54,7 @@ internal fun InsightLine(story: Story, profile: Profile, members: List<Story>, d
         Text(listOfNotNull(impact, personal).joinToString("  ·  "),
             color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
         if (brief != null) {
-            Text(tr(R.string.desk_summary) + " · " + brief.summary,
+            if (!detail) Text(tr(R.string.desk_summary) + " · " + brief.summary,
                 modifier = Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyLarge)
             if (detail) brief.sources.mapNotNull { refs[it] }.forEach { OriginalLink(it, byline = true) }
         }

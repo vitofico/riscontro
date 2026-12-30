@@ -221,6 +221,14 @@ export function published(story: Story) {
     ? Math.max(...stamps)
     : Date.parse(story.date + "T00:00:00");
 }
+// A secondary report, translation or refreshed wire cannot move a step.
+export function developmentTime(story: Story) {
+  const lead = story.sources[0];
+  const stamp = lead && !lead.update_only && !lead.retrospective && lead.date === story.date
+    ? Date.parse(lead.published_at ?? "") : NaN;
+  return Number.isFinite(stamp) ? stamp : Date.parse(story.date + "T00:00:00");
+}
+
 export function storyDay(story: Story) {
   return calendarDay(published(story));
 }

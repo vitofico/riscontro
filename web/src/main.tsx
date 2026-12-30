@@ -420,12 +420,9 @@ function App({ access }: { access: Access }) {
   const grouped = useMemo(() => coverageIndex(eventList ? matchingReports : [],profile),[eventList,matchingReports,profile]);
   const allGroups = useMemo(() => coverageIndex(detail ? events : [],profile),[detail,events,profile]);
   const baseFeed = eventList ? groupStories(matchingReports,grouped,profile,
-    scope === "updates" || scope === "all" && refinements.unread) : matchingReports;
+    scope === "updates" || scope === "all" && refinements.unread, edition?.live === true) : matchingReports;
   const editionRows = grouping && !sorted && !profile.chronological && baseFeed.some(s=>s.insight)
-    ? !edition?.live ? {rows:baseFeed, count:Math.min(3,baseFeed.length)} : todayRows(baseFeed.map(row=>{
-      const group = row.episode && grouped.get(row.episode.key);
-      return group && !unfinished(profile,row) ? group.updates[0] ?? group.developments[0] ?? row : row;
-    }),grouped,true) : undefined;
+    ? !edition?.live ? {rows:baseFeed, count:Math.min(3,baseFeed.length)} : todayRows(baseFeed,grouped,true) : undefined;
   const feed=useMemo(()=>{
     if (editionRows) return editionRows.rows;
     if(!relevance||!query.trim())return baseFeed;
@@ -1596,9 +1593,9 @@ function App({ access }: { access: Access }) {
               <ol className="reader-list" role="list">
                 {cards.map((e, index) => {
                   const group = e.episode && grouped.get(e.episode.key);
-                  const headline = editionRows ? e : group?.lead ?? e;
+                  const headline = live || editionRows ? e : group?.lead ?? e;
                   const extra = headline !== e ? e : group?.highlight?.id !== e.id ? group?.highlight : undefined;
-                  const showExtra = extra && !(live && profile.soften && sensitive(extra));
+                  const showExtra = extra && !headline.insight?.brief && !(live && profile.soften && sensitive(extra));
                   const hideHeadline = live && profile.soften && (sensitive(headline) || sensitive(e));
                   const state = !group || unfinished(profile,e) ? readingState(profile,e)
                     : group.caughtUp ? "read" : group.updates.length ? "updated" : undefined;
@@ -1659,7 +1656,8 @@ function App({ access }: { access: Access }) {
                         </strong>
                         {showExtra && !hideHeadline &&
                           <span className="card-excerpt" id={"card-extra-" + index}>
-                            {extra.episode?.rank === 1 && <span className="episode-step">{ux("developments")} · </span>}
+                            {extra.episode?.rank === 1 && <span className="episode-step">
+                              {group?.developments[0]?.id===extra.id ? deskCopy[lang].newest : ux("developments")} · </span>}
                             <span lang={extra.display_lang || extra.sources[0]?.lang}>{extra.title}</span>
                           </span>}
                         {headline.insight?.brief && !hideHeadline &&
@@ -1758,10 +1756,10 @@ function App({ access }: { access: Access }) {
                       {settingsText(lang)("translated")} · {languages[lang]}
                     </small>
                   )}
-                {live && !summary && !extract && (
+                {live && !story.insight?.brief && !summary && !extract && (
                   <small>{settingsText(lang)("noExcerpt")}</small>
                 )}
-                {(summary || extract) && (
+                {!(detail && story.insight?.brief) && (summary || extract) && (
                   <p
                     className="dek"
                     data-passage={storyPassage(summary || extract || "")}
@@ -1783,7 +1781,8 @@ function App({ access }: { access: Access }) {
                       return {read};
                     });
                   }}>{deskCopy[lang].unread}</button>}
-                {detail && <EventGraph key={"connections-"+story.id} story={story} events={profile.soften ? events.filter(s=>!sensitive(s)) : events} lang={lang} open={choose}/>}
+                {detail && <EventGraph key={JSON.stringify(["connections",story.id,profile.clearAt,profile.paused,profile.retention])}
+                  updates={activeGroup?.updates} story={story} events={profile.soften ? events.filter(s=>!sensitive(s)) : events} lang={lang} open={choose}/>}
                 {activeGroup && !(profile.soften && activeGroup.members.some(sensitive)) &&
                   <EventCoverage key={JSON.stringify([story.id,profile.clearAt,profile.paused,profile.retention])} group={activeGroup} current={story} lang={lang} open={choose}/>}
                 {detail && !profile.paused && earlier && earlier.version !== (story.read_version ?? story.version) &&

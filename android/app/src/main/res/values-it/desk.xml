@@ -15,4 +15,8 @@
     <string name="desk_unread">Segna da leggere</string>
     <string name="desk_graph">Collegamenti dell’evento</string>
     <string name="desk_origins">Origini dei resoconti</string>
+    <string name="desk_reading">In lettura</string>
+    <string name="desk_newest">Ultimo sviluppo</string>
+    <string name="desk_fresh">Novità dalla tua ultima visita</string>
+    <string name="desk_unknown">Origine sconosciuta</string>
 </resources>

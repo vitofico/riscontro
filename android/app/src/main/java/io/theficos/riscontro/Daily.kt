@@ -19,6 +19,16 @@ internal fun Story.publicationMillis() =
             LocalDate.parse(date).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
         }.getOrDefault(Long.MIN_VALUE)
 
+// Match the graph and Today even when a wire or translation arrives later.
+internal fun Story.developmentTime(): Long {
+    val lead = sources.firstOrNull()
+    if (lead != null && !lead.update_only && !lead.retrospective && lead.date == date && lead.published_at.isNotBlank()) {
+        runCatching { Instant.parse(lead.published_at).toEpochMilli() }.getOrNull()?.let { return it }
+    }
+    return runCatching { LocalDate.parse(date).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() }
+        .getOrDefault(Long.MIN_VALUE)
+}
+
 // Sort selectors run on every comparison, so parse each publication time once.
 internal fun List<Story>.newestFirst() =
     map { it to it.publicationMillis() }.sortedByDescending { it.second }.map { it.first }

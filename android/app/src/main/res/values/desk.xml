@@ -15,4 +15,8 @@
     <string name="desk_unread">Mark unread</string>
     <string name="desk_graph">Event connections</string>
     <string name="desk_origins">Reporting origins</string>
+    <string name="desk_reading">Reading now</string>
+    <string name="desk_newest">Latest</string>
+    <string name="desk_fresh">New since your last visit</string>
+    <string name="desk_unknown">Origin unknown</string>
 </resources>

@@ -558,7 +558,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
         if (tab == Section.TODAY) snapshot.frontPage(base, refinements, dismissed) else null
     }
     val stories = page?.stories ?: if (tab == Section.UPDATES || tab == Section.SEARCH || tab == Section.WATCH)
-        groupStories(base, coverageIndex(base, snapshot.profile)) { snapshot.unfinished(it) != null } else base
+        groupStories(base, coverageIndex(base, snapshot.profile), preferLatest = snapshot.edition.live) { snapshot.unfinished(it) != null } else base
     fun rowKey(story: Story) = if (page != null) story.episode?.key ?: story.id else story.id
     // Reading can remove a story from Unread or Updates. Keep the current
     // order while in the article, but skip items removed by a source change.
@@ -720,7 +720,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     Text(tr(R.string.matches_watch, it), style = MaterialTheme.typography.labelMedium)
                                 }
                                 val display = story.readingLanguage(snapshot.editionLanguage, snapshot.edition.live)
-                                val headline = if (page != null && page.featured > 0) story else group?.lead ?: story
+                                val headline = if (snapshot.edition.live || (page != null && page.featured > 0)) story else group?.lead ?: story
                                 Text(passage(headline.title, headline.readingLanguage(snapshot.editionLanguage, snapshot.edition.live)), Modifier.semantics { heading() },
                                     color = if (finished) colors.onSurfaceVariant else colors.onSurface,
                                     style = when {
@@ -729,8 +729,10 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                         else -> MaterialTheme.typography.headlineSmall
                                     })
                                 val extra = if (headline.id != story.id) story else group?.highlight?.takeUnless { it.id == headline.id }
-                                if (extra != null) {
-                                    if (extra.episode?.rank == 1) Text(EditionLabels(snapshot.editionLanguage)("developments"),
+                                if (extra != null && headline.insight?.brief == null) {
+                                    if (extra.episode?.rank == 1) Text(
+                                        if (group?.developments?.firstOrNull()?.id == extra.id) tr(R.string.desk_newest)
+                                        else EditionLabels(snapshot.editionLanguage)("developments"),
                                         style = MaterialTheme.typography.labelMedium, color = colors.primary)
                                     Text(passage(extra.title, extra.readingLanguage(snapshot.editionLanguage, snapshot.edition.live)), style = MaterialTheme.typography.bodyLarge,
                                         color = colors.onSurface, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)

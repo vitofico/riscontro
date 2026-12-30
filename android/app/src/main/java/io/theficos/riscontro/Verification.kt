@@ -34,14 +34,20 @@ internal fun localTime(raw: String, locale: Locale, zone: ZoneId): String? = run
 internal fun VerificationLine(check: FactCheck, references: Map<String, Source>) {
     var open by remember(check) { mutableStateOf(false) }
     val feed = check.revision == 2
-    val score = check.level?.takeIf { if (feed) it in 1..5 else check.status == "scored" && it in 1..4 }
-    val label = if (feed) tr(R.string.desk_reliability) + " · " +
-        (score?.let { "$it/5" } ?: tr(R.string.desk_unrated)) else tr(check.labelId()) + (score?.let { " · $it/4" } ?: "")
+    val score = check.level?.takeIf { if (feed) it in 1..5 && (check.status == "scored" || check.status == "documented") else check.status == "scored" && it in 1..4 }
     val style = MaterialTheme.typography.bodyMedium
     Column {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton({ open = !open }, Modifier.expandedState(open), contentPadding = PaddingValues(0.dp)) {
-                Text(label)
+                if (feed) {
+                    Text(tr(R.string.desk_reliability))
+                    Spacer(Modifier.width(8.dp))
+                    Surface(shape = MaterialTheme.shapes.small,
+                        color = if (score == null) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primary) {
+                        Text(score?.let { "$it/5" } ?: tr(R.string.desk_unrated),
+                            Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelLarge)
+                    }
+                } else Text(tr(check.labelId()) + (score?.let { " · $it/4" } ?: ""))
                 Spacer(Modifier.width(6.dp))
                 DisclosureMark(open)
             }
@@ -75,7 +81,7 @@ internal fun VerificationLine(check: FactCheck, references: Map<String, Source>)
                     style = MaterialTheme.typography.labelMedium)
                 Text(proof.passage, style = style)
             }
-            if (feed) Text(tr(R.string.desk_through) + " " + check.checked_at, style = MaterialTheme.typography.labelSmall)
+            if (feed) Text(tr(R.string.desk_through) + " " + displayDay(check.checked_at), style = MaterialTheme.typography.labelSmall)
             val locale = LocalReaderResources.current.configuration.locales[0]
             localTime(check.checked_at, locale, ZoneId.systemDefault())?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
         }

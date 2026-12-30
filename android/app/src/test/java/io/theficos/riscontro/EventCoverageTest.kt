@@ -7,7 +7,7 @@ import java.time.Instant
 class EventCoverageTest {
     private val date = "2026-03-01"
     private fun report(id: String, step: String, hour: String, rank: Int = 1): Story {
-        val source = Source(id,id,"en","Headline",date,published_at=date+"T"+hour+":00:00Z")
+        val source = Source(id,id,"en","Headline",date,origin=id,published_at=date+"T"+hour+":00:00Z")
         return Story(id,1,id,date,"World","WORLD",listOf(source),episode=Episode("incident",step,rank))
     }
     private val first = report("a","strike","09",2)
@@ -54,6 +54,11 @@ class EventCoverageTest {
         assertEquals(main,index.getValue("incident").lead)
         assertEquals(updated,index.getValue("incident").highlight)
         assertEquals(listOf(main),groupStories(rows,index))
+        assertEquals(listOf(updated),groupStories(rows,index,preferLatest = true))
+        val caughtUp = Profile(read = rows.associate { it.id to it.cursor() })
+        val finished = coverageIndex(rows,caughtUp)
+        assertEquals(listOf(updated),groupStories(rows,finished,preferLatest = true))
+        assertEquals(listOf(main),groupStories(rows,finished,preferLatest = true) { it.id == main.id })
         assertEquals(listOf(updated),groupStories(rows,coverageIndex(rows,read)))
         val late = Profile(read=mapOf("a" to Cursor(Instant.parse(date+"T14:00:00Z").toEpochMilli(),1,date,listOf("a"))))
         assertEquals(updated,coverageIndex(rows,late).getValue("incident").highlight)
@@ -67,6 +72,12 @@ class EventCoverageTest {
         val rows=listOf(padded,early,latest,repeat)
         val index=coverageIndex(rows,read)
         val group=index.getValue("incident")
+        val nodes=graphNodes(padded,rows)
+        assertEquals(listOf("a","e","f"),nodes.map { it.lead.id })
+        assertEquals(first.developmentTime(),nodes.first().time)
+        val current=graphNodes(repeat,rows)[1]
+        assertEquals("g",current.lead.id)
+        assertEquals(early.developmentTime(),current.time)
         assertEquals(latest,group.highlight)
         assertEquals(listOf(latest,repeat),group.updates)
         assertEquals(listOf(padded,repeat,latest,early),group.members)
@@ -86,6 +97,20 @@ class EventCoverageTest {
         assertEquals(listOf(votes.first()),group.developments)
         assertEquals(4,group.members.size)
         assertNull(group.highlight)
+    }
+
+    @Test fun graphGroupsJointCreditsAndKeepsMissingOriginsSeparate() {
+        val source = first.sources.single()
+        val story = first.copy(sources = listOf(
+            source.copy(id = "x", joint_agencies = listOf("Wire A", "Wire B")),
+            source.copy(id = "y", joint_agencies = listOf("Wire B", "Wire A")),
+            source.copy(id = "z", origin = "unknown"),
+            source.copy(id = "q", origin = ""),
+            source.copy(id = "context", context_only = true)
+        ))
+        val repeat = copy.copy(sources = listOf(story.sources.first()))
+        val chains = graphNodes(story, listOf(repeat)).single().chains
+        assertEquals(listOf(listOf("x", "y"), listOf("z"), listOf("q")), chains.map { group -> group.map { it.id } })
     }
 
     @Test fun graphAndCatchUpKeepSeparateDevelopments() {

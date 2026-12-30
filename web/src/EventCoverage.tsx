@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { published, storyDate, type Story, type Language } from "./data";
+import { developmentTime, published, storyDate, type Story, type Language } from "./data";
 import { lastRead, type Profile } from "./profile";
 import { editionCopy } from "./editionCopy";
 import { unfinished } from "./progress";
@@ -47,10 +47,7 @@ export function coverageIndex(rows: Story[], profile: Profile) {
     const steps = buckets(members, "step");
     // The lead supplies the step. An unrelated later source on its card
     // must not change when readers first encountered that development.
-    const firstSeen = (reports: Story[]) => Math.min(...reports.map(s => {
-      const lead = Date.parse(s.sources[0]?.published_at ?? "");
-      return Number.isFinite(lead) ? lead : stamp.get(s)!;
-    }));
+    const firstSeen = (reports: Story[]) => Math.min(...reports.map(developmentTime));
     const chronological = [...steps.values()].map(reports => ({reports, at:firstSeen(reports)}))
       .sort((a,b) => b.at-a.at);
     const developments: Story[] = [], updates: Story[] = [];
@@ -73,7 +70,8 @@ export function coverageIndex(rows: Story[], profile: Profile) {
         updates.push(representative);
     }
     const lead = developments.find(s => s.episode!.rank === 2) ?? developments[0] ?? members[0];
-    const sources = members.flatMap(s => s.sources).filter(s => !s.social);
+    const sources = [...new Map(members.flatMap(s => s.sources)
+      .filter(s => !s.social && !s.context_only).map(s => [s.id,s])).values()];
     const highlight = (Number.isFinite(cursor) ? updates : developments).find(s =>
       s.episode!.rank === 1 && s.id !== lead.id && s.title.trim() !== lead.title.trim());
     result.set(key, {lead,members,developments,updates,highlight,
@@ -83,7 +81,7 @@ export function coverageIndex(rows: Story[], profile: Profile) {
   return result;
 }
 
-export function groupStories(rows: Story[], groups: Map<string,Coverage>, profile: Profile, unread: boolean) {
+export function groupStories(rows: Story[], groups: Map<string,Coverage>, profile: Profile, unread: boolean, preferLatest = false) {
   const seen = new Set<string>();
   const result: Story[] = [];
   for (const story of rows) {
@@ -95,8 +93,10 @@ export function groupStories(rows: Story[], groups: Map<string,Coverage>, profil
     } else if (!seen.has(key)) {
       seen.add(key);
       const resume = group.members.find(s => unfinished(profile,s));
+      // Every live sort opens the same step, even after the update has been read.
+      const current = preferLatest ? group.developments[0] : undefined;
       if (!unread || !group.caughtUp || resume)
-        result.push(resume ?? group.updates[0] ?? group.lead);
+        result.push(resume ?? group.updates[0] ?? current ?? group.lead);
     }
   }
   return result;
@@ -106,7 +106,7 @@ export function CoverageLabel({group,lang}:{group:Coverage;lang:Language}) {
   const t = editionCopy(lang);
   return <span className="episode-label">
     {group.updates.length > 0 && <b>{t("episodeChanges")} · {group.updates.length} · </b>}
-    {t("episodeOutlets")} {group.outlets} · {t("episodeReports")} {group.articles}
+    {group.developments.length>1 ? t("developments")+" "+group.developments.length : t("episodeOutlets")+" "+group.outlets} · {t("episodeReports")} {group.articles}
   </span>;
 }
 
@@ -122,9 +122,11 @@ export function EventCoverage({group,lang,current,open}:{
   const updates = recap.filter(s => s.id !== current.id);
   const [tab,setTab]=useState(updates.length ? "onlyUpdates" : "");
   const [limit,setLimit]=useState(3);
-  const tabs = { onlyUpdates: updates,
-    developments: group.developments.length > 1 ? group.developments : [],
-    allCoverage: group.members };
+  // The graph already links to each step. Preserve the archive for extra
+  // reports and superseded steps, and the recap for returning readers.
+  const archive = group.members.length > group.developments.length;
+  if (!archive && !recap.length) return null;
+  const tabs = { onlyUpdates: updates, allCoverage: archive ? group.members : [] };
   const rows=tabs[tab as keyof typeof tabs] ?? [];
   return <section className="event-coverage" aria-label={t("allCoverage")}>
     <CoverageLabel group={{...group,updates:recap}} lang={lang}/>
