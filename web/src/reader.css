@@ -477,3 +477,10 @@ article .byline { margin-block:.3rem; }
 .event-graph time {font-size:.84rem;color:var(--fade)}
 .event-graph li details>div {border-inline-start:2px solid var(--green);padding-inline-start:1rem;font-size:.94rem}
 .event-graph li p {font:inherit;line-height:1.55}
+.reader-list .card:has(+ .story-evidence) {border-block-end:0;padding-block-end:.55rem}
+.reader-list .story-evidence {padding:0 12px .5rem;margin:0;border-bottom:1px solid var(--rule)}
+.reader-list .card[aria-current="true"] + .story-evidence {background:var(--mint);box-shadow:inset 3px 0 var(--green)}
+.story-evidence .verification > summary {border:0;font-size:.94rem;line-height:1.45}
+.story-evidence .verification:not([open]) > summary {text-align:end}
+.reader-list .story-evidence .verification[open] {background:var(--paper);border:1px solid var(--rule)}
+.reader-list li:first-child .today-section {margin-block-start:0;padding-block-start:.35rem}

@@ -45,40 +45,45 @@ fn config() -> Option<Config> {
     .then_some(Config { route, lang, limit })
 }
 
+// Keep public impact independent of the reader, publisher count and score.
+// Ambiguous words such as "warning", "rates" and "funding" need context.
 fn impact(event: &Event) -> &'static str {
     let terms = live::terms(&event.title);
-    if [
-        "evacuation",
-        "evacuazione",
-        "evacuacion",
-        "evakuierung",
-        "tsunami",
-        "earthquake",
-        "floods",
-        "allerta",
-        "alerta",
-        "alerte",
-        "warning",
-    ]
-    .iter()
-    .any(|w| terms.contains(*w))
+    let has = |words: &str| words.split_whitespace().any(|w| terms.contains(w));
+    if has(
+        "evacuation evacuations evacuate evacuated evacuazione evacuazioni evacuacion evacuados evakuiert evakuierung tsunami earthquake floods wildfire wildfires",
+    ) || (has("allerta alerta alerte warning warnung")
+        && has(
+            "weather meteo storm storms hurricane orages sturm unwetter heat caldo chaleur calor",
+        ))
     {
-        "safety"
-    } else if [
-        "law",
-        "budget",
-        "decree",
-        "referendum",
-        "election",
-        "elections",
-        "sanctions",
-        "walkout",
-        "pensions",
-        "tassi",
-        "rates",
-    ]
-    .iter()
-    .any(|w| terms.contains(*w))
+        return "safety";
+    }
+    let public = has(
+        "parliament congress senate cabinet government deputies deputes abgeordnetenhaus bundestag",
+    );
+    let decision = has("vote approves adopts rejects proposes reform beschliesst approuvent");
+    let housing = has("rent mieterhohungen mietpreisbremse");
+    let transport = has("rail trains treni trenes regionalzuge")
+        && has("pass abbonamento abono abonnement monatskarte");
+    let infrastructure =
+        has("grid rete redes reseaux inselstromnetze elettrica electrica electricity energy");
+    let funding = has("funding funds fondi fondos financement finanzierung");
+    let monetary = has("rates tassi tipos taux zinsen")
+        && has("interest interesse interes interet central centrale ecb bce fed leitzinsen");
+    if has(
+        "law budget decree decreto referendum election sanctions tariffs walkout pensions leitzinsen",
+    ) || (public && decision)
+        || (housing
+            && (public
+                || has("ceiling limit limite plafond grenze tetto")
+                || event
+                    .title
+                    .split(|c: char| !c.is_alphabetic())
+                    .any(|w| w.eq_ignore_ascii_case("cap"))))
+        || (infrastructure && funding)
+        || transport
+        || monetary
     {
         "policy"
     } else {
@@ -343,6 +348,61 @@ pub async fn run(app: App) {
 mod tests {
     use super::*;
     use crate::episodes::Episode;
+
+    #[tokio::test]
+    #[ignore = "requires local Riscontro database with initialized schema"]
+    async fn ledger_feed_reservations_cannot_overspend() {
+        let db = Database::new(
+            env::var("DATABASE_URL").expect("set DATABASE_URL"),
+            "test".into(),
+        );
+        let client = db.connect().await.unwrap();
+        let used: i64 = client.query_one(
+            "SELECT count(*) FROM feed_entries WHERE started >= date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'",
+            &[],
+        ).await.unwrap().get(0);
+        let a = uuid::Uuid::new_v4().to_string();
+        let b = uuid::Uuid::new_v4().to_string();
+        let (first, second) = tokio::join!(reserve(&db, &a, used + 1), reserve(&db, &b, used + 1));
+        let winner = match (first, second) {
+            (Ok(true), Err(Error("exhausted"))) => &a,
+            (Err(Error("exhausted")), Ok(true)) => &b,
+            result => panic!("expected exactly one reservation, got {result:?}"),
+        };
+        // Reopening the budget still cannot charge twice for the same evidence.
+        assert!(!reserve(&db, winner, used + 2).await.unwrap());
+        assert_eq!(
+            client
+                .execute(
+                    "DELETE FROM feed_entries WHERE fingerprint IN ($1,$2)",
+                    &[&a, &b]
+                )
+                .await
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn public_decisions_keep_their_impact_in_translation() {
+        for lang in crate::LANGUAGES {
+            let events = crate::ingest::events(lang);
+            for id in ["rent-vote", "rail-pass", "grid"] {
+                let event = events.iter().find(|e| e.id == id).unwrap();
+                assert_eq!(impact(event), "policy", "{}", event.title);
+            }
+        }
+        let classify = |title: &str| {
+            impact(&Event {
+                title: title.into(),
+                ..Default::default()
+            })
+        };
+        assert_eq!(classify("Coach receives warning before final"), "other");
+        assert_eq!(classify("Hotel rates fall in August"), "other");
+        assert_eq!(classify("Central bank cuts interest rates"), "policy");
+        assert_eq!(classify("Allerta meteo, ordinata evacuazione"), "safety");
+    }
 
     fn config_for_test() -> Config {
         Config {

@@ -464,7 +464,8 @@ function App({ access }: { access: Access }) {
   const match =
     !watchHidden && story && matchWatches(profile.watch, story,profile.watchRules).join(" · ");
   const missing = detail && edition && !story;
-  const listLabel = t(scope === "all" ? edition?.live && profile.chronological ? "latest" : "edition" : scope);
+  const homeLabel = events.some(event => event.insight) ? "today" : "edition";
+  const listLabel = t(scope === "all" ? edition?.live && profile.chronological ? "latest" : homeLabel : scope);
   useEffect(() => {
     document.title =
       (detail && story ? story.title : listLabel) + " · Riscontro";
@@ -1060,13 +1061,13 @@ function App({ access }: { access: Access }) {
       {elsewhereCount > 0 && <button onClick={() => {
         switchScope("all");
         focusRegion("collection-title");
-      }}>{t("edition")} · {elsewhereCount}</button>}
+      }}>{t(homeLabel)} · {elsewhereCount}</button>}
       {constrained ? <button onClick={resetResults}>{ux("clearAll")}</button> :
         daily && mode !== "today" ? <button onClick={() => setWindowMode("today")}>{t("today")}</button> :
         scope !== "all" ? <button onClick={() => {
           switchScope(scope === "updates" ? "following" : "all");
           focusRegion("collection-title");
-        }}>{t(scope === "updates" ? "following" : "edition")}</button> :
+        }}>{t(scope === "updates" ? "following" : homeLabel)}</button> :
         <button disabled={busy} onClick={load}>{t("refresh")}</button>}
     </div>
   );
@@ -1245,7 +1246,7 @@ function App({ access }: { access: Access }) {
               <select aria-label={t("collections")} value={detail ? "" : scope} onChange={e => switchScope(e.target.value as Scope)}>
                 {detail && <option value="" disabled>{t("collections")}</option>}
                 {areas.map(s => <option value={s} key={s}>
-                  {t(s === "all" ? "edition" : s)}{s === "updates" && updates > 0 ? " · " + updates : ""}
+                  {t(s === "all" ? homeLabel : s)}{s === "updates" && updates > 0 ? " · " + updates : ""}
                 </option>)}
               </select>
             </label>
@@ -1782,7 +1783,7 @@ function App({ access }: { access: Access }) {
                       return {read};
                     });
                   }}>{deskCopy[lang].unread}</button>}
-                {detail && <EventGraph key={story.id} story={story} events={profile.soften ? events.filter(s=>!sensitive(s)) : events} lang={lang} open={choose}/>}
+                {detail && <EventGraph key={"connections-"+story.id} story={story} events={profile.soften ? events.filter(s=>!sensitive(s)) : events} lang={lang} open={choose}/>}
                 {activeGroup && !(profile.soften && activeGroup.members.some(sensitive)) &&
                   <EventCoverage key={JSON.stringify([story.id,profile.clearAt,profile.paused,profile.retention])} group={activeGroup} current={story} lang={lang} open={choose}/>}
                 {detail && !profile.paused && earlier && earlier.version !== (story.read_version ?? story.version) &&

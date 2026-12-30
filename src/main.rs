@@ -979,7 +979,7 @@ fn build_info() -> serde_json::Value {
     serde_json::json!({
         "revision": option_env!("RISCONTRO_REVISION").unwrap_or("development"),
         "catalogue_sha256": Sha256::digest(include_bytes!("../sources.json")).iter().map(|b| format!("{b:02x}")).collect::<String>(),
-        "schema": 1,
+        "schema": 2,
         "package": env!("CARGO_PKG_VERSION")
     })
 }
@@ -1008,7 +1008,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                 return Err("Unexpected command argument".into());
             }
             db.migrate(command == "migrate").await?;
-            println!("Schema revision 1 is compatible");
+            println!("Schema revision 2 is compatible");
             return Ok(());
         }
         if env::args().nth(3).is_some() {
