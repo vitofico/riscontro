@@ -3,7 +3,7 @@ import { SourceLink } from "./SourceLink";
 import {deskCopy} from "./deskCopy";
 import {verificationCopy} from "./verificationCopy";
 
-export function Verification({check,sources,lang}:{check:FactCheck;sources:Article[];lang:Language}) {
+export function Verification({check,sources,lang,meta}:{check:FactCheck;sources:Article[];lang:Language;meta?:React.ReactNode}) {
   const t=verificationCopy[lang];
   const feed = check.revision === 2;
   const copy = deskCopy[lang];
@@ -11,16 +11,18 @@ export function Verification({check,sources,lang}:{check:FactCheck;sources:Artic
   const level=check.status==="scored" && check.level && levels[check.level] ? check.level : 0;
   const n = (check.status==="scored" || check.status==="documented") &&
     check.level && Number.isInteger(check.level) && check.level>=1 && check.level<=5 ? check.level : 0;
+  const warning = check.status === "conflict" || check.status === "correction" ? t[check.status] : null;
   const label=level ? levels[level]+" · "+level+"/4" :
-    check.status==="documented" ? t.documented : check.status==="conflict" ? t.conflict :
-    check.status==="correction" ? t.correction : t.unknown;
+    check.status==="documented" ? t.documented : warning ?? t.unknown;
   return <>
     <details className="reading-section verification">
-      <summary>{feed ? <span className="reliability-label">{copy.reliability}{" "}
-        <b data-rated={!!n}>{n ? n+"/5" : copy.unrated}</b></span> : label}</summary>
+      <summary>{meta}{feed ? <span className="reliability-label">
+        <span className={meta && !n ? "visually-hidden" : undefined}>{copy.reliability}</span>{" "}
+        <b data-rated={!!n} data-warning={!!warning}>{n ? n+"/5" : (meta && warning) || copy.unrated}</b></span> : label}</summary>
+      {meta && feed && !n && <small>{copy.reliability}{warning && " · "+copy.unrated}</small>}
       <strong>{check.fact}</strong>
       {feed && n>0 && <p>{[t.why1,copy.separate,t.why2,t.why3,t.why4][n-1]}</p>}
-      {feed && (check.status==="conflict" || check.status==="correction") && <p>{t[check.status]}</p>}
+      {feed && !meta && warning && <p>{warning}</p>}
       {!feed && level > 0 && <p>{[t.why1,t.why2,t.why3,t.why4][level-1]}</p>}
       <p>{check.status==="documented" ? t.limits : check.status==="unknown" ? t.missing : t.why}</p>
       {check.proofs.map(proof=>{

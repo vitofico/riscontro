@@ -40,7 +40,11 @@ export function useProgress(story: Story|undefined, blocked: boolean,
     const target = story;
     let active = performance.now(), last = active, elapsed = 0, paragraph = -1;
     let first: Element | undefined, finished = false, previousVisible = false;
-    function touch() { active = performance.now(); }
+    let scrolled = -Infinity;
+    function touch(event: Event) {
+      active = performance.now();
+      if (event.type === "scroll") scrolled = active;
+    }
     function reset() { last = performance.now(); previousVisible = false; }
     const signals = ["pointerdown","scroll","keydown"];
     for(const name of signals) document.addEventListener(name,touch,true);
@@ -88,6 +92,9 @@ export function useProgress(story: Story|undefined, blocked: boolean,
         finished=true;
         latest.current.report(target,null);
       } else if(step==="partial" && paragraph!==visible) {
+        // Revealing Back scrolls the page upwards. Only rewind the saved
+        // paragraph if the reader stays there after the scroll settles.
+        if (visible < paragraph && now - scrolled < 350) return;
         paragraph=visible;
         latest.current.report(target,{at:Date.now(),version:target.version,paragraph,article:!!answer});
       }

@@ -1,8 +1,8 @@
 <resources>
     <string name="desk_top">Noticias destacadas</string>
     <string name="desk_latest">Últimas novedades</string>
-    <string name="desk_safety">Impacto alto · Seguridad</string>
-    <string name="desk_policy">Impacto amplio · Decisiones públicas</string>
+    <string name="desk_safety">Seguridad pública</string>
+    <string name="desk_policy">Políticas públicas</string>
     <string name="desk_other">Interés general</string>
     <string name="desk_reliability">Fiabilidad</string>
     <string name="desk_unrated">Sin evaluar</string>

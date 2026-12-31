@@ -22,6 +22,8 @@ Riscontro organizes the edition around events. Each event has a timeline of deve
 
 **Today** opens with up to three top events followed by the latest developments, newest first. **Event connections** shows which reports cover each step. Tap **Reliability** for the evidence behind the central claim. A number out of five describes the supporting evidence. Thin, disputed or ambiguous evidence can leave a claim **Unrated**. The public impact label and your personal reason for following an event are separate.
 
+**Explore** is in the collection picker on the web and beside **Today** on Android. Tap a nearby topic to see stories that carry both labels. The number beside it counts distinct events, even when several outlets report the same news. Use the center button to change topics, or choose a date from the current edition. **Follow topic** adds the displayed name to your watched phrases.
+
 See [how the event feed works](docs/event-feed.md) for a diagram, the evidence scale, and optional shared AI summaries.
 
 ## One story, several perspectives

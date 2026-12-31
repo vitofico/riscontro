@@ -8,6 +8,7 @@ const labels = {
   allChanges: ["You’ve read the latest changes to these events.","Hai letto le ultime novità su questi eventi.","Has leído las novedades de estos eventos.","Vous avez lu les dernières nouvelles de ces événements.","Du hast die Neuigkeiten zu diesen Ereignissen gelesen."],
   quietBack: ["Back to reading","Torna alla lettura","Volver a la lectura","Reprendre la lecture","Zurück zur Lektüre"],
   quietExit: ["Close","Chiudi","Cerrar","Fermer","Schließen"],
+  quietScroll: ["Scroll down","Scorri in basso","Desplázate hacia abajo","Défiler vers le bas","Weiter scrollen"],
   quietNext: ["Next","Avanti","Siguiente","Suivant","Weiter"],
   quietEnd: ["Finish","Termina","Terminar","Terminer","Fertig"],
   quietPrev: ["Previous","Indietro","Anterior","Précédent","Zurück"],

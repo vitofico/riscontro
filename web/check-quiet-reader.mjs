@@ -66,12 +66,16 @@ export async function checkQuietReader(browser, home) {
     assert.equal(await room.locator("h2").innerText(),events[1].title);
     assert.deepEqual(await read(),["pass"]);
     await page.keyboard.press("Escape");
+    await page.locator(".quiet-entry:focus").waitFor();
     assert.deepEqual(await read(),["pass"]);
     // The last step has to reach its end. Previous steps alone cannot complete it.
     await page.addStyleTag({content:".quiet-text { min-height:130vh }"});
     await entry.click();
     assert.ok(await next.isDisabled());
+    assert.match(await next.innerText(),/Scroll down/);
     await room.locator("hr").evaluate(el=>el.scrollIntoView());
+    // Wait for the scroll handler to unlock forward navigation before swiping.
+    await room.getByRole("button",{name:"Next", disabled:false}).waitFor();
     await room.locator(".quiet-scroll").evaluate(el=>{
       for (const [type,x] of [["touchstart",280],["touchend",60]]) {
         const point=new Touch({identifier:1,target:el,clientX:x,clientY:180});
@@ -80,6 +84,7 @@ export async function checkQuietReader(browser, home) {
     });
     await room.getByRole("heading",{name:events[0].title}).waitFor();
     assert.ok(await next.isDisabled());
+    assert.match(await next.innerText(),/Scroll down/);
     assert.deepEqual(await read(),["pass"]);
     await room.locator("hr").evaluate(el=>el.scrollIntoView());
     await page.waitForFunction(()=>JSON.parse(localStorage.getItem("riscontro.profile.1")).read?.price);
@@ -89,12 +94,21 @@ export async function checkQuietReader(browser, home) {
     await shot("caught");
     await room.getByRole("button",{name:"Back to reading"}).click();
     assert.equal(await entry.count(),0);
+    await page.locator("#collection-picker:focus").waitFor();
+    // Read the cited development, then return to the exact question, not another card.
+    const storyLink = mine.getByRole("button",{name:events[0].title,exact:true});
+    await storyLink.click();
+    await page.getByRole("heading",{name:events[0].title,level:1}).waitFor();
+    await page.locator(".reading-bar .back").click();
+    await mine.locator(".question-story:focus").waitFor();
+    assert.equal(await storyLink.innerText(),events[0].title);
     events[0].sources[0].text="The quotation was withdrawn.";
     await page.reload();
     await mine.locator("summary").click();
     assert.match(await mine.innerText(),/Waiting for a source/);
     assert.equal(await mine.locator("blockquote").count(),0);
-    await mine.getByRole("button",{name:/Remove/}).click();
+    await mine.getByRole("button",{name:/Remove.*How much/}).click();
+    await page.locator("#collection-picker:focus").waitFor();
     await page.reload();
     await page.locator(".card").waitFor();
     assert.equal(await mine.count(),0);

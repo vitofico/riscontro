@@ -75,7 +75,7 @@
 }
 .layout .reader-list .card > div { width:100%; }
 .layout .reader-list .card strong { font-size:calc(1.38rem * var(--reading-scale)); line-height:1.16; }
-.layout .reader-list .card { padding-block:1.1rem; }
+.layout .reader-list .card { padding-block:.95rem; }
 @media (max-width:800px) {
   header .bar { padding-block:.6rem; }
   .filter .scope-picker { max-width:100%; flex:1 1 5rem; }
@@ -159,3 +159,35 @@
 .story-request svg { flex:none; }
 .story-request button { flex:none; min-height:44px; min-width:44px; justify-content:center; color:inherit; font-weight:650; }
 .layout.opened article .alert { scroll-margin-block:4rem; }
+
+
+/* A desktop preview opens the same reading view as the selected headline. */
+.open-story {
+  background:var(--green);
+  color:var(--on-accent);
+  min-height:44px;
+  padding:.65rem 1.15rem;
+  border-radius:2rem;
+  font-weight:700;
+}
+.open-story:hover {color:var(--on-accent);text-decoration:underline}
+.layout .undo-read {min-height:44px;color:var(--green);text-decoration:underline;text-underline-offset:.2em}
+
+.story-actions {display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;margin-block:.8rem .35rem}
+.story-actions .actions {margin:0;gap:.45rem}
+.story-actions .actions button {font-size:.875rem;line-height:1.35}
+.layout .read-state {min-height:44px;display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
+.read-state .card-status {display:flex;align-items:center}
+.layout:not(.opened) :is(.discovery.one-fallback > summary,.one-reading .read-article) {
+  color:var(--green);
+  background:var(--mint);
+  font-size:1rem;
+}
+.reader-list .story-evidence .verification {margin-inline-start:auto}
+.layout:not(.opened):has(.today-section) {margin-top:1.35rem}
+@media (max-width:800px) {
+  .layout:not(.opened):has(.today-section) {margin-top:.65rem}
+  .filter:has(.quiet-entry) {border-block-end:0;padding-bottom:0}
+  .story-actions .actions {gap:.25rem}
+  .story-actions .actions button {font-size:.82rem}
+}

@@ -105,31 +105,24 @@ export function groupStories(rows: Story[], groups: Map<string,Coverage>, profil
 export function CoverageLabel({group,lang}:{group:Coverage;lang:Language}) {
   const t = editionCopy(lang);
   return <span className="episode-label">
-    {group.updates.length > 0 && <b>{t("episodeChanges")} · {group.updates.length} · </b>}
+    {group.updates.length > 0 && <b>{t("episodeChanges")} · {group.updates.length}</b>}{" "}
     {group.developments.length>1 ? t("developments")+" "+group.developments.length : t("episodeOutlets")+" "+group.outlets} · {t("episodeReports")} {group.articles}
   </span>;
 }
 
-export function EventCoverage({group,lang,current,open}:{
-  group:Coverage;lang:Language;current:Story;open:(id:string)=>void;
+export function EventCoverage({group,lang,current,open,updates}:{
+  group:Coverage;lang:Language;current:Story;open:(id:string)=>void;updates:Story[]
 }) {
   const t=editionCopy(lang);
-  // Reading this report advances the cursor. Keep this visit's recap open
-  // while resolving headlines only from the currently visible edition.
-  const [atOpen] = useState(() => group.updates.map(s => s.id));
-  const visible = new Map(group.members.map(s => [s.id,s]));
-  const recap = atOpen.map(id => visible.get(id)).filter((s): s is Story => !!s);
-  const updates = recap.filter(s => s.id !== current.id);
   const [tab,setTab]=useState(updates.length ? "onlyUpdates" : "");
   const [limit,setLimit]=useState(3);
   // The graph already links to each step. Preserve the archive for extra
   // reports and superseded steps, and the recap for returning readers.
   const archive = group.members.length > group.developments.length;
-  if (!archive && !recap.length) return null;
+  if (!archive && !updates.length) return null;
   const tabs = { onlyUpdates: updates, allCoverage: archive ? group.members : [] };
   const rows=tabs[tab as keyof typeof tabs] ?? [];
   return <section className="event-coverage" aria-label={t("allCoverage")}>
-    <CoverageLabel group={{...group,updates:recap}} lang={lang}/>
     <div>{(Object.keys(tabs) as (keyof typeof tabs)[]).filter(k=>tabs[k].length>0).map(k=>
       <button key={k} aria-expanded={tab===k} onClick={()=>{setTab(tab===k?"":k);setLimit(8)}}>
         {t(k)} · {tabs[k].length}

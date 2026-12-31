@@ -129,6 +129,128 @@ class ComparisonReaderTest {
         edition = Edition(stories.toList(), Budget(0, 10, 0), route = "mock", live = true, managed = true)
     ), ready = true)
 
+    @Test fun exploreOpensSharedStoriesAndRestoresTheTopic() {
+        val edition = sample(
+            park.copy(topic = "Economy", tags = listOf("Energy"), title = "Solar power cuts bills"),
+            park.copy(id = "fares", topic = "Economy", tags = listOf("Transport"), title = "New regional fares"),
+            park.copy(id = "market", topic = "Economy", tags = listOf("Culture"), title = "Museum tickets stay free"),
+            park.copy(id = "trains", topic = "Economy", tags = listOf("Public spending"), title = "More trains in January"),
+            park.copy(id = "wind", topic = "Energy", tags = listOf("Environment"), title = "New wind turbines"))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun attach() = scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        activity.ReaderTheme {
+                            Surface(Modifier.fillMaxSize()) {
+                                Column(Modifier.safeDrawingPadding()) { Newspaper(reader, edition, 0) {} }
+                            }
+                        }
+                    }
+                }
+            }
+            attach()
+            awaitText("Solar power cuts bills")
+            tap("Explore")
+            awaitText("Explore topics")
+            awaitText("Stories · 4")
+            capture("map")
+            tap("Energy")
+            // UiAutomation can cache the old descendants of the same lazy-list header.
+            await("shared topics") {
+                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                find("Economy + Energy") != null
+            }
+            awaitText("Solar power cuts bills")
+            assertNull(find("New wind turbines"))
+            capture("shared")
+            scenario.recreate()
+            attach()
+            awaitText("Economy + Energy")
+            tap("Solar power cuts bills")
+            awaitText("Follow a question")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitText("Economy + Energy")
+            tap("Show all stories")
+            awaitText("New wind turbines")
+            tap("Today")
+            awaitText("Quiet reading")
+        }
+    }
+
+    @Test fun todayKeepsTheLeadSummaryAndOpensEvidenceSeparately() {
+        val check = FactCheck("unknown", "Public access has resumed.", checked_at = park.date, revision = 2)
+        val lead = park.copy(insight = Insight("safety", check))
+        val next = park.copy(id = "walk", title = "A riverside footpath opens", summary = "The path is three miles long.",
+            insight = Insight("policy", check.copy(fact = "The footpath is open.", status = "scored", level = 3)))
+        val corrected = park.copy(id = "plaza", title = "The market moves to the square", topic = "Markets",
+            insight = Insight("other", check.copy(fact = "The new location is disputed.", status = "conflict")))
+        val edition = sample(lead, next, corrected)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        activity.ReaderTheme {
+                            Column(Modifier.safeDrawingPadding()) { Newspaper(reader, edition, 0) {} }
+                        }
+                    }
+                }
+            }
+            awaitText("Riverside paths")
+            awaitText(next.title)
+            assertNull(find("three miles"))
+            awaitText("Reliability 3/5")
+            awaitText("Conflicting accounts")
+            capture("today")
+            tap("Unrated")
+            awaitText(check.fact)
+            assertNull(find("Follow a question"))
+            tap("Unrated")
+            awaitGone(check.fact)
+            tap(next.title)
+            awaitText("three miles")
+        }
+    }
+
+    @Test fun questionOpensItsStoryAndQuietReadingSurvivesRecreation() {
+        val other = park.copy(id = "walk", title = "A new footpath", summary = "A short walk")
+        val data = sample(park, other)
+        val inbox = mutableIntStateOf(0)
+        val edition = data.copy(snapshot = data.snapshot.copy(questions = listOf(FollowedQuestion(park.id, null, "price"))))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun attach() = scenario.onActivity { activity ->
+                val reader = (activity.application as Riscontro).reader
+                activity.setContent {
+                    ReaderLanguage("en") {
+                        Column(Modifier.safeDrawingPadding()) {
+                            Newspaper(reader, edition, inbox.intValue) { inbox.intValue = 0 }
+                        }
+                    }
+                }
+            }
+            attach()
+            tap("My questions")
+            awaitText("How much will it cost?")
+            tap(park.title)
+            awaitText("Follow a question")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            // The outgoing article also has a Quiet reading button for that event alone.
+            tap("2 events")
+            awaitText("Event 1/2")
+            await("next event") { find("Next")?.isEnabled == true }
+            tap("Next")
+            awaitText("Event 2/2")
+            scenario.recreate()
+            attach()
+            awaitText("Event 2/2")
+            scenario.onActivity { inbox.intValue++ }
+            awaitText("Updates")
+            awaitGone("Event 2/2")
+            scenario.onActivity { assertNull((it.application as Riscontro).reader.quietSession.value) }
+        }
+    }
+
     @Test fun pendingExportSurvivesRecreationAndRejectsChangedVersion() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val start=sample(park).snapshot
@@ -409,10 +531,10 @@ class ComparisonReaderTest {
             awaitText("La Piazza ↗")
             awaitText("Salva")
             assertNull(find("Filtra articoli"))
-            assertNull(find("Segui"))
+            assertFalse(nodes().any { it.text?.toString() == "Segui" })
             capture("story")
             tap("Altro ⋯")
-            awaitText("Segui")
+            await("story follow action") { nodes().any { it.text?.toString() == "Segui" } }
             awaitText("Impostazioni")
             automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
             awaitGone("Impostazioni")

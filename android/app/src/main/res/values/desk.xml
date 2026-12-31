@@ -1,8 +1,8 @@
 <resources>
     <string name="desk_top">Top stories</string>
     <string name="desk_latest">Latest developments</string>
-    <string name="desk_safety">High impact · Public safety</string>
-    <string name="desk_policy">Broad impact · Public policy</string>
+    <string name="desk_safety">Public safety</string>
+    <string name="desk_policy">Public policy</string>
     <string name="desk_other">General interest</string>
     <string name="desk_reliability">Reliability</string>
     <string name="desk_unrated">Unrated</string>

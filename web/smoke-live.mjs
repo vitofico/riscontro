@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { checkExplore } from "./check-explore.mjs";
 import { checkQuietReader } from "./check-quiet-reader.mjs";
 import { checkEventReader } from "./check-event-reader.mjs";
 import { preview } from "vite";
@@ -15,6 +16,7 @@ try {
     channel: process.env.CHROME_CHANNEL || "chrome",
   });
   await checkEventReader(browser, server.resolvedUrls.local[0]);
+  await checkExplore(browser, server.resolvedUrls.local[0]);
   await checkQuietReader(browser, server.resolvedUrls.local[0]);
   for (const [width, lang] of [
     [1280, "it"],

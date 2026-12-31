@@ -1,8 +1,8 @@
 <resources>
     <string name="desk_top">Topmeldungen</string>
     <string name="desk_latest">Neueste Entwicklungen</string>
-    <string name="desk_safety">Hohe Tragweite · Sicherheit</string>
-    <string name="desk_policy">Breite Wirkung · Politik</string>
+    <string name="desk_safety">Öffentliche Sicherheit</string>
+    <string name="desk_policy">Politik</string>
     <string name="desk_other">Allgemeines Interesse</string>
     <string name="desk_reliability">Verlässlichkeit</string>
     <string name="desk_unrated">Unbewertet</string>

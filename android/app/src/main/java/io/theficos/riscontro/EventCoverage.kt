@@ -95,11 +95,9 @@ internal fun EventCoverage(story: Story, group: Coverage, language: String, open
     var view by rememberSaveable(key) { mutableStateOf(if (updates.isEmpty()) "" else "onlyUpdates") }
     var limit by rememberSaveable(key) { mutableIntStateOf(3) }
     val archive = group.members.size > group.developments.size
-    if (!archive && group.updates.isEmpty()) return
+    if (!archive && updates.isEmpty()) return
     val tabs = mapOf("onlyUpdates" to updates, "allCoverage" to group.members.takeIf { archive }.orEmpty())
     Column(Modifier.fillMaxWidth()) {
-        HorizontalDivider()
-        CoverageLabel(group, language)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((tab, rows) in tabs) {
                 if (rows.isNotEmpty()) FilterChip(view == tab, {

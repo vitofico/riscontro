@@ -29,6 +29,7 @@ export type Scope =
   | "following"
   | "updates"
   | "recent"
+  | "explore"
   | "discover";
 type Signal = { score: number; at: number };
 type Cursor = { at: number; version: number; date: string; ids: string[] };
@@ -530,7 +531,7 @@ export function search(
   discoveries: Set<string>,
 ) {
   const matches = compileQuery(query);
-  if (!matches && (scope === "all" || scope === "briefing")) return events;
+  if (!matches && (scope === "all" || scope === "briefing" || scope === "explore")) return events;
   const saved = scope === "saved" ? new Set(p.saved) : null;
   const found = events.filter((e) => {
     if (saved && !storyIds(e).some((id) => saved.has(id))) return false;

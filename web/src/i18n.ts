@@ -1,5 +1,21 @@
 import type { Language } from "./data";
 const copy = {
+  explore: ["Esplora", "Explore", "Explorar", "Explorer", "Erkunden"],
+  mapTitle: ["Esplora gli argomenti", "Explore topics", "Explora los temas", "Explorer les sujets", "Themen erkunden"],
+  mapAll: ["Tutti gli argomenti", "All topics", "Todos los temas", "Tous les sujets", "Alle Themen"],
+  mapDates: ["Tutte le date", "All dates", "Todas las fechas", "Toutes les dates", "Alle Tage"],
+  mapBack: ["Torna a", "Back to", "Volver a", "Retour à", "Zurück zu"],
+  mapHint: ["Scegli un argomento per leggere le notizie in comune.", "Choose a topic to read shared stories.", "Elige un tema para ver las noticias en común.", "Choisissez un sujet pour voir les articles en commun.", "Wähle ein Thema für gemeinsame Beiträge."],
+  mapStart: ["Scegli un argomento per leggere le notizie.", "Choose a topic to see its stories.", "Elige un tema para ver sus noticias.", "Choisissez un sujet pour voir ses articles.", "Wähle ein Thema, um die Beiträge zu sehen."],
+  mapNone: ["Nessun altro argomento in queste notizie.", "These stories have no other topics.", "Estas noticias no tienen otros temas.", "Ces articles n’ont pas d’autre sujet.", "Diese Beiträge haben keine weiteren Themen."],
+  mapBoth: ["Notizie in comune", "Shared stories", "Noticias en común", "Articles en commun", "Gemeinsame Beiträge"],
+  mapMore: ["Altri argomenti", "More topics", "Más temas", "Autres sujets", "Weitere Themen"],
+  mapStories: ["Notizie", "Stories", "Noticias", "Articles", "Beiträge"],
+  mapShow: ["Tutte le notizie", "Show all stories", "Ver todas las noticias", "Voir tous les articles", "Alle Beiträge zeigen"],
+  mapWatch: ["Segui argomento", "Follow topic", "Seguir tema", "Suivre le sujet", "Thema folgen"],
+  mapUnwatch: ["Non seguire più", "Unfollow topic", "Dejar de seguir", "Ne plus suivre", "Nicht mehr folgen"],
+  mapWatching: ["Frase seguita", "Watching phrase", "Frase seguida", "Expression suivie", "Beobachteter Ausdruck"],
+
   immediate: [
     "Le preferenze seguenti si applicano subito.",
     "The preferences below apply immediately.",

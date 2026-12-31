@@ -1,0 +1,17 @@
+<resources>
+    <string name="topic_explore">Explorer</string>
+    <string name="topic_map_title">Explorer les sujets</string>
+    <string name="topic_map_all">Tous les sujets</string>
+    <string name="topic_map_dates">Toutes les dates</string>
+    <string name="topic_map_back">Retour à</string>
+    <string name="topic_map_hint">Choisissez un sujet pour voir les articles en commun.</string>
+    <string name="topic_map_start">Choisissez un sujet pour voir ses articles.</string>
+    <string name="topic_map_none">Ces articles n’ont pas d’autre sujet.</string>
+    <string name="topic_map_both">Articles en commun</string>
+    <string name="topic_map_more">Autres sujets</string>
+    <string name="topic_map_stories">Articles</string>
+    <string name="topic_map_show">Voir tous les articles</string>
+    <string name="topic_map_watch">Suivre le sujet</string>
+    <string name="topic_map_unwatch">Ne plus suivre</string>
+    <string name="topic_map_watching">Expression suivie</string>
+</resources>
