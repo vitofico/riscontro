@@ -1216,9 +1216,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         workers.spawn(translation::warm(app.db.clone()));
     }
     if app.db.live {
-        if app.managed.is_some() {
-            workers.spawn(editor::run(app.clone()));
-        }
+        editor::spawn(&mut workers, &app, editor::config());
         let feeds = app.db.clone();
         workers.spawn(async move {
             let mut vectors = std::collections::HashMap::new();

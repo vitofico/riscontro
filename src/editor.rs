@@ -31,13 +31,13 @@ struct Brief {
     impact: String,
 }
 
-struct Config {
+pub(super) struct Config {
     route: String,
     lang: String,
     limit: i64,
 }
 
-fn config() -> Option<Config> {
+pub(super) fn config() -> Option<Config> {
     let limit = env::var("SVINCOLO_FEED_DAILY").ok()?.parse().ok()?;
     let lang = env::var("SVINCOLO_FEED_LANGUAGE").unwrap_or_else(|_| "it".into());
     let route = env::var("SVINCOLO_FEED_ROUTE").unwrap_or_else(|_| "gpt-6-luna".into());
@@ -340,8 +340,18 @@ async fn generate(app: &App, cfg: &Config) -> Result<()> {
     }
     Ok(())
 }
-pub async fn run(app: App) {
-    let Some(cfg) = config() else { return };
+
+pub(super) fn spawn(workers: &mut tokio::task::JoinSet<()>, app: &App, cfg: Option<Config>) {
+    // Every task in this set is essential. Returning from a disabled worker
+    // would signal a failure and shut down the whole reader.
+    if app.managed.is_some()
+        && let Some(cfg) = cfg
+    {
+        workers.spawn(run(app.clone(), cfg));
+    }
+}
+
+async fn run(app: App, cfg: Config) {
     loop {
         if let Err(e) = generate(&app, &cfg).await
             && e.0 != "exhausted"
@@ -410,6 +420,28 @@ mod tests {
         assert_eq!(classify("Hotel rates fall in August"), "other");
         assert_eq!(classify("Central bank cuts interest rates"), "policy");
         assert_eq!(classify("Allerta meteo, ordinata evacuazione"), "safety");
+    }
+
+    #[tokio::test]
+    async fn managed_reader_only_supervises_an_enabled_editor() {
+        let mut app = App {
+            db: Database::new(String::new(), "test".into()),
+            managed: Some("fixture".to_owned().into()),
+            connection: Some(("http://127.0.0.1:0".into(), "fixture".into()).into()),
+        };
+        app.db.live = true;
+        let mut workers = tokio::task::JoinSet::new();
+        spawn(&mut workers, &app, None);
+        assert!(workers.is_empty());
+
+        app.managed = None;
+        spawn(&mut workers, &app, Some(config_for_test()));
+        assert!(workers.is_empty());
+
+        app.managed = Some("fixture".to_owned().into());
+        spawn(&mut workers, &app, Some(config_for_test()));
+        assert_eq!(workers.len(), 1);
+        workers.shutdown().await;
     }
 
     fn config_for_test() -> Config {
