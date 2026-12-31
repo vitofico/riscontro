@@ -40,7 +40,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
-internal fun StoryMenu(reader: Reader, snapshot: Snapshot, story: Story, removing: Boolean, confirm: (Boolean) -> Unit, settings: () -> Unit) {
+internal fun StoryMenu(reader: Reader, snapshot: Snapshot, story: Story, removing: Boolean, confirm: (Boolean) -> Unit, daily: Boolean = false, settings: () -> Unit) {
     val profile = snapshot.profile
     val archived = snapshot.archived.any { it.id == story.id }
     val saved = story.saved(profile)
@@ -51,19 +51,25 @@ internal fun StoryMenu(reader: Reader, snapshot: Snapshot, story: Story, removin
         reader.unsave(story)
     }
     var show by remember(story.id) { mutableStateOf(false) }
-    TextButton({ when {
+    fun follow() {
+        if (followed) reader.edit(*(story.thread + story.id).map { Edit("following", it, false) }.toTypedArray())
+        else reader.edit(Edit("following", story.id, true))
+    }
+    fun saveStory() { when {
         saved && archived -> confirm(true)
         saved -> reader.unsave(story)
         else -> reader.edit(Edit("saved", story.id, true))
-    } }) { Text(tr(if (saved) R.string.unsave else R.string.save)) }
+    } }
+    val saveLabel = tr(if (saved) R.string.unsave else R.string.save)
+    if (daily) TextButton(::follow) {
+        Text(if (followed) "✓ " + EditionLabels(snapshot.editionLanguage)("followingTab") else "+ " + tr(R.string.follow))
+    } else TextButton(::saveStory) { Text(saveLabel) }
     Box {
         TextButton({ show = true }, Modifier.expandedState(show)) { Text(tr(R.string.more_sections) + " ⋯") }
         DropdownMenu(expanded = show, onDismissRequest = { show = false }) {
-            DropdownMenuItem(text = { Text(tr(if (followed) R.string.unfollow else R.string.follow)) }, onClick = {
-                show = false
-                if (followed) reader.edit(*(story.thread + story.id).map { Edit("following", it, false) }.toTypedArray())
-                else reader.edit(Edit("following", story.id, true))
-            })
+            if (daily) DropdownMenuItem(text = { Text(saveLabel) }, onClick = { show = false; saveStory() })
+            else DropdownMenuItem(text = { Text(tr(if (followed) R.string.unfollow else R.string.follow)) },
+                onClick = { show = false; follow() })
             DropdownMenuItem(text = { Text(tr(R.string.settings)) }, onClick = { show = false; settings() })
         }
     }
@@ -74,7 +80,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     showNavigation: (Boolean) -> Unit, advance: (String) -> Unit,
     research: StoryResearch = remember(screen.snapshot.session?.id, story.id, story.version,
         screen.snapshot.editionLanguage) { StoryResearch() },
-    open: (String) -> Unit, quiet: ((QuietPlan) -> Unit)? = null, finish: (() -> Unit)? = null) {
+    open: (String) -> Unit, quiet: ((QuietPlan) -> Unit)? = null, daily: Boolean = false, finish: (() -> Unit)? = null) {
     val snapshot = screen.snapshot
     val profile = snapshot.profile
     val edition = snapshot.edition ?: return
@@ -180,6 +186,9 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     }
     val earlier = if (lookup || answers != null) null else remember(group, story) { group?.previousDevelopment(story) }
     val shortReading = answers == null && !lookup
+    val focused = daily && shortReading && !archived
+    var extraTools by rememberSaveable(story.id) { mutableStateOf(false) }
+    val labels = EditionLabels(snapshot.editionLanguage)
     val titleOnly = earlier == null && answers == null && (previous == null || previous.version == story.readingVersion) &&
         story.titleOnlyPreview && story.insight?.brief == null
     var undone by remember(story.id, story.version) { mutableStateOf(false) }
@@ -233,7 +242,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 answers != null && answers.claims.isEmpty() && answers.reading.isEmpty())
             Column(if (answers == null && !titleOnly) area.modifier else Modifier) {
                 val state = snapshot.readingState(story)
-                StoryKicker(story, if (state == ReadingState.IN_PROGRESS) ReadingState.NEW else state)
+                StoryKicker(story, if (state == ReadingState.IN_PROGRESS) ReadingState.NEW else state, daily)
                 ReadingText(passage(story.editionHeadline, display), actions?.takeUnless { lookup || answers?.insufficient == true },
                     Modifier.padding(top = 8.dp, bottom = 4.dp).then(if (titleOnly) area.modifier else Modifier)
                         .semantics { heading() }, MaterialTheme.typography.headlineLarge,
@@ -269,10 +278,36 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 }
             }
             if (!lookup) {
-                InsightLine(story, profile, edition.events, true,
+                if (focused && story.insight != null) {
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        FolioProof(story,group?.members ?: listOf(story),edition,labels)
+                        Text(labels("reports") + " · " + reports.size,style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    HorizontalDivider()
+                } else InsightLine(story, profile, edition.events, true,
                     shownText = if (showExtract) story.visibleSummary(display) else null)
-                if (shortReading) ReadingStep(next, advance, finish)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (focused) {
+                    for ((topic,target) in edition.topicLinks(story)) {
+                        if (next?.id == target.id) {
+                            Text(topic, Modifier.padding(top=10.dp), style=MaterialTheme.typography.labelLarge,
+                                color=MaterialTheme.colorScheme.primary)
+                        } else TextButton({ open(target.id) },Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text("$topic →",style=MaterialTheme.typography.labelLarge)
+                                Text(target.editionHeadline,style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                }
+                if (shortReading) ReadingStep(next, advance, finish, focused)
+                if (focused) TextButton({ extraTools = !extraTools },Modifier.expandedState(extraTools)) {
+                    Text(labels("deeper"))
+                    DisclosureMark(extraTools)
+                }
+                if (!focused || extraTools) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (!archived) {
                         if (quiet != null) TextButton({
                             quiet(quietPlan(listOf(story), coverageIndex(edition.events, profile), profile, single = true))
@@ -292,6 +327,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 }
             }
         }
+        if (focused && !extraTools) return@LazyColumn
         item(key = "reading:" + story.id) {
             if (!lookup && edition.route != null && (available || answers != null)) {
                 if (available && needsToken && answers?.insufficient != true) {
@@ -324,7 +360,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             Column {
                 EventGraph(story, edition.events, snapshot.editionLanguage, group?.updates.orEmpty(), open)
                 if (group != null) EventCoverage(story,group,snapshot.editionLanguage,open)
-                for ((topic,target) in remember(edition,story) { edition.topicLinks(story) }) {
+                if (!focused) for ((topic,target) in remember(edition,story) { edition.topicLinks(story) }) {
                     TextButton({ open(target.id) }, Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth()) {
                             Text("$topic →", style = MaterialTheme.typography.labelLarge)
@@ -369,8 +405,17 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
 }
 
 @Composable
-private fun ReadingStep(next: Story?, advance: (String) -> Unit, finish: (() -> Unit)?) {
+private fun ReadingStep(next: Story?, advance: (String) -> Unit, finish: (() -> Unit)?, focused: Boolean = false) {
     if (next == null && finish == null) return
+    if (focused) {
+        val copy = EditionLabels(LocalReaderResources.current.configuration.locales[0].language)
+        Button({ if (next != null) advance(next.id) else finish?.invoke() },
+            Modifier.fillMaxWidth().padding(vertical = 12.dp).heightIn(min = 48.dp)) {
+            Text(if (next == null) copy("finishEdition") + " ✓" else
+                tr(R.string.next_story) + " · " + (next.insight?.edition?.section?.takeIf { it.isNotBlank() } ?: next.topic) + " →")
+        }
+        return
+    }
     Surface(onClick = { if (next != null) advance(next.id) else finish?.invoke() }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
         color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.medium) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

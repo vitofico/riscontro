@@ -13,6 +13,22 @@ class EventCoverageTest {
     private val first = report("a","strike","09",2)
     private val copy = report("b","strike","11",2)
     private val updated = report("c","response","12")
+    @Test fun onlyPairVisibleLeadsInTheSameCompletionGroup() {
+        val rows = listOf("a","b","c","d","e").map { first.copy(id=it,episode=null) }
+        val plan = EditorialEdition(date,rows.map { EditorialItem(it.id,listOf(it.id)) },
+            listOf(EditorialConnection("a","d","Trade"),EditorialConnection("d","e","Policy")))
+        val issue = Edition(rows,Budget(0,0,0),live=true,editorial=plan)
+        val snap = Snapshot(edition=issue)
+        val page = snap.frontPage(rows,Refinements(),emptySet())
+        assertEquals(listOf("a","d","b","c","e"),page.visible.map { it.id })
+        assertEquals("d",page.partner(rows.first())?.b?.id)
+        assertEquals("a",page.partner(rows[3])?.a?.id)
+        assertEquals(listOf("e","a","d","b","c"),page.readingOrder("e"))
+        val finished = snap.copy(profile=Profile(read=mapOf("d" to rows[3].cursor())))
+        assertNull(finished.frontPage(rows,Refinements(),emptySet()).partner(rows.first()))
+        assertNull(snap.frontPage(rows.take(3),Refinements(),emptySet()).partner(rows.first()))
+    }
+
     @Test fun changesRequireTheCompletedVisibleRevision() {
         val now = updated.copy(insight = Insight("policy",FactCheck("unknown",updated.title),
             edition = EditionReading(previous = first.id, detail = "Talks resume.")))

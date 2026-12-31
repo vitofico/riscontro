@@ -44,9 +44,9 @@ internal enum class Day(val label: Int, val sheet: Sheet) {
 
 internal enum class Night(val label: Int, val sheet: Sheet) {
     VESPRO(R.string.vespro, Sheet(
-        Color(0xFF211D27), Color(0xFF302933), Color(0xFF19151D), Color(0xFFF5E9DD),
-        Color(0xFFC6B9BB), Color(0xFF4A424E), Color(0xFF998D9B), Color(0xFFFFAE87),
-        Color(0xFFFFC5AC), Color(0xFF4C3131), Color(0xFF371B12), Color(0xFFFF9C9C)
+        Color(0xFF14211F), Color(0xFF1C302C), Color(0xFF101D1B), Color(0xFFFAF4E5),
+        Color(0xFFADC0B9), Color(0xFF3A504B), Color(0xFF859E95), Color(0xFF86DBC5),
+        Color(0xFFA3E6D6), Color(0xFF26443B), Color(0xFF092A22), Color(0xFFFF9C9C)
     )),
     FONDALE(R.string.fondale, Sheet(
         Color(0xFF0F2026), Color(0xFF192F35), Color(0xFF0A181D), Color(0xFFE0F2EE),

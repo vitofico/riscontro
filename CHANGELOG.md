@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Today shows a compact front page with progress, expandable topic connections and reliability shields. Follow a story from the reader, open supporting reports or finish the edition. Today, Explore and Following share the same navigation on web and Android.
+- The Vespro night palette uses a deep green background, warm text and mint highlights.
+
 - Today opens the daily edition even when you previously chose chronological order or prioritized multiple sources. All stories keeps those preferences.
 
 - Web and Android open a short daily edition. Explore follows the same stories through shared topics. The reader keeps unfinished stories first and reopens reports when they change.

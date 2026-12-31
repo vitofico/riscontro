@@ -56,10 +56,15 @@ internal fun FactCheck.visibleExcerpt(sources: Sequence<Source>): Source? {
     }
 }
 
+internal fun FactCheck.displayScore(missing: Boolean) = level?.takeUnless { missing }?.takeIf {
+    if (revision == 2) it in 1..5 && (status == "scored" || status == "documented")
+    else status == "scored" && it in 1..4
+}
+
 @Composable
 internal fun VerificationLine(check: FactCheck, references: Map<String, Source>, impact: String? = null, headline: String? = null,
     events: List<Story>? = null, shownText: String? = null, scoped: Boolean = false,
-    onExpanded: (Boolean) -> Unit = {}, facts: (@Composable () -> Unit)? = null) {
+    expandedOnly: Boolean = false, onExpanded: (Boolean) -> Unit = {}, facts: (@Composable () -> Unit)? = null) {
     var open by remember(check) { mutableStateOf(false) }
     val feed = check.revision == 2
     val excerpt = remember(check, references, events) {
@@ -83,11 +88,11 @@ internal fun VerificationLine(check: FactCheck, references: Map<String, Source>,
         "review" -> R.string.desk_gap_review
         else -> R.string.desk_unrated
     })
-    val score = check.level?.takeUnless { missing }?.takeIf { if (feed) it in 1..5 && (check.status == "scored" || check.status == "documented") else check.status == "scored" && it in 1..4 }
+    val score = check.displayScore(missing)
     val warning = check.status == "conflict" || check.status == "correction"
     val style = MaterialTheme.typography.bodyMedium
     Column {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!expandedOnly) FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton({ open = !open; onExpanded(open) }, Modifier.expandedState(open), contentPadding = PaddingValues(0.dp)) {
                 if (facts != null) {
                     Column(Modifier.weight(1f)) { facts() }
@@ -122,8 +127,8 @@ internal fun VerificationLine(check: FactCheck, references: Map<String, Source>,
             }
         }
         if (check.detail.isNotBlank()) Text(tr(R.string.verify_detail) + " · " + check.detail, style = style)
-        if (open) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (feed && score == null && (facts != null || check.gap.isNotEmpty())) Text(tr(R.string.desk_reliability) +
+        if (expandedOnly || open) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!expandedOnly && feed && score == null && (facts != null || check.gap.isNotEmpty())) Text(tr(R.string.desk_reliability) +
                 if (warning || check.gap.isNotEmpty()) " · " + tr(R.string.desk_unrated) else "", style = MaterialTheme.typography.labelMedium)
             if (scoped && score != null) Text(tr(R.string.desk_gap_scope), style = MaterialTheme.typography.titleSmall)
             if (check.fact != headline) Text(check.fact, style = MaterialTheme.typography.titleMedium)

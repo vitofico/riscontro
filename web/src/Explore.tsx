@@ -17,7 +17,7 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
   const {labels, day, days, options} = index;
   const {topic, from, rows, nodes, total, page, pages} = map;
   const daily = topic === editionTopic;
-  const name = daily ? t("today") : labels.get(topic) ?? t("mapAll");
+  const name = daily ? ux("connections") : labels.get(topic) ?? t("mapAll");
   const existing = watch.find(item => words(item) === words(name));
   const full = !existing && watch.length >= watchLimit;
   const hint = !topic ? "mapStart" : nodes.length ? "mapHint" : "mapNone";
@@ -60,7 +60,7 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
             <span aria-hidden="true">{name}</span><ChevronDown size={18} aria-hidden="true"/>
             <select id="map-topic" aria-label={ux("topic")} value={topic}
               onChange={e=>change({day,topic:e.target.value})}>
-              {index.paths.size>0 && <option value={editionTopic}>{t("today")}</option>}
+              {index.paths.size>0 && <option value={editionTopic}>{ux("connections")}</option>}
               <option value="">{t("mapAll")}</option>
               {options.map(key=><option key={key} value={key}>{labels.get(key)}</option>)}
             </select>

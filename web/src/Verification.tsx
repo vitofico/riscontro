@@ -1,9 +1,13 @@
+import {useRef, type ReactNode} from "react";
+import {ShieldCheck, ShieldQuestion, ShieldAlert, X} from "lucide-react";
+import {editionCopy} from "./editionCopy";
+import {translate} from "./i18n";
 import {dateLabel,originLink,type FactCheck,type Language,type Article,type Story} from "./data";
 import { SourceLink } from "./SourceLink";
 import {deskCopy} from "./deskCopy";
 import {verificationCopy} from "./verificationCopy";
 
-export function Verification({check,sources,events,lang,meta,headline,shownText,scoped}:{scoped?:boolean;check:FactCheck;events?:Story[];shownText?:string;sources:Article[];lang:Language;meta?:React.ReactNode;headline?:string}) {
+export function Verification({check,sources,events,lang,meta,headline,shownText,scoped,shield}:{shield?:boolean;scoped?:boolean;check:FactCheck;events?:Story[];shownText?:string;sources:Article[];lang:Language;meta?:React.ReactNode;headline?:string}) {
   const t=verificationCopy[lang];
   const feed = check.revision === 2;
   const copy = deskCopy[lang];
@@ -39,12 +43,12 @@ export function Verification({check,sources,events,lang,meta,headline,shownText,
   const warning = check.status === "conflict" || check.status === "correction" ? t[check.status] : null;
   const label=level ? levels[level]+" · "+level+"/4" :
     check.status==="documented" ? t.documented : warning ?? t.unknown;
-  return <>
-    <details className="reading-section verification">
+  const content = <>
+    <details className="reading-section verification" open={shield || undefined}>
       <summary>{meta}{feed ? <span className="reliability-label">
         <span className={meta && !n ? "visually-hidden" : undefined}>{copy.reliability}</span>{" "}
         <b data-rated={!!n} data-warning={!!warning}>{n ? n+"/5" : (meta && warning) || gap || copy.unrated}</b></span> : label}</summary>
-      {feed && !n && (meta || gap) && <small>{copy.reliability}{(warning || gap) && " · "+copy.unrated}</small>}
+      {feed && !shield && !n && (meta || gap) && <small>{copy.reliability}{(warning || gap) && " · "+copy.unrated}</small>}
       {scoped && n>0 && <strong>{copy.gap.scope}</strong>}
       {check.fact !== headline && <strong>{check.fact}</strong>}
       {feed && n>0 && <p>{[t.why1,copy.separate,t.why2,t.why3,t.why4][n-1]}</p>}
@@ -70,5 +74,39 @@ export function Verification({check,sources,events,lang,meta,headline,shownText,
       <small>{feed ? copy.through+" "+dateLabel(check.checked_at, lang) : check.checked_at.slice(0,16).replace("T"," ")+" UTC"}</small>
     </details>
     {check.detail && <p><small>{t.detail} · {check.detail}</small></p>}
+  </>;
+  if (!shield) return content;
+  const rating = warning ?? (n ? n+"/5" : feed ? copy.unrated : label);
+  const title = copy.reliability + " · " + rating;
+  const Mark = warning ? ShieldAlert : n ? ShieldCheck : ShieldQuestion;
+  const originals = sources.filter(source=>!source.local_only && !source.social && !source.context_only && originLink(source.url));
+  return <EvidenceSheet lang={lang} title={title} headline={headline}
+    trigger={<><Mark size={16} aria-hidden="true"/>{rating}</>} state={warning?"warning":n?"rated":"unknown"}>
+    {content}
+    {originals.length>0 && <div className="folio-sources">
+      <b>{editionCopy(lang)("articles")} · {originals.length}</b>
+      {originals.map(source=><SourceLink key={source.id} source={source} href={originLink(source.url)!}
+        label={[source.outlet,source.lang?.toUpperCase(),source.date].filter(Boolean).join(" · ")} lang={lang}/>)}
+    </div>}
+  </EvidenceSheet>;
+}
+
+function EvidenceSheet({title,headline,lang,state,trigger,children}:{
+  title:string; headline?:string; lang:Language; state:string; trigger:ReactNode; children:ReactNode
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  return <>
+    <button className="folio-shield" data-grade={state} aria-label={[title,headline].join(" · ")}
+      aria-haspopup="dialog" onClick={()=>ref.current?.showModal()}>{trigger}</button>
+    <dialog ref={ref} aria-label={title} className="folio-proof"
+      onClick={e=>{if(e.target===e.currentTarget)ref.current?.close();}}>
+      <div>
+        <div className="folio-proof-top"><h2>{title}</h2>
+          <button onClick={()=>ref.current?.close()} aria-label={translate(lang)("close")}><X size={20}/></button>
+        </div>
+        <p className="folio-claim">{headline}</p>
+        {children}
+      </div>
+    </dialog>
   </>;
 }

@@ -9,13 +9,14 @@ import {editionPaths} from "./topicMap";
 
 type Groups = ReadonlyMap<string,{members:Story[]; developments:Story[]}>;
 
-export function TopicLinks({edition,story,events,open}:{
+export function TopicLinks({edition,story,events,open,skip}:{
+  skip?:string;
   edition?:EditorialEdition; story:Story; events:Story[]; open:(id:string)=>void
 }) {
   if (!edition?.items.some(i=>i.lead===story.id)) return null;
   const paths=editionPaths(events,edition).flatMap(({a,b,topic})=>{
     const row=a.id===story.id ? b : b.id===story.id ? a : undefined;
-    if (!row || story.timeline.includes(row.id)) return [];
+    if (!row || row.id===skip || story.timeline.includes(row.id)) return [];
     return [<button key={row.id} type="button" onClick={()=>open(row.id)}>
       <small>{topic} →</small>
       <span lang={row.display_lang || row.sources[0]?.lang}>{editionHeadline(row)}</span>

@@ -3,6 +3,17 @@ package io.theficos.riscontro
 // Standalone document labels follow the web reader. No Android context is needed for rendering.
 private val editionLanguages = listOf("it", "en", "es", "fr", "de")
 private val editionLabels = mapOf(
+    "deeper" to listOf("Approfondisci","Read further","Profundizar","Approfondir","Weiterlesen"),
+    "connections" to listOf("Legami","Connections","Conexiones","Liens","Verbindungen"),
+    "morning" to listOf("Edizione del mattino","Morning edition","Edición matinal","Édition du matin","Morgenausgabe"),
+    "afternoon" to listOf("Edizione del pomeriggio","Afternoon edition","Edición de tarde","Édition de l’après-midi","Nachmittagsausgabe"),
+    "evening" to listOf("Edizione della sera","Evening edition","Edición de noche","Édition du soir","Abendausgabe"),
+    "readCount" to listOf("%1 su %2 lette","%1 of %2 read","%1 de %2 leídas","%1 sur %2 lus","%1 von %2 gelesen"),
+    "connection" to listOf("Cosa lega queste notizie","What connects these stories","Qué conecta estas noticias","Le lien entre ces articles","Was diese Beiträge verbindet"),
+    "finishEdition" to listOf("Concludi l’edizione","Finish edition","Finalizar edición","Terminer l’édition","Ausgabe abschließen"),
+    "followingTab" to listOf("Seguiti","Following","Siguiendo","Suivis","Gefolgt"),
+    "articles" to listOf("Articoli originali","Source reports","Artículos originales","Articles sources","Originalberichte"),
+    "backEdition" to listOf("Torna all’edizione","Back to the edition","Volver a la edición","Retour à l’édition","Zurück zur Ausgabe"),
     "mapLead" to listOf("Notizia","Story","Noticia","Article","Beitrag"),
     "mapExtra" to listOf("Correlata","Related","Relacionada","À lire aussi","Zum Thema"),
     "openStory" to listOf("Apri la notizia", "Open story", "Abrir noticia", "Ouvrir l’article", "Artikel öffnen"),

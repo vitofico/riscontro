@@ -1,0 +1,269 @@
+package io.theficos.riscontro
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+
+@Composable
+internal fun FolioHeading(page: FrontPage, language: String, paused: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val copy = EditionLabels(language)
+    val locale = if (language == "en") Locale.UK else Locale.forLanguageTag(language)
+    val date = runCatching { LocalDate.parse(page.editorial?.day) }.getOrNull() ?: LocalDate.now()
+    val edition = when (LocalTime.now().hour) {
+        in 0..11 -> "morning"
+        in 12..17 -> "afternoon"
+        else -> "evening"
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 19.dp).padding(top = 12.dp)) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.CenterVertically)) {
+                Image(painterResource(R.drawable.mark), null, Modifier.size(28.dp))
+                Spacer(Modifier.width(7.dp))
+                Text("Riscontro", fontFamily = FontFamily.Serif, fontSize = 29.sp, lineHeight = 34.sp,
+                    letterSpacing = (-1).sp, fontWeight = FontWeight.Bold)
+            }
+            if (!paused) Column(Modifier.align(Alignment.CenterVertically), horizontalAlignment = Alignment.End) {
+                val count = copy("readCount").replace("%1",page.finishedCount.toString()).replace("%2",page.visible.size.toString())
+                Text(count, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium)
+                Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    repeat(page.visible.size) { i ->
+                        Box(Modifier.size(12.dp,4.dp).background(
+                            if (i < page.finishedCount) colors.primary else colors.outlineVariant, RoundedCornerShape(4.dp)))
+                    }
+                }
+            }
+        }
+        Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)) + " · " + copy(edition),
+            Modifier.padding(top = 5.dp, bottom = 12.dp), color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp)
+        HorizontalDivider(thickness = 2.dp, color = colors.onSurface)
+    }
+}
+
+@Composable
+private fun Shield(color: Color) {
+    Canvas(Modifier.size(16.dp)) {
+        val u = size.width / 16
+        val outline = Path().apply {
+            moveTo(8*u,1*u); lineTo(14*u,3.5f*u); lineTo(14*u,8*u)
+            quadraticTo(14*u,12*u,8*u,15*u); quadraticTo(2*u,12*u,2*u,8*u)
+            lineTo(2*u,3.5f*u); close()
+        }
+        drawPath(outline,color,style=Stroke(1.3f*u))
+        drawLine(color,Offset(5*u,8*u),Offset(7*u,10*u),1.3f*u,StrokeCap.Round)
+        drawLine(color,Offset(7*u,10*u),Offset(11*u,6*u),1.3f*u,StrokeCap.Round)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun FolioProof(story: Story, members: List<Story>, issue: Edition, copy: EditionLabels) {
+    val check = story.insight?.check ?: return
+    val colors = MaterialTheme.colorScheme
+    var show by remember(story.id,check) { mutableStateOf(false) }
+    val score = remember(check,issue) {
+        check.displayScore(check.revision == 2 && check.status == "scored" && check.excerpt != null &&
+            check.visibleExcerpt(issue.events.asSequence().flatMap { it.sources }) == null)
+    }
+    val warning = check.status == "conflict" || check.status == "correction"
+    val grade = when {
+        warning -> tr(check.labelId())
+        score != null -> "$score/" + if (check.revision == 2) "5" else "4"
+        else -> tr(R.string.desk_unrated)
+    }
+    val title = tr(R.string.desk_reliability) + " · " + grade
+    val color = when {
+        warning -> colors.error
+        score != null -> colors.primary
+        else -> colors.onSurfaceVariant
+    }
+    Row(Modifier.widthIn(max = 122.dp).heightIn(min = 48.dp)
+        .clickable(role = Role.Button) { show = true }
+        .semantics { contentDescription = title + " · " + story.editionHeadline },
+        verticalAlignment = Alignment.CenterVertically) {
+        Shield(color)
+        Text(grade, Modifier.padding(start = 4.dp), color = color, style = MaterialTheme.typography.labelMedium)
+    }
+    if (!show) return
+    val sources = members.flatMap { it.sources }.associateBy { it.id }
+    ModalBottomSheet(onDismissRequest = { show = false }, containerColor = colors.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+            .padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+                IconButton({ show = false }) {
+                    val close = tr(R.string.close)
+                    Text("×", Modifier.clearAndSetSemantics { contentDescription = close }, fontSize = 26.sp)
+                }
+            }
+            Text(if (check.fact == story.title) story.title else story.editionHeadline, style = MaterialTheme.typography.titleMedium)
+            VerificationLine(check, sources, events = issue.events, headline = if (check.fact == story.title) story.title else story.editionHeadline,
+                scoped = !story.insight.edition?.detail.isNullOrBlank(), expandedOnly = true)
+            val reports = sources.values.filter { it.aiEligible && !it.context_only }
+            if (reports.isNotEmpty()) Text(copy("articles") + " · " + reports.size,
+                style = MaterialTheme.typography.titleSmall, color = colors.primary)
+            for (report in reports) {
+                HorizontalDivider()
+                OriginalLink(report,byline = true)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state: ReadingState,
+    first: Boolean, open: () -> Unit, explore: (String) -> Unit, tools: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val copy = EditionLabels(snapshot.editionLanguage)
+    val issue = requireNotNull(snapshot.edition)
+    val pair = page?.partner(story)
+    val start = pair?.a == story
+    var expanded by rememberSaveable(story.id,pair?.b?.id,pair?.topic) { mutableStateOf(false) }
+    val orange = if (colors.surface.luminance() < .4f) Color(0xFFFF9869) else Color(0xFFA94019)
+    val read = page != null && state == ReadingState.READ && !snapshot.profile.paused
+    val label = story.insight?.edition?.section?.takeIf { it.isNotBlank() }
+        ?: listOf(localCountry(story.country),story.topic).filter(String::isNotBlank).distinct().joinToString(" · ")
+    val language = story.readingLanguage(snapshot.editionLanguage,true)
+    val change = if (!read && state != ReadingState.IN_PROGRESS) story.catchUp(issue.events,snapshot.profile) else null
+    val spacing = if (LocalAppearance.current.compact) 8.dp else 13.dp
+    val size = LocalAppearance.current.size
+    Box(Modifier.fillMaxWidth().padding(horizontal = 19.dp).drawBehind {
+        if (pair != null) {
+            val x = 9.dp.toPx()
+            val y = if (start) 23.dp.toPx() else this.size.height - 23.dp.toPx()
+            drawLine(orange,Offset(x,y),Offset(x,if (start) this.size.height else 0f),2.dp.toPx())
+            drawCircle(colors.surface,5.dp.toPx(),Offset(x,y))
+            drawCircle(orange,5.dp.toPx(),Offset(x,y),style=Stroke(2.5.dp.toPx()))
+        }
+    }) {
+        Column(Modifier.fillMaxWidth().padding(start = if (pair == null) 0.dp else 30.dp)) {
+            if (pair != null && !start) HorizontalDivider()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val prefix = when (state) {
+                    ReadingState.READ -> if (read) "✓ " else ""
+                    ReadingState.UPDATED -> tr(R.string.refine_updated) + " · "
+                    ReadingState.IN_PROGRESS -> tr(R.string.feed_in_progress) + " · "
+                    else -> ""
+                }
+                val section = listOfNotNull(pair?.topic,label).distinctBy { it.lowercase() }.joinToString(" · ")
+                Text(prefix + section.uppercase(Locale.forLanguageTag(snapshot.editionLanguage)),
+                    Modifier.weight(1f).padding(end = 4.dp, top = 5.dp, bottom = 5.dp),
+                    fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = .65.sp, fontWeight = FontWeight.Bold,
+                    color = if (pair == null) colors.primary else orange)
+                FolioProof(story,page?.coverage?.get(story.episode?.key)?.members ?: listOf(story),issue,copy)
+                tools()
+            }
+            Column(Modifier.fillMaxWidth().clickable(role = Role.Button,onClick = open)
+                .padding(bottom = spacing)) {
+                val large = first && !read
+                Text(passage(story.editionHeadline,language),Modifier.semantics { heading() },
+                    fontFamily = FontFamily.Serif, fontWeight = if (large) FontWeight.Bold else FontWeight.Normal,
+                    fontSize = (size + if (large) 11 else 3).sp, lineHeight = (size + if (large) 13 else 6).sp,
+                    letterSpacing = if (large) (-.85).sp else (-.3).sp,
+                    color = if (read) colors.onSurfaceVariant else colors.onSurface)
+                val deck = if (change != null) (change.first?.let { tr(it)+" · " } ?: "") + change.second
+                    else if (large) story.visibleSummary(language)?.takeUnless { it == story.title || it == story.editionHeadline } else null
+                if (!deck.isNullOrBlank()) Text(passage(deck,language),Modifier.padding(top = 8.dp),
+                    color = if (change == null) colors.onSurfaceVariant else colors.primary,
+                    fontSize = (size - 2).sp, lineHeight = (size + 4).sp,
+                    maxLines = if (change == null) 4 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+            if (start && expanded) {
+                Surface(color = colors.surfaceContainer,shape = RoundedCornerShape(12.dp),modifier = Modifier.padding(bottom=12.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {
+                        Text(pair.topic, color = orange, style = MaterialTheme.typography.titleSmall)
+                        for (row in listOf(pair.a,pair.b)) {
+                            val lang = row.readingLanguage(snapshot.editionLanguage,true)
+                            Text(row.sources.firstOrNull()?.outlet.orEmpty(),Modifier.padding(top = 8.dp),
+                                color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                            Text(passage(row.visibleSummary(lang) ?: row.editionHeadline,lang),
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
+                        TextButton({ explore(pair.topic) }) { Text(tr(R.string.topic_explore) + " →") }
+                    }
+                }
+            }
+        }
+        if (start) {
+            val description = copy("connection") + " · " + pair.topic
+            Box(Modifier.align(Alignment.BottomStart).offset(x = (-15).dp).size(width=46.dp,height=48.dp)
+                .clickable(role=Role.Button) { expanded = !expanded }.expandedState(expanded)
+                .semantics { contentDescription = description },contentAlignment = Alignment.Center) {
+                Text(if (expanded) "−" else "+",Modifier.background(colors.surface).padding(vertical=2.dp),
+                    fontSize=20.sp,fontWeight=FontWeight.Bold,color=orange)
+            }
+        }
+        if (!start) HorizontalDivider(Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+@Composable
+internal fun FolioNav(language: String, current: Section, navigate: (Section)->Unit, menu: Boolean, more: ()->Unit) {
+    val colors = MaterialTheme.colorScheme
+    val entries = listOf(Section.TODAY,Section.EXPLORE,Section.WATCH,null)
+    Surface(color = colors.surfaceContainer) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+            for ((i,entry) in entries.withIndex()) {
+                val label = when(entry) {
+                    Section.WATCH -> EditionLabels(language)("followingTab")
+                    null -> tr(R.string.more_sections)
+                    else -> tr(entry.label)
+                }
+                val chosen = if (menu) entry == null else entry == current
+                val color = if (chosen) colors.primary else colors.onSurfaceVariant
+                Column(Modifier.weight(1f).clickable(role=Role.Button) { if (entry==null) more() else navigate(entry) }
+                    .semantics { selected = chosen }.padding(vertical = 2.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                    Box(Modifier.size(58.dp,29.dp).background(if (chosen) colors.primaryContainer else Color.Transparent,
+                        RoundedCornerShape(18.dp)),contentAlignment = Alignment.Center) {
+                        Canvas(Modifier.size(20.dp)) {
+                            val u=size.width/20
+                            fun p(x:Int,y:Int)=Offset(x*u,y*u)
+                            fun line(x:Int,y:Int,a:Int,b:Int)=drawLine(color,p(x,y),p(a,b),1.6f*u,StrokeCap.Round)
+                            when (i) {
+                                0 -> {
+                                    line(2,3,2,16); line(2,3,10,5); line(10,5,18,3); line(18,3,18,16)
+                                    line(2,16,10,18); line(10,18,18,16); line(10,5,10,18)
+                                }
+                                1 -> {
+                                    line(9,6,5,14); line(11,6,15,14)
+                                    for (point in listOf(p(10,4),p(4,16),p(16,16))) drawCircle(color,2.4f*u,point,style=Stroke(1.6f*u))
+                                }
+                                2 -> {
+                                    line(4,2,16,2);line(4,2,4,18);line(16,2,16,18)
+                                    line(4,18,10,13);line(10,13,16,18)
+                                }
+                                else -> for (x in listOf(3,10,17)) drawCircle(color,1.65f*u,p(x,10))
+                            }
+                        }
+                    }
+                    Text(label,Modifier.padding(top=3.dp),color=color,style=MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}

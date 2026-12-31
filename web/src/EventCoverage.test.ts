@@ -1,3 +1,4 @@
+import { pairLeads } from "./Folio";
 import { graphNodes } from "./EventGraph";
 import { sectionLabel } from "./evidence";
 import { Verification } from "./Verification";
@@ -16,6 +17,17 @@ function report(id:string,step:string,hour:string,rank=1):Story {
       text:"",origin:id,outlet:id,published_at:date+"T"+hour+":00:00Z"}]};
 }
 const first=report("a","strike","09",2), repeat=report("b","strike","11",2);
+test("inline connections pair visible peers without promoting extras or moving completed rows up",()=>{
+  const rows=["a","b","c","d","e"].map(id=>({...first,episode:undefined,id}));
+  const index={day:date,items:rows.map(s=>({lead:s.id,members:[s.id]})),
+    connections:[{from:"a",to:"d",topic:"Trade"},{from:"d",to:"e",topic:"Policy"}]};
+  const paired=pairLeads(rows,index,()=>false);
+  expect(paired.ordered.map(s=>s.id)).toEqual(["a","d","b","c","e"]);
+  expect(paired.pairs.get("a")?.last.id).toBe("d");
+  expect(paired.pairs.get("d")?.first.id).toBe("a");
+  expect(pairLeads(rows,index,s=>s.id==="d").pairs.size).toBe(0);
+  expect(pairLeads(rows.slice(0,3),index,()=>false).ordered).toEqual(rows.slice(0,3));
+});
 test("comparison prose stays ungraded and disappears with a revised or unavailable source",()=>{
   const source={...first.sources[0],url:"https://example.test/a",text:"A second account."};
   const check={revision:2,status:"unknown",fact:"New report",checked_at:date,
