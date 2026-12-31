@@ -55,7 +55,8 @@ records a blocked outcome. A failed completion write retries once.
 
 Use `/healthz` for liveness and `/readyz` for traffic routing. Readiness
 samples run five seconds after each previous check, with a five-second
-check timeout. A negative result immediately withdraws readiness. A positive
+check timeout. They share one database connection and open a new one every
+minute. A negative result immediately withdraws readiness. A positive
 sample expires after 15 seconds or when the monitor exits. Allow an extra
 probe interval for the orchestrator to notice this change.
 

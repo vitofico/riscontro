@@ -143,3 +143,17 @@ it("keeps literal scoped aliases together through profile sync",()=>{
   expect(hit({...story,summary:"Senado"})).toBeUndefined();
   expect(matchWatch(["Pedro"],story,{Pedro:{resume:"2999-01-01"}})).toBeUndefined();
 });
+
+it("reads a story once for each kind of rule and never mixes the kinds",()=>{
+  let reads=0;
+  const event={...story,get sources(){reads++;return story.sources}};
+  const check=()=>[
+    matchWatches(["sanchez","gobierno","madrid"],event),
+    matchWatches(["sanchez","gobierno","madrid"],event,{sanchez:{accents:true},gobierno:{titles:true},madrid:{titles:true}}),
+  ];
+  const expected=[["sanchez","gobierno","madrid"],["gobierno"]];
+  expect(check()).toEqual(expected);
+  const first=reads;
+  expect(check()).toEqual(expected);
+  expect(reads).toBe(first);
+});

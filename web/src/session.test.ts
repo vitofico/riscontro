@@ -46,6 +46,33 @@ it("binds reads and writes to the original session, including password changes",
   for (const [, init] of fetch.mock.calls)
     expect(init.headers).toMatchObject({ "X-Riscontro-Session": "binding" });
 });
+it("reuses an unchanged edition of the same session and language only", async () => {
+  const sent: (string | undefined)[] = [];
+  const fetch = vi.fn(async (path: string, init: RequestInit) => {
+    const headers = init.headers as Record<string, string>;
+    const tag = `"${headers["X-Riscontro-Session"]} ${path.split("=")[1]}"`;
+    sent.push(headers["If-None-Match"]);
+    return headers["If-None-Match"] === tag
+      ? new Response(null, { status: 304, headers: { ETag: tag } })
+      : Response.json({ events: [] }, { headers: { ETag: tag } });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const api = client(user);
+  const first = await api("edition?lang=it");
+  expect(await api("edition?lang=it")).toBe(first);
+  const spanish = await api("edition?lang=es");
+  expect(spanish).not.toBe(first);
+  expect(await api("edition?lang=it")).not.toBe(first);
+  expect(await client({ ...user, session: "other" })("edition?lang=it")).not.toBe(first);
+  expect(sent).toEqual([undefined, '"binding it"', undefined, undefined, undefined]);
+  // A failure is not kept, and a reply that changed replaces the old one.
+  fetch.mockResolvedValueOnce(Response.json({ error: "database" }, { status: 503 }));
+  await expect(api("edition?lang=it")).rejects.toThrow("database");
+  const changed = { events: [1] };
+  fetch.mockResolvedValueOnce(Response.json(changed, { headers: { ETag: '"binding it"' } }));
+  expect(await api("edition?lang=it")).toEqual(changed);
+  expect(await api("edition?lang=it")).toEqual(changed);
+});
 it("invalidates an old account on a session change without treating an AI rejection as logout", async () => {
   const expire = vi.fn();
   const fetch = vi

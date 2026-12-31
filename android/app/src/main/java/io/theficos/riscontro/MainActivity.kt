@@ -45,8 +45,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.*
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 // Keep the Activity as LocalContext so permission launchers and browser
 // intents remain available. Dialogs also inherit this reader-specific locale.
@@ -329,6 +332,8 @@ internal enum class Section(val label: Int) {
         val primary = listOf(TODAY, BRIEFING, SAVED)
         // These lists include saved stories that have left the edition.
         val archived = listOf(SAVED, SEARCH, RECENT)
+        // These lists follow what was read and how far.
+        val personal = listOf(UPDATES, SAVED, WATCH, RECENT)
         val more = listOf(UPDATES, WATCH, WEEK, RECENT, SEARCH, ASK)
     }
 }
@@ -538,7 +543,18 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     val todayOrder = remember(revisions, ranking, snapshot.multipleFirst, today) {
         snapshot.todayStories(System.currentTimeMillis()).map { it.id }
     }
-    val base = remember(snapshot.edition, snapshot.checkpoints, snapshot.profile, snapshot.interest, snapshot.archived, tab, digestIds, today, query, snapshot.multipleFirst) {
+    // Keep the previous results until the new ones are ready.
+    val found by produceState<List<Story>?>(null, snapshot.edition, snapshot.archived, tab, query) {
+        if (tab != Section.SEARCH || query.isBlank()) value = null
+        else {
+            delay(120)
+            value = withContext(Dispatchers.Default) { snapshot.searchLocal(query) }
+        }
+    }
+    // On a phone an open article covers the list. Its place changes every few
+    // seconds, so build the list only when it is on screen.
+    val listed = remember(snapshot.edition, snapshot.archived, tab, digestIds, today, found, todayOrder,
+        if (tab in Section.personal) Triple(snapshot.profile, snapshot.checkpoints, snapshot.interest) else null) { lazy {
         val now = System.currentTimeMillis()
         when (tab) {
             Section.BRIEFING -> {
@@ -550,23 +566,33 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
             Section.RECENT -> snapshot.recentlyRead()
             Section.WATCH -> snapshot.ranked(now).filter { it.match(snapshot.profile) != null || it.threadFollowed(snapshot.profile) }
             Section.ASK -> emptyList()
-            Section.SEARCH -> snapshot.searchLocal(query)
+            Section.SEARCH -> found.orEmpty()
             Section.TODAY -> todayOrder.mapNotNull { byId[it] }
         }
+    } }
+    val front = remember(listed, snapshot.profile, snapshot.checkpoints, refinements, dismissed) { lazy {
+        if (tab == Section.TODAY) snapshot.frontPage(listed.value, refinements, dismissed) else null
+    } }
+    fun grouped(base: List<Story>): List<Story> = when (tab) {
+        Section.UPDATES, Section.SEARCH, Section.WATCH ->
+            groupStories(base, coverageIndex(base, snapshot.profile), preferLatest = snapshot.edition.live) {
+                snapshot.unfinished(it) != null
+            }
+        else -> base
     }
-    val page = remember(base, tab, snapshot.profile, snapshot.checkpoints, refinements, dismissed) {
-        if (tab == Section.TODAY) snapshot.frontPage(base, refinements, dismissed) else null
-    }
-    val stories = page?.stories ?: if (tab == Section.UPDATES || tab == Section.SEARCH || tab == Section.WATCH)
-        groupStories(base, coverageIndex(base, snapshot.profile), preferLatest = snapshot.edition.live) { snapshot.unfinished(it) != null } else base
+    val visibleStories = remember(front) { lazy { front.value?.stories ?: grouped(listed.value) } }
     var quiet by remember(snapshot.session?.id, snapshot.editionLanguage, snapshot.profile.paused,
         snapshot.profile.clearAt, snapshot.edition.sources?.muted) { mutableStateOf<QuietPlan?>(null) }
-    quiet?.let { QuietReader(it,snapshot,reader) { quiet = null } }
-    fun rowKey(story: Story) = if (page != null) story.episode?.key ?: story.id else story.id
+    quiet?.let { QuietReader(it, snapshot, reader) { quiet = null } }
     // Reading can remove a story from Unread or Updates. Keep the current
     // order while in the article, but skip items removed by a source change.
     var order by remember(tab, query, refinements, snapshot.multipleFirst) {
-        mutableStateOf<List<String>>(if (current == null) emptyList() else stories.map { it.id })
+        mutableStateOf<List<String>>(when {
+            current == null -> emptyList()
+            // Restored with an open article, before the search has run.
+            tab == Section.SEARCH -> grouped(snapshot.searchLocal(query))
+            else -> visibleStories.value
+        }.map { it.id })
     }
     val next = if (current == null || trail.isNotEmpty()) null else
         snapshot.nextStory(byId, order, current)
@@ -574,6 +600,10 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
         val wide = maxWidth >= 820.dp
         Row {
             if (wide || current == null) {
+                val base = listed.value
+                val page = front.value
+                val stories = visibleStories.value
+                fun rowKey(story: Story) = if (page != null) story.episode?.key ?: story.id else story.id
                 Column(Modifier.weight(1f).wrapContentWidth().widthIn(max = 760.dp)) {
                     SectionBar(tab, ::navigate, screen.busy,
                         leads = { leads = true }.takeIf { social.isNotEmpty() }) { reader.refresh() }
@@ -596,7 +626,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                             Column(Modifier.padding(16.dp)) {
                                 SearchField(query, R.string.local_search) { query = it }
                                 Text(when {
-                                    query.isBlank() -> tr(R.string.search_hint)
+                                    found == null -> tr(R.string.search_hint)
                                     stories.isEmpty() -> tr(R.string.search_none)
                                     else -> tr(R.string.refine_results) + " · " + stories.size
                                 }, Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },

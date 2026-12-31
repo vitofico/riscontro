@@ -35,10 +35,17 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
+use futures::{StreamExt, stream::FuturesUnordered};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
-use std::{env, sync::Arc};
+use std::{
+    env,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use store::{Database, Limits, Mode};
 use tower_http::{
     CompressionLevel,
@@ -219,16 +226,20 @@ struct EditionResponse {
 
 impl App {
     async fn edition(&self, owner: &str, lang: &str) -> Result<EditionResponse> {
-        let (mut events, sources) = self.db.selected(owner, lang).await?;
+        let client = self.db.connect().await?;
+        let (mut events, sources) = self.db.selected_on(&client, owner, lang).await?;
+        // Posts have a time limit, which does not stop their query. On a shared
+        // connection it would hold up the others.
         let (budget, social, usage, schedule) = tokio::join!(
-            self.db.hydrate(owner, &mut events, lang),
+            self.db.hydrate(&client, owner, &mut events, lang),
             tokio::time::timeout(
                 Duration::from_secs(2),
                 self.db.leads(sources.as_ref(), None)
             ),
-            self.db.usage_stats(owner),
-            self.db.scheduled(owner),
+            self.db.usage_stats(&client, owner),
+            self.db.scheduled(&client, owner),
         );
+        drop(client);
         let social = social.ok().and_then(Result::ok);
         let budget = budget?;
         let (mut leads, social_next) = social.unwrap_or_default();
@@ -318,6 +329,7 @@ impl App {
             })
         })
     }
+    /// Sets `answered` when the model answers now. A stored answer does not.
     async fn generate(
         &self,
         owner: &str,
@@ -325,6 +337,7 @@ impl App {
         lang: &str,
         personal: Option<&str>,
         mode: Mode<'_>,
+        answered: &AtomicBool,
     ) -> Result<Vec<Claim>> {
         if mode.automatic() && self.db.live && !answers::can_use(event) {
             return Ok(vec![]);
@@ -347,7 +360,11 @@ impl App {
             lang,
             mode,
             self.connection.is_none() || connection.is_some(),
-            model::compare(event, lang, connection),
+            async {
+                let claims = model::compare(event, lang, connection).await?;
+                answered.store(true, Ordering::Relaxed);
+                Ok(claims)
+            },
         )
         .await
     }
@@ -506,6 +523,7 @@ async fn comparison(
             &req.lang,
             req.token.as_deref(),
             Mode::Manual,
+            &Default::default(),
         )
         .await?;
     app.deliver(&owner, &req.lang, &event, None, claims).await
@@ -597,28 +615,48 @@ async fn prepare_stories(
 ) -> Result<Json<EditionResponse>> {
     let events = app.db.for_reader(&owner, &req.lang).await?;
     let selected = preparation_targets(&events, &req, app.db.live)?;
-    let mut skipped = Vec::new();
+    let mut reasons = vec![None; selected.len()];
+    let mut waiting = selected.iter().enumerate();
+    let answered = AtomicBool::default();
+    let mut running = FuturesUnordered::new();
     // Once set, the remaining stories cannot succeed either.
     let mut stopped = None;
+    let mut failure = None;
     let mut finished = false;
-    for event in selected {
-        if let Some(reason) = stopped {
-            skipped.push(serde_json::json!({"id":event.id,"reason":reason}));
-            continue;
+    loop {
+        // Stories run alone until the model answers one. A connection that is
+        // down then costs a single call. A stored answer proves nothing.
+        while running.len()
+            < if answered.load(Ordering::Relaxed) {
+                2
+            } else {
+                1
+            }
+            && stopped.is_none()
+            && failure.is_none()
+            && let Some((index, event)) = waiting.next()
+        {
+            let (app, owner, req, answered) = (&app, &owner, &req, &answered);
+            running.push(async move {
+                let generated = async {
+                    app.check_revision(owner, &req.lang, event, None).await?;
+                    app.generate(
+                        owner,
+                        event,
+                        &req.lang,
+                        req.token.as_deref(),
+                        Mode::Prepare,
+                        answered,
+                    )
+                    .await
+                };
+                (index, generated.await)
+            });
         }
-        let generated = async {
-            app.check_revision(&owner, &req.lang, event, None).await?;
-            app.generate(
-                &owner,
-                event,
-                &req.lang,
-                req.token.as_deref(),
-                Mode::Prepare,
-            )
-            .await
-        }
-        .await;
-        let reason = match generated {
+        let Some((index, generated)) = running.next().await else {
+            break;
+        };
+        reasons[index] = Some(match generated {
             Ok(claims) if !claims.is_empty() => {
                 finished = true;
                 continue;
@@ -632,10 +670,24 @@ async fn prepare_stories(
             Err(Error("token" | "model" | "model_rate_limited")) if finished => {
                 *stopped.insert("model")
             }
-            Err(e) => return Err(e),
-        };
-        skipped.push(serde_json::json!({"id":event.id,"reason":reason}));
+            // Another story can still be running. Never drop a paid call.
+            Err(e) => {
+                failure = Some(e);
+                continue;
+            }
+        });
     }
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    for (index, _) in waiting {
+        reasons[index] = stopped;
+    }
+    let skipped = selected
+        .iter()
+        .zip(reasons)
+        .filter_map(|(event, reason)| Some(json!({"id":event.id,"reason":reason?})))
+        .collect();
     let mut result = app.edition(&owner, &req.lang).await?;
     result.skipped = skipped;
     Ok(Json(result))
@@ -947,6 +999,79 @@ fn database(adapter: String) -> std::result::Result<Database, &'static str> {
     Ok(db)
 }
 
+/// The public files of the web app. Names under /assets/ contain a digest of
+/// their content. Browsers keep those and ask about every other file, so that
+/// a new release is picked up at once. The service worker refuses to store
+/// files marked no-cache, no-store or private.
+fn web_app(dir: &str) -> Router {
+    async fn cache(req: axum::extract::Request, next: axum::middleware::Next) -> impl IntoResponse {
+        let hashed = req.uri().path().starts_with("/assets/");
+        let mut res = next.run(req).await;
+        if res.status().is_success() || res.status() == StatusCode::NOT_MODIFIED {
+            let value = if hashed {
+                "public, max-age=31536000, immutable"
+            } else {
+                "public, max-age=0, must-revalidate"
+            };
+            res.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static(value),
+            );
+        }
+        res
+    }
+    Router::new()
+        .fallback_service(Compression::new(ServeDir::new(dir)))
+        .layer(axum::middleware::from_fn(cache))
+}
+
+#[tokio::test]
+async fn browsers_keep_only_files_named_after_their_content() {
+    let dir = env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    for name in ["index.html", "sw.js", "assets/index-abc.js"] {
+        std::fs::write(dir.join(name), "content").unwrap();
+    }
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", socket.local_addr().unwrap());
+    let app = web_app(dir.to_str().unwrap());
+    let server = tokio::spawn(async move { axum::serve(socket, app).await.unwrap() });
+    let get = |path: &str| {
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("{base}{path}"))
+    };
+    let policy = |res: &reqwest::Response| {
+        let value = res.headers().get("cache-control")?;
+        Some(value.to_str().unwrap().to_owned())
+    };
+    let checked = "public, max-age=0, must-revalidate";
+    for (path, expected) in [
+        ("/", Some(checked)),
+        ("/sw.js", Some(checked)),
+        (
+            "/assets/index-abc.js",
+            Some("public, max-age=31536000, immutable"),
+        ),
+        ("/assets/index-gone.js", None),
+    ] {
+        let res = get(path).send().await.unwrap();
+        assert_eq!(policy(&res).as_deref(), expected, "{path}");
+    }
+    let page = get("/").send().await.unwrap();
+    let again = get("/")
+        .header("if-modified-since", &page.headers()["last-modified"])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(again.status(), 304);
+    assert_eq!(policy(&again).as_deref(), Some(checked));
+    server.abort();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 type ManagedToken = std::result::Result<Option<Arc<String>>, &'static str>;
 
 // Read the file once. A later rotation or remount must not look like a missing
@@ -1128,9 +1253,16 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let health = app.db.clone();
     let (ready_tx, ready) = tokio::sync::watch::channel(None);
     workers.spawn(async move {
-        loop {
+        // Open a new connection every minute. A server that has none left for
+        // its readers must not count as ready.
+        let mut probe = None;
+        for round in 0u64.. {
+            if round.is_multiple_of(12) {
+                probe = None;
+            }
             let state =
-                tokio::time::timeout(std::time::Duration::from_secs(5), health.ready()).await;
+                tokio::time::timeout(std::time::Duration::from_secs(5), health.ready(&mut probe))
+                    .await;
             let ok_at = matches!(state, Ok(Ok(true))).then(std::time::Instant::now);
             if ready_tx.send(ok_at).is_err() {
                 break;
@@ -1163,7 +1295,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .with_state(app);
     let router = access
         .routes(api)
-        .fallback_service(Compression::new(ServeDir::new("web/dist")))
+        .fallback_service(web_app("web/dist"))
         .layer(axum::middleware::from_fn_with_state(
             access.secure(),
             access::security_headers,
@@ -1214,7 +1346,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     };
     // Closing the readiness sender withdraws readiness. Stop scheduled
     // admission before draining outstanding requests and their transactions.
-    draining.store(true, std::sync::atomic::Ordering::Release);
+    draining.store(true, Ordering::Release);
     let _ = closing.send(true);
     workers.abort_all();
     let _ = stop.send(());
@@ -1249,7 +1381,7 @@ mod paid_requests {
         json!({"indices":(0..count).collect::<Vec<_>>()}).to_string()
     }
 
-    // Serve one scripted reply per call: "ok", "bad" or "down".
+    // Serve one scripted reply per call: "ok" after a delay, "bad" or "down".
     async fn fixture(script: &'static [&'static str], delay: Duration) -> (App, String, Calls) {
         let calls = Calls::default();
         let seen = calls.clone();
@@ -1257,9 +1389,14 @@ mod paid_requests {
             "/v1/chat/completions",
             post(move |Json(body): Json<Value>| async move {
                 let n = seen.0.fetch_add(1, Ordering::SeqCst);
-                tokio::time::sleep(delay).await;
                 let content = match script[n] {
-                    "ok" => approval(&body),
+                    "ok" => {
+                        let open = seen.2.fetch_add(1, Ordering::SeqCst) + 1;
+                        seen.3.fetch_max(open, Ordering::SeqCst);
+                        tokio::time::sleep(delay).await;
+                        seen.2.fetch_sub(1, Ordering::SeqCst);
+                        approval(&body)
+                    }
                     "bad" => "{}".into(),
                     _ => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
                 };
@@ -1273,7 +1410,9 @@ mod paid_requests {
         *calls.1.lock().unwrap() = Some(server.abort_handle());
         let db = Database::new(env::var("DATABASE_URL").unwrap(), base.clone());
         let owner = uuid::Uuid::new_v4().to_string();
-        db.hydrate(&owner, &mut [], "it").await.unwrap();
+        db.hydrate(&db.connect().await.unwrap(), &owner, &mut [], "it")
+            .await
+            .unwrap();
         let limits = Limits {
             limit: 100,
             automatic: 100,
@@ -1291,6 +1430,9 @@ mod paid_requests {
     struct Calls(
         Arc<AtomicUsize>,
         Arc<Mutex<Option<tokio::task::AbortHandle>>>,
+        // Open now, and the most at once.
+        Arc<AtomicUsize>,
+        Arc<AtomicUsize>,
     );
 
     impl Calls {
@@ -1342,12 +1484,25 @@ mod paid_requests {
     #[tokio::test]
     #[ignore = "requires local Riscontro database with initialized schema"]
     async fn ledger_partial_preparation_keeps_finished_stories() {
-        for (script, spent, ready, reasons) in [
-            (&["ok", "bad", "ok"], 3, 2, &["unsupported"][..]),
-            (&["ok", "down", "ok"], 2, 1, &["model", "model"][..]),
+        let delay = Duration::from_millis(100);
+        for (script, stories, limit, ready, reasons, together) in [
+            (&["ok", "bad", "ok"][..], 3, 9, 2, &["unsupported"][..], 1),
+            // The third story was already under way when the second failed.
+            (&["ok", "down", "ok"], 5, 9, 2, &["model"; 3], 1),
+            (&["bad", "ok", "ok"], 3, 9, 2, &["unsupported"], 1),
+            (&["ok"; 5], 5, 9, 5, &[], 2),
+            // The daily limit holds although two stories ask at once.
+            (&["ok"; 4], 5, 4, 4, &["exhausted"], 2),
         ] {
-            let (app, owner, calls) = fixture(script, Duration::ZERO).await;
-            let request = serde_json::from_value(json!({"lang":"it"})).unwrap();
+            let (app, owner, calls) = fixture(script, delay).await;
+            let limits = Limits {
+                limit,
+                automatic: 100,
+            };
+            app.db.budget(&owner, Some(limits)).await.unwrap();
+            let events = app.db.for_reader(&owner, "it").await.unwrap();
+            let ids: Vec<_> = events.iter().take(stories).map(|e| json!(e.id)).collect();
+            let request = serde_json::from_value(json!({"lang":"it","ids":ids})).unwrap();
             let reply = prepare(
                 State(app.clone()),
                 Extension(Reader(owner.clone())),
@@ -1358,11 +1513,37 @@ mod paid_requests {
             .0;
             let claims = reply.events.iter().filter(|e| !e.claims.is_empty());
             assert_eq!(claims.count(), ready);
-            assert_eq!(reply.budget.spent, spent);
+            assert_eq!(calls.0.load(Ordering::SeqCst), script.len());
+            assert_eq!(reply.budget.spent as usize, script.len());
+            assert_eq!(calls.3.load(Ordering::SeqCst), together);
             let skipped: Vec<_> = reply.skipped.iter().map(|s| &s["reason"]).collect();
             assert_eq!(skipped, reasons);
+            let places = reply
+                .skipped
+                .iter()
+                .map(|s| ids.iter().position(|id| *id == s["id"]).unwrap());
+            assert!(places.is_sorted());
             calls.close(&app, &owner).await;
         }
+        // An answer from an earlier request does not show that the model is up.
+        let (app, owner, calls) = fixture(&["ok", "down", "down"], Duration::ZERO).await;
+        let events = app.db.for_reader(&owner, "it").await.unwrap();
+        let ids: Vec<_> = events.iter().take(5).map(|e| json!(e.id)).collect();
+        for (ids, spent, skipped) in [(&ids[..1], 1, 0), (&ids[..], 2, 4)] {
+            let request = serde_json::from_value(json!({"lang":"it","ids":ids})).unwrap();
+            let reply = prepare(
+                State(app.clone()),
+                Extension(Reader(owner.clone())),
+                Json(request),
+            )
+            .await
+            .unwrap()
+            .0;
+            assert_eq!(calls.0.load(Ordering::SeqCst), spent);
+            assert_eq!(reply.skipped.len(), skipped);
+            assert!(reply.skipped.iter().all(|s| s["reason"] == "model"));
+        }
+        calls.close(&app, &owner).await;
         let (app, owner, calls) = fixture(&["down"], Duration::ZERO).await;
         let request = serde_json::from_value(json!({"lang":"it"})).unwrap();
         let failed = prepare(

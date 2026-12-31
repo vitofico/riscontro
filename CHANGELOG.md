@@ -5,7 +5,8 @@
 - Today presents top events and a chronological feed. Expand Event connections to trace developments and reports by origin. Inspect the five-point reliability assessment separately from personal relevance.
 - Reaching the end of the current sheet completes the event as opened. Mark unread reverses completion. Late developments and corrections remain available.
 - Live operators can enable a capped, shared Svincolo event editor. Database migration 2 adds its cache. See [the event feed](docs/event-feed.md).
-
+- News opens and refreshes faster. The server keeps the current stories ready, a page that is up to date downloads nothing again, and browsers keep the app files between visits. A translation you wait for goes before background work, and five selected stories are prepared in about the time three took.
+- The Android app saves your place and sends it to your other devices up to every 15 seconds while you read, instead of every three, and at once when you leave the app. This saves battery and data. Offline search no longer blocks typing.
 - Account changes are safer on a weak connection. A request that never answers ends after 20 to 30 seconds and can be tried again, an edit made just before you close the tab is still sent, and the browser asks before you leave while a change could not be saved. AI requests keep running without a limit.
 - Web settings list the preparation hours in your local time, show pins for Europe and the world, find the reading history choice in the search and open again after Escape. A follow date conflict names the story.
 - Watched phrases confirm saved options, offer Undo where the phrase was and explain an alias that cannot be saved. The reading tools announce the paragraph, say when the browser blocks copying and no longer count a date such as 12 May as a measurement.

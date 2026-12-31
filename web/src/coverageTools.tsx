@@ -1,5 +1,5 @@
 import { editionCopy } from "./editionCopy";
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { BellPlus, Send, Sparkles, X } from "lucide-react";
 import {
   date,
@@ -59,15 +59,20 @@ export function WatchSettings({
   const length = [...value.trim()].length;
   const invalid = !!value.trim() && (!candidate || !!duplicate);
   const valid = !!candidate && !invalid && !full;
-  const matches = new Map<string, Story[]>();
-  if (!hidden) {
-    for (const event of events) {
-      for (const phrase of matchWatches(watch,event,rules)) {
-        if (!matches.has(phrase)) matches.set(phrase, []);
-        matches.get(phrase)!.push(event);
+  // A phrase can be paused until a date.
+  const today = new Date().toISOString().slice(0,10);
+  const matches = useMemo(() => {
+    const found = new Map<string, Story[]>();
+    if (!hidden) {
+      for (const event of events) {
+        for (const phrase of matchWatches(watch,event,rules)) {
+          if (!found.has(phrase)) found.set(phrase, []);
+          found.get(phrase)!.push(event);
+        }
       }
     }
-  }
+    return found;
+  }, [hidden,events,watch,rules,today]);
   function draftRules(name:string){
     return active&&rules&&Object.hasOwn(rules,active)?{...rules,[name]:rules[active]}:rules;
   }
