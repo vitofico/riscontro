@@ -96,7 +96,8 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
     val colors = MaterialTheme.colorScheme
     val all = tr(R.string.topic_map_all)
     val daily = map.topic == EDITION_TOPIC
-    val name = if (daily) tr(R.string.edition) else index.labels[map.topic] ?: all
+    val connections = EditionLabels(screen.snapshot.editionLanguage)("connections")
+    val name = if (daily) connections else index.labels[map.topic] ?: all
     val watches = screen.snapshot.profile.watch
     val existing = watches.firstOrNull { words(it) == words(name) }
     val full = existing == null && watches.size >= 30
@@ -127,7 +128,7 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
             Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Branch(map.nodes.take(2), map, false, choose)
                 TopicPicker(tr(R.string.refine_topic), map.topic, options,
-                    { if (it == EDITION_TOPIC) tr(R.string.edition) else index.labels[it] ?: all }, true) {
+                    { if (it == EDITION_TOPIC) connections else index.labels[it] ?: all }, true) {
                     change(MapSelection(it, day = index.day))
                 }
                 Branch(map.nodes.drop(2), map, true, choose)

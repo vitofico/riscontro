@@ -25,6 +25,7 @@ internal fun EditionList(
     refresh: () -> Job,
     exposure: Exposure? = null,
     stories: Map<String, String> = emptyMap(),
+    modifier: Modifier = Modifier,
     content: LazyListScope.() -> Unit
 ) {
     val state = rememberPullToRefreshState()
@@ -46,7 +47,7 @@ internal fun EditionList(
         return true
     }
 
-    Box(Modifier.fillMaxSize().pullToRefresh(
+    Box(modifier.fillMaxSize().pullToRefresh(
         isRefreshing = refreshing, state = state, enabled = !busy,
         onRefresh = { requestRefresh() }
     )) {

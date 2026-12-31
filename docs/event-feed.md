@@ -56,6 +56,13 @@ multiple-origin preferences apply to **All stories**. They do not replace
 **Today** on a returning reader's device. Explicit sorts and filters keep
 their full results. Older servers still work.
 
+On both clients the front page keeps the lead in place and brings the first
+available connected partner alongside it within the same completion group.
+Each lead appears once. A topic expansion compares the two attributed reports.
+It does not establish a causal link. Related reading outside the selection stays
+in story details and Explore. A shield opens the existing evidence assessment
+and original links without marking the story read.
+
 The index groups visible episode members, near-identical ungrouped headlines
 and bulletins naming the same storm. It retains source IDs and distinct
 development steps. Newer steps take precedence over reprints. Ranking considers

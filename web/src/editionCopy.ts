@@ -1,6 +1,17 @@
 import type { Language } from "./data";
 
 const labels = {
+  deeper:["Read further","Approfondisci","Profundizar","Approfondir","Weiterlesen"],
+  connections:["Connections","Legami","Conexiones","Liens","Verbindungen"],
+  morning: ["Morning edition","Edizione del mattino","Edición matinal","Édition du matin","Morgenausgabe"],
+  afternoon: ["Afternoon edition","Edizione del pomeriggio","Edición de tarde","Édition de l’après-midi","Nachmittagsausgabe"],
+  evening: ["Evening edition","Edizione della sera","Edición de noche","Édition du soir","Abendausgabe"],
+  readCount: ["%1 of %2 read","%1 su %2 lette","%1 de %2 leídas","%1 sur %2 lus","%1 von %2 gelesen"],
+  connection: ["What connects these stories","Cosa lega queste notizie","Qué conecta estas noticias","Le lien entre ces articles","Was diese Beiträge verbindet"],
+  finishEdition: ["Finish edition","Concludi l’edizione","Finalizar edición","Terminer l’édition","Ausgabe abschließen"],
+  followingTab: ["Following","Seguiti","Siguiendo","Suivis","Gefolgt"],
+  articles: ["Source reports","Articoli originali","Artículos originales","Articles sources","Originalberichte"],
+  backEdition: ["Back to the edition","Torna all’edizione","Volver a la edición","Retour à l’édition","Zurück zur Ausgabe"],
   mapLead: ["Story","Notizia","Noticia","Article","Beitrag"],
   mapExtra: ["Related","Correlata","Relacionada","À lire aussi","Zum Thema"],
   readEdition: ["Read the edition","Leggi l’edizione","Leer la edición","Lire l’édition","Ausgabe lesen"],

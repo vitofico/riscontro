@@ -114,6 +114,18 @@ export async function checkExplore(browser, home) {
       const ids = () => cards.evaluateAll(rows => rows.map(row => row.dataset.story));
       const leads = edition.editorial.items.map(item => item.lead);
       assert.deepEqual(await ids(), leads);
+      assert.equal(await page.locator(".folio-shield").count(), 3);
+      await page.locator(".folio-shield").first().click();
+      const sheet=page.getByRole("dialog",{name:/Reliability · Unrated/});
+      await sheet.getByText(/Source reports/).waitFor();
+      await page.keyboard.press("Escape");
+      await page.locator(".folio-shield:focus").waitFor();
+      const joint=page.getByRole("button",{name:/What connects these stories · City budget/});
+      await joint.click();
+      await page.locator(".folio-bridge").waitFor();
+      assert.equal(await page.locator(".folio-bridge p").count(), 2);
+      await joint.click();
+      assert.deepEqual(await ids(), leads);
       await page.getByRole("button", {name: /All stories/}).click();
       await page.locator("#card-0:focus").waitFor();
       assert.equal(await cards.count(), events.length);

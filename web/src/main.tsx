@@ -1,3 +1,5 @@
+import { Verification } from "./Verification";
+import { FolioDate, FolioNav, FolioStory, pairLeads } from "./Folio";
 import { QuietReader, QuietEntry, Questions } from "./QuietReader";
 import { readingPlan, finishPart, type ReadingPlan } from "./quiet";
 import { Explore } from "./Explore";
@@ -266,6 +268,8 @@ function App({ access }: { access: Access }) {
   const [checked, refreshed] = useState<Date>();
   const [refreshing, setRefreshing] = useState(false);
   const [limit, setLimit] = useState(40);
+  const [coverTools, setCoverTools] = useState(false);
+  const [completed, setCompleted] = useState(false);
   const [allStories, showAllStories] = useState(false);
   const [panel, setPanel] = useState<keyof typeof panels | null>(null);
   const filtersButton = useRef<HTMLButtonElement>(null);
@@ -466,9 +470,10 @@ function App({ access }: { access: Access }) {
   const dailyIndex = edition?.editorial?.items.length ? edition.editorial : undefined;
   const frontPage = !!edition?.live && grouping && (!!dailyIndex || !!editionRows) && !allStories && country === "all" &&
     !multiOnly && !refinementCount(refinements) && feed.length > 0;
+  const followingPage = !!dailyIndex && scope==="following" && !detail;
   const story = detail
     ? linkedStory(events,selected)
-    : frontPage ? undefined : feed[0];
+    : frontPage || followingPage ? undefined : feed[0];
   const view = useRef({ detail, story: story?.id });
   view.current = { detail, story: story?.id };
   const here = (item: StoryRequest) =>
@@ -615,7 +620,7 @@ function App({ access }: { access: Access }) {
         ),
     );
   useEffect(() => setLimit(40), [lang, country, scope, query, multiOnly, refinements]);
-  const cards = useMemo(() => {
+  const selectedRows = useMemo(() => {
     if (!frontPage) return feed.slice(0,limit);
     const selected = editorialStories(feed,grouped,dailyIndex);
     if (!dailyIndex || profile.paused) return selected;
@@ -627,6 +632,16 @@ function App({ access }: { access: Access }) {
     if (!group || unfinished(profile,item)) return readingState(profile,item);
     return group.caughtUp ? "read" : group.updates.length ? "updated" : undefined;
   }
+  const cover = frontPage && dailyIndex && !detail;
+  const linkedRows = useMemo(()=>{
+    if (!frontPage || !dailyIndex) return;
+    const eligible = (s:Story) => !profile.soften || !(sensitive(s) ||
+      s.episode && grouped.get(s.episode.key)?.members.some(sensitive));
+    const links=dailyIndex.connections.filter(edge=>[edge.from,edge.to].every(id=>
+      selectedRows.some(s=>s.id===id && eligible(s))));
+    return pairLeads(selectedRows,{...dailyIndex,connections:links},s=>!profile.paused && cardState(s)==="read");
+  },[selectedRows,frontPage,dailyIndex,profile,grouped]);
+  const cards = linkedRows?.ordered ?? selectedRows;
   const finishedCount = frontPage ? cards.filter(item => cardState(item) === "read").length : 0;
   const visibleEvents = useMemo(()=> profile.soften ? events.filter(s=>!sensitive(s)) : events, [profile.soften,events]);
   // A shared brief can cite a sibling outside Saved or the current filter.
@@ -974,9 +989,11 @@ function App({ access }: { access: Access }) {
       const order = (frontPage ? cards : feed).map(item => item.id);
       returnAnchor.current = { id, episode: item.episode?.key, order, question };
       setSequence(frontPage && dailyIndex && !profile.paused
-        ? cards.filter(row=>row.id===id || cardState(row)!=="read").map(row=>row.id) : order);
+        ? [id,...cards.filter(row=>row.id!==id && cardState(row)!=="read").map(row=>row.id)] : order);
     }
     setPanel(null);
+    setDeeper("");
+    setCompleted(false);
     setMoreStory("");
     setPrevious(lastRead(profile, item));
     open(item);
@@ -1087,6 +1104,8 @@ function App({ access }: { access: Access }) {
     onlyMultiple(only);
   }
   function switchScope(next: Scope) {
+    setCoverTools(false);
+    setCompleted(false);
     clear();
     setPanel(null);
     showAllStories(false);
@@ -1144,10 +1163,11 @@ function App({ access }: { access: Access }) {
         <button disabled={busy} onClick={load}>{t("refresh")}</button>}
     </div>
   );
+  const inEdition = !!(dailyIndex && frontPage);
   const readingNavigation = detail && !readingFurther && <div className="story-footer">
     <button className="back-top" aria-label={ux("top")} title={ux("top")}
       onClick={() => focusRegion("story-title")}><ArrowUp size={18}/></button>
-    {position >= 0 && order.length > 1 && <>
+    {position >= 0 && order.length > 1 && !inEdition && <>
       <button disabled={!position} onClick={() => choose(order[position - 1])}>← {t("previousStory")}</button>
       <small>{position + 1} / {order.length}</small>
       {(followingStory || !frontPage) && <button className="next-story" disabled={!followingStory}
@@ -1158,11 +1178,27 @@ function App({ access }: { access: Access }) {
         </strong>}
       </button>}
     </>}
-    {frontPage && position >= 0 && position === order.length - 1 &&
+    {inEdition && followingStory && <button className="folio-next" onClick={()=>choose(followingStory.id)}>
+      {ux("quietNext")} · {profile.soften && sensitive(followingStory) ? t("clipWatch") :
+        followingStory.insight?.edition?.section || followingStory.topic} <ArrowRight size={17}/>
+    </button>}
+    {inEdition && position >= 0 && !followingStory &&
+      <button className="folio-next" onClick={()=>{
+        clear();
+        setCompleted(!profile.paused);
+        window.scrollTo(0,0);
+      }}>{profile.paused ? ux("backEdition") : ux("finishEdition")} ✓</button>}
+    {!inEdition && frontPage && position >= 0 && position === order.length - 1 &&
       <button className="next-story" onClick={()=>{ clear(); focusCard(); }}>
         {ux("editionEnd")}<strong>← {t(homeLabel)}</strong>
       </button>}
   </div>;
+  const done = cover && !profile.paused && cards.length===finishedCount;
+  const bookNav = !!(cover || dailyIndex && !detail && (scope==="explore" || scope==="following"));
+  const showMenu = bookNav && !!(coverTools || panel);
+  const focused = !!(dailyIndex && detail && (frontPage || scope==="explore" || scope==="following") && !readingFurther);
+  const [deeper, setDeeper] = useState("");
+  const shortStory = focused && story && deeper!==story.id && !story.claims.length && !busy;
   const CollectionHeading = detail ? "h2" : "h1";
   const alert = prepared ? (
     <div className="notice" role="status">
@@ -1249,7 +1285,7 @@ function App({ access }: { access: Access }) {
         )}
         {copied === "search" && <span key={copySequence}>{studio[lang].copied}</span>}
       </div>
-      <header>
+      <header hidden={focused} className={bookNav?"folio-mast":undefined} data-menu={!!showMenu}>
         <div className="bar wrap">
           <a className="brand" href="/" onClick={(event) => {
             if (!edition || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -1260,6 +1296,10 @@ function App({ access }: { access: Access }) {
             <img src="/mark.svg" alt="" />
             Riscontro
           </a>
+          {cover && !profile.paused && <div className="edition-progress" role="status">
+            <span>{ux("readCount").replace("%1",String(finishedCount)).replace("%2",String(cards.length))}</span>
+            <span aria-hidden="true">{cards.map((item,i)=><i key={item.id} data-read={i<finishedCount}/>)}</span>
+          </div>}
           <div className="tools">
             <label>
               <Globe2 size={16} />
@@ -1305,7 +1345,18 @@ function App({ access }: { access: Access }) {
           </div>
         </div>
       </header>
-      <main id="reading" className="wrap" tabIndex={-1}>
+      <main id="reading" className={bookNav?"wrap folio-cover":focused?"wrap folio-detail":"wrap"} data-menu={!!showMenu} tabIndex={-1}>
+        {bookNav && <FolioNav active={scope} lang={lang} tools={!!showMenu}
+          more={()=>{
+            setPanel(null);
+            setCoverTools(!showMenu);
+            window.scrollTo(0,0);
+          }}
+          go={where=>{
+            if(where==="explore") setMapSelection({});
+            switchScope(where);
+            window.scrollTo(0,0);
+          }}/>}
         {settingsNotice !== undefined && (
           <p className="notice" role="status">
             {settingsNotice}
@@ -1340,14 +1391,14 @@ function App({ access }: { access: Access }) {
           </div>
         )}
         {edition && (
-          <div className="filter">
+          <div className="filter" hidden={focused && !panel}>
             <nav className="destinations" aria-label={t("collections")} onKeyDown={moveFocus}>
               {primaryScopes.filter(s => areas.includes(s)).map(s =>
-                <button key={s} data-section={s} aria-current={s === scope ? "page" : undefined}
+                <button key={s} data-section={bookNav ? undefined : s} aria-current={s === scope ? "page" : undefined}
                   onClick={() => switchScope(s)}>{s === "all" ? t(homeLabel) : t(s)}</button>)}
             </nav>
             <label className="scope-picker" data-secondary={!primaryScopes.includes(scope)}>
-              <span aria-hidden="true">{primaryScopes.includes(scope) ? ux("sections") : listLabel}{!detail && scope === "updates" && updates > 0 ? " · " + updates : ""}</span>
+              <span aria-hidden="true">{primaryScopes.includes(scope) ? bookNav ? t("collections") : ux("sections") : listLabel}{!detail && scope === "updates" && updates > 0 ? " · " + updates : ""}</span>
               <select id="collection-picker" aria-label={t("collections")} value={detail ? "" : scope} onChange={e => switchScope(e.target.value as Scope)}>
                 {detail && <option value="" disabled>{t("collections")}</option>}
                 {areas.map(s => <option value={s} key={s}>
@@ -1581,7 +1632,8 @@ function App({ access }: { access: Access }) {
               }} soften={live && !!profile.soften} explore={discover} posts={edition.social} events={events} lang={lang} choose={choose}/>}
           </div>
         </>}
-        {edition && !detail && scope === "following" && (
+        {followingPage && <h1 className="folio-following-title">{t("following")}</h1>}
+        {edition && !detail && scope === "following" && (!followingPage || showMenu || !feed.length) && (
           <WatchSettings
             soften={live && !!profile.soften}
             hidden={watchHidden}
@@ -1665,7 +1717,7 @@ function App({ access }: { access: Access }) {
             {emptyResults}
           </>
         ) : (
-          <div className={"layout " + (detail ? "opened" : frontPage ? "front-page" : "")}>
+          <div className={"layout " + (detail ? "opened" : frontPage || followingPage ? "front-page" : "")}>
             <aside aria-labelledby="collection-title">
               <div className="line list-heading">
                 <CollectionHeading
@@ -1677,7 +1729,8 @@ function App({ access }: { access: Access }) {
                   {listLabel}
                 </CollectionHeading>
               </div>
-              {frontPage && !detail && <div className="edition-date">
+              {cover && <div className="edition-date"><FolioDate lang={lang} day={dailyIndex.day || day}/></div>}
+              {frontPage && !cover && !detail && <div className="edition-date">
                 <time dateTime={day}>{new Date(day + "T12:00:00").toLocaleDateString(lang,
                   {weekday:"long",day:"numeric",month:"long"})}</time>
                 {!profile.paused && <div className="edition-progress">
@@ -1685,7 +1738,9 @@ function App({ access }: { access: Access }) {
                   <span aria-hidden="true">{cards.map(item=><i key={item.id} data-read={cardState(item) === "read"}/>)}</span>
                 </div>}
               </div>}
-              {plan && <Questions {...questionProps} openStory={choose}/>}
+              {plan && (!cover || showMenu) && <Questions {...questionProps} openStory={choose}/>}
+              {cover && showMenu && plan && <QuietEntry cover lang={lang} plan={plan}
+                start={()=>startQuiet({key:quietKey,plan,cover:true})}/>}
               {scope === "updates" && feed.length > 0 && (
                 <div className="brief-note">
                   <small>
@@ -1724,7 +1779,10 @@ function App({ access }: { access: Access }) {
               )}
               {!detail && alert}
               {emptyResults}
-              <ol className="reader-list" role="list" data-today={live && grouping}>
+              {done && completed && <section className="folio-finished">
+                <h2>{ux("caught")}</h2><button onClick={()=>setCompleted(false)}>{ux("backEdition")}</button>
+              </section>}
+              <ol className={cover || followingPage?"folio-stories":"reader-list"} role="list" hidden={!!(done && completed)} data-today={live && grouping}>
                 {cards.map((e, index) => {
                   const group = e.episode && grouped.get(e.episode.key);
                   const headline = live || editionRows ? e : group?.lead ?? e;
@@ -1744,6 +1802,17 @@ function App({ access }: { access: Access }) {
                   const compactRead = frontPage && !profile.paused && state==="read";
                   const update = frontPage && !hideHeadline && state!=="resume" && !compactRead
                     ? catchUp(headline,visibleEvents,profile,lang) : undefined;
+                  if(cover || followingPage) return <FolioStory key={e.id} story={e} index={index} lang={lang}
+                    members={group?.members} events={visibleEvents} hidden={!evidence}
+                    open={()=>choose(e.id)} read={compactRead} change={update} secondary={followingPage}
+                    status={state==="updated"?ux("updated"):state==="resume"?ux("resume"):undefined}
+                    link={linkedRows?.pairs.get(e.id)}
+                    map={topic=>{
+                      const paths=topicIndex(visibleEvents,undefined,dailyIndex).paths;
+                      setMapSelection({from:topic,page:Math.max(0,Math.floor([...paths.keys()].indexOf(topic)/4))});
+                      switchScope("explore");
+                      window.scrollTo(0,0);
+                    }}/>;
                   const showSummary = !update && (!live || !grouping || (index === 0 && state !== "read") || state === "updated");
                   const shownText = showSummary && headline.insight?.edition?.detail || (showSummary && live && !headline.insight?.brief && !showExtra && headline === e &&
                     e.summary_kind !== "related" && e.summary && e.summary.trim() !== e.title.trim() &&
@@ -1834,10 +1903,13 @@ function App({ access }: { access: Access }) {
                   </li>;
                 })}
               </ol>
-              {frontPage && <div className="edition-end">
+              {done && !completed && <button className="folio-finish" onClick={()=>{setCompleted(true);window.scrollTo(0,0);}}>
+                {ux("finishEdition")} <ArrowRight size={17}/></button>}
+              {frontPage && !(done && completed) && <div className="edition-end">
                 {updates > 0 ? <button onClick={()=>switchScope("updates")}>{t("updates")} · {updates} <ArrowRight size={16}/></button>
-                  : <span>{ux("editionEnd")}</span>}
+                  : <span>{done ? ux("caught") : ux("editionEnd")}</span>}
                 {feed.length > cards.length && <button onClick={()=>{
+                  setCoverTools(false);
                   showAllStories(true);
                   focusRegion("card-" + (dailyIndex ? 0 : cards.length));
                 }}>{ux("allStories")} · {feed.length} <ArrowRight size={17} aria-hidden="true"/></button>}
@@ -1858,18 +1930,21 @@ function App({ access }: { access: Access }) {
             )}
             {story && !subduedPreview && (
               <article ref={pane} aria-labelledby="story-title">
-                {detail && <ReadingBar lang={lang} key={story.id} label={readingFurther ? ux("quietBack") : t("back")} position={readingFurther ? -1 : position} total={order.length}
+                {detail && <ReadingBar lang={lang} key={story.id} label={readingFurther ? ux("quietBack") : focused && position>=0 ? t(scope==="all"?"today":scope) : t("back")} position={readingFurther ? -1 : position} total={order.length}
                   back={() => {
                     const depth = history.state?.listDepth;
-                    if (depth && returnAnchor.current) history.go(-depth);
+                    if (focused && position<0 && depth>1) history.back();
+                    else if (depth && returnAnchor.current) history.go(-depth);
                     else {
                       clear();
                       focusCard();
                     }
-                  }} />}
+                  }}>{focused && <button className="folio-follow" aria-pressed={activeThread(profile,story)}
+                    onClick={()=>setProfile({...profile,...toggleFollow(profile,story)})}>
+                    {activeThread(profile,story) ? "✓ "+t("following") : "+ "+t("follow")}</button>}</ReadingBar>}
                 {detail && alert}
                 <div className="kicker">
-                  {sectionLabel(story, lang)}{" "}
+                  {(focused && story.insight?.edition?.section) || sectionLabel(story, lang)}{" "}
                   <time>{reportingDate(story, lang)}</time>
                 </div>
                 {match && (
@@ -1887,7 +1962,7 @@ function App({ access }: { access: Access }) {
                 >
                   {editionHeadline(story)}
                 </h1>
-                {detail && <div className="read-state">
+                {detail && !shortStory && <div className="read-state">
                   <span role="status"><CardStatus story={story} profile={profile} lang={lang} state={readingState(profile, story)} reader/></span>
                   {!profile.paused && readingState(profile,story)==="read" &&
                     <button className="undo-read" onClick={()=>{
@@ -1936,13 +2011,25 @@ function App({ access }: { access: Access }) {
                     {preview(summary || extract || "")}
                   </p>
                 )}
-                {(detail || showBrief) && <InsightLine events={visibleEvents} shownText={showBrief ? undefined : preview(summary || extract || "")} story={story} members={activeGroup?.members ?? previewMembers} lang={lang} profile={profile} detail/>}
+                {focused && story.insight && !showBrief ? <div className="folio-info">
+                  <Verification shield check={story.insight.check} events={visibleEvents}
+                    sources={(activeGroup?.members??[story]).flatMap(row=>row.sources)}
+                    lang={lang} headline={story.insight.check.fact===story.title ? story.title : editionHeadline(story)}
+                    scoped={!!story.insight.edition?.detail}/>
+                  <span>{ux("articles")} · {story.sources.filter(s=>!s.social&&!s.local_only&&!s.context_only).length}</span>
+                </div> : (detail || showBrief) && <InsightLine events={visibleEvents} shownText={showBrief ? undefined : preview(summary || extract || "")} story={story} members={activeGroup?.members ?? previewMembers} lang={lang} profile={profile} detail/>}
                 {detail && !(profile.soften && activeGroup?.members.some(sensitive)) &&
                   <PreviousDevelopment story={story} group={activeGroup} events={visibleEvents} lang={lang} open={choose}/>}
                 {detail && !profile.paused && earlier && earlier.version !== (story.read_version ?? story.version) &&
                   <ReturnNews key={JSON.stringify([story.id,story.version,lang])} ask={edition.route&&!localOnly?{api,allowed,busy,run:action=>void run(action,{story}),token:needsToken?token:"",
                   onBudget:budget=>setEdition(old=>old&&{...old,budget})}:undefined} story={story} earlier={earlier} lang={lang} jump={jump}/>}
                 {!live && <Artwork id={story.id} />}
+                {focused && <TopicLinks edition={edition.editorial} story={story} events={visibleEvents} open={choose}
+                  skip={frontPage ? followingStory?.id : undefined}/>}
+                {focused && frontPage && readingNavigation}
+                {focused && !story.claims.length && <button className="folio-deeper" aria-expanded={!shortStory}
+                  onClick={()=>setDeeper(shortStory ? story.id : "")}>{ux("deeper")} {shortStory?"＋":"−"}</button>}
+                <div hidden={!!shortStory} className="folio-secondary">
                 <div className="story-actions">
                 {!detail && live && <button className="open-story" onClick={() => choose(story.id)}>
                   {ux("openStory")} <ArrowRight size={18} aria-hidden="true"/>
@@ -1962,14 +2049,14 @@ function App({ access }: { access: Access }) {
                     <Bookmark size={16} />
                     {t(bookmarked(profile, story) ? "unsave" : "saveStory")}
                   </button>
-                  <button
+                  {!focused && <button
                     aria-pressed={activeThread(profile, story)}
                     aria-describedby={followEnded ? "follow-ended" : undefined}
                     onClick={() => setProfile({ ...profile, ...toggleFollow(profile, story) })}
                   >
                     <Bell size={16} />
                     {t("follow")}
-                  </button>
+                  </button>}
                   {followEnded && <small id="follow-ended">{ux("followEnded")} {dateLabel(followEnded, lang)}</small>}
                   <button className="story-more" aria-label={ux("storyTools")} title={ux("storyTools")}
                     aria-expanded={moreStory === story.id} aria-controls="story-tools"
@@ -2082,8 +2169,8 @@ function App({ access }: { access: Access }) {
                   <EventGraph key={JSON.stringify([detail,story.id,profile.clearAt,profile.paused,profile.retention])}
                     group={profile.soften && activeGroup?.members.some(sensitive) ? undefined : activeGroup}
                     story={story} events={visibleEvents} lang={lang} open={choose}/>}
-                {detail && <TopicLinks edition={edition.editorial} story={story} events={visibleEvents} open={choose}/>}
-                {frontPage && readingNavigation}
+                {!focused && detail && <TopicLinks edition={edition.editorial} story={story} events={visibleEvents} open={choose}/>}
+                {!focused && frontPage && readingNavigation}
                 <Discovery
                   key={JSON.stringify([story.id, story.version, sessionKey])}
                   api={api} lang={lang} t={t} token={needsToken ? token : ""}
@@ -2360,6 +2447,7 @@ function App({ access }: { access: Access }) {
                       ))}
                   </div>
                 </Discovery>
+                </div>
                 {!frontPage && readingNavigation}
               </article>
             )}
