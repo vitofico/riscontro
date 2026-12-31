@@ -241,27 +241,29 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                         token = ""
                     }
             }
-            if (!lookup) {
-                InsightLine(story, profile, edition.events, true)
-                if (!archived && quiet != null) {
-                    TextButton({
-                        quiet(quietPlan(listOf(story),coverageIndex(edition.events,profile),profile,single = true))
-                    }) { Text(EditionLabels(snapshot.editionLanguage)("quiet")) }
-                    Questions(reader, snapshot, story)
-                }
-                if (!profile.paused && story.lastCursor(profile)?.version == story.readingVersion) {
-                    TextButton({
-                        undone = true
-                        val ids = story.eventSnapshot(edition).flatMap { it.aliases + it.id }.distinct()
-                        val edits = ids.mapNotNull { id ->
-                            profile.read[id]?.let { Edit("unread", id, cursor = it) }
-                        }
-                        if (edits.isNotEmpty()) reader.edit(*edits.toTypedArray())
-                    }) { Text(tr(R.string.desk_unread)) }
-                }
-            }
             if (edition.live && story.signal() in listOf(R.string.signal_correction,
                     R.string.signal_conflict, R.string.signal_uncertain)) EvidenceSignal(story)
+            if (!lookup) {
+                InsightLine(story, profile, edition.events, true)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (!archived && quiet != null) {
+                        TextButton({
+                            quiet(quietPlan(listOf(story), coverageIndex(edition.events, profile), profile, single = true))
+                        }) { Text(EditionLabels(snapshot.editionLanguage)("quiet")) }
+                        Questions(reader, snapshot, story)
+                    }
+                    if (!profile.paused && story.lastCursor(profile)?.version == story.readingVersion) {
+                        TextButton({
+                            undone = true
+                            val ids = story.eventSnapshot(edition).flatMap { it.aliases + it.id }.distinct()
+                            val edits = ids.mapNotNull { id ->
+                                profile.read[id]?.let { Edit("unread", id, cursor = it) }
+                            }
+                            if (edits.isNotEmpty()) reader.edit(*edits.toTypedArray())
+                        }) { Text(tr(R.string.desk_unread)) }
+                    }
+                }
+            }
         }
         item(key = "reading:" + story.id) {
             if (!lookup && edition.route != null && (available || answers != null)) {

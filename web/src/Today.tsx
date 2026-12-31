@@ -34,8 +34,12 @@ export function todayRows(rows:Story[], groups:Groups, featured:boolean) {
   return {rows:top.concat(recent.filter(s=>!top.includes(s))),count:top.length};
 }
 
-export function InsightLine({story,lang,profile,members,detail=false}:{
-  story:Story;lang:Language;profile:Profile;members?:Story[];detail?:boolean
+export function briefSource(sources:Story["sources"],id:string) {
+  return sources.find(s=>s.id===id&&!s.social&&!s.local_only&&originLink(s.url));
+}
+
+export function InsightLine({story,lang,profile,members,meta,detail=false}:{
+  story:Story;lang:Language;profile:Profile;members?:Story[];meta?:React.ReactNode;detail?:boolean
 }) {
   const insight=story.insight;
   if (!insight) return null;
@@ -44,16 +48,20 @@ export function InsightLine({story,lang,profile,members,detail=false}:{
   const personal=activeThread(profile,story)?t.follows:watch?t.matched+" · "+watch:
     profile.pins.includes(story.country)?t.pinned+" · "+story.country:undefined;
   const sources=(members??[story]).flatMap(s=>s.sources);
-  const [impact,reason]=t[insight.impact].split(" · ");
+  const [,reason]=t[insight.impact].split(" · ");
+  if (meta) return <div className="story-evidence feed-evidence">
+    {personal && <small>{personal}</small>}
+    <Verification check={insight.check} sources={sources} lang={lang} meta={meta}/>
+  </div>;
   return <div className="story-evidence">
-    <div className="impact-line">
-      <span data-impact={insight.impact}>{impact}{reason && <span className="impact-reason"> · {reason}</span>}</span>
+    {(detail || reason || personal) && <div className="impact-line">
+      {(detail || reason) && <span data-impact={insight.impact}>{detail ? t[insight.impact] : reason}</span>}
       {personal && <span>{personal}</span>}
-    </div>
+    </div>}
     {detail && insight.brief && <div className="desk-brief">
       <b>{t.summary}</b><p>{insight.brief.summary}</p>
       {insight.brief.sources.map(id=>{
-        const row=sources.find(s=>s.id===id&&!s.social&&!s.local_only);
+        const row=briefSource(sources,id);
         const url=row&&originLink(row.url);
         return url&&row?<SourceLink key={id} href={url} source={row} lang={lang}/>:null;
       })}

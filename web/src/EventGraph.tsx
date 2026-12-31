@@ -3,6 +3,7 @@ import {calendarDay, dateLabel, dateTime, developmentTime, originLink, type Lang
 import {SourceLink} from "./SourceLink";
 import {deskCopy} from "./deskCopy";
 import {verificationCopy} from "./verificationCopy";
+import {EventCoverage, type Coverage} from "./EventCoverage";
 import {editionCopy} from "./editionCopy";
 
 // Each branch is a reporting chain. Never infer agreement from membership.
@@ -42,15 +43,24 @@ export function graphNodes(story:Story,events:Story[]) {
   }).sort((a,b)=>a.at-b.at || a.lead.id.localeCompare(b.lead.id));
 }
 
-export function EventGraph({story,events,lang,open,updates=[]}:{
-  story:Story;events:Story[];lang:Language;open:(id:string)=>void;updates?:Story[]
+export function EventGraph({story,events,lang,open,group}:{
+  story:Story;events:Story[];lang:Language;open:(id:string)=>void;group?:Coverage
 }){
   const nodes=useMemo(()=>graphNodes(story,events),[story,events]);
-  const [unseen]=useState(()=>new Set(updates.map(s=>s.episode?.step)));
+  // Preserve the opening recap across automatic completion. Only show reports
+  // still in this edition, even if a source changes while reading.
+  const [atOpen] = useState(() => group?.updates.map(s => s.id) ?? []);
+  const visible = new Map(group?.members.map(s => [s.id,s]));
+  const recap = atOpen.map(id => visible.get(id)).filter((s): s is Story => !!s);
+  const unseen = new Set(recap.map(s => s.episode?.step));
+  const updates = recap.filter(s => s.id !== story.id);
+  const coverage = group && <EventCoverage group={group} lang={lang} current={story} open={open} updates={updates}/>;
   const t=deskCopy[lang], v=verificationCopy[lang], labels=editionCopy(lang);
-  if (!nodes.some(node=>node.reports)) return null;
+  if (!nodes.some(node=>node.reports)) return coverage ?? null;
   const last=nodes.at(-1)!;
-  return <details className="event-graph">
+  return <>
+    {updates.length > 0 && coverage}
+    <details className="event-graph">
     <summary>{t.graph} · {nodes.length>1 ? labels("developments")+" "+nodes.length : labels("episodeReports")+" "+last.reports}</summary>
     <ol>{nodes.map(({lead,chains,at,precise,reports})=>{
       const current=story.id===lead.id;
@@ -84,5 +94,7 @@ export function EventGraph({story,events,lang,open,updates=[]}:{
         </details>
       </li>;
     })}</ol>
-  </details>;
+    {!updates.length && coverage}
+    </details>
+  </>;
 }

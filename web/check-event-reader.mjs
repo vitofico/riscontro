@@ -65,7 +65,10 @@ export async function checkEventReader(browser, home) {
     await page.locator(".read-state .read-check").waitFor();
     assert.deepEqual(await read(), ["one", "two", "wire"]);
     const graph = page.locator(".event-graph");
+    assert.equal(await page.locator(".event-coverage").isVisible(), false);
     await graph.locator(":scope > summary").click();
+    await graph.getByRole("button",{name:/All coverage/}).click();
+    assert.equal(await graph.locator(".event-report").count(), 3);
     assert.equal(await graph.locator("li").count(), 2);
     assert.match(await graph.locator("li").first().innerText(), /Floods close/);
     assert.match(await graph.locator("li").last().innerText(), /Latest/);
@@ -102,7 +105,46 @@ export async function checkEventReader(browser, home) {
     assert.doesNotMatch(await card.innerText(), /The bridge is closed/);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.deepEqual(errors, []);
-    console.log("passed event timeline, summary, reprint and new outcome at 360");
+    await page.setViewportSize({width:1280, height:900});
+    // A shared summary can cite a report outside the active search or Saved.
+    events[0].insight.brief = { summary: "Traffic has resumed.", sources: ["one-report"], impact: "safety" };
+    await page.evaluate(id => {
+      const key = "riscontro.profile.1";
+      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), saved:[id] }));
+    }, events[0].id);
+    await page.reload();
+    const citation = page.locator("article .desk-brief a[href='https://example.org/one']");
+    await page.locator("#story-search input").fill("reopens");
+    await page.locator(".card[data-story='three']").waitFor();
+    await citation.waitFor();
+    await page.locator(".scope-picker select").selectOption("saved");
+    await page.locator(".card[data-story='three']").waitFor();
+    await citation.waitFor();
+    await page.getByRole("button", {name:"Open story", exact:true}).click();
+    await page.locator("#story-title:focus").waitFor();
+    assert.equal(await page.locator("#story-title").innerText(), events[0].title);
+    assert.deepEqual(errors, []);
+    // A quieter Today still exposes source checks and keeps the full text one tap away.
+    const short = stage("walk", "opening", "07", "A riverside footpath opens");
+    short.episode.key = "footpath";
+    short.summary = "The path covers three miles.";
+    short.insight.check.status = "correction";
+    events.push(short);
+    await page.setViewportSize({width:320,height:760});
+    await page.goto(home);
+    const secondary = page.locator(".card[data-story='walk']");
+    await secondary.waitFor();
+    assert.equal(await secondary.locator(".card-excerpt").count(),0);
+    const evidence = page.locator("li").filter({has:secondary}).locator(".verification summary");
+    assert.match(await evidence.innerText(),/Check the correction/);
+    await evidence.locator("small").click();
+    await page.locator(".reader-list .verification[open]").waitFor();
+    assert.ok(!(await read()).includes("walk"));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await secondary.click();
+    assert.equal(await page.locator("article .dek").innerText(),short.summary);
+    assert.deepEqual(errors, []);
+    console.log("passed event timeline, summary, reprint, secondary cards and source checks at 360 and 320");
   } finally {
     await page.close();
   }

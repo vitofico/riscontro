@@ -1,8 +1,8 @@
 <resources>
     <string name="desk_top">In primo piano</string>
     <string name="desk_latest">Ultimi sviluppi</string>
-    <string name="desk_safety">Impatto alto · Sicurezza</string>
-    <string name="desk_policy">Impatto ampio · Decisioni pubbliche</string>
+    <string name="desk_safety">Sicurezza pubblica</string>
+    <string name="desk_policy">Politiche pubbliche</string>
     <string name="desk_other">Interesse generale</string>
     <string name="desk_reliability">Affidabilità</string>
     <string name="desk_unrated">Non valutata</string>

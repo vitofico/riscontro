@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 
 /** A later reprint never promotes the whole story. Personal interests only
  * supply the separate reason below the headline. */
@@ -29,7 +28,8 @@ internal fun todayRows(rows: List<Story>, groups: Map<String,Coverage>): Pair<Li
 }
 
 @Composable
-internal fun InsightLine(story: Story, profile: Profile, members: List<Story>, detail: Boolean) {
+internal fun InsightLine(story: Story, profile: Profile, members: List<Story>, detail: Boolean,
+    showSummary: Boolean = true, facts: (@Composable () -> Unit)? = null) {
     val insight = story.insight ?: return
     val brief = insight.brief
     val watch = story.match(profile)
@@ -51,13 +51,13 @@ internal fun InsightLine(story: Story, profile: Profile, members: List<Story>, d
         reports.filter { it.aiEligible }.associateBy { it.id }
     }
     Column(Modifier.fillMaxWidth()) {
-        Text(listOfNotNull(impact, personal).joinToString("  ·  "),
-            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
         if (brief != null) {
-            if (!detail) Text(tr(R.string.desk_summary) + " · " + brief.summary,
-                modifier = Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyLarge)
+            if (!detail && showSummary) Text(tr(R.string.desk_summary) + " · " + brief.summary,
+                style = MaterialTheme.typography.bodyMedium, maxLines = 3,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             if (detail) brief.sources.mapNotNull { refs[it] }.forEach { OriginalLink(it, byline = true) }
         }
-        VerificationLine(insight.check, refs)
+        VerificationLine(insight.check, refs, if (facts == null) listOfNotNull(impact, personal).joinToString(" · ")
+            else personal, facts)
     }
 }

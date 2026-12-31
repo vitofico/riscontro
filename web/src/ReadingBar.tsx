@@ -1,5 +1,5 @@
 import { useEffect, useRef,useState } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Ruler } from "lucide-react";
 
 export function ReadingBar({back, label, position, total,lang}: {
   lang:import("./data").Language;
@@ -45,7 +45,7 @@ export function ReadingBar({back, label, position, total,lang}: {
   return <div className="reading-bar" ref={bar}>
     <button className="back back-brief" onClick={back}><ArrowLeft size={17}/>{label}</button>
     <button type="button" aria-pressed={ruler} title={rulerName} aria-label={rulerName} onClick={()=>setRuler(!ruler)}
-      onKeyDown={e=>{if(ruler&&(e.key==="ArrowUp"||e.key==="ArrowDown")){e.preventDefault();move(e.key==="ArrowUp"?-1:1);}}}>↕</button>
+      onKeyDown={e=>{if(ruler&&(e.key==="ArrowUp"||e.key==="ArrowDown")){e.preventDefault();move(e.key==="ArrowUp"?-1:1);}}}><Ruler size={18} aria-hidden="true"/></button>
     {ruler && <span className="reading-ruler" aria-hidden ref={marker}/>}
     {total > 1 && position >= 0 && <small>{position + 1} / {total}</small>}
   </div>;

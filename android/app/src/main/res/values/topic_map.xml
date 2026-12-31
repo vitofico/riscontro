@@ -1,0 +1,17 @@
+<resources>
+    <string name="topic_explore">Explore</string>
+    <string name="topic_map_title">Explore topics</string>
+    <string name="topic_map_all">All topics</string>
+    <string name="topic_map_dates">All dates</string>
+    <string name="topic_map_back">Back to</string>
+    <string name="topic_map_hint">Choose a topic to read shared stories.</string>
+    <string name="topic_map_start">Choose a topic to see its stories.</string>
+    <string name="topic_map_none">These stories have no other topics.</string>
+    <string name="topic_map_both">Shared stories</string>
+    <string name="topic_map_more">More topics</string>
+    <string name="topic_map_stories">Stories</string>
+    <string name="topic_map_show">Show all stories</string>
+    <string name="topic_map_watch">Follow topic</string>
+    <string name="topic_map_unwatch">Unfollow topic</string>
+    <string name="topic_map_watching">Watching phrase</string>
+</resources>

@@ -1,7 +1,9 @@
 import { QuietReader, QuietEntry, Questions } from "./QuietReader";
 import { readingPlan, finishPart, type ReadingPlan } from "./quiet";
+import { Explore } from "./Explore";
+import { topicIndex, topicMap, type MapSelection } from "./topicMap";
 import { EventGraph } from "./EventGraph";
-import { InsightLine, todayRows } from "./Today";
+import { briefSource, InsightLine, todayRows } from "./Today";
 import { deskCopy } from "./deskCopy";
 import { unfinished, useProgress } from "./progress";
 import { ReturnNews } from "./ReturnNews";
@@ -27,6 +29,7 @@ import {
   X,
   Ellipsis,
   ArrowUp,
+  ArrowRight,
   ListFilter,
   BookOpen,
   Bookmark,
@@ -114,7 +117,7 @@ import {
 } from "./data";
 import { translate, type Label } from "./i18n";
 import "./style.css";
-import { coverageIndex, groupStories, CoverageLabel, EventCoverage } from "./EventCoverage";
+import { coverageIndex, groupStories, CoverageLabel } from "./EventCoverage";
 import "./briefing.css";
 import "./navigation.css";
 import { AccountButton, AuthGate, type Access } from "./Auth";
@@ -133,6 +136,7 @@ import {
 const tabs = { compare: Scale, sources: BookOpen, history: History };
 const scopes: Scope[] = [
   "all",
+  "explore",
   "discover",
   "saved",
   "briefing",
@@ -174,7 +178,7 @@ function App({ access }: { access: Access }) {
   const [selected, select] = useState(linkId);
   const [manage, setManage] = useState(false);
   const detail = !!selected;
-  const returnAnchor = useRef<{ id: string; episode?: string; order: string[] }>(undefined);
+  const returnAnchor = useRef<{ question?: string; id: string; episode?: string; order: string[] }>(undefined);
   const [tab, setTab] = useState<keyof typeof tabs>("compare");
   const [citation, cite] = useState("");
   const [opened, setOpened] = useState<Set<string>>(new Set());
@@ -248,6 +252,7 @@ function App({ access }: { access: Access }) {
   }
   const topics = useMemo(() => topicLabels(events), [events]);
   const [scope, setScope] = useState<Scope>("all");
+  const [mapSelection, setMapSelection] = useState<MapSelection>({});
   const [query, setQuery] = useState("");
   const issues=diagnostics(query);
   const [relevance,setRelevance]=useState(false);
@@ -412,6 +417,12 @@ function App({ access }: { access: Access }) {
           : "all",
   );
   const filtered = coverage.stories;
+  const graphIndex = useMemo(() => {
+    if (scope !== "explore") return;
+    const visible = profile.soften ? filtered.filter(s => !sensitive(s)) : filtered;
+    return topicIndex(visible, mapSelection.day);
+  }, [scope, filtered, profile.soften, mapSelection.day]);
+  const graph = useMemo(() => graphIndex && topicMap(graphIndex, mapSelection), [graphIndex, mapSelection]);
   const daily = useMemo(() =>
     scope === "briefing" ? timedBriefing(filtered, snapshot, minutes) : null,
     [scope, filtered, snapshot, minutes, day]);
@@ -428,11 +439,12 @@ function App({ access }: { access: Access }) {
   const editionRows = grouping && !sorted && !profile.chronological && baseFeed.some(s=>s.insight)
     ? !edition?.live ? {rows:baseFeed, count:Math.min(3,baseFeed.length)} : todayRows(baseFeed,grouped,true) : undefined;
   const feed=useMemo(()=>{
+    if (graph) return graph.rows;
     if (editionRows) return editionRows.rows;
     if(!relevance||!query.trim())return baseFeed;
     const scores=new Map(baseFeed.map(s=>[s,Number(!!searchHit(s,query)?.title)]));
     return [...baseFeed].sort((a,b)=>scores.get(b)!-scores.get(a)!);
-  },[relevance,query,baseFeed,editionRows]);
+  },[relevance,query,baseFeed,editionRows,graph]);
   function whyMatched(event:Story, id:string){
     if(!query.trim()||profile.soften&&sensitive(event))return;
     const hit=searchHit(event,query);
@@ -553,6 +565,7 @@ function App({ access }: { access: Access }) {
     live && !detail && profile.soften && story && sensitive(story);
   const lead = story && leadSource(story);
   const activeGroup = story?.episode ? allGroups.get(story.episode.key) : undefined;
+  const previewGroup = !detail && story?.episode ? grouped.get(story.episode.key) : undefined;
   const summary = story && story.summary_kind !== "related" && story.summary?.trim() !== story.title.trim() ? story.summary?.trim() : "";
   const extract = live && lead && (lang !== "it" || lead.lang === lang) && !lead.social && lead.text?.trim() !== lead.title.trim() ? lead.text?.trim() : "";
   const singleReport = live && story?.sources.length === 1 && !story.claims.length;
@@ -592,6 +605,16 @@ function App({ access }: { access: Access }) {
   useEffect(() => setLimit(40), [lang, country, scope, query, multiOnly, refinements]);
   const cards = feed.slice(0, limit);
   const visibleEvents = useMemo(()=> profile.soften ? events.filter(s=>!sensitive(s)) : events, [profile.soften,events]);
+  // A shared brief can cite a sibling outside Saved or the current filter.
+  const previewMembers = useMemo(() => {
+    if (detail || !story?.insight?.brief) return;
+    const key = story.episode?.key;
+    return key ? visibleEvents.filter(s => s.episode?.key === key) : [story];
+  }, [detail, story, visibleEvents]);
+  const previewSources = previewMembers?.flatMap(s => s.sources);
+  const citations = story?.insight?.brief?.sources;
+  const showBrief = citations && (detail || (citations.length > 0 &&
+    citations.every(id => briefSource(previewSources ?? [], id))));
   const questionProps = {lang,events:visibleEvents,saved:profile.questions ?? [],
     update:(questions:NonNullable<typeof profile.questions>)=>patch({questions})};
   const plan = useMemo(()=> {
@@ -609,7 +632,7 @@ function App({ access }: { access: Access }) {
   }, [sequence, events]);
   const order = readingOrder.length ? readingOrder : feed.map(item => item.id);
   const position = story ? order.indexOf(story.id) : -1;
-  useImpressions(daily ? feed : cards, pass, daily && !detail ? "front" : "list");
+  useImpressions(graph ? [] : daily ? feed : cards, pass, graph ? "map" : daily && !detail ? "front" : "list");
   useReading(!quiet && detail && !missing && !profile.paused ? story : undefined, engage);
   const remembered = useRef(new WeakMap<ReadingTurn,number>());
   // Freeze membership for the visit. A refresh during reading must not clear a later step.
@@ -674,7 +697,16 @@ function App({ access }: { access: Access }) {
         cards.set(node.dataset.story!, node);
       // Reading a story can move it, or replace it with another report of its
       // event. Then continue at the nearest story of the list it came from.
-      const { id = "", episode, order = [] } = returnAnchor.current ?? {};
+      const { id = "", episode, order = [], question } = returnAnchor.current ?? {};
+      if (question) {
+        const link = document.getElementById(question);
+        const questions = link?.closest("details");
+        if (link && questions) {
+          questions.open = true;
+          link.focus();
+          return;
+        }
+      }
       const at = order.indexOf(id);
       const next = [...order.slice(at + 1), ...order.slice(0, Math.max(0, at)).reverse()].find(other => cards.has(other));
       const card = cards.get(id) ??
@@ -902,7 +934,7 @@ function App({ access }: { access: Access }) {
   useEffect(() => {
     if (overdue.current) revisit.current();
   }, [detail, panel, settings, manage, busy, quiet]);
-  function choose(id: string) {
+  function choose(id: string, question?: string) {
     const item = events.find((e) => e.id === id);
     if (!item) return;
     if (detail && item.id === story?.id) {
@@ -912,7 +944,7 @@ function App({ access }: { access: Access }) {
     setSelectedClaim(undefined);
     if (!detail) {
       const order = feed.map(item => item.id);
-      returnAnchor.current = { id, episode: item.episode?.key, order };
+      returnAnchor.current = { id, episode: item.episode?.key, order, question };
       setSequence(order);
     }
     setPanel(null);
@@ -1136,7 +1168,12 @@ function App({ access }: { access: Access }) {
       onBudget={budget=>setEdition(old=>old && {...old,budget})}/>;
   return (
     <>
-      {quiet && <QuietReader plan={quiet} lang={lang} close={()=>startQuiet(undefined)}
+      {quiet && <QuietReader plan={quiet} lang={lang} close={() => {
+        startQuiet(undefined);
+        requestAnimationFrame(() => {
+          if (document.activeElement === document.body) focusRegion("collection-picker");
+        });
+      }}
         complete={part=>setProfile(p=>finishPart(part,events,p))}/>}
       <a
         className="skip-reader"
@@ -1256,7 +1293,7 @@ function App({ access }: { access: Access }) {
           <div className="filter">
             <label className="scope-picker">
               <span aria-hidden="true">{detail ? t("collections") : listLabel}{!detail && scope === "updates" && updates > 0 ? " · " + updates : ""}</span>
-              <select aria-label={t("collections")} value={detail ? "" : scope} onChange={e => switchScope(e.target.value as Scope)}>
+              <select id="collection-picker" aria-label={t("collections")} value={detail ? "" : scope} onChange={e => switchScope(e.target.value as Scope)}>
                 {detail && <option value="" disabled>{t("collections")}</option>}
                 {areas.map(s => <option value={s} key={s}>
                   {t(s === "all" ? homeLabel : s)}{s === "updates" && updates > 0 ? " · " + updates : ""}
@@ -1303,7 +1340,7 @@ function App({ access }: { access: Access }) {
                     if (e.key === "Enter" && feed.length) {
                       e.preventDefault();
                       if (detail) clear();
-                      requestAnimationFrame(() => document.querySelector<HTMLElement>(".reader-list .card, .front-grid button")?.focus());
+                      requestAnimationFrame(() => document.querySelector<HTMLElement>(".reader-list .card, .front-grid button, .map-story")?.focus());
                     }
                   }}
                   value={query}
@@ -1532,6 +1569,15 @@ function App({ access }: { access: Access }) {
               </button>
             )}
           </div>
+        ) : graphIndex && graph && !detail ? (
+          <>
+            {alert}
+            <Explore index={graphIndex} map={graph} lang={lang}
+              change={next => { setLimit(40); setMapSelection(next); }}
+              watch={profile.watch} update={watch=>patch({watch,watchRules:cleanWatches(watch,profile.watchRules)})}
+              open={choose} limit={limit} more={()=>setLimit(n=>n+40)}/>
+            {emptyResults}
+          </>
         ) : daily && !detail ? (
           <>
             <div className="line">
@@ -1571,7 +1617,7 @@ function App({ access }: { access: Access }) {
                   {listLabel}
                 </CollectionHeading>
               </div>
-              {plan && <Questions {...questionProps}/>}
+              {plan && <Questions {...questionProps} openStory={choose}/>}
               {scope === "updates" && feed.length > 0 && (
                 <div className="brief-note">
                   <small>
@@ -1610,7 +1656,7 @@ function App({ access }: { access: Access }) {
               )}
               {!detail && alert}
               {emptyResults}
-              <ol className="reader-list" role="list">
+              <ol className="reader-list" role="list" data-today={live && grouping}>
                 {cards.map((e, index) => {
                   const group = e.episode && grouped.get(e.episode.key);
                   const headline = live || editionRows ? e : group?.lead ?? e;
@@ -1626,6 +1672,17 @@ function App({ access }: { access: Access }) {
                     });
                   const why = whyMatched(e, "card-match-" + index);
                   const reported = cardDate(e, lang);
+                  const evidence = !hideHeadline && !(profile.soften && group?.members.some(sensitive));
+                  const inlineEvidence = live && grouping && evidence && headline.insight?.check.revision === 2;
+                  const showSummary = !live || !grouping || (index === 0 && state !== "read") || state === "updated";
+                  const meta = <small id={"card-meta-" + index}>
+                    {group ? <CoverageLabel group={group} lang={lang}/> : live ? (
+                      <CardFacts story={e} lang={lang} />
+                    ) : (
+                      e.sources.length + " " + t("sources").toLowerCase()
+                    )}
+                    {!group && <CardStatus story={e} lang={lang} profile={profile} state={state} />}
+                  </small>;
                   return <li key={group?.lead.episode?.key ?? e.id}>
                     {editionRows && (index===0 || index===editionRows.count) &&
                       <h2 className="today-section">{index===0 && editionRows.count ? deskCopy[lang].top : deskCopy[lang].latest}</h2>}
@@ -1680,9 +1737,9 @@ function App({ access }: { access: Access }) {
                               {group?.developments[0]?.id===extra.id ? deskCopy[lang].newest : ux("developments")} · </span>}
                             <span lang={extra.display_lang || extra.sources[0]?.lang}>{extra.title}</span>
                           </span>}
-                        {headline.insight?.brief && !hideHeadline &&
+                        {showSummary && headline.insight?.brief && !hideHeadline &&
                           <span className="card-excerpt">{deskCopy[lang].summary} · {headline.insight.brief.summary}</span>}
-                        {live && !headline.insight?.brief && !showExtra && headline === e &&
+                        {showSummary && live && !headline.insight?.brief && !showExtra && headline === e &&
                           e.summary_kind !== "related" && e.summary && e.summary.trim() !== e.title.trim() &&
                           !(profile.soften && sensitive(e)) && (
                             <span
@@ -1693,19 +1750,12 @@ function App({ access }: { access: Access }) {
                             </span>
                           )}
                         {why}
-                        <small id={"card-meta-" + index}>
-                          {group ? <CoverageLabel group={group} lang={lang}/> : live ? (
-                            <CardFacts story={e} lang={lang} />
-                          ) : (
-                            e.sources.length + " " + t("sources").toLowerCase()
-                          )}
-                          {!group && <CardStatus story={e} lang={lang} profile={profile} state={state} />}
-                        </small>
+                        {!inlineEvidence && meta}
                       </div>
                       {!live && <Artwork id={e.id} small />}
                     </button>
-                    {!hideHeadline && !(profile.soften && group?.members.some(sensitive)) &&
-                      <InsightLine story={headline} members={group?.members} lang={lang} profile={profile}/>}
+                    {evidence && <InsightLine story={headline} members={group?.members} lang={lang}
+                      profile={profile} meta={inlineEvidence ? meta : undefined}/>}
                   </li>;
                 })}
               </ol>
@@ -1754,7 +1804,20 @@ function App({ access }: { access: Access }) {
                 >
                   {story.title}
                 </h1>
-                {detail&&<div className="read-state" role="status"><CardStatus story={story} profile={profile} lang={lang} state={readingState(profile, story)} reader/></div>}
+                {detail && <div className="read-state">
+                  <span role="status"><CardStatus story={story} profile={profile} lang={lang} state={readingState(profile, story)} reader/></span>
+                  {!profile.paused && readingState(profile,story)==="read" &&
+                    <button className="undo-read" onClick={()=>{
+                      readingSnapshot.current.undone=true;
+                      focusRegion("story-title");
+                      const ids=[story,...readingSnapshot.current.rows].flatMap(storyIds);
+                      patch(p=>{
+                        const read={...p.read};
+                        for (const id of ids) if (read[id]?.at===profile.read[id]?.at) delete read[id];
+                        return {read};
+                      });
+                    }}>{deskCopy[lang].unread}</button>}
+                </div>}
                 {live && (
                   <small className="byline">
                     {originalUrl ? (
@@ -1776,10 +1839,10 @@ function App({ access }: { access: Access }) {
                       {settingsText(lang)("translated")} · {languages[lang]}
                     </small>
                   )}
-                {live && !story.insight?.brief && !summary && !extract && (
+                {live && !showBrief && !summary && !extract && (
                   <small>{settingsText(lang)("noExcerpt")}</small>
                 )}
-                {!(detail && story.insight?.brief) && (summary || extract) && (
+                {!showBrief && (summary || extract) && (
                   <p
                     className="dek"
                     data-passage={storyPassage(summary || extract || "")}
@@ -1790,30 +1853,15 @@ function App({ access }: { access: Access }) {
                     {preview(summary || extract || "")}
                   </p>
                 )}
-                {detail && <InsightLine story={story} members={activeGroup?.members} lang={lang} profile={profile} detail/>}
-                {detail && !(profile.soften && activeGroup?.members.some(sensitive)) &&
-                  <div className="quiet-tools">
-                    <button onClick={()=>startQuiet({key:sessionKey,plan:readingPlan([story],allGroups,profile,true)})}>{ux("quiet")}</button>
-                    <Questions key={story.id} {...questionProps} story={story}/>
-                  </div>}
-                {detail && !profile.paused && readingState(profile,story)==="read" &&
-                  <button onClick={()=>{
-                    readingSnapshot.current.undone=true;
-                    const ids=[story,...readingSnapshot.current.rows].flatMap(storyIds);
-                    patch(p=>{
-                      const read={...p.read};
-                      for (const id of ids) if (read[id]?.at===profile.read[id]?.at) delete read[id];
-                      return {read};
-                    });
-                  }}>{deskCopy[lang].unread}</button>}
-                {detail && <EventGraph key={JSON.stringify(["connections",story.id,profile.clearAt,profile.paused,profile.retention])}
-                  updates={activeGroup?.updates} story={story} events={profile.soften ? events.filter(s=>!sensitive(s)) : events} lang={lang} open={choose}/>}
-                {activeGroup && !(profile.soften && activeGroup.members.some(sensitive)) &&
-                  <EventCoverage key={JSON.stringify([story.id,profile.clearAt,profile.paused,profile.retention])} group={activeGroup} current={story} lang={lang} open={choose}/>}
+                {(detail || showBrief) && <InsightLine story={story} members={activeGroup?.members ?? previewMembers} lang={lang} profile={profile} detail/>}
                 {detail && !profile.paused && earlier && earlier.version !== (story.read_version ?? story.version) &&
                   <ReturnNews key={JSON.stringify([story.id,story.version,lang])} ask={edition.route&&!localOnly?{api,allowed,busy,run:action=>void run(action,{story}),token:needsToken?token:"",
                   onBudget:budget=>setEdition(old=>old&&{...old,budget})}:undefined} story={story} earlier={earlier} lang={lang} jump={jump}/>}
                 {!live && <Artwork id={story.id} />}
+                <div className="story-actions">
+                {!detail && live && <button className="open-story" onClick={() => choose(story.id)}>
+                  {ux("openStory")} <ArrowRight size={18} aria-hidden="true"/>
+                </button>}
                 <div className="actions">
                   <button
                     data-saved={bookmarked(profile, story)}
@@ -1843,6 +1891,7 @@ function App({ access }: { access: Access }) {
                     onClick={() => setMoreStory(moreStory === story.id ? "" : story.id)}>
                     <Ellipsis size={19}/>
                   </button>
+                </div>
                 </div>
                 <div id="story-tools" hidden={moreStory !== story.id}>
                   <button
@@ -1937,6 +1986,17 @@ function App({ access }: { access: Access }) {
                     </div>
                   )}
                 </div>
+                {detail && !(profile.soften && activeGroup?.members.some(sensitive)) &&
+                  <div className="quiet-tools">
+                    <button onClick={()=>startQuiet({key:sessionKey,plan:readingPlan([story],allGroups,profile,true)})}>
+                      <BookOpen size={18} aria-hidden="true"/>{ux("quiet")}
+                    </button>
+                    <Questions key={story.id} {...questionProps} story={story}/>
+                  </div>}
+                {(detail || (live && previewGroup)) &&
+                  <EventGraph key={JSON.stringify([detail,story.id,profile.clearAt,profile.paused,profile.retention])}
+                    group={profile.soften && activeGroup?.members.some(sensitive) ? undefined : activeGroup}
+                    story={story} events={visibleEvents} lang={lang} open={choose}/>}
                 <Discovery
                   key={JSON.stringify([story.id, story.version, sessionKey])}
                   api={api} lang={lang} t={t} token={needsToken ? token : ""}

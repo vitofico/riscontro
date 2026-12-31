@@ -173,7 +173,7 @@ internal fun StoryDateline(story: Story) {
 }
 
 @Composable
-internal fun CardStatus(story: Story, profile: Profile, finished: Boolean) {
+internal fun CardStatus(story: Story, profile: Profile, finished: Boolean, concise: Boolean = false) {
     val minutes = remember(story) { (story.cardSeconds() + 59) / 60 }
     val signal = remember(story) { story.signal() }
     val colors = MaterialTheme.colorScheme
@@ -191,7 +191,7 @@ internal fun CardStatus(story: Story, profile: Profile, finished: Boolean) {
             append(" · ")
         }
         withStyle(SpanStyle(color = if (warning) colors.error else colors.onSurfaceVariant)) { append(evidence) }
-        if (!finished) append(" · $estimate")
+        if (!finished && (!concise || story.headlineOnly)) append(" · $estimate")
         if (status.isNotEmpty()) {
             withStyle(SpanStyle(color = colors.primary)) { append(" · " + status.joinToString(" · ")) }
         }

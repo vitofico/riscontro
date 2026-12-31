@@ -3,17 +3,23 @@ package io.theficos.riscontro
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -29,26 +35,52 @@ internal fun QuietEntry(plan:QuietPlan, language:String, start:()->Unit) {
     if (plan.parts.isEmpty()) return
     val count = plan.parts.size
     val minutes = remember(plan) { plan.minutes }
-    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), onClick = start) {
-        Row(Modifier.padding(16.dp),verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(labels(if (plan.changes) "sinceRead" else "quiet"),style = MaterialTheme.typography.titleLarge)
+    val colors = MaterialTheme.colorScheme
+    Surface(shape = MaterialTheme.shapes.medium,
+        color = if (plan.changes) colors.primaryContainer else colors.surfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp), onClick = start) {
+        Row(Modifier.padding(end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Image(painterResource(R.drawable.quiet_hills), null, Modifier.size(88.dp, 56.dp),
+                contentScale = ContentScale.Crop, alignment = Alignment.CenterStart)
+            Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
+                Text(labels(if (plan.changes) "sinceRead" else "quiet"), style = MaterialTheme.typography.titleMedium)
                 Text("$count " + labels(if (count == 1) "eventOne" else "eventMany") + " · $minutes min",
-                    style = MaterialTheme.typography.labelLarge)
+                    style = MaterialTheme.typography.labelMedium)
             }
-            Text("→",style = MaterialTheme.typography.headlineSmall)
+            Text("→", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
         }
     }
 }
 
+// Keep the frozen selection and its position in memory only. Restoring from the
+// current unread list would skip ahead when a completed event leaves the list.
+internal class QuietSession(val plan: QuietPlan, snapshot: Snapshot) {
+    private val readerId = snapshot.session?.id
+    private val origin = snapshot.session?.origin
+    private val language = snapshot.editionLanguage
+    private val retention = snapshot.profile.retention
+    private val paused = snapshot.profile.paused
+    private val cleared = snapshot.profile.clearAt
+    private val muted = snapshot.edition?.sources?.muted
+    fun matches(current: Snapshot) = readerId != null && readerId == current.session?.id &&
+        origin == current.session?.origin && language == current.editionLanguage &&
+        paused == current.profile.paused && cleared == current.profile.clearAt &&
+        retention == current.profile.retention && muted == current.edition?.sources?.muted
+
+    var event by mutableIntStateOf(0)
+    var step by mutableIntStateOf(0)
+    val completed = mutableSetOf<Int>()
+}
+
 @Composable
-internal fun QuietReader(plan:QuietPlan, snapshot:Snapshot, reader:Reader, close:()->Unit) {
+internal fun QuietReader(session: QuietSession, snapshot: Snapshot, reader: Reader, close: () -> Unit) {
     val labels = EditionLabels(snapshot.editionLanguage)
-    var event by remember { mutableIntStateOf(0) }
-    var step by remember { mutableIntStateOf(0) }
+    val plan = session.plan
+    var event by session::event
+    var step by session::step
     val part = plan.parts.getOrNull(event)
-    val completed = remember { mutableSetOf<Int>() }
+    val completed = session.completed
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding().widthIn(max = 660.dp).fillMaxHeight().padding(horizontal = 20.dp)) {
@@ -150,45 +182,62 @@ internal fun QuietReader(plan:QuietPlan, snapshot:Snapshot, reader:Reader, close
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun Questions(reader: Reader, snapshot: Snapshot, story: Story? = null) {
+internal fun Questions(reader: Reader, snapshot: Snapshot, story: Story? = null, open: ((String) -> Unit)? = null) {
     val events = snapshot.edition?.events ?: return
     val labels = EditionLabels(snapshot.editionLanguage)
     val saved = snapshot.questions
     if (story == null && saved.isEmpty()) return
-    var show by remember(story?.id) { mutableStateOf(false) }
-    val rows = remember(events,story,saved) {
-        val watches = if (story == null) saved else questionLabels.keys.map { kind ->
-            saved.find { it.kind == kind && it.matches(story) } ?: FollowedQuestion(story.id, story.episode?.key, kind)
+    var show by rememberSaveable(story?.id) { mutableStateOf(false) }
+    val rows = remember(events, story, saved, show) {
+        if (story != null && !show) emptyList() else {
+            val watches = if (story == null) saved else questionLabels.keys.map { kind ->
+                saved.find { it.kind == kind && it.matches(story) } ?: FollowedQuestion(story.id, story.episode?.key, kind)
+            }
+            watches.filter { it.kind in questionLabels }.map { it to it.resolve(events) }
+                .sortedByDescending { it.second.report != null }
         }
-        watches.filter { it.kind in questionLabels }.map { it to it.resolve(events) }
-            .sortedByDescending { it.second.report != null }
     }
     val answered = rows.count { it.second.report != null }
-    Column(Modifier.fillMaxWidth()) {
-        TextButton({ show = !show }, Modifier.expandedState(show)) {
-            Text(if (story == null) labels("qMine") + " · " + saved.size +
-                if (answered > 0) " · " + labels("qAnswer") + " " + answered else ""
-                else labels("qFollow"), Modifier.weight(1f,fill=false))
-            DisclosureMark(show)
-        }
-        if (show) {
-            Text(labels("qNote"), style = MaterialTheme.typography.bodySmall)
-            if (saved.size >= 40) Text(labels("qLimit"))
-            rows.forEach { (question,resolution) ->
+    val title = if (story == null) labels("qMine") + " · " + saved.size +
+        if (answered > 0) " · " + labels("qAnswer") + " " + answered else ""
+        else labels("qFollow")
+    TextButton({ show = true }) { Text(title) }
+    if (!show) return
+    ModalBottomSheet(onDismissRequest = { show = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            contentPadding = PaddingValues(bottom = 20.dp)) {
+            item {
+                Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                Text(labels("qNote"), Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                if (saved.size >= 40) Text(labels("qLimit"))
+            }
+            items(rows) { (question, resolution) ->
                 val followed = question in saved
-                HorizontalDivider(Modifier.padding(vertical=10.dp))
-                if (story == null) Text(resolution.story?.title ?: labels("qMissing"), style = MaterialTheme.typography.labelLarge)
-                Text(labels(questionLabels.getValue(question.kind)),style = MaterialTheme.typography.titleMedium)
+                val target = resolution.story
+                val prompt = labels(questionLabels.getValue(question.kind))
+                HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                if (story == null) {
+                    if (target != null && open != null) {
+                        TextButton({ show = false; open(target.id) }, contentPadding = PaddingValues(0.dp)) {
+                            Text(target.title, style = MaterialTheme.typography.titleMedium)
+                        }
+                    } else Text(labels("qMissing"), style = MaterialTheme.typography.labelLarge)
+                }
+                Text(prompt, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 val report = resolution.report
                 if (report != null) {
                     Text(labels("qAnswer") + " · " + displayDay(report.date), color = MaterialTheme.colorScheme.primary)
                     Text(resolution.quote.orEmpty())
-                    if (report.url.isEmpty()) Text(report.outlet) else OriginalLink(report,byline=true)
-                } else if (followed) Text(labels("qWait"),style = MaterialTheme.typography.bodyMedium)
+                    if (report.url.isEmpty()) Text(report.outlet) else OriginalLink(report, byline = true)
+                } else if (followed) Text(labels("qWait"), style = MaterialTheme.typography.bodyMedium)
                 if (followed || report == null) {
-                    TextButton({ reader.question(snapshot.session?.id,question,!followed) }, enabled = followed || saved.size < 40) {
-                        Text(labels(if (followed) "qOff" else "qOn"))
+                    val action = labels(if (followed) "qOff" else "qOn")
+                    val name = listOfNotNull(action, prompt, if (story == null) target?.title else null).joinToString(" · ")
+                    TextButton({ reader.question(snapshot.session?.id, question, !followed) },
+                        Modifier.semantics { contentDescription = name }, enabled = followed || saved.size < 40) {
+                        Text(action)
                     }
                 }
             }

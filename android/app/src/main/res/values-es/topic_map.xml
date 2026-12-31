@@ -1,0 +1,17 @@
+<resources>
+    <string name="topic_explore">Explorar</string>
+    <string name="topic_map_title">Explora los temas</string>
+    <string name="topic_map_all">Todos los temas</string>
+    <string name="topic_map_dates">Todas las fechas</string>
+    <string name="topic_map_back">Volver a</string>
+    <string name="topic_map_hint">Elige un tema para ver las noticias en común.</string>
+    <string name="topic_map_start">Elige un tema para ver sus noticias.</string>
+    <string name="topic_map_none">Estas noticias no tienen otros temas.</string>
+    <string name="topic_map_both">Noticias en común</string>
+    <string name="topic_map_more">Más temas</string>
+    <string name="topic_map_stories">Noticias</string>
+    <string name="topic_map_show">Ver todas las noticias</string>
+    <string name="topic_map_watch">Seguir tema</string>
+    <string name="topic_map_unwatch">Dejar de seguir</string>
+    <string name="topic_map_watching">Frase seguida</string>
+</resources>

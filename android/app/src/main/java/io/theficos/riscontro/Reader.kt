@@ -79,6 +79,7 @@ internal class Reader(
 ) {
     // Owned by the application reader so an activity recreation cannot
     // detach a picker result from its request. Never serialize the session.
+    val quietSession = androidx.compose.runtime.mutableStateOf<QuietSession?>(null)
     val pendingExport = androidx.compose.runtime.mutableStateOf<ExportRequest?>(null)
     // Unsent questions and search terms survive an activity recreation in
     // memory only. Never write them to the vault or to saved instance state.
@@ -165,6 +166,7 @@ internal class Reader(
     private fun expired() = (data.session?.expires ?: Long.MAX_VALUE) <= System.currentTimeMillis()
 
     private fun clear(reason: Int? = null) {
+        quietSession.value = null
         pendingExport.value = null
         drafts.clear()
         ui.value = Screen(ready = true, problem = reason)

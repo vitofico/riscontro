@@ -1,5 +1,5 @@
 import {useEffect, useLayoutEffect, useRef, useState} from "react";
-import {ArrowLeft, ArrowRight, BookOpen, Check, X} from "lucide-react";
+import {ArrowDown, ArrowLeft, ArrowRight, Check, X} from "lucide-react";
 import {dateLabel, originLink, reportingDate, type Language, type Story} from "./data";
 import {editionCopy} from "./editionCopy";
 import {deskCopy} from "./deskCopy";
@@ -8,33 +8,40 @@ import {Verification} from "./Verification";
 import {countryName} from "./evidence";
 import {questionKinds, type Question} from "./profile";
 import {matchesQuestion, minutes, readingText, resolveQuestion, type Part, type ReadingPlan} from "./quiet";
+import {focusRegion} from "./navigation";
 import {QuietArt} from "./QuietArt";
 import "./quiet.css";
 
 const questionLabels = {price:"qPrice",start:"qStart",scope:"qScope",outcome:"qOutcome"} as const;
 
-export function Questions({lang, story, events, saved, update}:{
+export function Questions({lang, story, events, saved, update, openStory}:{
+  openStory?:(id:string, question:string)=>void;
   lang:Language; story?:Story; events:Story[]; saved: Question[]; update:(questions:Question[])=>void;
 }) {
   const t = editionCopy(lang);
+  const [expanded,setExpanded] = useState(false);
   if (!story && !saved.length) return null;
-  const watches = story ? questionKinds.map(kind=>saved.find(q=>q.kind===kind && matchesQuestion(q,story))
+  const watches = story ? (expanded ? questionKinds : []).map(kind=>saved.find(q=>q.kind===kind && matchesQuestion(q,story))
     ?? {id:story.id,event:story.episode?.key,kind}) : saved;
   const rows = watches.map(q=>({q,...resolveQuestion(q, events)}))
     .sort((a,b)=>Number(!!b.answer)-Number(!!a.answer));
   const answered = rows.filter(r=>r.answer).length;
-  return <details className="question-list">
+  return <details className="question-list" onToggle={e => setExpanded(e.currentTarget.open)}>
     <summary>{story ? t("qFollow") : t("qMine")+" · "+saved.length}
       {!story && answered>0 && <span>{t("qAnswer")} · {answered}</span>}
     </summary>
-    <p>{t("qNote")}</p>
+    {story && <p>{t("qNote")}</p>}
     {saved.length>=40 && <p>{t("qLimit")}</p>}
     {rows.map(({q,story:related,answer})=>{
       const followed = saved.includes(q);
       const url = answer && originLink(answer.source.url);
       const title = t(questionLabels[q.kind]);
       return <div key={JSON.stringify([q.id,q.kind])}>
-        {!story && <small>{related?.title ?? t("qMissing")}</small>}
+        {!story && (related && openStory ?
+          <button className="question-story" id={`question-${q.kind}-${q.id}`}
+            onClick={e => openStory(related.id, e.currentTarget.id)}>
+            {related.title}<ArrowRight size={16} aria-hidden="true"/>
+          </button> : <small>{t("qMissing")}</small>)}
         <strong>{title}</strong>
         {answer ? <>
           <small>{t("qAnswer")} · {dateLabel(answer.source.date,lang)}</small>
@@ -42,8 +49,14 @@ export function Questions({lang, story, events, saved, update}:{
           {url ? <SourceLink lang={lang} source={answer.source} href={url}/> : <small>{answer.source.outlet}</small>}
         </> : followed && <small>{t("qWait")}</small>}
         {(followed || !answer) && <button disabled={!followed && saved.length>=40}
-          onClick={()=>update(followed ? saved.filter(other=>other!==q) : [...saved,q])}>
-          {t(followed?"qOff":"qOn")}<span className="visually-hidden"> · {title}</span>
+          onClick={e => {
+            if (!story) {
+              if (saved.length === 1) focusRegion("collection-picker");
+              else e.currentTarget.closest("details")?.querySelector("summary")?.focus();
+            }
+            update(followed ? saved.filter(other=>other!==q) : [...saved,q]);
+          }}>
+          {t(followed?"qOff":"qOn")}<span className="visually-hidden"> · {title}{!story && related && " · "+related.title}</span>
         </button>}
       </div>;
     })}
@@ -54,8 +67,8 @@ export function QuietEntry({lang,plan,start}:{lang:Language;plan:ReadingPlan;sta
   const t = editionCopy(lang);
   const count = plan.parts.length;
   if (!count) return null;
-  return <button className="quiet-entry" onClick={start}>
-    <BookOpen size={23} aria-hidden="true"/>
+  return <button className="quiet-entry" data-changes={plan.changes} onClick={start}>
+    <QuietArt area="" small/>
     <span><strong>{t(plan.changes?"sinceRead":"quiet")}</strong>
       <small>{count} {t(count===1?"eventOne":"eventMany")} · {minutes(plan)} min</small>
     </span>
@@ -190,7 +203,10 @@ export function QuietReader({lang,plan,close,complete}:{
       </div>
       {story && <div className="quiet-nav">
         <button disabled={!event&&!index} onClick={()=>move(-1)}><ArrowLeft size={17}/>{t("quietPrev")}</button>
-        <button disabled={!reached} onClick={()=>move(1)}>{t(final?"quietEnd":"quietNext")}<ArrowRight size={17}/></button>
+        <button disabled={!reached} onClick={()=>move(1)}>
+          {reached ? <>{t(final?"quietEnd":"quietNext")}<ArrowRight size={17}/></>
+            : <>{t("quietScroll")}<ArrowDown size={17}/></>}
+        </button>
       </div>}
     </div>
   </dialog>;

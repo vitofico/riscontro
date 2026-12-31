@@ -116,7 +116,10 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
     override fun onDestroy() {
-        if (isFinishing && !isChangingConfigurations && reader.state.value.foreground) reader.stopDownload()
+        if (isFinishing && !isChangingConfigurations) {
+            reader.quietSession.value = null
+            if (reader.state.value.foreground) reader.stopDownload()
+        }
         super.onDestroy()
     }
     override fun onNewIntent(intent: Intent) {
@@ -326,10 +329,11 @@ internal fun SignIn(reader: Reader, screen: Screen) {
 internal enum class Section(val label: Int) {
     TODAY(R.string.edition), BRIEFING(R.string.briefing),
     UPDATES(R.string.updates), SAVED(R.string.saved), WEEK(R.string.week),
-    WATCH(R.string.watch), ASK(R.string.ask_all), SEARCH(R.string.local_search), RECENT(R.string.read_history);
+    WATCH(R.string.watch), ASK(R.string.ask_all), SEARCH(R.string.local_search), RECENT(R.string.read_history),
+    EXPLORE(R.string.topic_explore);
 
     companion object {
-        val primary = listOf(TODAY, BRIEFING, SAVED)
+        val primary = listOf(TODAY, EXPLORE, BRIEFING, SAVED)
         // These lists include saved stories that have left the edition.
         val archived = listOf(SAVED, SEARCH, RECENT)
         // These lists follow what was read and how far.
@@ -355,6 +359,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     var trail by rememberSaveable { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(inbox) {
         if (inbox > 0) {
+            reader.quietSession.value = null
             if (tab != Section.UPDATES || (selected != null && interruptedTab < 0)) {
                 interruptedTab = tabIndex
                 interruptedStory = selected
@@ -379,6 +384,13 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     val choices = remember(context) { context.getSharedPreferences("reading", Context.MODE_PRIVATE) }
     var minutes by rememberSaveable { mutableIntStateOf(choices.getInt("briefing", 5).takeIf { it in briefingLengths } ?: 5) }
     val snapshot = screen.snapshot
+    val activeQuiet = reader.quietSession.value
+    val quiet = activeQuiet?.takeIf { it.matches(snapshot) }
+    if (activeQuiet != null && quiet == null) SideEffect { reader.quietSession.value = null }
+    fun beginQuiet(plan: QuietPlan) {
+        reader.interacted()
+        reader.quietSession.value = QuietSession(plan, snapshot)
+    }
     val today = LocalDate.now()
     val zone = ZoneId.systemDefault()
     val since = remember(today, snapshot.edition != null, snapshot.profile.paused) {
@@ -404,7 +416,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     val scope = rememberCoroutineScope()
     val awayFromTop by remember(list) { derivedStateOf { list.canScrollBackward || list.isScrollInProgress } }
     SideEffect {
-        reader.reading = selected != null
+        reader.reading = selected != null || quiet != null
         if (selected != null || account || leads || tab != Section.TODAY || awayFromTop || refinements.count > 0)
             reader.interacted()
     }
@@ -553,7 +565,12 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     }
     // On a phone an open article covers the list. Its place changes every few
     // seconds, so build the list only when it is on screen.
-    val listed = remember(snapshot.edition, snapshot.archived, tab, digestIds, today, found, todayOrder,
+    var mapSelection by rememberSaveable(stateSaver = MapSelection.saver) { mutableStateOf(MapSelection()) }
+    val graphIndex = remember(tab, snapshot.edition, mapSelection.day) {
+        if (tab == Section.EXPLORE) TopicIndex(snapshot.edition.events, mapSelection.day) else null
+    }
+    val graph = remember(graphIndex, mapSelection) { graphIndex?.select(mapSelection) }
+    val listed = remember(snapshot.edition, snapshot.archived, tab, digestIds, today, found, todayOrder, graph,
         if (tab in Section.personal) Triple(snapshot.profile, snapshot.checkpoints, snapshot.interest) else null) { lazy {
         val now = System.currentTimeMillis()
         when (tab) {
@@ -567,6 +584,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
             Section.WATCH -> snapshot.ranked(now).filter { it.match(snapshot.profile) != null || it.threadFollowed(snapshot.profile) }
             Section.ASK -> emptyList()
             Section.SEARCH -> found.orEmpty()
+            Section.EXPLORE -> graph?.rows.orEmpty()
             Section.TODAY -> todayOrder.mapNotNull { byId[it] }
         }
     } }
@@ -581,9 +599,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
         else -> base
     }
     val visibleStories = remember(front) { lazy { front.value?.stories ?: grouped(listed.value) } }
-    var quiet by remember(snapshot.session?.id, snapshot.editionLanguage, snapshot.profile.paused,
-        snapshot.profile.clearAt, snapshot.edition.sources?.muted) { mutableStateOf<QuietPlan?>(null) }
-    quiet?.let { QuietReader(it, snapshot, reader) { quiet = null } }
+    quiet?.let { QuietReader(it, latest.snapshot, reader) { reader.quietSession.value = null } }
     // Reading can remove a story from Unread or Updates. Keep the current
     // order while in the article, but skip items removed by a source change.
     var order by remember(tab, query, refinements, snapshot.multipleFirst) {
@@ -618,6 +634,14 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                     val sectionTitle = tr(tab.label)
                     EditionList(list, sectionTitle, screen.busy, reader::refresh, tracking,
                         remember(stories) { stories.associate { rowKey(it) to it.id } }) {
+                        if (graphIndex != null && graph != null && stories.isNotEmpty()) item {
+                            Explore(graphIndex, graph, reader, screen) { nextMap ->
+                                mapSelection = nextMap
+                                selected = null
+                                trail = emptyList()
+                                scope.launch { list.scrollToItem(0) }
+                            }
+                        }
                         if (tab == Section.UPDATES && stories.isNotEmpty()) item {
                             val time = stories.sumOf { it.cardSeconds() }
                             Text(tr(R.string.read_estimate, (time + 59) / 60), Modifier.padding(16.dp))
@@ -695,8 +719,12 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 val plan = remember(stories,page.coverage,snapshot.profile) {
                                     quietPlan(stories,page.coverage,snapshot.profile)
                                 }
-                                QuietEntry(plan,snapshot.editionLanguage) { quiet = plan }
-                                Questions(reader,snapshot)
+                                QuietEntry(plan, snapshot.editionLanguage) { beginQuiet(plan) }
+                                Questions(reader, snapshot) { id ->
+                                    order = stories.map { it.id }
+                                    trail = emptyList()
+                                    selected = id
+                                }
                             }
                         }
                         if (tab == Section.TODAY && page?.resume != null) item {
@@ -722,10 +750,18 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                             }
                         }
                         itemsIndexed(stories, key = { _, story -> rowKey(story) }) { index, story ->
+                            if (tab == Section.EXPLORE) {
+                                MapStory(story) {
+                                    order = stories.map { it.id }
+                                    trail = emptyList()
+                                    selected = story.id
+                                }
+                                return@itemsIndexed
+                            }
                             val group = page?.coverage?.get(story.episode?.key)
                             if (page != null && page.featured > 0 && (index == 0 || index == page.featured)) {
                                 Text(tr(if (index == 0) R.string.desk_top else R.string.desk_latest),
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp).semantics { heading() },
+                                    modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp).semantics { heading() },
                                     style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                             }
                             val state = when {
@@ -748,7 +784,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 selected = story.id
                             }.padding(horizontal = 20.dp).padding(top = if (story.id in byId) 2.dp else 14.dp,
                                 bottom = if (compact || finished) 10.dp else 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 if (story.id !in byId) Text(tr(R.string.archive), style = MaterialTheme.typography.labelLarge)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.weight(1f)) { StoryKicker(story, state) }
@@ -766,11 +802,13 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 Text(passage(headline.title, headline.readingLanguage(snapshot.editionLanguage, snapshot.edition.live)), Modifier.semantics { heading() },
                                     color = if (finished) colors.onSurfaceVariant else colors.onSurface,
                                     style = when {
-                                        lead -> MaterialTheme.typography.headlineLarge
+                                        lead -> MaterialTheme.typography.headlineMedium
                                         compact || finished -> MaterialTheme.typography.titleLarge
                                         else -> MaterialTheme.typography.headlineSmall
                                     })
                                 val extra = if (headline.id != story.id) story else group?.highlight?.takeUnless { it.id == headline.id }
+                                val today = page != null && snapshot.edition.live
+                                val showSummary = !today || index == 0 && !finished || state == ReadingState.UPDATED
                                 if (extra != null && headline.insight?.brief == null) {
                                     if (extra.episode?.rank == 1) Text(
                                         if (group?.developments?.firstOrNull()?.id == extra.id) tr(R.string.desk_newest)
@@ -778,10 +816,17 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                         style = MaterialTheme.typography.labelMedium, color = colors.primary)
                                     Text(passage(extra.title, extra.readingLanguage(snapshot.editionLanguage, snapshot.edition.live)), style = MaterialTheme.typography.bodyLarge,
                                         color = colors.onSurface, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                } else if (!finished && headline.insight?.brief == null) StoryExtract(story, display, if (lead) 3 else 2)
-                                InsightLine(headline, snapshot.profile, group?.members.orEmpty(), false)
-                                if (group != null) CoverageLabel(group, snapshot.editionLanguage)
-                                else CardStatus(story, snapshot.profile, finished)
+                                } else if (showSummary && !finished && headline.insight?.brief == null) {
+                                    StoryExtract(story, display, if (lead) 3 else 2)
+                                }
+                                val facts: @Composable () -> Unit = {
+                                    if (group != null) CoverageLabel(group, snapshot.editionLanguage)
+                                    else CardStatus(story, snapshot.profile, finished, concise = today)
+                                }
+                                val inlineEvidence = today && headline.insight?.check?.revision == 2
+                                InsightLine(headline, snapshot.profile, group?.members.orEmpty(), detail = false,
+                                    showSummary = showSummary, facts = if (inlineEvidence) facts else null)
+                                if (!inlineEvidence) facts()
                             }
                             HorizontalDivider(Modifier.padding(horizontal = 20.dp),
                                 thickness = if (lead) 2.dp else 1.dp,
@@ -794,7 +839,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                 key(current.id, current.version) {
                     Detail(reader, screen, current, account || leads || removing || quiet != null, next,
                         showNavigation = { navigation = wide || it },
-                        advance = { id -> selected = id }, quiet = { quiet = it }, open = { id ->
+                        advance = { id -> selected = id }, quiet = ::beginQuiet, open = { id ->
                             trail = (trail + current.id).takeLast(10)
                             selected = id
                         })
@@ -844,7 +889,7 @@ internal fun SectionBar(section: Section, navigate: (Section) -> Unit, busy: Boo
                 val colors = MaterialTheme.colorScheme
                 Box(Modifier.selectable(active, role = Role.Tab) { navigate(destination) }
                     .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                    Text(tr(destination.label), Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    Text(tr(destination.label), Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
                         style = MaterialTheme.typography.titleSmall,
                         color = if (active) colors.primary else colors.onSurfaceVariant)
                     if (active) Box(Modifier.matchParentSize().padding(horizontal = 8.dp)) {

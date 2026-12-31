@@ -38,9 +38,9 @@ const country = {
   "ES": "M246 33 L251 25 L264 27 L277 29 L286 29 L294 34 L308 37 L304 43 L297 47 L292 55 L294 58 L288 62 L284 69 L276 70 L267 74 L261 68 L255 65 L259 57 L257 52 L261 47 L260 41 L265 37 L260 34 L252 35 L249 38Z M298 54 L302 51 L305 53 L302 56Z M296 58 L298 57 L297 60Z M307 50 L310 51 L310 52Z"
 };
 
-export function QuietArt({area}:{area:string}) {
+export function QuietArt({area,small=false}:{area:string;small?:boolean}) {
   const shape = area === "IT" || area === "ES" ? country[area] : undefined;
-  return <svg className="quiet-art" viewBox="0 0 360 100" aria-hidden="true">
+  return <svg className="quiet-art" viewBox={small ? "12 0 182 100" : "0 0 360 100"} aria-hidden="true">
     {landscape.map(([fill,d],i)=><path key={i} fill={fill} d={d}/>)}
     {shape && <>
       <circle cx="278" cy="50" r="44" fill="#FBF2D8"/>

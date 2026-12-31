@@ -33,6 +33,22 @@ class QuietTest {
         assertTrue(quietPlan(listOf(pass.copy(version=2)),emptyMap(),read).changes)
     }
 
+    @Test fun quietSessionFollowsProgressButCannotCrossReaderOrPrivacyChanges() {
+        val user = Session("https://example.test", "mock", "id", "user", Long.MAX_VALUE)
+        val snapshot = Snapshot(session = user, edition = Edition(listOf(pass), Budget(0,0,0)))
+        val session = QuietSession(quietPlan(listOf(pass), emptyMap(), snapshot.profile), snapshot)
+        assertTrue(session.matches(snapshot.copy(profile = read)))
+        assertFalse(session.matches(snapshot.copy(session = null)))
+        assertFalse(session.matches(snapshot.copy(session = user.copy(id = "other"))))
+        assertFalse(session.matches(snapshot.copy(session = user.copy(origin = "https://other.example"))))
+        assertFalse(session.matches(snapshot.copy(profile = read.copy(paused = true))))
+        assertFalse(session.matches(snapshot.copy(profile = read.copy(retention = 0))))
+        assertFalse(session.matches(snapshot.copy(profile = read.copy(clearAt = 123))))
+        assertFalse(session.matches(snapshot.copy(editionLanguage = "de")))
+        assertFalse(session.matches(snapshot.copy(edition = snapshot.edition!!.copy(
+            sources = Selection(emptyList(), listOf("One"))))))
+    }
+
     @Test fun completionPreservesNewVersionsAndLongArticles() {
         val rows=listOf(pass,start,price)
         val plan=quietPlan(rows,coverageIndex(rows,read),read)
@@ -41,7 +57,9 @@ class QuietTest {
         val part=plan.parts.single()
         assertEquals(listOf("price"),part.completion(snapshot).map { it.key })
         val next=snapshot.edition!!.copy(events=listOf(pass,start,price.copy(version=2)))
-        assertTrue(part.completion(snapshot.copy(edition=next)).isEmpty())
+        val refreshed = Screen(snapshot).commitEdition(snapshot.copy(edition=next), refreshed=true, hold=true)
+        assertEquals(1, refreshed.displayed().snapshot.edition!!.events.last { it.id == price.id }.version)
+        assertTrue(part.completion(refreshed.snapshot).isEmpty())
         assertTrue(part.completion(snapshot.copy(profile=read.copy(paused=true))).isEmpty())
     }
 

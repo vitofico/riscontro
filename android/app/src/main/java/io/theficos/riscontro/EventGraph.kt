@@ -46,8 +46,10 @@ internal fun EventGraph(story: Story, events: List<Story>, language: String, upd
     val accent = MaterialTheme.colorScheme.primary
     Column(Modifier.fillMaxWidth()) {
         TextButton({ expanded = !expanded }, Modifier.expandedState(expanded)) {
-            val count = if (nodes.size > 1) labels("developments") + " " + nodes.size
-                else labels("episodeReports") + " " + nodes.single().chains.sumOf { it.size }
+            val count = listOfNotNull(
+                if (nodes.size > 1) labels("developments") + " " + nodes.size else null,
+                labels("episodeReports") + " " + nodes.sumOf { node -> node.chains.sumOf { it.size } }
+            ).joinToString(" · ")
             Text(tr(R.string.desk_graph) + " · " + count, Modifier.weight(1f, fill = false))
             DisclosureMark(expanded)
         }
