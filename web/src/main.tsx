@@ -461,8 +461,10 @@ function App({ access }: { access: Access }) {
       {hit.before}<mark>{hit.word}</mark>{hit.after}
     </small>;
   }
-  // Only the default editorial selection is finite. Custom views keep their full results.
-  const frontPage = !!edition?.live && !!editionRows && !allStories && country === "all" &&
+  // Saved feed ordering applies to All stories. A returning reader still
+  // gets the server's edition on Today, even with newest-first enabled.
+  const dailyIndex = edition?.editorial?.items.length ? edition.editorial : undefined;
+  const frontPage = !!edition?.live && grouping && (!!dailyIndex || !!editionRows) && !allStories && country === "all" &&
     !multiOnly && !refinementCount(refinements) && feed.length > 0;
   const story = detail
     ? linkedStory(events,selected)
@@ -488,7 +490,7 @@ function App({ access }: { access: Access }) {
     !watchHidden && story && matchWatches(profile.watch, story,profile.watchRules).join(" · ");
   const missing = detail && edition && !story;
   const homeLabel = events.some(event => event.insight) ? "today" : "edition";
-  const listLabel = t(scope === "all" ? edition?.live && profile.chronological ? "latest" : homeLabel : scope);
+  const listLabel = t(scope === "all" ? edition?.live && !frontPage && profile.chronological ? "latest" : homeLabel : scope);
   useEffect(() => {
     document.title =
       (detail && story ? story.title : listLabel) + " · Riscontro";
@@ -615,12 +617,11 @@ function App({ access }: { access: Access }) {
   useEffect(() => setLimit(40), [lang, country, scope, query, multiOnly, refinements]);
   const cards = useMemo(() => {
     if (!frontPage) return feed.slice(0,limit);
-    const plan = preferMulti ? undefined : edition?.editorial;
-    const selected = editorialStories(feed,grouped,plan);
-    if (!plan || profile.paused) return selected;
+    const selected = editorialStories(feed,grouped,dailyIndex);
+    if (!dailyIndex || profile.paused) return selected;
     // Partition the original five without filling completed slots.
     return selected.sort((a,b)=>Number(cardState(a)==="read")-Number(cardState(b)==="read"));
-  },[feed,frontPage,grouped,edition?.editorial,limit,preferMulti,profile]);
+  },[feed,frontPage,grouped,dailyIndex,limit,profile]);
   function cardState(item:Story) {
     const group = item.episode && grouped.get(item.episode.key);
     if (!group || unfinished(profile,item)) return readingState(profile,item);
@@ -972,7 +973,7 @@ function App({ access }: { access: Access }) {
     if (!detail) {
       const order = (frontPage ? cards : feed).map(item => item.id);
       returnAnchor.current = { id, episode: item.episode?.key, order, question };
-      setSequence(frontPage && edition?.editorial && !profile.paused && !preferMulti
+      setSequence(frontPage && dailyIndex && !profile.paused
         ? cards.filter(row=>row.id===id || cardState(row)!=="read").map(row=>row.id) : order);
     }
     setPanel(null);
@@ -1523,9 +1524,14 @@ function App({ access }: { access: Access }) {
                   <button
                     title={t("order")}
                     aria-label={t("order")}
-                    aria-pressed={newestFirst}
+                    aria-pressed={!frontPage && newestFirst}
                     onClick={() => {
                       if (detail) clear();
+                      if (frontPage && dailyIndex) {
+                        showAllStories(true);
+                        if (!profile.chronological) patch({ chronological: true });
+                        return;
+                      }
                       if (sorted) refine({...refinements, sort: "default"});
                       if (profile.chronological === newestFirst) patch({ chronological: !newestFirst });
                     }}
@@ -1833,7 +1839,7 @@ function App({ access }: { access: Access }) {
                   : <span>{ux("editionEnd")}</span>}
                 {feed.length > cards.length && <button onClick={()=>{
                   showAllStories(true);
-                  focusRegion("card-" + cards.length);
+                  focusRegion("card-" + (dailyIndex ? 0 : cards.length));
                 }}>{ux("allStories")} · {feed.length} <ArrowRight size={17} aria-hidden="true"/></button>}
               </div>}
               {!frontPage && feed.length > 40 && <div className="batch">

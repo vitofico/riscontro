@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Today opens the daily edition even when you previously chose chronological order or prioritized multiple sources. All stories keeps those preferences.
+
 - Web and Android open a short daily edition. Explore follows the same stories through shared topics. The reader keeps unfinished stories first and reopens reports when they change.
 - Expand the reliability index to inspect the original passages, compare differing accounts and see which claim a rating covers. A headline without sufficient evidence stays unrated.
 - Today presents top events and a chronological feed. Expand Event connections to trace developments and reports by origin. Inspect the five-point reliability assessment separately from personal relevance.

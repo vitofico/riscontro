@@ -83,6 +83,23 @@ class EventCoverageTest {
         assertTrue(issue.topicLinks(first.copy(timeline=listOf("more"))).isEmpty())
         assertEquals(listOf(first),Snapshot(edition=issue).frontPage(issue.events,Refinements(),emptySet()).visible)
     }
+    @Test fun savedFeedOrderDoesNotReplaceTodayAfterUpgrade() {
+        val rows=(1..7).map { first.copy(id="lead$it",episode=null) }
+        val leads=rows.takeLast(3).reversed()
+        val plan=EditorialEdition(date,leads.map { EditorialItem(it.id,listOf(it.id)) })
+        val issue=Edition(rows,Budget(0,0,0),live=true,editorial=plan)
+        for (chronological in listOf(true,false)) {
+            val profile=Profile(chronological=chronological,read=mapOf(leads.first().id to leads.first().cursor()))
+            val snap=Snapshot(edition=issue,profile=profile,multipleFirst=!chronological)
+            val today=snap.frontPage(rows,Refinements(),emptySet())
+            assertEquals(leads.drop(1)+leads.first(),today.visible)
+            assertEquals(1,today.finishedCount)
+            val full=snap.frontPage(rows,Refinements(),emptySet(),expanded=true)
+            assertEquals(rows.size,full.visible.size)
+            if (chronological) assertEquals(rows,full.visible)
+            assertFalse(snap.frontPage(rows,Refinements(unread=true),emptySet()).limited)
+        }
+    }
     @Test fun serverSelectionKeepsLocalEpisodeAndLeavesFullListAvailable() {
         val one = first.copy(id = "one", episode = null)
         val other = first.copy(id = "other", episode = null)

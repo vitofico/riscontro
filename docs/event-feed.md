@@ -51,8 +51,10 @@ In the full feed, up to three events from the leading day are highlighted for pu
 Live editions include an optional `editorial` index alongside the full events.
 It selects up to five leads from the most recent eligible publication day
 (today or yesterday in UTC). The default web and Android front pages use this
-order. A local unfinished episode keeps its place. The complete feed, explicit
-sorts and filters keep their existing ordering. Older servers still work.
+order. A local unfinished episode keeps its place. Saved chronological and
+multiple-origin preferences apply to **All stories**. They do not replace
+**Today** on a returning reader's device. Explicit sorts and filters keep
+their full results. Older servers still work.
 
 The index groups visible episode members, near-identical ungrouped headlines
 and bulletins naming the same storm. It retains source IDs and distinct
