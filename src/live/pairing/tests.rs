@@ -1070,3 +1070,91 @@ fn stages_negations_and_months_agree_across_languages() {
         assert_eq!(h(title).contains("negation"), negative, "{title}");
     }
 }
+
+#[test]
+fn separate_reversals_routes_and_neighboring_cities() {
+    for (a, b) in [
+        (
+            "Sospeso lo sciopero ferroviario nazionale in Italia",
+            "Revocato lo sciopero ferroviario nazionale in Italia",
+        ),
+        (
+            "Sciopero nazionale dei voli venerdì a Roma",
+            "Sciopero nazionale dei treni venerdì a Roma",
+        ),
+        (
+            "Un incendie ferme le port de Marseille",
+            "Un incendie ferme le port de Bordeaux",
+        ),
+        (
+            "Incendio, chiuso aeroporto di Palermo",
+            "Incendio, riapre aeroporto di Palermo",
+        ),
+    ] {
+        let first = row("first", a, "it", 8);
+        let mut next = row("second", b, "it", 8);
+        next.outlet = "News".into();
+        next.origin = "News".into();
+        let cards = events("it", &[first, next]);
+        assert_eq!(cards.len(), 2, "{a} and {b}");
+    }
+}
+
+#[test]
+fn central_banks_need_the_same_actor_direction_units_and_stage() {
+    let a = row(
+        "a",
+        "European Central Bank cuts deposit rate by 25 basis points",
+        "en",
+        3,
+    );
+    for (text, lang, count) in [
+        ("EZB senkt Einlagensatz um einen Viertelpunkt", "de", 1),
+        ("La BCE riduce i tassi di 0,25 punti percentuali", "it", 1),
+        ("La BCE baisse ses taux de 25 points de base", "fr", 1),
+        ("La Fed riduce i tassi di 25 punti base", "it", 2),
+        ("ECB raises deposit rate by 25 bp", "en", 2),
+        ("ECB cuts deposit rate by 50 bp", "en", 2),
+        ("ECB minutes explain why it cut rates by 25 bp", "en", 2),
+        ("ECB could cut deposit rate by 25 basis points", "en", 2),
+        ("ECB holds rates after 25 bp cut", "en", 2),
+    ] {
+        let mut b = row("b", text, lang, 3);
+        b.outlet = "Other".into();
+        b.origin = "Other".into();
+        for pair in [[a.clone(), b.clone()], [b.clone(), a.clone()]] {
+            let cards = events_with_vectors(
+                "en",
+                &pair,
+                &[("a".into(), vec![1., 0.]), ("b".into(), vec![1., 0.])].into(),
+            );
+            assert_eq!(cards.len(), count, "{text}");
+        }
+    }
+}
+
+#[test]
+fn final_counts_stay_separate_from_recounts_and_early_results() {
+    let a = row(
+        "a",
+        "Kenya election commission publishes final vote results",
+        "en",
+        1,
+    );
+    for (text, count) in [
+        ("Kenia publica los resultados finales de las elecciones", 1),
+        (
+            "Kenya election commission publishes provisional vote results",
+            2,
+        ),
+        (
+            "Kenya election commission orders recount after final vote results",
+            2,
+        ),
+        ("Uganda election commission publishes final vote results", 2),
+    ] {
+        let mut b = row("b", text, "es", 1);
+        b.outlet = "Other".into();
+        assert_eq!(events("en", &[a.clone(), b]).len(), count, "{text}");
+    }
+}

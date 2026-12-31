@@ -4,12 +4,21 @@
 use super::Terms;
 
 const COUNTRIES: &[&str] = &[
-    "italy", "spain", "france", "germany", "ukraine", "russia", "america", "israel", "iran",
-    "china", "peru", "mexico", "bosnia", "kosovo", "ghana", "kenya", "ethiopia", "nigeria",
+    "britain", "italy", "spain", "france", "germany", "ukraine", "russia", "america", "israel",
+    "iran", "china", "peru", "mexico", "bosnia", "kosovo", "ghana", "kenya", "ethiopia", "nigeria",
     "senegal", "uganda", "tanzania", "algeria", "morocco", "tunisia", "egypt", "sudan", "rwanda",
     "angola", "cameroon",
 ];
 const CITIES: &[&str] = &[
+    "malaga",
+    "brest",
+    "nantes",
+    "hamburg",
+    "lyon",
+    "marseille",
+    "bordeaux",
+    "palermo",
+    "catania",
     "madrid",
     "bilbao",
     "toledo",
@@ -75,6 +84,16 @@ const STAGES: &[&str] = &[
     "votesfor",
     "firstreading",
     "secondreading",
+    "cancelled",
+    "reopens",
+    "appeal",
+    "final-results",
+    "provisional",
+    "recount",
+    "rate-cut",
+    "rate-hike",
+    "rate-hold",
+    "rate-outlook",
 ];
 const MONTHS: &[&str] = &[
     "january",
@@ -405,7 +424,8 @@ fn conflicting_details(a: &Terms, b: &Terms) -> bool {
             return true;
         }
     }
-    distinct_values(a, b, "sanctions:")
+    distinct_values(a, b, "bank:")
+        || distinct_values(a, b, "sanctions:")
         || distinct_values(a, b, "chancellor:")
         || distinct_values(a, b, "movement:")
         || conflicting_rate(a, b)
@@ -424,6 +444,10 @@ pub(super) fn conflict(a: &Terms, b: &Terms) -> bool {
         || distinct_values(a, b, "incident:")
         || different_place(a, b)
         || different_years(a, b)
+        || (a.contains("walkout") && b.contains("walkout") && disjoint(a, b, &["rail", "aviation"]))
+        || (a.contains("rates")
+            && b.contains("rates")
+            && a.contains("minutes") != b.contains("minutes"))
         || conflicting_details(a, b)
         || disjoint(a, b, INSTITUTIONS)
         || disjoint(a, b, PEOPLE)
@@ -437,6 +461,32 @@ pub(super) fn conflict(a: &Terms, b: &Terms) -> bool {
         || ["negation", "phonecall", "question", "scheduled"]
             .iter()
             .any(|k| a.contains(*k) != b.contains(*k))
+}
+
+/// Require a shared actor or location plus an action and a specific subject.
+/// Vectors alone confuse cancellations with announcements and nearby cities.
+pub(super) fn same_action(a: &Terms, b: &Terms) -> bool {
+    if conflict(a, b)
+        || different_subject(a, b)
+        || a.symmetric_difference(b)
+            .any(|s| s.contains(':') || s.chars().any(|c| c.is_ascii_digit()))
+    {
+        return false;
+    }
+    let shared = |s: &str| a.contains(s) && b.contains(s);
+    let anchor =
+        common_city(a, b) || common_country(a, b) || INSTITUTIONS.iter().any(|w| shared(w));
+    let action = [
+        "opens", "closes", "launches", "reviews", "walkout", "results", "fire", "repeals", "floods",
+    ]
+    .iter()
+    .chain(STAGES)
+    .any(|w| shared(w));
+    anchor
+        && action
+        && a.intersection(b).count() >= 3
+        && a.intersection(b)
+            .any(|w| specific(w) && !is_city(w) && !is_country(w) && !STAGES.contains(&w.as_str()))
 }
 
 fn incident(a: &Terms, b: &Terms) -> bool {
@@ -495,6 +545,43 @@ pub(super) fn rank(a: &Terms, b: &Terms, score: f32, mode: Mode) -> Option<usize
     // Broad themes recur independently. They need a shared place, actor,
     // policy or event anchor, even when vector similarity is high.
     let shared = |k: &str| a.contains(k) && b.contains(k);
+    if same_day && shared("rates") {
+        let exact = |prefix: &str| {
+            let mut ids = a.iter().filter(|w| w.starts_with(prefix));
+            ids.next().is_some_and(|id| b.contains(id))
+                && ids.next().is_none()
+                && b.iter().filter(|w| w.starts_with(prefix)).count() == 1
+        };
+        if exact("bank:")
+            && exact("movement:")
+            && (shared("rate-cut") ^ shared("rate-hike"))
+            && !any(
+                a,
+                &[
+                    "minutes",
+                    "rate-outlook",
+                    "rate-hold",
+                    "negation",
+                    "question",
+                ],
+            )
+            && !distinct_values(a, b, "percent:")
+        {
+            return Some(160);
+        }
+    }
+    if same_day
+        && common_city(a, b)
+        && shared("permit")
+        && shared("court")
+        && shared("wind")
+        && shared("repeals")
+        && !a
+            .symmetric_difference(b)
+            .any(|t| t.chars().any(|c| c.is_ascii_digit()))
+    {
+        return Some(150);
+    }
     if (shared("war") || shared("peace"))
         && !COUNTRIES
             .iter()

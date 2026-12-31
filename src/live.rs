@@ -1729,8 +1729,32 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
         .collect();
     for (s, tokens) in prepared {
         let named = named_incident(&tokens);
-        let target = index
-            .candidates(&tokens, 2)
+        let candidates = index.candidates(&tokens, 2);
+        // Only the nearest unambiguous multilingual candidate can use the
+        // additional semantic path. Every member must still pass the vetoes.
+        let mut nearest = None;
+        let (mut best, mut second) = (0.0_f32, 0.0_f32);
+        if vectors.contains_key(&s.id) {
+            for &i in &candidates {
+                let (terms, group) = &groups[i];
+                let lead = &group[0];
+                if lead.lang == s.lang
+                    || lead.date != s.date
+                    || matching::conflict(&tokens, &terms[0])
+                {
+                    continue;
+                }
+                let score = similarity(vectors, &s.id, &lead.id);
+                if score > best {
+                    second = best;
+                    best = score;
+                    nearest = Some(i);
+                } else {
+                    second = second.max(score);
+                }
+            }
+        }
+        let target = candidates
             .into_iter()
             .filter_map(|i| {
                 let (headlines, group) = &groups[i];
@@ -1772,12 +1796,16 @@ fn partition(articles: Vec<&Source>, vectors: &Vectors) -> Partition {
                         least = least.min(200);
                         continue;
                     }
-                    let score = matching::rank(
-                        other,
-                        &tokens,
-                        similarity(vectors, &s.id, &item.id),
-                        matching::Mode::Cluster,
-                    )?;
+                    let similarity = similarity(vectors, &s.id, &item.id);
+                    let score = matching::rank(other, &tokens, similarity, matching::Mode::Cluster)
+                        .or_else(|| {
+                            (nearest == Some(i)
+                                && best - second >= 0.02
+                                && s.lang != item.lang
+                                && similarity >= 0.84
+                                && matching::same_action(other, &tokens))
+                            .then_some(85)
+                        })?;
                     let frequent = common_people
                         .iter()
                         .any(|name| tokens.contains(*name) && other.contains(*name));

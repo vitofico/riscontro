@@ -219,8 +219,8 @@ impl Database {
             0 => {
                 return Err("Database upgrade required. Run riscontro migrate with a schema owner");
             }
-            1 => {
-                let matches:bool=tx.query_one("SELECT migration='publication-scheduler-and-ledger' AND oldest_compatible=1 FROM schema_migrations WHERE revision=1",&[]).await.map_err(migration_error)?.get(0);
+            1 | 2 => {
+                let matches:bool=tx.query_one("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE revision=1 AND migration='publication-scheduler-and-ledger' AND oldest_compatible=1)",&[]).await.map_err(migration_error)?.get(0);
                 if !matches {
                     return Err(
                         "Schema migration 1 identity mismatch. Check the database schema and restore matching migration history before retrying",
@@ -228,6 +228,22 @@ impl Database {
                 }
             }
             _ => return Err("Unsupported schema revision. Use the matching application version"),
+        }
+        if revision < 2 {
+            if !apply {
+                return Err("Database upgrade required. Run riscontro migrate with a schema owner");
+            }
+            tx.batch_execute(include_str!("feed.sql"))
+                .await
+                .map_err(migration_error)?;
+        } else {
+            let valid: bool = tx.query_one(
+                "SELECT migration='shared-event-briefs' AND oldest_compatible=1 AND to_regclass('feed_entries') IS NOT NULL FROM schema_migrations WHERE revision=2",
+                &[],
+            ).await.map_err(migration_error)?.get(0);
+            if !valid {
+                return Err("Schema migration 2 identity mismatch");
+            }
         }
         let result = tx.commit().await.map_err(migration_error);
         if apply {

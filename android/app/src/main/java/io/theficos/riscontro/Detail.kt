@@ -74,7 +74,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     showNavigation: (Boolean) -> Unit, advance: (String) -> Unit,
     research: StoryResearch = remember(screen.snapshot.session?.id, story.id, story.version,
         screen.snapshot.editionLanguage) { StoryResearch() },
-    open: (String) -> Unit) {
+    open: (String) -> Unit, quiet: ((QuietPlan) -> Unit)? = null) {
     val snapshot = screen.snapshot
     val profile = snapshot.profile
     val edition = snapshot.edition ?: return
@@ -174,16 +174,11 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         }
     }
     val titleOnly = answers == null && (previous == null || previous.version == story.readingVersion) &&
-        story.titleOnlyPreview
-    val chars = remember(story, answers, display, titleOnly) {
-        if (titleOnly) return@remember story.title.length
-        answers?.claims?.sumOf { it.text.length } ?: story.summary.ifBlank {
-            story.originalExcerpt()?.takeIf { display != "it" || it.lang == display }?.text.orEmpty()
-        }.ifBlank { story.title }.length
-    }
+        story.titleOnlyPreview && story.insight?.brief == null
+    var undone by remember(story.id, story.version) { mutableStateOf(false) }
     ObserveReading(reader, snapshot, story, answers, list, area,
-        covered || restoring || lookup || screen.busy || research.loading || (answers != null &&
-            (!answers.article || answers.fallback || answers.insufficient || answers.claims.isEmpty())), chars, titleOnly)
+        undone || covered || restoring || lookup || screen.busy || research.loading || (answers != null &&
+            (!answers.article || answers.fallback || answers.insufficient || answers.claims.isEmpty())))
     val extras: SourceExtras = { dismiss ->
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (sections.isEmpty()) {
@@ -235,13 +230,35 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                         .semantics { heading() }, MaterialTheme.typography.headlineLarge,
                     original = reports.any { it.title == story.title })
                 if (edition.live) reports.firstOrNull()?.let { OriginalLink(it, byline = true) }
-                if (!lookup && (answers == null || answers.claims.isEmpty() && answers.reading.isEmpty()))
+                if (!lookup && answers == null && story.insight?.brief != null) {
+                    Text(tr(R.string.desk_summary) + " · " + story.insight.brief.summary,
+                        style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(vertical = 6.dp))
+                } else if (!lookup && (answers == null || answers.claims.isEmpty() && answers.reading.isEmpty()))
                     StoryExtract(story, display, Int.MAX_VALUE, actions?.takeUnless { answers?.insufficient == true })
                 if (!profile.paused && previous != null && previous.version != story.readingVersion)
                     ReturnNews(story, previous, enabled, changes) {
                         reader.changes(story, previous, token) { changes = it }
                         token = ""
                     }
+            }
+            if (!lookup) {
+                InsightLine(story, profile, edition.events, true)
+                if (!archived && quiet != null) {
+                    TextButton({
+                        quiet(quietPlan(listOf(story),coverageIndex(edition.events,profile),profile,single = true))
+                    }) { Text(EditionLabels(snapshot.editionLanguage)("quiet")) }
+                    Questions(reader, snapshot, story)
+                }
+                if (!profile.paused && story.lastCursor(profile)?.version == story.readingVersion) {
+                    TextButton({
+                        undone = true
+                        val ids = story.eventSnapshot(edition).flatMap { it.aliases + it.id }.distinct()
+                        val edits = ids.mapNotNull { id ->
+                            profile.read[id]?.let { Edit("unread", id, cursor = it) }
+                        }
+                        if (edits.isNotEmpty()) reader.edit(*edits.toTypedArray())
+                    }) { Text(tr(R.string.desk_unread)) }
+                }
             }
             if (edition.live && story.signal() in listOf(R.string.signal_correction,
                     R.string.signal_conflict, R.string.signal_uncertain)) EvidenceSignal(story)
@@ -274,11 +291,16 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             }
             if (!lookup && (edition.route == null || !available && answers == null)) ReadingSources(sources, actions, extras)
         }
-        if (!archived && story.episode != null) item(key = "event:" + story.id) {
+        if (!archived && !lookup) item(key = "connections:" + story.id) {
             val group = remember(edition.events, story.id, readAtOpen) {
-                coverageIndex(edition.events.filter { it.episode?.key == story.episode.key }, profile.copy(read = readAtOpen))[story.episode.key]
+                story.episode?.let { episode ->
+                    coverageIndex(edition.events.filter { it.episode?.key == episode.key }, profile.copy(read = readAtOpen))[episode.key]
+                }
             }
-            if (group != null) EventCoverage(story,group,snapshot.editionLanguage,open)
+            Column {
+                EventGraph(story, edition.events, snapshot.editionLanguage, group?.updates.orEmpty(), open)
+                if (group != null) EventCoverage(story,group,snapshot.editionLanguage,open)
+            }
         }
         if (story.history_gap || related.size < story.timeline.size) item(key="gap:"+story.id) {
             Text(tr(R.string.history_gap), style=MaterialTheme.typography.bodyMedium)

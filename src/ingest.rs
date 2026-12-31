@@ -70,6 +70,24 @@ fn cluster(lang: &str, desks: &[Desk], reports: Vec<Source>) -> Vec<Event> {
         .into_iter()
         .map(|(desk, sources)| Event {
             id: desk.id.clone(),
+            // The first desk entry for a thread is its curated lead. Leave
+            // every development independently addressable for citations.
+            episode: by_date
+                .iter()
+                .any(|other| other.thread == desk.thread && other.id != desk.id)
+                .then(|| crate::episodes::Episode {
+                    key: format!("demo-{}", desk.thread),
+                    step: desk.id.clone(),
+                    rank: if desks
+                        .iter()
+                        .find(|other| other.thread == desk.thread)
+                        .is_some_and(|lead| lead.id == desk.id)
+                    {
+                        2
+                    } else {
+                        1
+                    },
+                }),
             date: desk.date.clone(),
             country: desk.country.clone(),
             version: desk.version,
@@ -119,6 +137,18 @@ mod tests {
         for lang in ["it", "es", "en", "fr", "de"] {
             let cards = events(lang);
             assert_eq!(cards.len(), 7);
+            let topics: HashSet<_> = cards
+                .iter()
+                .map(|e| e.episode.as_ref().map_or(&e.id, |p| &p.key))
+                .collect();
+            assert_eq!(topics.len(), 5);
+            let stages: Vec<_> = cards.iter().filter_map(|e| e.episode.as_ref()).collect();
+            assert_eq!(stages.len(), 3);
+            assert_eq!(stages.iter().filter(|e| e.rank == 2).count(), 1);
+            assert_eq!(
+                stages.iter().map(|e| &e.step).collect::<HashSet<_>>().len(),
+                3
+            );
             assert_eq!(
                 cards.iter().map(|event| event.sources.len()).sum::<usize>(),
                 reports().len()

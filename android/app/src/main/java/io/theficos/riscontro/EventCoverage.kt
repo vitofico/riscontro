@@ -7,7 +7,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.Serializable
-import java.time.Instant
 
 @Serializable data class Episode(val key: String, val step: String, val rank: Int)
 
@@ -36,14 +35,10 @@ internal fun coverageIndex(stories: List<Story>, profile: Profile): Map<String,C
         // The lead supplies the step. Later additions to its card only
         // change the order in the full archive.
         val chronological = byStep.values.map { reports ->
-            val at = reports.minOf { story ->
-                story.sources.firstOrNull()?.published_at?.takeIf { it.isNotBlank() }
-                    ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
-                    ?: times.getValue(story.id)
-            }
+            val at = reports.minOf { it.developmentTime() }
             reports to at
         }.sortedByDescending { it.second }
-        val steps = chronological.mapNotNull { (reports, at) ->
+        val steps = chronological.mapNotNull { (reports, _) ->
             val revised = reports.firstOrNull { s -> s.lastCursor(profile)?.let { it.version != s.readingVersion } == true }
             val first = reports.first()
             val (_, step, rank) = first.episode!!
@@ -51,12 +46,12 @@ internal fun coverageIndex(stories: List<Story>, profile: Profile): Map<String,C
                 ((step == "death-" || step == "toll-") && byStep.keys.any { it != step && it.startsWith(step) })
             if ((rank == 0 || superseded) && revised == null) return@mapNotNull null
             val representative = revised ?: if (rank == 2) mainReport(reports) else first
-            if (revised != null || (cursor != null && at > cursor &&
+            if (revised != null || (cursor != null &&
                     reports.none { it.lastCursor(profile)?.version == it.readingVersion })) updates.add(representative)
             representative
         }
         val lead = steps.maxByOrNull { it.episode!!.rank } ?: ordered.first()
-        val sources = rows.flatMap { it.sources }.filterNot { it.social }.distinctBy { it.id }
+        val sources = rows.flatMap { it.sources }.filterNot { it.social || it.context_only }.distinctBy { it.id }
         val highlight = (if (cursor == null) steps else updates).firstOrNull {
             it.episode?.rank == 1 && it.id != lead.id && it.title.trim() != lead.title.trim()
         }
@@ -65,12 +60,18 @@ internal fun coverageIndex(stories: List<Story>, profile: Profile): Map<String,C
     }
 }
 
-internal fun groupStories(rows: List<Story>, coverage: Map<String,Coverage>, resume: (Story) -> Boolean = { false }): List<Story> {
+internal fun groupStories(
+    rows: List<Story>, coverage: Map<String,Coverage>, preferLatest: Boolean = false,
+    resume: (Story) -> Boolean = { false }
+): List<Story> {
     if (coverage.isEmpty()) return rows
     val seen = hashSetOf<String>()
     return rows.mapNotNull { story ->
         val group = coverage[story.episode?.key] ?: return@mapNotNull story
-        if (seen.add(story.episode!!.key)) group.members.firstOrNull(resume) ?: group.updates.firstOrNull() ?: group.lead else null
+        if (!seen.add(story.episode!!.key)) return@mapNotNull null
+        // Every live sort opens the same step, even after the update has been read.
+        val current = if (preferLatest) group.developments.firstOrNull() else null
+        group.members.firstOrNull(resume) ?: group.updates.firstOrNull() ?: current ?: group.lead
     }
 }
 
@@ -80,7 +81,9 @@ internal fun CoverageLabel(group: Coverage, language: String) {
     if (group.updates.isNotEmpty())
         Text(labels("episodeChanges") + " · " + group.updates.size, color = MaterialTheme.colorScheme.primary,
             style = MaterialTheme.typography.labelLarge)
-    Text(labels("episodeOutlets") + " " + group.outlets + " · " + labels("episodeReports") + " " + group.articles,
+    val summary = if (group.developments.size > 1) labels("developments") + " " + group.developments.size
+        else labels("episodeOutlets") + " " + group.outlets
+    Text(summary + " · " + labels("episodeReports") + " " + group.articles,
         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
@@ -91,7 +94,9 @@ internal fun EventCoverage(story: Story, group: Coverage, language: String, open
     val updates = group.updates.filterNot { it.id == key }
     var view by rememberSaveable(key) { mutableStateOf(if (updates.isEmpty()) "" else "onlyUpdates") }
     var limit by rememberSaveable(key) { mutableIntStateOf(3) }
-    val tabs = mapOf("onlyUpdates" to updates, "developments" to group.developments.takeIf { it.size > 1 }.orEmpty(), "allCoverage" to group.members)
+    val archive = group.members.size > group.developments.size
+    if (!archive && group.updates.isEmpty()) return
+    val tabs = mapOf("onlyUpdates" to updates, "allCoverage" to group.members.takeIf { archive }.orEmpty())
     Column(Modifier.fillMaxWidth()) {
         HorizontalDivider()
         CoverageLabel(group, language)

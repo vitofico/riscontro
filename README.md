@@ -1,7 +1,7 @@
 <p align="center"><img src="web/public/mark.svg" width="56" alt=""></p>
 <h1 align="center">Riscontro</h1>
 <p align="center">
-  <strong>Follow a story across newspapers, languages and time.</strong><br>
+  <strong>Follow events across newspapers, languages and time.</strong><br>
   A self-hosted reader in Italiano, Español, English, Français and Deutsch. Optional AI through Svincolo.
 </p>
 <p align="center">
@@ -16,13 +16,23 @@
 
 *The sample edition uses fictional reporting.* [See the mobile reader](docs/assets/mobile.png)
 
+## Follow the event
+
+Riscontro organizes the edition around events. Each event has a timeline of developments. Reports from individual publications supply evidence for those developments. A new copy of a report should add a link without creating another event.
+
+**Today** opens with up to three top events followed by the latest developments, newest first. **Event connections** shows which reports cover each step. Tap **Reliability** for the evidence behind the central claim. A number out of five describes the supporting evidence. Thin, disputed or ambiguous evidence can leave a claim **Unrated**. The public impact label and your personal reason for following an event are separate.
+
+See [how the event feed works](docs/event-feed.md) for a diagram, the evidence scale, and optional shared AI summaries.
+
 ## One story, several perspectives
 
 Pin Italy and Spain, read in English and follow a housing bill from the first proposal to the corrected vote count. Riscontro groups related reports into stories. Open a numbered reference to check the original wording, or follow the timeline to see what changed.
 
 - **Build your edition.** Choose [publications](docs/sources.md) independently of your reading language. Add watch phrases in the languages your sources use.
 - **Compare reporting.** Use the two-source filter to find stories with at least two reporting origins. Several newspapers can carry the same wire report. It counts once. Institutional statements and Bluesky posts stay separate.
-- **Catch up.** Follow a thread for updates or listen to a 5, 10 or 20-minute briefing with an installed voice. Android can group notifications and respect quiet hours.
+- **Catch up.** Open **Since you last read** on Today for changed developments in events you’ve already read. With no changes, **Quiet reading** offers up to five unread events. Open it inside a sheet to revisit that event at your own pace.
+- **Follow a question.** Choose cost, start date, coverage or outcome inside a sheet. **My questions** on Today shows any matching source quote. Selections stay on this device. Both features work without AI.
+- **Listen.** Follow a thread for updates or listen to a 5, 10 or 20-minute briefing with an installed voice. Android can group notifications and respect quiet hours.
 - **Read offline.** Export saved stories and their evidence as a standalone HTML file on the web or Android. Anyone with the file can read it.
 
 You can read, search and follow stories without AI. [Explore further](#explore-further) adds optional readings and cited answers through Svincolo.
@@ -98,7 +108,7 @@ The browser stores public interface files for reconnecting. Opening a story with
 
 ## Picking up a story
 
-Opening a story for a quick look leaves it unread. After a few seconds of active reading, **Continue reading** appears in the feed and the story enters your history. Reaching the end of the visible text after enough reading time marks that version read. Finishing the short preview counts as catching up on the story. You can still start a longer reading and find it in **Unread** if you leave midway.
+When the end of the current text is visible, the event is read through the developments available when you opened it. A short sheet that fits the screen can finish immediately. A partial reading can still be resumed. **Mark unread** reverses completion. A correction or a new step can return to Unread even if its publication time predates your visit.
 
 When a story changes, **Since you last read** links to newly available reporting or a sourced correction. A new report may repeat facts you know. The full **Approfondisci** reading, its citations and follow-up questions work as before. Progress never starts a generation.
 

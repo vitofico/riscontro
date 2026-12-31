@@ -27,9 +27,8 @@ export function titleOnlyPreview(story: Story) {
     (!story.summary?.trim() || story.summary_kind === "metadata") &&
     story.sources.every(s => !s.text.trim());
 }
-export function nextStep(ms: number, chars: number, end: boolean, titleOnly = false) {
-  const required = Math.max(titleOnly ? 3000 : 6000, Math.min(60000, chars * 28));
-  if (end && ms >= required) return "finished";
+export function nextStep(ms: number, _chars: number, end: boolean, _titleOnly = false) {
+  if (end) return "finished";
   return ms >= 3000 ? "partial" : "preview";
 }
 export function useProgress(story: Story|undefined, blocked: boolean,
@@ -40,7 +39,6 @@ export function useProgress(story: Story|undefined, blocked: boolean,
     if (!story) return;
     const target = story;
     let active = performance.now(), last = active, elapsed = 0, paragraph = -1;
-    let endSince = 0;
     let first: Element | undefined, finished = false, previousVisible = false;
     function touch() { active = performance.now(); }
     function reset() { last = performance.now(); previousVisible = false; }
@@ -49,7 +47,7 @@ export function useProgress(story: Story|undefined, blocked: boolean,
     document.addEventListener("visibilitychange", reset);
     window.addEventListener("blur", reset);
     window.addEventListener("focus", touch);
-    const timer = window.setInterval(()=>{
+    function sample() {
       const now = performance.now(), delta = now-last;
       last = now;
       const pane = document.getElementById("story-title")?.closest("article");
@@ -67,7 +65,7 @@ export function useProgress(story: Story|undefined, blocked: boolean,
       }
       const changes = pane.querySelector<HTMLElement>(".return-news");
       const titleOnly = !answer && !changes && titleOnlyPreview(target);
-      const preview = changes ?? (!titleOnly && pane.querySelector<HTMLElement>(".dek"));
+      const preview = changes ?? pane.querySelector<HTMLElement>(".desk-brief") ?? (!titleOnly && pane.querySelector<HTMLElement>(".dek"));
       const body = answer ? Array.from(pane.querySelectorAll<HTMLElement>('p[id^="answer-ref-text-"]'))
         : [preview || pane.querySelector<HTMLElement>("#story-title")!];
       if (!body.length) return;
@@ -81,13 +79,11 @@ export function useProgress(story: Story|undefined, blocked: boolean,
       const rects = body.map(el=>el.getBoundingClientRect());
       const visible = rects.findIndex(r=>Math.min(bottom,r.bottom)-Math.max(top,r.top)>=12);
       if (visible<0) { previousVisible=false; return; }
-      if (previousVisible) elapsed+=delta; else endSince=0;
+      if (previousVisible) elapsed+=delta;
       previousVisible=true;
       const end=rects[rects.length-1];
       const atEnd=end.bottom<=bottom+1 && end.bottom>top;
-      endSince=atEnd ? endSince||now : 0;
-      const step=nextStep(elapsed,body.reduce((sum,node)=>sum+(node.textContent?.length??0),0),
-        atEnd && now-endSince>=900, titleOnly);
+      const step=nextStep(elapsed,0,atEnd);
       if(step==="finished") {
         finished=true;
         latest.current.report(target,null);
@@ -95,9 +91,17 @@ export function useProgress(story: Story|undefined, blocked: boolean,
         paragraph=visible;
         latest.current.report(target,{at:Date.now(),version:target.version,paragraph,article:!!answer});
       }
-    },500);
+    }
+    const timer = window.setInterval(sample,500);
+    let frame = requestAnimationFrame(sample);
+    const schedule = () => { cancelAnimationFrame(frame); frame=requestAnimationFrame(sample); };
+    document.addEventListener("scroll",schedule,true);
+    window.addEventListener("resize",schedule);
     return ()=>{
       clearInterval(timer);
+      cancelAnimationFrame(frame);
+      document.removeEventListener("scroll",schedule,true);
+      window.removeEventListener("resize",schedule);
       for(const name of signals) document.removeEventListener(name,touch,true);
       document.removeEventListener("visibilitychange",reset);
       window.removeEventListener("blur",reset);

@@ -439,3 +439,67 @@ article .byline { margin-block:.3rem; }
 
 .paired-sentences>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.5rem;border-block-start:1px solid var(--rule)}
 .paired-sentences>div:hover{background:var(--mint)}
+
+.reader-list .today-section {
+  color: var(--green);
+  font-size: .91rem;
+  font-weight: 750;
+  letter-spacing: .04em;
+  margin: 1.15rem 0 0;
+  padding: .8rem 0 .45rem;
+  border-top: 2px solid currentColor;
+}
+.story-evidence {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  gap:.25rem .8rem;
+  margin: .25rem 0 .8rem;
+  font-size:.87rem;
+  overflow-wrap:anywhere;
+}
+.impact-line {display:flex;flex-wrap:wrap;gap:.3rem .8rem;color:var(--fade)}
+.impact-line [data-impact] {font-weight:700;color:var(--green)}
+.story-evidence .verification {flex:1 0 auto;max-width:100%;margin:0;border:0;padding:0}
+.story-evidence .verification[open],.desk-brief {flex-basis:100%}
+.story-evidence summary {font-weight:700; color:var(--ink);cursor:pointer;padding:.65rem 0;min-height:44px}
+.story-evidence .verification[open] {background:var(--mint);border-radius:.5rem;padding:0 .9rem .9rem;font-size:1rem}
+.story-evidence p {margin:.45rem 0;line-height:1.55}
+.desk-brief {border-inline-start:3px solid var(--green);padding:.6rem 1rem;margin-block:.6rem;font-size:1rem}
+.desk-brief a {display:inline-block;margin-inline-end:.8rem}
+.event-graph {border-block:1px solid var(--rule);margin:1rem 0;padding:.3rem 0;overflow-wrap:anywhere}
+.event-graph summary,.event-graph button {color:var(--green);font-weight:700;cursor:pointer;min-height:44px;padding:.7rem 0;text-align:start}
+.event-graph ol {list-style:none;padding-inline-start:.6rem}
+.event-graph li {border-inline-start:2px solid var(--rule);position:relative;padding:0 0 .85rem 1.15rem}
+.event-graph li::before {content:"";position:absolute;left:-.43rem;top:.3rem;width:.75rem;height:.75rem;border-radius:50%;border:2px solid var(--green);background:var(--paper)}
+.event-graph li[aria-current]::before {background:var(--green)}
+.event-graph li time,.event-graph li strong {display:block}
+.event-graph time {margin:0;font-size:.84rem;color:var(--fade)}
+.event-graph li details>div {border-inline-start:2px solid var(--green);padding-inline-start:1rem;font-size:.94rem}
+.event-graph li p {font:inherit;line-height:1.55}
+.reader-list .card:has(+ .story-evidence) {border-block-end:0;padding-block-end:.55rem}
+.reader-list .story-evidence {padding:0 12px .5rem;margin:0;border-bottom:1px solid var(--rule)}
+.reader-list .card[aria-current="true"] + .story-evidence {background:var(--mint);box-shadow:inset 3px 0 var(--green)}
+.story-evidence .verification > summary {border:0;font-size:.94rem;line-height:1.45}
+.story-evidence .verification:not([open]) > summary {text-align:end}
+.reader-list .story-evidence .verification[open] {background:var(--paper);border:1px solid var(--rule)}
+.reader-list li:first-child .today-section {margin-block-start:0;padding-block-start:.35rem}
+
+.story-evidence .reliability-label {display:inline-flex;align-items:center;gap:.45rem;flex-wrap:wrap}
+.reliability-label b {padding:.18rem .48rem;border-radius:.32rem;background:var(--mint);color:var(--green);font-variant-numeric:tabular-nums}
+.reliability-label b[data-rated=true] {color:var(--on-accent);background:var(--green)}
+.reader-list .story-evidence .verification > summary {padding-block:.5rem}
+@media (max-width: 380px) {
+  .reader-list .impact-reason {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
+.story-evidence .verification[open] p {line-height:1.55;margin:.8rem 0}
+.story-evidence .verification[open] p:has(br) {border-inline-start:2px solid var(--rule);padding-inline-start:.7rem}
+.event-graph .step-time {display:flex;align-items:center;flex-wrap:wrap;gap:.25rem .55rem;margin-bottom:.3rem}
+.step-time span {font-size:.77rem;line-height:1.55;border-radius:.3rem;padding:.04rem .4rem;font-weight:700;color:var(--green);background:var(--mint)}
+.event-graph li[aria-current] .step-time span:first-of-type {color:var(--on-accent);background:var(--green)}
+.event-graph li details>div {margin-bottom:1rem}
+.event-graph li details>div p {margin:.45rem 0 .85rem;line-height:1.45}
+.event-graph li details>div p:last-child {margin-bottom:0}
+.event-graph li:last-child {border-inline-start-color:transparent}
+.event-graph li>button {padding-block:.4rem;font-family:var(--serif);font-size:1.15rem;line-height:1.28}
+.event-graph li details>summary {font-size:.89rem}

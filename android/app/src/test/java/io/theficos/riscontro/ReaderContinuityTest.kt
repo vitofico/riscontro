@@ -125,16 +125,12 @@ class ReaderContinuityTest {
         assertTrue(headline.copy(summary = "", summary_kind = "").titleOnlyPreview)
         assertFalse(headline.copy(summary_kind = "headline").titleOnlyPreview)
         assertFalse(headline.copy(sources = listOf(source.copy(text = "An excerpt"))).titleOnlyPreview)
-        val time = ActiveReading(headline.title.length, headline.titleOnlyPreview)
-        repeat(5) { assertFalse(time.sample(500, true)) }
-        assertFalse(time.finished)
-        assertTrue(time.sample(500, true))
+        val time = ActiveReading()
+        assertTrue(time.sample(0, true))
         assertTrue(time.finished)
-        val clipped = ActiveReading(65, titleOnly = true)
-        val long = ActiveReading(200, titleOnly = true)
-        repeat(6) { clipped.sample(500, false); long.sample(500, true) }
+        val clipped = ActiveReading()
+        repeat(6) { clipped.sample(500, false) }
         assertFalse(clipped.finished)
-        assertFalse(long.finished)
         val initial = Snapshot(edition = edition, profile = profile)
             .checkpoint(headline, Checkpoint(100, headline.version, 0, 0))
         assertEquals(ReadingState.IN_PROGRESS, initial.readingState(headline))
@@ -145,18 +141,13 @@ class ReaderContinuityTest {
         })
     }
 
-    @Test fun activeTimeAndEndAreBothRequired() {
-        val time = ActiveReading(10)
-        repeat(5) { assertFalse(time.sample(500, true)) }
-        assertFalse(time.sample(100_000, true))
-        assertTrue(time.sample(500, true))
+    @Test fun visibleEndFinishesWithoutWaiting() {
+        val time = ActiveReading()
+        assertFalse(time.sample(100_000, false))
         repeat(6) { time.sample(500, false) }
         assertFalse(time.finished)
-        time.sample(500, true)
+        assertTrue(time.sample(1, true))
         assertTrue(time.finished)
-        val longer = ActiveReading(1000)
-        repeat(15) { longer.sample(500, true) }
-        assertFalse(longer.finished)
     }
 
     @Test fun partialPositionsAreLocalAndLeaveUpdatesAvailable() {

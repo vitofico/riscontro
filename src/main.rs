@@ -8,6 +8,7 @@ mod answers;
 mod briefing;
 mod catalogue;
 mod edition_delta;
+mod editor;
 mod embeddings;
 mod episodes;
 mod ingest;
@@ -249,6 +250,7 @@ impl App {
             );
             translation::retain_readable(&mut events, lang);
         }
+        editor::present(&self.db, &mut events, lang).await;
         social::relate(&mut leads, &events);
         Ok(EditionResponse {
             coverage: briefing::coverage(&events),
@@ -538,9 +540,11 @@ fn preparation_targets<'a>(
             return Err(Error("invalid"));
         }
         let now = chrono::Utc::now();
+        let mut stories = std::collections::BTreeSet::new();
         return Ok(events
             .iter()
             .filter(|e| !live || (e.recent_comparison(now) && answers::can_use(e)))
+            .filter(|e| e.episode.as_ref().is_none_or(|p| stories.insert(&p.key)))
             .take(3)
             .collect());
     };
@@ -1100,7 +1104,7 @@ fn build_info() -> serde_json::Value {
     serde_json::json!({
         "revision": option_env!("RISCONTRO_REVISION").unwrap_or("development"),
         "catalogue_sha256": Sha256::digest(include_bytes!("../sources.json")).iter().map(|b| format!("{b:02x}")).collect::<String>(),
-        "schema": 1,
+        "schema": 2,
         "package": env!("CARGO_PKG_VERSION")
     })
 }
@@ -1129,7 +1133,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                 return Err("Unexpected command argument".into());
             }
             db.migrate(command == "migrate").await?;
-            println!("Schema revision 1 is compatible");
+            println!("Schema revision 2 is compatible");
             return Ok(());
         }
         if env::args().nth(3).is_some() {
@@ -1212,6 +1216,9 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         workers.spawn(translation::warm(app.db.clone()));
     }
     if app.db.live {
+        if app.managed.is_some() {
+            workers.spawn(editor::run(app.clone()));
+        }
         let feeds = app.db.clone();
         workers.spawn(async move {
             let mut vectors = std::collections::HashMap::new();

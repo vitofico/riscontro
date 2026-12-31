@@ -17,6 +17,7 @@ export type ReadingDetails = {
   sections?: ReadingSection[];
 };
 export type FactCheck = {
+  revision?: number;
   status: string; fact: string; level?: number; detail?: string; checked_at: string;
   proofs: { source: string; basis: string; passage: string; translated: boolean }[];
 };
@@ -77,6 +78,12 @@ export type Story = ReadingDetails & {
   id: string;
   version: number;
   read_version?: number;
+  insight?: {
+    impact:"safety"|"policy"|"other";
+    answers?: {kind: string; source: string; quote: string}[];
+    check: FactCheck;
+    brief?: { summary:string; sources:string[]; impact:string };
+  };
   episode?: { key: string; step: string; rank: number };
   date: string;
   country: "IT" | "ES" | "EU" | "WORLD";
@@ -215,6 +222,14 @@ export function published(story: Story) {
     ? Math.max(...stamps)
     : Date.parse(story.date + "T00:00:00");
 }
+// A secondary report, translation or refreshed wire cannot move a step.
+export function developmentTime(story: Story) {
+  const lead = story.sources[0];
+  const stamp = lead && !lead.update_only && !lead.retrospective && lead.date === story.date
+    ? Date.parse(lead.published_at ?? "") : NaN;
+  return Number.isFinite(stamp) ? stamp : Date.parse(story.date + "T00:00:00");
+}
+
 export function storyDay(story: Story) {
   return calendarDay(published(story));
 }

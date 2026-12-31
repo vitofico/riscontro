@@ -73,12 +73,12 @@ internal fun Snapshot.readingState(story: Story): ReadingState {
     }
 }
 
-internal data class FrontPage(val stories: List<Story>, val total: Int, val unread: Int, val resume: Story?, val coverage: Map<String,Coverage> = emptyMap())
+internal data class FrontPage(val stories: List<Story>, val total: Int, val unread: Int, val resume: Story?, val coverage: Map<String,Coverage> = emptyMap(), val featured: Int = 0)
 
 internal fun Snapshot.frontPage(base: List<Story>, filters: Refinements, dismissed: Set<String>): FrontPage {
     val matches = refineEdition(base, profile, filters.copy(unread = false))
     val coverage = coverageIndex(matches, profile)
-    val all = groupStories(matches, coverage) { unfinished(it) != null }.filterNot { it.revision in dismissed || coverage[it.episode?.key]?.members?.any { row -> row.revision in dismissed } == true }
+    val all = groupStories(matches, coverage, preferLatest = edition?.live == true) { unfinished(it) != null }.filterNot { it.revision in dismissed || coverage[it.episode?.key]?.members?.any { row -> row.revision in dismissed } == true }
     var recent: Story? = null
     var latest = Long.MIN_VALUE
     val remaining = all.filter { story ->
@@ -90,7 +90,10 @@ internal fun Snapshot.frontPage(base: List<Story>, filters: Refinements, dismiss
         point != null || (coverage[story.episode?.key]?.let { !it.caughtUp } ?: (story.lastCursor(profile)?.version != story.readingVersion))
     }
     val shown = if (filters.unread) remaining else all
-    return FrontPage(shown, all.size, remaining.size, recent?.takeUnless { it.id == shown.firstOrNull()?.id }, coverage)
+    val (ordered, featured) = if (filters.sort == EditionSort.DEFAULT && !profile.chronological)
+        if (edition?.live == false) shown to minOf(3, shown.size)
+        else todayRows(shown, coverage) else shown to 0
+    return FrontPage(ordered, all.size, remaining.size, recent?.takeUnless { it.id == ordered.firstOrNull()?.id }, coverage, featured)
 }
 
 @Composable

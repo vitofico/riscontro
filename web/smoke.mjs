@@ -16,7 +16,9 @@ try {
     await page.goto(process.env.SMOKE_ORIGIN || "http://127.0.0.1:3917");
     await page.locator(".open-more").click();
     await page.waitForSelector(".prep-tools .prep:enabled");
-    assert.equal(await page.locator(".card").count(), 7);
+    // Seven developments, including three in the same housing event.
+    assert.equal(await page.locator(".card").count(), 5);
+    assert.equal(await page.locator(".card[data-episode='demo-es-rent']").count(), 1);
     const fits = async () =>
       assert.ok(
         await page.evaluate(

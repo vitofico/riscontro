@@ -23,7 +23,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val related: List<String> = emptyList(), val keywords: String = "",
     val byline: String = "", val social: Boolean = false, val local_only: Boolean = false,
     val lookup_terms: List<String> = emptyList(),
-    val joint_agencies: List<String> = emptyList(), val update_only: Boolean = false, val retrospective: Boolean = false, val occurrence_date: String = ""
+    val joint_agencies: List<String> = emptyList(), val update_only: Boolean = false, val retrospective: Boolean = false, val occurrence_date: String = "",
+    val context_only: Boolean = false
 ) {
     val credit get() = joint_agencies.joinToString(" · ").ifBlank { origin }
     val aiEligible get() = !local_only && !social && (title.isNotBlank() || text.isNotBlank())
@@ -34,9 +35,13 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 @Serializable data class Claim(val kind: String, val text: String, val sources: List<String>,
     val passages: List<EvidencePassage> = emptyList(), val verification: FactCheck? = null)
 @Serializable data class FactCheck(val status: String, val fact: String, val level: Int? = null,
-    val proofs: List<FactProof> = emptyList(), val detail: String = "", val checked_at: String = "")
+    val proofs: List<FactProof> = emptyList(), val detail: String = "", val checked_at: String = "", val revision: Int = 1)
 @Serializable data class FactProof(val source: String, val passage: String, val basis: String, val translated: Boolean = false)
 @Serializable data class ReadingSection(val kind: String, val title: String, val claims: List<Claim>)
+@Serializable data class FeedBrief(val summary: String, val sources: List<String>, val impact: String)
+@Serializable data class QuestionAnswer(val kind: String, val source: String, val quote: String)
+@Serializable data class Insight(val impact: String, val check: FactCheck, val brief: FeedBrief? = null,
+    val answers: List<QuestionAnswer> = emptyList())
 @Serializable data class Story(
     val id: String, val version: Int, val title: String, val date: String, val topic: String,
     val country: String, val sources: List<Source>, val summary: String = "",
@@ -49,6 +54,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val source_reading: List<ReadingItem> = emptyList(), val insufficient: Boolean = false, val coverage: String = "",
     val read_version: Int? = null,
     val episode: Episode? = null,
+    val insight: Insight? = null,
     @kotlinx.serialization.Transient val researchChecked: Boolean = false
 ) {
     // Keep this conservative count aligned with web/src/data.ts. Multiple
@@ -98,6 +104,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
         val last = lastCursor(profile)
         if (last?.version == readingVersion || !followed(profile, prior = last)) return false
         if (last != null || claims.any { it.kind == "correction" && it.sources.isNotEmpty() }) return true
+        if (episode != null) return true
         return thread.none { key ->
             val cursor = profile.read[key] ?: return@none false
             cursor.date > localDay() || (cursor.date == localDay() && links.any { it.id == key && it.kind == "follow-up" })
@@ -157,7 +164,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val announced: Set<String> = emptySet(), val lastRefresh: Long = 0,
     val followSystem: Boolean? = null, val multipleFirst: Boolean = false,
     val exportedVersions: Map<String, Int> = emptyMap(),
-    val lastDownload: Long = 0, val correctionsOnly: Boolean = false
+    val lastDownload: Long = 0, val correctionsOnly: Boolean = false,
+    val questions: List<FollowedQuestion> = emptyList()
 ) {
     init { require(session == null || pending == null) }
 
@@ -187,7 +195,9 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     }
     fun updates() = edition?.events.orEmpty().filter { story ->
         story.update(profile) && (!correctionsOnly || story.claims.any { it.kind == "correction" && it.sources.isNotEmpty() })
-    }.map { it.revision }.toSet()
+    }.groupBy { it.episode?.key ?: it.id }.values.map { group ->
+        group.maxBy { it.publicationMillis() }.revision
+    }.toSet()
     fun edit(action: Edit): Snapshot {
         if (action.field == "pins") {
             val changes = (profile.pins + action.values).distinct().filter {
@@ -199,8 +209,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
         }
         // Unfollowing clears rules. Keep that intent across a later refollow.
         val retained = edits.filterNot {
-            action.field == "clearReading" && it.field in setOf("read", "place", "clearReading") ||
-            it.key == action.key && (it.field == action.field || (action.field == "read" && it.field == "place") ||
+            action.field == "clearReading" && it.field in setOf("read", "unread", "place", "clearReading") ||
+            it.key == action.key && (it.field == action.field || (action.field == "read" && it.field in setOf("place","unread")) ||
                 (action.field == "following" && !action.enabled && it.field == "confirmation"))
         }
         val reset = action.field == "following" && action.enabled &&
@@ -257,6 +267,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
         "place" -> if (place != null && p.retention > 0 && !p.paused &&
             place.at > maxOf(p.read[key]?.at ?: -1L, p.places[key]?.at ?: -1L, p.clearAt ?: -1L))
             p.copy(places = (p.places + (key to place)).entries.sortedByDescending { it.value.at }.take(100).associate { it.toPair() }) else p
+        // An offline undo cannot erase a newer completion on another device.
+        "unread" -> if (cursor != null && p.read[key] == cursor) p.copy(read = p.read - key) else p
         "read" -> if (cursor != null && cursor.at > maxOf(p.read[key]?.at ?: -1L, p.clearAt ?: -1L))
             p.copy(read = p.read + (key to cursor), places = if ((p.places[key]?.at ?: 0) <= cursor.at) p.places - key else p.places) else p
         else -> error("Unsupported profile edit")
