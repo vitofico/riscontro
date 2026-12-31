@@ -1,0 +1,31 @@
+.previous-development {
+  margin-block:.8rem 1rem;
+  padding-block-start:.25rem;
+  border-block-start:1px solid var(--rule);
+  overflow-wrap:anywhere;
+}
+.previous-development > div {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:0 .7rem;
+  font-size:.86rem;
+  line-height:1.45;
+  color:var(--fade);
+}
+.previous-development > div > span {font-weight:700;color:var(--ink)}
+.previous-development a {
+  margin-inline-start:auto;
+  padding-block:.7rem;
+  color:var(--green);
+  text-decoration:underline;
+  text-underline-offset:.18em;
+}
+.previous-development button {
+  display:block;
+  min-height:44px;
+  text-align:start;
+  font:620 calc(1.25rem * var(--reading-scale))/1.18 var(--serif);
+  color:var(--green);
+}
+.previous-development button:hover {text-decoration:underline;text-underline-offset:.15em}

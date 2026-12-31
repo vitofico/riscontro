@@ -5,6 +5,8 @@ import {deskCopy} from "./deskCopy";
 import {verificationCopy} from "./verificationCopy";
 import {EventCoverage, type Coverage} from "./EventCoverage";
 import {editionCopy} from "./editionCopy";
+import {translate} from "./i18n";
+import "./previous.css";
 
 // Each branch is a reporting chain. Never infer agreement from membership.
 export function graphNodes(story:Story,events:Story[]) {
@@ -43,9 +45,43 @@ export function graphNodes(story:Story,events:Story[]) {
   }).sort((a,b)=>a.at-b.at || a.lead.id.localeCompare(b.lead.id));
 }
 
-export function EventGraph({story,events,lang,open,group}:{
+type EventProps = {
   story:Story;events:Story[];lang:Language;open:(id:string)=>void;group?:Coverage
-}){
+};
+
+export function PreviousDevelopment({story,events,lang,open,group}:EventProps) {
+  if (!group || !story.episode || story.history_gap || group.developments.length < 2) return null;
+  // Coverage excludes superseded forecasts. The graph supplies the first
+  // publication of each retained step, regardless of later wire copies.
+  const steps = new Set(group.developments.map(s => s.episode?.step));
+  const nodes = graphNodes(story, events).filter(node => steps.has(node.lead.episode?.step));
+  const index = nodes.findIndex(node => node.lead.id === story.id);
+  if (index < 1 || nodes.length !== steps.size) return null;
+  const previous = nodes[index - 1], current = nodes[index];
+  if (!previous.precise || !current.precise || previous.at >= current.at ||
+      nodes[index - 2]?.at === previous.at || nodes[index + 1]?.at === current.at) return null;
+  const prior = previous.lead;
+  const source = prior.sources[0];
+  if (!source || source.social || source.context_only || source.local_only || source.clipped_title ||
+      !source.outlet.trim() || !prior.title.trim() || prior.history_gap ||
+      prior.title.trim().toLowerCase() === story.title.trim().toLowerCase()) return null;
+  const url = originLink(source.url);
+  if (!url || story.sources.some(s => s.id === source.id || originLink(s.url) === url)) return null;
+  // A correction in either step needs the full comparison, not a bare headline.
+  if (group.members.some(s => (s.episode?.step === prior.episode?.step || s.episode?.step === story.episode?.step) &&
+      (s.insight?.check.status === "correction" || s.insight?.check.status === "conflict" ||
+       s.claims.some(c => c.kind === "correction" || c.kind === "disputed")))) return null;
+  return <div className="previous-development">
+    <div>
+      <span>{translate(lang)("previousStory")}</span>
+      <time dateTime={new Date(previous.at).toISOString()}>{dateTime(previous.at,lang)}</time>
+      <SourceLink lang={lang} source={source} href={url}/>
+    </div>
+    <button lang={prior.display_lang || source.lang} onClick={() => open(prior.id)}>{prior.title}</button>
+  </div>;
+}
+
+export function EventGraph({story,events,lang,open,group}:EventProps){
   const nodes=useMemo(()=>graphNodes(story,events),[story,events]);
   // Preserve the opening recap across automatic completion. Only show reports
   // still in this edition, even if a source changes while reading.

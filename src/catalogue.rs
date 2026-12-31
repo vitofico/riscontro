@@ -128,7 +128,7 @@ pub struct Selection {
 }
 
 impl Selection {
-    fn new(mut muted: BTreeSet<String>) -> Result<Self> {
+    pub(crate) fn new(mut muted: BTreeSet<String>) -> Result<Self> {
         let outlets: BTreeSet<_> = feeds()?
             .as_array()
             .ok_or(Error("feeds"))?
@@ -143,7 +143,7 @@ impl Selection {
         self.outlets.contains(outlet) && !self.muted.contains(outlet)
     }
 
-    fn filter(&self, events: &mut Vec<Event>, lang: &str) {
+    pub(crate) fn filter(&self, events: &mut Vec<Event>, lang: &str) {
         let mut changed = BTreeSet::new();
         events.retain_mut(|event| {
             let old = event.sources.len();

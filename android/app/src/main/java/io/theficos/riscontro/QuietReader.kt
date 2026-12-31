@@ -30,21 +30,21 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlin.math.abs
 
 @Composable
-internal fun QuietEntry(plan:QuietPlan, language:String, start:()->Unit) {
+internal fun QuietEntry(plan:QuietPlan, language:String, edition:Boolean = false, start:()->Unit) {
     val labels = EditionLabels(language)
     if (plan.parts.isEmpty()) return
     val count = plan.parts.size
     val minutes = remember(plan) { plan.minutes }
     val colors = MaterialTheme.colorScheme
     Surface(shape = MaterialTheme.shapes.medium,
-        color = if (plan.changes) colors.primaryContainer else colors.surfaceVariant,
+        color = if (plan.changes || edition) colors.primaryContainer else colors.surfaceVariant,
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp), onClick = start) {
         Row(Modifier.padding(end = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Image(painterResource(R.drawable.quiet_hills), null, Modifier.size(88.dp, 56.dp),
                 contentScale = ContentScale.Crop, alignment = Alignment.CenterStart)
             Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
-                Text(labels(if (plan.changes) "sinceRead" else "quiet"), style = MaterialTheme.typography.titleMedium)
+                Text(labels(if (plan.changes) "sinceRead" else if (edition) "readEdition" else "quiet"), style = MaterialTheme.typography.titleMedium)
                 Text("$count " + labels(if (count == 1) "eventOne" else "eventMany") + " · $minutes min",
                     style = MaterialTheme.typography.labelMedium)
             }
@@ -71,10 +71,14 @@ internal class QuietSession(val plan: QuietPlan, snapshot: Snapshot) {
     var event by mutableIntStateOf(0)
     var step by mutableIntStateOf(0)
     val completed = mutableSetOf<Int>()
+    // A detail detour must preserve both this step and the original article trail.
+    var returnTo by mutableStateOf<Pair<String?, List<String>>?>(null)
+    var offset = 0
 }
 
 @Composable
-internal fun QuietReader(session: QuietSession, snapshot: Snapshot, reader: Reader, close: () -> Unit) {
+internal fun QuietReader(session: QuietSession, snapshot: Snapshot, reader: Reader,
+    open: (String) -> Unit, close: () -> Unit) {
     val labels = EditionLabels(snapshot.editionLanguage)
     val plan = session.plan
     var event by session::event
@@ -104,7 +108,7 @@ internal fun QuietReader(session: QuietSession, snapshot: Snapshot, reader: Read
                     val final = last && event == plan.parts.lastIndex
                     var reached by remember { mutableStateOf(false) }
                     var endVisible by remember { mutableStateOf(false) }
-                    val scroll = rememberScrollState()
+                    val scroll = rememberScrollState(session.offset)
                     var sources by remember { mutableStateOf(false) }
                     val focused = LocalWindowInfo.current.isWindowFocused
                     var resumed by remember { mutableStateOf(false) }
@@ -128,13 +132,14 @@ internal fun QuietReader(session: QuietSession, snapshot: Snapshot, reader: Read
                             if (last) { event++; step = 0 } else step++
                         } else if (step > 0) step--
                         else if (event > 0) { event--; step = plan.parts[event].steps.lastIndex }
+                        session.offset = 0
                     }
                     val count = labels("quietEvent") + " " + (event+1) + "/" + plan.parts.size +
                         if (part.steps.size > 1) "  ·  " + labels("quietStep") + " " + (step+1) + "/" + part.steps.size else ""
                     Text(count, style = MaterialTheme.typography.labelMedium)
                     LinearProgressIndicator(progress = { (event + (step+1f)/part.steps.size) / plan.parts.size },
                         modifier = Modifier.padding(vertical = 12.dp).fillMaxWidth())
-                    Column(Modifier.weight(1f).fillMaxWidth().semantics { paneTitle = story.title }
+                    Column(Modifier.weight(1f).fillMaxWidth().semantics { paneTitle = story.editionHeadline }
                         .pointerInput(event, step) {
                             var distance = 0f
                             detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
@@ -148,9 +153,9 @@ internal fun QuietReader(session: QuietSession, snapshot: Snapshot, reader: Read
                         }
                         Image(painterResource(art), null, Modifier.fillMaxWidth().aspectRatio(3.6f))
                         Text(listOf(localCountry(story.country),story.topic,displayDay(story.date))
-                            .filter(String::isNotBlank).joinToString(" · "),style = MaterialTheme.typography.labelLarge,
+                            .filter(String::isNotBlank).distinct().joinToString(" · "),style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary)
-                        Text(story.title,Modifier.semantics { heading() },style = MaterialTheme.typography.headlineLarge)
+                        Text(story.editionHeadline,Modifier.semantics { heading() },style = MaterialTheme.typography.headlineLarge)
                         val text = story.quietText()
                         if (story.insight?.brief != null) Text(tr(R.string.desk_summary), style = MaterialTheme.typography.labelLarge)
                         if (text.isNotBlank()) {
@@ -162,14 +167,18 @@ internal fun QuietReader(session: QuietSession, snapshot: Snapshot, reader: Read
                             part.members.filter { it.id == story.id || it.episode?.step == story.episode?.step }
                                 .flatMap { it.sources }.filterNot { it.context_only || it.social }.distinctBy { it.id }
                         }
-                        story.insight?.let { VerificationLine(it.check, reports.associateBy { s -> s.id }) }
-                        if (reports.isNotEmpty()) {
-                            TextButton({ sources = !sources }, Modifier.expandedState(sources)) {
+                        story.insight?.let { VerificationLine(it.check, reports.associateBy { s -> s.id }, headline = if (it.check.fact == story.title) story.title else story.editionHeadline,
+                            events = snapshot.edition?.events, shownText = text, scoped = !it.edition?.detail.isNullOrEmpty()) }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton({ session.offset = scroll.value; open(story.id) }) {
+                                Text(labels("openStory"))
+                            }
+                            if (reports.isNotEmpty()) TextButton({ sources = !sources }, Modifier.expandedState(sources)) {
                                 Text(labels("quietInfo") + " · " + reports.size)
                                 DisclosureMark(sources)
                             }
-                            if (sources) reports.forEach { Report(it) }
                         }
+                        if (sources) reports.forEach { Report(it) }
                     }
                     HorizontalDivider()
                     Row(Modifier.fillMaxWidth().padding(vertical=8.dp), horizontalArrangement = Arrangement.SpaceBetween) {

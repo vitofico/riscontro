@@ -7,6 +7,26 @@ class TopicMapTest {
     private fun row(id: String, topic: String, vararg tags: String) =
         Story(id, 1, id, "2026-12-30", topic, "IT", emptyList(), tags = tags.toList())
 
+    @Test fun editionOpensOneVisiblePathAndRetainsTheBroaderMap() {
+        val (a,b,c,d) = listOf("a","b","c","d").map { row(it,"News") }
+        val plan = EditorialEdition(a.date, listOf(EditorialItem("a",listOf("a")), EditorialItem("b",listOf("b")),
+            EditorialItem("c",listOf("c"),EditorialConnection("c","d","Trade"))),
+            listOf(EditorialConnection("a","b","Housing")))
+        val index = TopicIndex(listOf(d,c,b,a),"",plan)
+        val start = index.select(MapSelection())
+        assertEquals(EDITION_TOPIC, start.topic)
+        assertEquals(listOf(a,b), start.rows)
+        assertEquals(listOf("Housing","Trade"), start.nodes.map { it.key })
+        assertEquals(listOf(c,d), index.select(MapSelection(EDITION_TOPIC,"Trade")).rows)
+        assertEquals(4, index.select(MapSelection("")).rows.size)
+        assertEquals("Trade", TopicIndex(listOf(a,c,d),"",plan).select(MapSelection()).from)
+        assertFalse(TopicIndex(listOf(a,b.copy(timeline=listOf("a")),c),"",plan).hasEdition)
+        val ep = Episode("one","step",1)
+        assertFalse(TopicIndex(listOf(a.copy(episode=ep),b.copy(episode=ep)),"",plan).hasEdition)
+        val old = TopicIndex(listOf(a,b.copy(date="2026-12-29")),"2026-12-29",plan)
+        assertEquals(listOf("b"), old.select(MapSelection(EDITION_TOPIC,"Housing")).rows.map { it.id })
+    }
+
     @Test fun onlyCoTaggedStoriesEstablishConnectionsOncePerEvent() {
         val group = Episode("grid", "1", 1)
         val index = TopicIndex(listOf(

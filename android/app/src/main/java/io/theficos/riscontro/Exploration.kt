@@ -166,7 +166,7 @@ internal fun Exploration(
         }
         val label = tr(if (story.id.startsWith("research-")) R.string.one_details else R.string.deep_explore)
         if (answer == null) {
-            Button({
+            OutlinedButton({
                 begin()
                 val choice = ArticleRequest(if (depth == "flash") "brief" else "news", depth,
                     sources = eligible.map { it.id }.takeIf { skipped.isNotEmpty() }, quick = quick && fastAvailable)

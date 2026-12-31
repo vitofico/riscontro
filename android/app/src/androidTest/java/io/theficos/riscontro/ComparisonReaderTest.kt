@@ -178,6 +178,165 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun dailyMapKeepsTheSelectedTopicOnReturnFromRelatedReading() {
+        val bridge = park.copy(id = "bridge", title = "River bridge reopens")
+        val tram = park.copy(id = "tram", title = "Tram service resumes")
+        val ferry = park.copy(id = "ferry", title = "New ferry route opens")
+        val plan = EditorialEdition(park.date, listOf(
+            EditorialItem(park.id, listOf(park.id)), EditorialItem(bridge.id, listOf(bridge.id)),
+            EditorialItem(tram.id, listOf(tram.id), EditorialConnection(tram.id, ferry.id, "Transport"))
+        ), listOf(EditorialConnection(park.id, bridge.id, "Flooding")))
+        val sample = sample(park, bridge, tram, ferry)
+        val screen = sample.copy(snapshot = sample.snapshot.copy(edition = sample.snapshot.edition!!.copy(editorial = plan)))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) { Newspaper(app.reader, screen, 0) {} }
+            awaitText("Read the edition")
+            tap("Explore")
+            awaitText(bridge.title)
+            awaitText("Story 2")
+            assertNull(find(ferry.title))
+            tap("Transport")
+            awaitText(tram.title)
+            awaitText("Related")
+            tap(ferry.title)
+            awaitGone("Explore topics")
+            awaitText(ferry.title)
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitText("Explore topics")
+            awaitText(tram.title)
+            awaitText(ferry.title)
+            assertNull(find(bridge.title))
+        }
+    }
+
+    @Test fun fiveStoriesThenTheRestAndSourcedContextBeforeResearch() {
+        val earlier = park.copy(id = "works", title = "Repairs begin at the riverside", date = "2026-12-22",
+            episode = Episode("park", "works", 1), summary = "Two paths will close.",
+            sources = listOf(source.copy(id = "works", outlet = "Town Gazette", date = "2026-12-22",
+                url = "https://example.org/works", published_at = "2026-12-22T13:00:00Z")))
+        val lead = park.copy(episode = Episode("park", "reopens", 1),
+            sources = listOf(source.copy(published_at = park.date + "T13:00:00Z")))
+        val rest = listOf("New trains for Milan", "Library opens on Sundays", "Market moves to the square",
+            "Flood defences approved", "Solar panels for schools").mapIndexed { i, title ->
+            park.copy(id = "story$i", topic = "Topic $i", title = title, summary = "Details for $title",
+                sources = listOf(source.copy(id = "story$i", title = title)))
+        }
+        val edition = sample(lead, earlier, *rest.toTypedArray())
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) { Newspaper(app.reader, edition, 0) {} }
+            awaitText(lead.title)
+            capture("front-page")
+            tap(lead.title)
+            awaitText("Town Gazette")
+            awaitText("Earlier")
+            awaitText("Dec 22")
+            awaitText(rest.first().title)
+            capture("event")
+            if (find("Explore further") != null)
+                assertTrue(bounds("Next story").bottom <= bounds("Explore further").top)
+            tap(earlier.title)
+            awaitText(earlier.summary)
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitText("Next story")
+            tap("Next story")
+            awaitText(rest.first().summary)
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitText("5 events")
+            if (find("Show all stories") == null) swipe(true)
+            awaitText("Show all stories · 6")
+            assertNull(find(rest.last().title))
+            capture("front-end")
+            tap(rest[3].title)
+            awaitText("End of today’s selection")
+            assertNull(find("Next story"))
+            tap("End of today’s selection")
+            awaitText("Show all stories · 6")
+            tap("Show all stories")
+            awaitGone("Show all stories")
+            if (find(rest.last().title) == null) swipe(true)
+            tap(rest.last().title)
+            awaitText(rest.last().summary)
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitText(rest.last().title)
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitText("5 events")
+            if (find("Show all stories") == null) swipe(true)
+            awaitText("Show all stories · 6")
+        }
+    }
+
+    @Test fun quietSelectionStopsAtFiveAndOpenStoryReturnsToTheSameStep() {
+        val stories = (1..6).map { i ->
+            park.copy(id = "story$i", title = "Story $i", summary = "Report $i")
+        }
+        val screen = sample(*stories.toTypedArray())
+        val initial = screen.snapshot.copy(profile = screen.snapshot.profile.copy(paused = false))
+        withReader("quiet-five", initial) { reader, _ ->
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                show(scenario) {
+                    val state by reader.state.collectAsState()
+                    if (state.ready) Newspaper(reader, state, 0) {}
+                }
+                tap("5 events")
+                for (i in 1..5) {
+                    awaitText("Event $i/5")
+                    awaitText("Story $i")
+                    if (i == 2) {
+                        capture("quiet-step")
+                        tap("Open story")
+                        awaitText("Back to reading")
+                        awaitText("Report 2")
+                        assertNull(find("Next story"))
+                        capture("quiet-detail")
+                        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                        awaitText("Event 2/5")
+                        awaitText("Story 2")
+                    }
+                    val label = if (i == 5) "Finish" else "Next"
+                    await(label) { find(label)?.isEnabled == true }
+                    tap(label)
+                }
+                awaitText("End of your selection")
+                await("five completed events") { reader.state.value.snapshot.profile.read.size == 5 }
+                tap("Back to reading")
+                awaitText("Story 1")
+                assertNull(find("Quiet reading"))
+                assertNull(find("Story 6"))
+                assertFalse("No automatic research", reader.state.value.snapshot.edition!!.budget.spent > 0)
+                assertFalse(reader.state.value.snapshot.profile.read.containsKey("story6"))
+            }
+        }
+    }
+
+    @Test fun shortReadingIncludesEarlierContextBeforeCompletion() {
+        val earlier = park.copy(id = "past", title = "Earlier repairs ".repeat(9), date = "2026-12-22",
+            episode = Episode("park", "repairs", 1),
+            sources = listOf(source.copy(id = "past", date = "2026-12-22",
+                url = "https://example.org/past", published_at = "2026-12-22T13:00:00Z")))
+        val lead = park.copy(episode = Episode("park", "open", 1), summary = "The park is open.",
+            sources = listOf(source.copy(published_at = park.date + "T13:00:00Z")))
+        val initial = sample(lead, earlier).snapshot
+        val expanded = mutableStateOf(false)
+        withReader("short-context", initial.copy(profile = initial.profile.copy(paused = false))) { reader, _ ->
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                show(scenario) {
+                    val screen by reader.state.collectAsState()
+                    Box(if (expanded.value) Modifier.fillMaxSize() else Modifier.height(245.dp)) {
+                        Detail(reader, screen, lead, false, null, {}, {}, open = {})
+                    }
+                }
+                awaitText(lead.summary)
+                Thread.sleep(650)
+                assertTrue(reader.state.value.snapshot.profile.read.isEmpty())
+                scenario.onActivity { expanded.value = true }
+                awaitText("Earlier repairs")
+                await("completion at the end of the context") {
+                    reader.state.value.snapshot.profile.read.keys.containsAll(listOf(earlier.id, lead.id))
+                }
+            }
+        }
+    }
+
     @Test fun todayKeepsTheLeadSummaryAndOpensEvidenceSeparately() {
         val check = FactCheck("unknown", "Public access has resumed.", checked_at = park.date, revision = 2)
         val lead = park.copy(insight = Insight("safety", check))

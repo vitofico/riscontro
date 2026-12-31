@@ -36,7 +36,7 @@ export async function checkEventReader(browser, home) {
   await page.route("**/auth/session", r => r.fulfill({ json: { enabled: false, user: null } }));
   await page.route("**/api/v1/**", r => {
     const path = new URL(r.request().url()).pathname;
-    if (path.endsWith("/ask")) errors.push("Opened an AI request while reading");
+    if (path.endsWith("/ask") || path.endsWith("/research")) errors.push("Started research while reading");
     return r.fulfill({ json: path.endsWith("/edition") ? edition : edition.budget });
   });
   const read = () => page.evaluate(() => Object.keys(
@@ -54,14 +54,24 @@ export async function checkEventReader(browser, home) {
     await badge.click();
     assert.deepEqual(await read(), []);
     await badge.click();
-    // A long generated summary must reach its end before the event is complete.
+    // The earlier development is part of the preview, even after a long brief.
     await page.addStyleTag({ content: ".desk-brief { min-height: 150vh; }" });
     await card.click();
     const sheet = page.locator("article .desk-brief");
     await sheet.waitFor();
     assert.deepEqual(await read(), []);
     assert.equal(await page.locator("article .dek").count(), 0);
-    await sheet.evaluate(el => el.scrollIntoView({ block: "end" }));
+    const previous = page.locator("article .previous-development");
+    assert.equal(await previous.getByRole("button").innerText(), closure.title);
+    assert.equal(await previous.locator("a").getAttribute("href"), closure.sources[0].url);
+    assert.equal(Date.parse(await previous.locator("time").getAttribute("datetime")),
+      Date.parse(closure.sources[0].published_at));
+    await sheet.evaluate(el => new Promise(resolve => {
+      el.scrollIntoView({ block: "end" });
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    assert.deepEqual(await read(), []);
+    await previous.evaluate(el => el.scrollIntoView({ block: "end" }));
     await page.locator(".read-state .read-check").waitFor();
     assert.deepEqual(await read(), ["one", "two", "wire"]);
     const graph = page.locator(".event-graph");
@@ -72,6 +82,10 @@ export async function checkEventReader(browser, home) {
     assert.equal(await graph.locator("li").count(), 2);
     assert.match(await graph.locator("li").first().innerText(), /Floods close/);
     assert.match(await graph.locator("li").last().innerText(), /Latest/);
+    await previous.getByRole("button").click();
+    await page.locator("#story-title:focus").waitFor();
+    assert.equal(await page.locator("#story-title").innerText(),closure.title);
+    assert.equal(await previous.count(),0);
     // A reprint must keep the event read. A new outcome must reopen it.
     events.unshift(stage("print", "closure", "15", closure.title));
     await page.goto(home);

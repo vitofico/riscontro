@@ -1,0 +1,536 @@
+use super::*;
+use crate::episodes::Episode;
+
+fn day() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2025, 5, 6).unwrap()
+}
+fn article(id: &str, title: &str) -> Event {
+    let date = day().to_string();
+    Event {
+        id: id.into(),
+        date: date.clone(),
+        title: title.into(),
+        display_lang: "en".into(),
+        sources: vec![Source {
+            id: id.into(),
+            outlet: id.into(),
+            origin: id.into(),
+            title: title.into(),
+            date,
+            published_at: "2025-05-06T15:00:00Z".into(),
+            lang: "en".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+#[test]
+fn inspectable_context_is_never_an_extra_vote() {
+    let mut lead = article(
+        "lead",
+        "Norway and Sweden discuss borders and exchange 120 prisoners",
+    );
+    let mut other = article("more", "120 prisoners released in Norway and Sweden");
+    for e in [&mut lead, &mut other] {
+        let s = &mut e.sources[0];
+        s.url = format!("https://example.org/{}", e.id);
+        s.outlet = "Daily".into();
+        s.origin = "Daily".into();
+    }
+    lead.sources[0].text = "The two leaders held talks today.".into();
+    other.sources[0].text = "Norway and Sweden released 120 prisoners yesterday.".into();
+    editor::assess(
+        std::slice::from_mut(&mut lead),
+        "en",
+        &Default::default(),
+        None,
+        &Default::default(),
+    );
+    let preview = |e: &Event| crate::verification::preview(&lead, std::slice::from_ref(e), "en");
+    assert_eq!(preview(&other).unwrap().source, "more");
+    for i in 0..13 {
+        let mut e = other.clone();
+        let s = &mut e.sources[0];
+        match i {
+            0 => s.social = true,
+            1 => s.local_only = true,
+            2 => s.private_preview = "hidden".into(),
+            3 => s.context_only = true,
+            4 => s.retrospective = true,
+            5 => s.lang = "fr".into(),
+            6 => s.origin = "unknown".into(),
+            7 => s.date.clear(),
+            8 => s.text = s.text.replace("120", "at least 120"),
+            9 => s.title = s.title.replace("prisoners", "cars"),
+            10 => s.text = s.text.replace("released", "did not release"),
+            11 => s.text = s.text.replace("prisoners", "cars"),
+            _ => s.url = "http://example.org/news".into(),
+        }
+        assert_eq!(preview(&e).unwrap().source, "lead", "{i}");
+    }
+    let mut rows = vec![lead, other];
+    let index = select(&rows, "en", day());
+    let prepared = prepare(&mut rows, "en", day());
+    assert_eq!(
+        serde_json::to_value(index).unwrap(),
+        serde_json::to_value(prepared).unwrap()
+    );
+    let check = &rows[0].insight.as_ref().unwrap().check;
+    assert!(check.level.is_none() && check.proofs.is_empty());
+    assert_eq!(check.status, "unknown");
+}
+
+#[test]
+fn finite_stable_and_unchanged() {
+    let mut rows: Vec<_> = [
+        "Maple forests",
+        "New hospital",
+        "Olympic hosts",
+        "Piano competition",
+        "A budget vote",
+        "Museum opens",
+        "Harvest begins",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, t)| article(&i.to_string(), t))
+    .collect();
+    let original = serde_json::to_string(&rows).unwrap();
+    let a = select(&rows, "en", day());
+    assert_eq!(a.items.len(), 5);
+    assert_eq!(original, serde_json::to_string(&rows).unwrap());
+    rows.reverse();
+    assert_eq!(
+        serde_json::to_string(&a).unwrap(),
+        serde_json::to_string(&select(&rows, "en", day())).unwrap()
+    );
+}
+
+#[test]
+fn completion_requires_both_named_countries_and_a_current_explicit_statement() {
+    let title = "Frankreich und Deutschland beenden Gefangenenaustausch";
+    let mut lead = article("first", title);
+    lead.sources[0].lang = "de".into();
+    lead.sources[0].url = "https://example.org/news".into();
+    lead.sources[0].text = "Gespräche gehen weiter.".into();
+    let mut other = article("second", "120 prisoners freed in Germany-France exchange");
+    other.sources[0].url = "https://example.net/report".into();
+    other.sources[0].text =
+        "France and Germany have completed a prisoner exchange, with 120 prisoners released."
+            .into();
+    let verify = |claim: &str, report: &Event| {
+        let mut e = lead.clone();
+        e.title = claim.into();
+        e.sources[0].title = claim.into();
+        editor::assess(
+            std::slice::from_mut(&mut e),
+            "de",
+            &Default::default(),
+            None,
+            &Default::default(),
+        );
+        writing::compose(&e, std::slice::from_ref(report), "de")
+            .unwrap()
+            .1
+    };
+    let checked = verify(title, &other);
+    assert_eq!(checked.level, Some(1));
+    assert_eq!(checked.fact, title);
+    assert_eq!(checked.proofs.len(), 1);
+    assert_eq!(checked.excerpt.unwrap().passage, other.sources[0].text);
+    for bad in [
+        "Frankreich und Spanien beenden Gefangenenaustausch",
+        "Frankreich und Deutschland beenden zweiten Gefangenenaustausch",
+        "Frankreich und Deutschland beenden Gefangenenaustausch mit 120 Personen",
+        "Frankreich und Deutschland beenden Gefangenenaustausch?",
+    ] {
+        assert_eq!(verify(bad, &other).level, None);
+    }
+    for n in 0..15 {
+        let mut changed = other.clone();
+        let s = &mut changed.sources[0];
+        match n {
+            0 => s.title = s.title.replace("120", "121"),
+            1 => s.text = s.text.replace("France", "Spain"),
+            2 => s.title = s.title.replace("France", "Spain"),
+            3 => s.text = s.text.replace("have completed", "could complete"),
+            4 => s.text = s.text.replace("have completed", "have not completed"),
+            5 => s.text = s.text.replace("released", "released by each side"),
+            6 => s.text = s.title.clone(),
+            7 => s.published_at = "2025-05-06T00:01:00Z".into(),
+            8 => s.local_only = true,
+            9 => s.context_only = true,
+            10 => s.private_preview = "private".into(),
+            11 => s.title.push_str(" of 2024"),
+            12 => s.social = true,
+            13 => s.text.push_str(" Correction."),
+            _ => s.update_only = true,
+        }
+        assert_eq!(verify(title, &changed).level, None, "case {n}");
+    }
+}
+
+#[test]
+fn separate_dispatch_must_establish_the_entire_displayed_claim() {
+    let title = "Norway, Sweden accuse each other of border violations, swap 120 prisoners";
+    let mut lead = article("one", title);
+    lead.sources[0].url = "https://example.org/latest".into();
+    lead.sources[0].text = "Border talks remain stalled.".into();
+    let mut other = article("two", "120 prisoners freed in Norway-Sweden exchange");
+    let s = &mut other.sources[0];
+    s.outlet = "one".into();
+    s.origin = "one".into();
+    s.url = "https://example.org/dispatch".into();
+    s.published_at = "2025-05-06T14:00:00Z".into();
+    s.text = "Norway and Sweden completed a prisoner exchange, with 120 prisoners released.".into();
+    editor::assess(
+        std::slice::from_mut(&mut lead),
+        "en",
+        &Default::default(),
+        None,
+        &Default::default(),
+    );
+    let compose = |e: &Event| writing::compose(&lead, std::slice::from_ref(e), "en").unwrap();
+    let (reading, check) = compose(&other);
+    assert_eq!(reading.headline, "Norway and Sweden exchange 120 prisoners");
+    assert_eq!(reading.previous, "two");
+    assert_eq!(check.fact, reading.headline);
+    assert_eq!(check.level, Some(1));
+    assert_eq!(check.proofs.len(), 1);
+    assert!(reading.detail.contains("accuse each other"));
+    assert_eq!(lead.title, title);
+    for i in 0..10 {
+        let mut bad = other.clone();
+        let row = &mut bad.sources[0];
+        match i {
+            0 => row.text = row.text.replace("completed", "may have completed"),
+            1 => row.text = row.text.replace("120", "at least 120"),
+            2 => row.text = row.text.replace("Sweden", "France"),
+            3 => row.text = row.text.replace("released", "released by each side"),
+            4 => row.text = row.text.replace("released", "killed"),
+            5 => row.text = row.text.replace("completed", "did not complete"),
+            6 => row.text = row.title.clone(),
+            7 => row.local_only = true,
+            8 => row.date.clear(),
+            _ => row.text = format!("Correction: {}", row.text),
+        }
+        let (r, c) = compose(&bad);
+        assert!(r.headline.is_empty() && c.level.is_none(), "{i}");
+    }
+}
+
+#[test]
+fn copy_preserves_bounds_attribution_and_uncertainty() {
+    for (lang, title, expected) in [
+        (
+            "en",
+            "Updates: Earthquake in Lima kills at least 18 people",
+            "Earthquake kills at least 18 people in Lima",
+        ),
+        (
+            "en",
+            "Storm Helga set to disrupt flights",
+            "Storm Helga is expected to disrupt flights",
+        ),
+        ("en", "Storm Helga set to disrupt flights?", ""),
+        ("en", "Officials say storm may disrupt flights", ""),
+        (
+            "it",
+            "Disagi sui treni regionali: ritardi fino a 25 minuti",
+            "Ritardi fino a 25 minuti sui treni regionali",
+        ),
+        (
+            "de",
+            "Liveblog: Neue Streiks in Berlin",
+            "Neue Streiks in Berlin",
+        ),
+        (
+            "es",
+            "En directo | El gobierno aprueba el presupuesto",
+            "El gobierno aprueba el presupuesto",
+        ),
+        (
+            "fr",
+            "Avalanche dans les Alpes : au moins 12 personnes sont mortes, selon les secours",
+            "Dans les Alpes, au moins 12 personnes sont mortes dans une avalanche, selon les secours",
+        ),
+    ] {
+        assert_eq!(writing::write(title, lang).headline, expected);
+    }
+}
+
+#[test]
+fn accident_is_not_itself_a_public_warning() {
+    let incident = article("1", "Musician dies after accident");
+    let alert = article("2", "Storm warning triggers evacuation");
+    assert_eq!(relevance(&Headline::new(&incident)).0, "other");
+    assert_eq!(relevance(&Headline::new(&alert)).0, "safety");
+}
+
+#[test]
+fn one_slot_per_episode_no_wire_bonus() {
+    let mut rows = vec![
+        article("one", "New vote"),
+        article("two", "Results announced"),
+    ];
+    for (i, e) in rows.iter_mut().enumerate() {
+        e.sources[0].origin = "same wire".into();
+        e.episode = Some(Episode {
+            key: "one".into(),
+            step: e.id.clone(),
+            rank: i as u8 + 1,
+        });
+    }
+    let ed = select(&rows, "en", day());
+    assert_eq!(ed.items.len(), 1);
+    assert_eq!(ed.items[0].lead, "two");
+    assert_eq!(ed.items[0].members, ["one", "two"]);
+    assert_eq!(ed.items[0].origins, 1);
+}
+
+#[test]
+fn repeated_headlines_collapse_but_quantities_do_not() {
+    let rows = [
+        article("a", "Airport workers announce 12 closures"),
+        article("b", "Airport workers announce 12 closures today"),
+        article("c", "Airport workers announce 18 closures"),
+    ];
+    let ed = select(&rows, "en", day());
+    assert_eq!(ed.items.len(), 2);
+    assert_eq!(ed.items[0].members, ["a", "b"]);
+    assert_eq!(ed.connections.len(), 1);
+    assert_eq!(ed.connections[0].topic, "Aviation");
+}
+
+#[test]
+fn no_invented_links_or_past_filler() {
+    let mut rows = vec![
+        article("a", "Library reopens"),
+        article("b", "Archaeologists discover new site"),
+        article("c", "Proposed budget"),
+        article("d", "Future bulletin"),
+        article("e", "Social post"),
+    ];
+    for e in &mut rows {
+        e.topic_key = "News".into();
+    }
+    rows[2].date = "2025-05-05".into();
+    rows[3].date = "2025-05-07".into();
+    rows[4].sources[0].social = true;
+    let ed = select(&rows, "en", day());
+    assert_eq!(ed.items.len(), 2);
+    assert!(ed.connections.is_empty());
+    assert!(
+        select(&rows, "en", day() + chrono::Duration::days(4))
+            .items
+            .is_empty()
+    );
+    assert!(select(&[], "en", day()).items.is_empty());
+}
+
+#[test]
+fn related_is_not_the_same_event() {
+    let rows = [
+        article("a", "Portugal changes its tax system"),
+        article("b", "Germany approves a new budget"),
+    ];
+    let ed = select(&rows, "en", day());
+    assert_eq!(ed.items.len(), 2);
+    assert_eq!(ed.connections[0].topic, "Public finances");
+    assert_eq!(
+        select(&rows, "it", day()).connections[0].topic,
+        "Finanza pubblica"
+    );
+}
+
+#[test]
+fn theme_names_do_not_connect_unrelated_phrases() {
+    let rows = [
+        article("a", "Parties agree on a ceasefire"),
+        article("b", "Local leaders urge civil peace"),
+    ];
+    assert!(select(&rows, "en", day()).connections.is_empty());
+}
+
+#[test]
+fn match_measures_and_objects_without_using_a_shared_actor() {
+    let rows = [
+        article("a", "Council bans bank transfers abroad"),
+        article("b", "Parliament prohibits timber exports"),
+        article("c", "Council bans smoking in parks"),
+        article("d", "Council reviews new payments system"),
+    ];
+    let ed = select(&rows, "en", day());
+    assert_eq!(ed.connections.len(), 1);
+    assert_eq!(ed.connections[0].topic, "Economic restrictions");
+    assert!(ed.items.iter().all(|i| i.related.is_none()));
+    assert_eq!(
+        select(&rows, "it", day()).connections[0].topic,
+        "Restrizioni economiche"
+    );
+}
+
+#[test]
+fn prefer_precise_links_and_distinguish_talks_from_truces() {
+    let rows = [
+        article("a", "Parliament bans gold exports"),
+        article("b", "Senate bans oil imports"),
+        article("c", "New truce takes effect"),
+        article("d", "La tregua entra in vigore"),
+        article("e", "Negotiations on pensions begin"),
+    ];
+    let ed = select(&rows, "en", day());
+    let topics: Terms = ed.connections.into_iter().map(|e| e.topic).collect();
+    assert_eq!(topics, Terms::from(["Trade".into(), "Ceasefires".into()]));
+}
+
+#[test]
+fn figurative_hazards_need_physical_context() {
+    let rows = [
+        article("a", "Avalancha de nieve en la montaña"),
+        article("b", "Los bancos afrontan una «avalancha» de solicitudes"),
+        article("c", "Election sparks political earthquake"),
+        article("d", "Earthquake damages village in the mountains"),
+    ];
+    let plan = select(&rows, "en", day());
+    assert_eq!(plan.connections.len(), 1);
+    let edge = &plan.connections[0];
+    assert_eq!(
+        Terms::from([edge.from.clone(), edge.to.clone()]),
+        Terms::from(["a".into(), "d".into()])
+    );
+}
+
+#[test]
+fn toll_comparison_requires_matching_names_and_a_bound_count() {
+    let first = article(
+        "a",
+        "Avalanche in British Columbia kills at least 11 people",
+    );
+    let next = article(
+        "b",
+        "Avalanche in British Columbia kills 7, nearly 30 missing",
+    );
+    let get = |e: &Event| toll_report(e, &concepts(e));
+    let (a, names) = get(&first).unwrap();
+    assert_eq!(a, 11);
+    assert_eq!(get(&next), Some((7, names.clone())));
+    assert!(
+        get(&article(
+            "c",
+            "Avalanche in British Columbia leaves 70 missing"
+        ))
+        .is_none()
+    );
+    assert!(get(&article("d", "Avalanche in Canada kills 13 people")).is_none());
+    assert!(
+        get(&article(
+            "age",
+            "Avalanche in British Columbia kills 16-year-old skier"
+        ))
+        .is_none()
+    );
+    let elsewhere = article("e", "Avalanche in North Dakota kills 19 people");
+    assert_ne!(get(&elsewhere).map(|p| p.1), Some(names));
+    let mut rows = vec![first, next];
+    for (id, title) in [
+        ("p", "Budget law approved"),
+        ("q", "Hospital evacuation"),
+        ("r", "Storm warning triggers evacuation"),
+        ("s", "Parliament approves law"),
+    ] {
+        rows.push(article(id, title));
+    }
+    let plan = select(&rows, "en", day());
+    assert!(
+        plan.items.iter().any(|i| i
+            .related
+            .as_ref()
+            .is_some_and(|r| r.topic == "Reported death tolls")),
+        "{plan:?}"
+    );
+    assert!(plan.items.iter().all(|i| i.members.len() == 1));
+    rows[1].sources[0].published_at = "2025-05-06T01:00:00Z".into();
+    assert!(select(&rows, "en", day()).items.iter().all(|i| {
+        i.related
+            .as_ref()
+            .is_none_or(|r| r.topic != "Reported death tolls")
+    }));
+}
+
+#[test]
+fn cross_border_measures_use_the_same_topics_across_languages() {
+    for title in [
+        "Ley que prohíbe la venta de vehículos",
+        "Loi interdisant les ventes de véhicules",
+        "Legge che vieta la vendita di auto",
+    ] {
+        let e = article("one", title);
+        assert!(topics(&e, &concepts(&e)).contains("Trade"), "{title}");
+    }
+}
+
+#[test]
+fn weather_bulletins_share_a_slot_without_combining_claims() {
+    let rows = [
+        article("a", "Storm Juniper closes roads in Portugal"),
+        article("b", "La borrasca Juniper afecta a 4 provincias"),
+        article("c", "Storm Hazel closes roads in Portugal"),
+    ];
+    let ed = select(&rows, "en", day());
+    assert_eq!(ed.items.len(), 2);
+    assert_eq!(ed.items[0].members, ["a", "b"]);
+    assert_eq!(ed.items[0].lead, "a");
+    assert_eq!(ed.connections.len(), 1);
+}
+
+#[test]
+fn a_new_step_beats_older_more_widely_reported_steps() {
+    let mut rows = [
+        article("a", "Council discusses plan"),
+        article("b", "Hearing to begin"),
+        article("c", "Plan adopted"),
+    ];
+    for (i, e) in rows.iter_mut().enumerate() {
+        e.episode = Some(Episode {
+            key: "one".into(),
+            step: if i < 2 { "earlier" } else { "decision" }.into(),
+            rank: 2,
+        });
+    }
+    rows[2].sources[0].published_at = "2025-05-06T16:00:00Z".into();
+    rows[1].sources[0].published_at = "2025-05-06T20:00:00Z".into();
+    let ed = select(&rows, "en", day());
+    assert_eq!(ed.items[0].lead, "c");
+    assert_eq!(ed.items[0].origins, 1);
+}
+
+#[test]
+fn language_preference_and_side_paths_do_not_replace_the_five() {
+    let mut rows: Vec<_> = [
+        "Airport suspends flights",
+        "Farmers vote",
+        "New hospital",
+        "Schools reopen",
+        "Energy reform",
+        "Aviation guidelines",
+        "Editorial: Will the budget change?",
+        "Il parlamento approva la legge",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, title)| article(&i.to_string(), title))
+    .collect();
+    rows[7].display_lang.clear();
+    rows[7].sources[0].lang = "it".into();
+    for row in &mut rows {
+        row.sources[0].text = "An extended account from the news desk.".into();
+    }
+    let ed = select(&rows, "en", day());
+    assert_eq!(ed.items.len(), 5);
+    assert!(ed.items.iter().all(|i| i.lead != "7" && i.lead != "6"));
+    let links: Vec<_> = ed.items.iter().filter_map(|x| x.related.as_ref()).collect();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].topic, "Aviation");
+    assert!(!ed.items.iter().any(|i| i.lead == links[0].to));
+}

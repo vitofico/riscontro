@@ -32,7 +32,7 @@ internal fun Screen.revealEdition(): Screen {
 internal fun Screen.displayed(): Screen {
     val old = held ?: return this
     val latest = snapshot.edition ?: return this
-    return copy(snapshot = snapshot.withLocalEdition(latest.copy(events = old.events)))
+    return copy(snapshot = snapshot.withLocalEdition(latest.copy(events = old.events, editorial = old.editorial)))
 }
 
 internal fun Screen.newStories(filters: Refinements = Refinements(), dismissed: Set<String> = emptySet()): Int {

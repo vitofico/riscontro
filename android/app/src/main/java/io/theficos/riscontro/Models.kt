@@ -35,13 +35,18 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 @Serializable data class Claim(val kind: String, val text: String, val sources: List<String>,
     val passages: List<EvidencePassage> = emptyList(), val verification: FactCheck? = null)
 @Serializable data class FactCheck(val status: String, val fact: String, val level: Int? = null,
-    val proofs: List<FactProof> = emptyList(), val detail: String = "", val checked_at: String = "", val revision: Int = 1)
+    val proofs: List<FactProof> = emptyList(), val detail: String = "", val checked_at: String = "", val revision: Int = 1,
+    val reason: String = "", val comparison: String = "", val excerpt: CheckExcerpt? = null, val gap: String = "", val difference: String = "",
+    val comparison_passage: String = "")
+@Serializable data class CheckExcerpt(val source: String, val passage: String, val reason: String = "")
 @Serializable data class FactProof(val source: String, val passage: String, val basis: String, val translated: Boolean = false)
 @Serializable data class ReadingSection(val kind: String, val title: String, val claims: List<Claim>)
 @Serializable data class FeedBrief(val summary: String, val sources: List<String>, val impact: String)
 @Serializable data class QuestionAnswer(val kind: String, val source: String, val quote: String)
 @Serializable data class Insight(val impact: String, val check: FactCheck, val brief: FeedBrief? = null,
-    val answers: List<QuestionAnswer> = emptyList())
+    val answers: List<QuestionAnswer> = emptyList(), val edition: EditionReading? = null)
+@Serializable data class EditionReading(val headline: String = "", val detail: String = "", val previous: String = "", val section: String = "")
+internal val Story.editionHeadline get() = insight?.edition?.headline?.takeIf { it.isNotBlank() } ?: title
 @Serializable data class Story(
     val id: String, val version: Int, val title: String, val date: String, val topic: String,
     val country: String, val sources: List<Source>, val summary: String = "",
@@ -118,12 +123,18 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
 }
 @Serializable data class Selection(val outlets: List<String>, val muted: List<String>)
 @Serializable data class Usage(val cacheHits: Long)
+@Serializable data class EditorialItem(val lead: String, val members: List<String>, val related: EditorialConnection? = null)
+@Serializable data class EditorialConnection(val from: String, val to: String, val topic: String)
+@Serializable data class EditorialEdition(
+    val day: String?, val items: List<EditorialItem>, val connections: List<EditorialConnection> = emptyList()
+)
 @Serializable data class Edition(
     val events: List<Story>, val budget: Budget, val defaultCountries: List<String> = emptyList(),
     val sources: Selection? = null, val usage: Usage? = null,
     val route: String? = null, val live: Boolean = false, val managed: Boolean = false,
     val social: List<Source> = emptyList(),
-    val delta: EditionDelta? = null
+    val delta: EditionDelta? = null,
+    val editorial: EditorialEdition? = null
 )
 @Serializable data class EditionDelta(val base: String, val previous: Int, val order: List<Int>)
 @Serializable data class Across(val events: List<Story>, val claims: List<Claim>, val budget: Budget)
@@ -178,7 +189,8 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
         val muted = outlets.toSet()
         fun visible(story: Story) = story.sources.none { it.outlet in muted }
         val filtered = edition?.copy(sources = if (confirmed) edition.sources?.copy(muted = outlets) else edition.sources,
-            social = edition.social.filterNot { it.outlet in muted }, events = edition.events.filter(::visible))
+            social = edition.social.filterNot { it.outlet in muted }, events = edition.events.filter(::visible),
+            editorial = null)
         return copy(editionTag = null, edition = filtered, archived = archived.filter(::visible), lastRefresh = 0)
     }
 
@@ -318,7 +330,7 @@ internal fun Snapshot.withItalianCards(): Snapshot {
     }
     val leads = old.social.filter { it.lang == "it" }
     if (visible == old.events && leads == old.social) return this
-    val filtered = old.copy(events = visible, social = leads)
+    val filtered = old.copy(events = visible, social = leads, editorial = null)
     return copy(edition = filtered, archived = archivedFor(filtered, profile), editionTag = null, lastRefresh = 0)
 }
 

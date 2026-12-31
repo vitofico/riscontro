@@ -1,6 +1,9 @@
 //! Assess the lead against inspectable evidence, independently of citation count.
 //! A score describes the available support, never a probability or a publisher.
 mod acts;
+mod completion;
+mod context;
+pub(crate) use context::enrich;
 pub(crate) mod questions;
 use crate::types::{Claim, Event, Source};
 use reqwest::Url;
@@ -9,6 +12,21 @@ use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Check {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gap: String,
+    /// A visible second headline for comparison only. Never used as proof.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub comparison: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub difference: String,
+    /// Optional public prose for the visible comparison, never a proof.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub comparison_passage: String,
+    /// Locate public wording. Only a full match in proofs carries a grade.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<Excerpt>,
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<u8>,
@@ -18,6 +36,14 @@ pub struct Check {
     pub detail: String,
     pub checked_at: String,
     pub revision: u8,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Excerpt {
+    pub source: String,
+    pub passage: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -78,6 +104,51 @@ fn numbers(s: &str) -> Vec<&str> {
     s.split(|c: char| !c.is_ascii_digit())
         .filter(|n| !n.is_empty())
         .collect()
+}
+// Compare the qualifiers attached to each figure in order. A minimum, a
+// maximum and an unqualified count can contain exactly the same digits.
+fn quantities(text: &str) -> Vec<(&str, &'static str)> {
+    const QUALIFIERS: &[(&str, &str)] = &[
+        ("minimum", "at least|almeno|al menos|au moins|mindestens|≥"),
+        (
+            "maximum",
+            "at most|up to|fino a|hasta|jusqu’à|jusqu'à|bis zu|≤",
+        ),
+        (
+            "above",
+            "more than|over|oltre|più di|más de|plus de|mehr als|>",
+        ),
+        (
+            "below",
+            "less than|fewer than|under|meno di|menos de|moins de|weniger als|<",
+        ),
+        (
+            "estimate",
+            "around|about|roughly|approximately|circa|unos|environ|etwa|rund|~",
+        ),
+    ];
+    let mut rest = text;
+    let mut result = Vec::new();
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+        let prefix = rest[..start].trim_end().to_lowercase();
+        let digits = &rest[start..];
+        let end = digits
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(digits.len());
+        let kind = QUALIFIERS
+            .iter()
+            .find(|(_, phrases)| {
+                phrases.split('|').any(|phrase| {
+                    prefix
+                        .strip_suffix(phrase)
+                        .is_some_and(|s| !s.ends_with(char::is_alphanumeric))
+                })
+            })
+            .map_or("", |(kind, _)| *kind);
+        result.push((&digits[..end], kind));
+        rest = &digits[end..];
+    }
+    result
 }
 fn method(s: &str) -> &'static str {
     if has(
@@ -205,6 +276,14 @@ fn checked_url(s: &Source) -> Option<Url> {
         && !host(&u).ends_with(".wikipedia.org"))
     .then_some(u)
 }
+
+fn contemporaries(a: &Source, b: &Source) -> bool {
+    let stamp = |s: &Source| {
+        let dt = chrono::DateTime::parse_from_rfc3339(&s.published_at).ok()?;
+        (dt.to_utc().date_naive().to_string() == s.date).then_some(dt.timestamp())
+    };
+    a.date == b.date && matches!((stamp(a),stamp(b)),(Some(x),Some(y)) if x.abs_diff(y)<=8*3600)
+}
 fn key(s: &str) -> BTreeSet<String> {
     let mut keys = crate::live::terms(s);
     keys.retain(|w| !w.chars().all(|c| c.is_numeric()));
@@ -313,7 +392,22 @@ fn copied(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
     !a.is_empty() && !b.is_empty() && a.intersection(b).count() * 5 >= 4 * a.len().min(b.len())
 }
 fn classify(fact: &str, rows: &[(&Source, &str)], detail: String) -> Check {
+    classify_with(fact, rows, detail, |_| false)
+}
+
+fn classify_with(
+    fact: &str,
+    rows: &[(&Source, &str)],
+    detail: String,
+    equivalent: impl Fn(&str) -> bool,
+) -> Check {
     let mut result = Check {
+        reason: String::new(),
+        gap: String::new(),
+        comparison: String::new(),
+        difference: String::new(),
+        comparison_passage: String::new(),
+        excerpt: None,
         status: "unknown".into(),
         level: None,
         fact: fact.into(),
@@ -323,6 +417,7 @@ fn classify(fact: &str, rows: &[(&Source, &str)], detail: String) -> Check {
         checked_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
     };
     let keys = anchors(fact);
+    let required = quantities(fact);
     if keys.len() < 3
         || fact.ends_with('…')
         || tentative(fact)
@@ -365,7 +460,7 @@ fn classify(fact: &str, rows: &[(&Source, &str)], detail: String) -> Check {
             {
                 continue;
             }
-            let agrees = aligned(&keys, passage);
+            let agrees = aligned(&keys, passage) || equivalent(passage);
             let contradicts = opposite(&keys, passage);
             if agrees && contradicts {
                 continue;
@@ -378,10 +473,8 @@ fn classify(fact: &str, rows: &[(&Source, &str)], detail: String) -> Check {
             {
                 continue;
             }
-            let required = numbers(fact);
-            let found = numbers(passage);
             if !required.is_empty()
-                && (required != found || fact.contains('%') != passage.contains('%'))
+                && (required != quantities(passage) || fact.contains('%') != passage.contains('%'))
             {
                 continue;
             }
@@ -423,7 +516,7 @@ fn classify(fact: &str, rows: &[(&Source, &str)], detail: String) -> Check {
                 source: source.id.clone(),
                 basis: basis.into(),
                 passage: passage.into(),
-                translated: source.text != text,
+                translated: source.text != text && !source.text.starts_with(text),
             });
             break;
         }
@@ -493,6 +586,12 @@ pub(crate) fn reviewed(event: &Event) -> Option<Check> {
         }
     }
     (chains.count() >= 2).then(|| Check {
+        reason: String::new(),
+        gap: String::new(),
+        comparison: String::new(),
+        difference: String::new(),
+        comparison_passage: String::new(),
+        excerpt: None,
         fact: claim.text.clone(),
         revision: 2,
         level: Some(2),
@@ -503,9 +602,658 @@ pub(crate) fn reviewed(event: &Event) -> Option<Check> {
     })
 }
 
+// Only an independently intelligible first clause can be checked separately.
+// Never use the passage being tested as the claim, or drop a qualification,
+// amount, competing account or correction to obtain a score.
+fn first_claim(title: &str) -> Option<&str> {
+    if negative(title)
+        || tentative(title)
+        || correction(title)
+        || is_act(title)
+        || title.contains(['?', '…', '“', '”', '«', '»', '"'])
+        || has(
+            title,
+            "if|unless|but|however|alleges|denied|despite|according to|ma|pero|mais|aber|se|si|wenn|secondo|laut|según|selon|would|should|may|will",
+        )
+    {
+        return None;
+    }
+    let (claim, tail) = [". ", " — ", " – ", "; "]
+        .iter()
+        .filter_map(|separator| title.split_once(separator))
+        .min_by_key(|(start, _)| start.len())?;
+    let claim = claim.trim();
+    if tail.trim().is_empty()
+        || !numbers(tail).is_empty()
+        || claim.chars().count() < 18
+        || claim.ends_with(|c: char| !c.is_alphanumeric())
+        || tail.starts_with(char::is_lowercase)
+        || !claim
+            .split_whitespace()
+            .last()
+            .is_some_and(|s| s.chars().count() > 1)
+    {
+        return None;
+    }
+    let words = anchors(claim);
+    let action = words.iter().position(|w| {
+        matches!(
+            w.as_str(),
+            "signed" | "approved" | "rejected" | "announced" | "increase" | "decrease"
+        )
+    })?;
+    (action > 0 && action + 1 < words.len() && words.len() >= 4).then_some(claim)
+}
+
+// RSS templates often append "The post [same headline] appeared first on …".
+// Keep the publisher's original text intact but never treat its footer as prose.
+pub(crate) fn feed_prose(s: &Source) -> &str {
+    let prose = without_rss_title(s);
+    if let Some(end) = s.editorial_end
+        && end < prose.len()
+    {
+        return prose.get(..end).unwrap_or_default().trim_end();
+    }
+    prose
+}
+
+fn without_rss_title(s: &Source) -> &str {
+    let title = s.title.trim();
+    if title.len() < 10 {
+        return &s.text;
+    }
+    for (pos, _) in s.text.match_indices(title) {
+        let before = &s.text[..pos];
+        let after = s.text[pos + title.len()..].trim_start();
+        let prefix = [
+            "L'articolo",
+            "L’articolo",
+            "The post",
+            "El artículo",
+            "La entrada",
+            "L’article",
+            "L'article",
+            "Der Beitrag",
+        ];
+        if let Some(start) = prefix
+            .iter()
+            .find_map(|tag| before.trim_end().strip_suffix(tag))
+        {
+            let suffix = [
+                "proviene da",
+                "appeared first",
+                "was first published",
+                "se publicó",
+                "apareció",
+                "est apparu",
+                "erschien",
+            ];
+            if suffix.iter().any(|tag| after.starts_with(tag)) || after.ends_with('…') {
+                return start.trim_end();
+            }
+        }
+    }
+    &s.text
+}
+
+// Compare the wording of one other publisher in this event, never a different
+// step from the same episode. Use IDs so clients cannot show stale source text.
+fn comparison<'a>(
+    event: &Event,
+    sources: &[&'a Source],
+    lang: &str,
+    prefer: impl Fn(&Source) -> bool,
+) -> Option<&'a Source> {
+    let first = event.sources.iter().find(|s| s.title == event.title)?;
+    let chain = |s: &Source| {
+        crate::live::agency(&s.title, &s.text)
+            .unwrap_or(&s.origin)
+            .trim()
+            .to_lowercase()
+    };
+    let origin = chain(first);
+    if origin.is_empty()
+        || origin == "unknown"
+        || !first.joint_agencies.is_empty()
+        || !crate::research::searchable(first)
+        || first.retrospective
+        || !sources.iter().any(|s| s.id == first.id)
+    {
+        return None;
+    }
+    let domain = |s: &Source| {
+        checked_url(s).map(|u| psl::domain_str(host(&u)).unwrap_or(host(&u)).to_owned())
+    };
+    let lead_domain = domain(first)?;
+    sources
+        .iter()
+        .copied()
+        .filter(|s| {
+            if s.id == first.id
+                || s.outlet.eq_ignore_ascii_case(&first.outlet)
+                || s.title.trim().eq_ignore_ascii_case(first.title.trim())
+                || !s.joint_agencies.is_empty()
+                || !crate::research::searchable(s)
+                || s.retrospective
+                || !event.sources.iter().any(|row| row.id == s.id)
+            {
+                return false;
+            }
+            let other = chain(s);
+            !other.is_empty()
+                && other != "unknown"
+                && other != origin
+                && domain(s).is_some_and(|d| d != lead_domain)
+        })
+        .min_by_key(|s| (!prefer(s), s.lang != lang, &s.id))
+}
+
+// Point to the original public card text, never an inferred paraphrase.
+// The client resolves this ID against its current visible sources.
+pub(crate) fn preview(event: &Event, events: &[Event], lang: &str) -> Option<Excerpt> {
+    let check = &event.insight.as_ref()?.check;
+    if check.status != "unknown"
+        || check.revision != 2
+        || !check.proofs.is_empty()
+        || event.sources.iter().any(is_correction)
+    {
+        return None;
+    }
+    let lead = event.sources.iter().find(|s| {
+        s.title == check.fact
+            && s.lang == lang
+            && crate::research::searchable(s)
+            && !s.retrospective
+            && checked_url(s).is_some()
+    })?;
+    let public = |s: &Source| {
+        s.lang == lang
+            && !s.id.is_empty()
+            && s.date == event.date
+            && readable(s)
+            && !s.retrospective
+            && !s.origin.trim().is_empty()
+            && !s.origin.trim().eq_ignore_ascii_case("unknown")
+            && s.joint_agencies.is_empty()
+            && s.text.chars().nth(240).is_none()
+            && !feed_prose(s).trim().is_empty()
+            && feed_prose(s).trim() != s.title.trim()
+            && checked_url(s).is_some()
+            && !is_correction(s)
+    };
+    // A publisher's own description is useful precisely when it omits a
+    // figure or uses different language. Never treat it as confirmation.
+    let original = public(lead).then_some(lead);
+    let figures = numbers(&check.fact);
+    let matching = event
+        .sources
+        .iter()
+        .filter(|s| public(s))
+        .filter(|s| {
+            if figures.is_empty() {
+                return s.id == lead.id;
+            }
+            let present = numbers(feed_prose(s));
+            figures.iter().all(|n| present.contains(n))
+                && (s.id == lead.id
+                    || key(&check.fact).intersection(&key(feed_prose(s))).count() >= 2)
+        })
+        .min_by_key(|s| (s.id != lead.id, &s.id));
+    if matching.is_none()
+        && let [n] = figures.as_slice()
+        && !event
+            .sources
+            .iter()
+            .any(|s| public(s) && numbers(feed_prose(s)).contains(n))
+        && let Some(other) = related_count(event, events, lead, n, public, lang)
+    {
+        return Some(other);
+    }
+    if matching.is_none() && original.is_none() {
+        return context::related(event, events, lead, public);
+    }
+    matching.or(original).map(|s| Excerpt {
+        source: s.id.clone(),
+        passage: feed_prose(s).into(),
+        reason: String::new(),
+    })
+}
+
+fn related_count(
+    event: &Event,
+    events: &[Event],
+    lead: &Source,
+    n: &str,
+    public: impl Fn(&Source) -> bool,
+    lang: &str,
+) -> Option<Excerpt> {
+    // A missing number can sometimes be inspected in a separate dispatch
+    // from the same publisher. Require the same qualified count and subject
+    // in the title and prose. Never add that report to the scoring bundle.
+    if n.len() < 2
+        || n.len() == 4 && n.starts_with("20")
+        || negative(&lead.title)
+        || tentative(&lead.title)
+        || lead.title.contains('%')
+        || lead.origin.trim().is_empty()
+        || lead.origin.trim().eq_ignore_ascii_case("unknown")
+        || !lead.joint_agencies.is_empty()
+    {
+        return None;
+    }
+    let counts = quantities(&lead.title);
+    let words = key(&lead.title);
+    let overlaps = |text: &str| words.intersection(&key(text)).count();
+    // Two place names and a quantity alone could confuse aid shipments with people.
+    let subject = |s: &str| {
+        s.split(|c: char| !c.is_alphanumeric())
+            .skip_while(|word| *word != n)
+            .nth(1)
+            .map(str::to_lowercase)
+    };
+    let noun = subject(&lead.title)?;
+    if noun.chars().count() < 4 {
+        return None;
+    }
+    let same_subject = |p: &str| {
+        p.split(|c: char| !c.is_alphanumeric())
+            .any(|w| w.to_lowercase().trim_end_matches('s') == noun.trim_end_matches('s'))
+    };
+    let other = events
+        .iter()
+        .filter(|e| e.id != event.id && e.date == event.date)
+        .filter(|e| {
+            !matches!((&e.episode, &event.episode),
+            (Some(a), Some(b)) if a.key == b.key && a.step != b.step)
+        })
+        .flat_map(|e| &e.sources)
+        .filter(|s| s.outlet == lead.outlet && s.origin == lead.origin && s.url != lead.url)
+        .filter(|s| s.text.contains(n) && public(s) && !feed_prose(s).ends_with('…'))
+        .filter(|s| !event.sources.iter().any(|row| row.id == s.id))
+        .filter(|s| {
+            [&s.title, &s.text].into_iter().all(|text| {
+                !negative(text) && !tentative(text) && !text.contains('%') && !text.ends_with('?')
+            })
+        })
+        .filter(|s| {
+            subject(&s.title).as_ref() == Some(&noun)
+                && quantities(&s.title).contains(&counts[0])
+                && overlaps(&s.title) >= 3
+        })
+        .filter(|s| {
+            sentences(feed_prose(s))
+                .any(|p| quantities(p) == counts && same_subject(p) && overlaps(p) >= 2)
+        })
+        .min_by_key(|s| &s.id)?;
+    let reason = match lang {
+        "it" => {
+            "La stessa testata riporta la cifra in un altro articolo. Il resto del titolo rimane da verificare."
+        }
+        "de" => {
+            "Ein weiterer Bericht desselben Mediums nennt die Zahl. Der Rest der Schlagzeile bleibt ungeprüft."
+        }
+        "es" => {
+            "Otra noticia del mismo medio menciona la cifra. El resto del titular sigue sin verificarse."
+        }
+        "fr" => {
+            "Un autre article du même média mentionne ce chiffre. Le reste du titre reste à vérifier."
+        }
+        _ => {
+            "Another report from the same outlet mentions the figure. The rest of the headline remains unverified."
+        }
+    };
+    Some(Excerpt {
+        source: other.id.clone(),
+        passage: feed_prose(other).into(),
+        reason: reason.into(),
+    })
+}
+
+pub(crate) fn headline_check(event: &Event, sources: &[&Source], lang: &str) -> Check {
+    let mut check = feed_check(&event.title, sources);
+    if check.status != "unknown" {
+        return check;
+    }
+    let corrected = sources.iter().any(|s| is_correction(s));
+    if !corrected
+        && check.proofs.is_empty()
+        && let Some(claim) = first_claim(&event.title)
+    {
+        let part = feed_check(claim, sources);
+        if part.status != "unknown" {
+            return part;
+        }
+    }
+    let eligible: Vec<_> = sources
+        .iter()
+        .filter(|s| {
+            readable(s)
+                && !feed_prose(s).is_empty()
+                && checked_url(s).is_some()
+                && !s.origin.trim().is_empty()
+                && !s.origin.trim().eq_ignore_ascii_case("unknown")
+                && s.joint_agencies.is_empty()
+        })
+        .collect();
+    let index = match lang {
+        "it" => 1,
+        "es" => 2,
+        "fr" => 3,
+        "de" => 4,
+        _ => 0,
+    };
+    if !corrected
+        && check.proofs.is_empty()
+        && let Some(other) = comparison(event, sources, lang, |_| false)
+    {
+        check.comparison.clone_from(&other.id);
+    }
+    let figures = numbers(&event.title);
+    let absent = figures.len() == 1
+        && eligible
+            .iter()
+            .all(|s| !numbers(feed_prose(s)).contains(&figures[0]));
+    let bound_differs = || {
+        if figures.len() != 1 {
+            return false;
+        }
+        let expected = quantities(&event.title)[0];
+        let mut found = false;
+        for s in &eligible {
+            for q in quantities(feed_prose(s)) {
+                if q == expected {
+                    return false;
+                }
+                found |= q.0 == expected.0;
+            }
+        }
+        found
+    };
+    check.gap = "partial".into();
+    let reason = if corrected || check.proofs.iter().any(|p| p.basis == "opposed") {
+        check.gap = "review".into();
+        [
+            "A correction or a conflicting account needs review.",
+            "Occorre verificare una rettifica o una versione discordante.",
+            "Hay una rectificación o una versión distinta que revisar.",
+            "Une correction ou une version divergente reste à examiner.",
+            "Eine Korrektur oder ein Widerspruch muss geprüft werden.",
+        ]
+    } else if tentative(&event.title) || event.title.ends_with('?') {
+        [
+            "The headline poses a question or describes an uncertain outcome.",
+            "Il titolo pone una domanda o descrive un esito incerto.",
+            "El titular contiene una pregunta o un resultado incierto.",
+            "Le titre pose une question ou évoque une issue incertaine.",
+            "Die Überschrift stellt eine Frage oder nennt einen ungewissen Ausgang.",
+        ]
+    } else if is_act(&event.title) {
+        [
+            "This decision needs a matching official record.",
+            "Serve un atto ufficiale che confermi la decisione.",
+            "La decisión requiere un documento oficial que la confirme.",
+            "Il faut un document officiel confirmant la décision.",
+            "Für diesen Beschluss ist ein amtlicher Beleg erforderlich.",
+        ]
+    } else if eligible.is_empty() {
+        check.gap = "missing".into();
+        [
+            "No attributable excerpt is available to check this headline.",
+            "Nessun estratto attribuibile disponibile per verificare il titolo.",
+            "No hay un extracto con atribución para comprobar el titular.",
+            "Aucun extrait attribuable pour vérifier ce titre.",
+            "Kein zuordenbarer Textauszug zur Prüfung der Überschrift verfügbar.",
+        ]
+    } else if !event.display_lang.is_empty()
+        && eligible.iter().all(|s| s.lang != event.display_lang)
+    {
+        [
+            "The available excerpts are in other languages. The translation alone cannot support a score.",
+            "Gli estratti sono in altre lingue. La sola traduzione non basta per un punteggio.",
+            "Los extractos están en otros idiomas. La traducción sola no permite puntuar.",
+            "Les extraits sont dans d’autres langues. La traduction seule ne suffit pas pour donner une note.",
+            "Die Auszüge sind in anderen Sprachen. Die Übersetzung allein reicht für eine Bewertung nicht aus.",
+        ]
+    } else if absent {
+        check.gap = "figure".into();
+        [
+            "The available excerpts do not mention the figure {n} in the headline.",
+            "Gli estratti disponibili non riportano la cifra {n} del titolo.",
+            "Los extractos disponibles no mencionan la cifra {n} del titular.",
+            "Les extraits disponibles ne mentionnent pas le chiffre {n} du titre.",
+            "Die verfügbaren Auszüge nennen die Zahl {n} aus der Überschrift nicht.",
+        ]
+    } else if bound_differs() {
+        check.gap = "qualification".into();
+        [
+            "The headline and the excerpts differ on whether {n} is an exact figure, a limit or an estimate.",
+            "Gli estratti qualificano {n} in modo diverso dal titolo. La quantità o la durata può variare.",
+            "Los extractos matizan la cifra {n} de forma distinta al titular. La cantidad o duración puede variar.",
+            "Les extraits nuancent le chiffre {n} différemment du titre. La quantité ou la durée peut varier.",
+            "Die Auszüge schränken die Zahl {n} anders ein als die Überschrift. Menge oder Dauer können abweichen.",
+        ]
+    } else if eligible
+        .iter()
+        .all(|s| feed_prose(s).trim_end().ends_with('…'))
+    {
+        check.gap = "clipped".into();
+        [
+            "The available excerpts are cut short. The complete claim could not be matched.",
+            "Gli estratti sono troncati e non permettono di riscontrare tutta l’affermazione.",
+            "Los extractos están truncados y no se pudo comprobar toda la afirmación.",
+            "Les extraits sont tronqués. Impossible de vérifier toute l’affirmation.",
+            "Die Auszüge sind gekürzt. Die vollständige Aussage konnte nicht geprüft werden.",
+        ]
+    } else if !figures.is_empty()
+        && eligible
+            .iter()
+            .all(|s| !sentences(feed_prose(s)).any(|p| numbers(p) == figures))
+    {
+        [
+            "No single available passage repeats the figures in this headline in the same order.",
+            "Nessun passaggio riporta le cifre del titolo nello stesso ordine.",
+            "Ningún pasaje contiene las cifras del titular en el mismo orden.",
+            "Aucun passage ne reprend les chiffres du titre dans le même ordre.",
+            "Keine Passage enthält die Zahlen der Überschrift in derselben Reihenfolge.",
+        ]
+    } else {
+        [
+            "No eligible passage matched the full claim. Other coverage may describe only part of it.",
+            "Nessun passaggio idoneo riscontra l’intera affermazione. Altre fonti possono trattarne solo una parte.",
+            "Ningún pasaje válido respalda toda la afirmación. Otras fuentes pueden cubrir solo una parte.",
+            "Aucun passage admissible ne correspond à toute l’affirmation. Certains articles peuvent n’en couvrir qu’une partie.",
+            "Keine geeignete Passage deckt die ganze Aussage ab. Andere Berichte können nur einen Teil behandeln.",
+        ]
+    };
+    check.reason = reason[index].replace("{n}", figures.first().copied().unwrap_or_default());
+    check
+}
+
+// Only symmetric actions can move the two parties together like this.
+// The count must describe the people released, never a duration, a proposed
+// exchange, or a subtotal attributed to one party.
+fn exchange(fact: &str, passage: &str) -> bool {
+    let Some((parties, object)) = fact.split_once(" exchange ") else {
+        return false;
+    };
+    let Some(count) = object.strip_suffix(" prisoners") else {
+        return false;
+    };
+    if !parties.contains(" and ") || count.parse::<u32>().is_err() {
+        return false;
+    }
+    let Some(action) = passage.strip_prefix(parties).and_then(|s| {
+        s.strip_prefix(" have completed ")
+            .or_else(|| s.strip_prefix(" completed "))
+    }) else {
+        return false;
+    };
+    let Some((kind, release)) = action.split_once(", with ") else {
+        return false;
+    };
+    if !matches!(
+        kind,
+        "a prisoner exchange"
+            | "a prisoner-of-war exchange"
+            | "a major prisoner exchange"
+            | "a major prisoner-of-war exchange"
+    ) {
+        return false;
+    }
+    let Some(rest) = release.strip_prefix(count) else {
+        return false;
+    };
+    let Some(when) = [
+        " servicemen released",
+        " prisoners released",
+        " people released",
+        " soldiers released",
+    ]
+    .iter()
+    .find_map(|noun| rest.strip_prefix(noun)) else {
+        return false;
+    };
+    let when = when.trim_end_matches('.');
+    when.is_empty()
+        || matches!(
+            when.split_whitespace().collect::<Vec<_>>().as_slice(),
+            [
+                "over" | "in",
+                "two" | "three" | "four" | "five" | "six" | "seven",
+                "days"
+            ]
+        )
+}
+
+// Search other visible dispatches only after the regular check abstains.
+// A headline match is a retrieval hint. Require an affirmative sentence
+// from a separate report, and run all normal attribution and scoring rules.
+pub(crate) fn additional(
+    event: &Event,
+    events: &[Event],
+    fact: &str,
+    lang: &str,
+    old: &Check,
+) -> Option<Check> {
+    if old.status != "unknown"
+        || !old.proofs.is_empty()
+        || old.gap == "review"
+        || event.sources.iter().any(is_correction)
+        || negative(fact)
+        || tentative(fact)
+        || correction(fact)
+        || fact.contains(['?', '…', '“', '”', '"'])
+        || is_act(fact)
+    {
+        return None;
+    }
+    let lead = event.sources.iter().find(|s| {
+        s.title == event.title
+            && s.lang == lang
+            && crate::research::searchable(s)
+            && !s.retrospective
+            && checked_url(s).is_some()
+    })?;
+    let narrowed = fact != event.title;
+    let completion =
+        (!narrowed && !lead.update_only && !lead.clipped_title && lead.date == event.date)
+            .then(|| completion::Exchange::parse(fact, lang))
+            .flatten();
+    let words = key(fact);
+    if words.len() < 3 {
+        return None;
+    }
+    let mut candidates = events.iter()
+        .filter(|e| e.id != event.id && e.date == event.date)
+        .filter(|e| {
+            !matches!((&e.episode,&event.episode),(Some(a),Some(b)) if a.key==b.key && a.step!=b.step)
+        })
+        .flat_map(|e| &e.sources)
+        .filter(|s| s.date==event.date && !s.id.is_empty() && s.url!=lead.url)
+        .filter(|s| {
+            if completion.as_ref().is_some_and(|action| action.candidate(lead,s)) {
+                true
+            } else if s.lang!=lang {
+                false
+            } else if narrowed {
+                old.excerpt.as_ref().is_some_and(|x| x.source==s.id && !x.reason.is_empty())
+            } else {
+                s.text.contains(fact) && words.intersection(&key(&s.title)).count()>=3
+            }
+        })
+        .filter(|s| !s.retrospective && !s.update_only && !s.clipped_title && s.joint_agencies.is_empty())
+        .filter(|s| !event.sources.iter().any(|r| r.id==s.id || r.url==s.url))
+        .filter(|s| readable(s) && checked_url(s).is_some() && !s.origin.trim().is_empty()
+            && !s.origin.trim().eq_ignore_ascii_case("unknown"))
+        .collect::<Vec<_>>();
+    candidates.sort_by_key(|s| &s.id);
+    for s in &candidates {
+        if is_correction(s) || negative(&s.text) || negative(&s.title) {
+            return None;
+        }
+    }
+    for source in candidates {
+        let text = feed_prose(source);
+        if tentative(&source.title)
+            || tentative(text)
+            || text != source.text
+            || text.chars().count() > 240
+            || text.ends_with('…')
+            || text.trim() == source.title.trim()
+            || text.trim_end_matches('.') == fact
+        {
+            continue;
+        }
+        let completed = completion
+            .as_ref()
+            .is_some_and(|action| action.candidate(lead, source) && action.confirmed(source));
+        let equivalent =
+            |p: &str| (lang == "en" && narrowed && exchange(fact, p)) || completed && p == text;
+        if !sentences(text).any(|p| {
+            if narrowed || completed {
+                equivalent(p)
+            } else if source.lang == lang {
+                // Only accept the complete assertion with a trailing attribution,
+                // never a mere prefix ("... if approved", "... in a simulation").
+                p.strip_prefix(fact).is_some_and(|tail| {
+                    [
+                        ", according to ",
+                        ", selon ",
+                        ", secondo ",
+                        ", según ",
+                        ", laut ",
+                    ]
+                    .iter()
+                    .any(|a| tail.starts_with(a))
+                        && !tail.contains(['?', ';'])
+                })
+            } else {
+                false
+            }
+        }) {
+            continue;
+        }
+        let mut check = feed_check_with(fact, &[source], equivalent);
+        if check.status != "scored" || check.proofs.len() != 1 {
+            continue;
+        }
+        check.excerpt = Some(Excerpt {
+            source: source.id.clone(),
+            passage: text.into(),
+            reason: String::new(),
+        });
+        return Some(check);
+    }
+    None
+}
+
 /// The feed uses an explicit second revision. Keep cached article checks on
 /// their original four-point scale. Only score attributable supporting prose.
 pub(crate) fn feed_check(fact: &str, sources: &[&Source]) -> Check {
+    feed_check_with(fact, sources, |_| false)
+}
+
+fn feed_check_with(fact: &str, sources: &[&Source], equivalent: impl Fn(&str) -> bool) -> Check {
     let rows: Vec<_> = sources
         .iter()
         .filter(|s| {
@@ -513,9 +1261,9 @@ pub(crate) fn feed_check(fact: &str, sources: &[&Source]) -> Check {
                 && !s.origin.eq_ignore_ascii_case("unknown")
                 && s.joint_agencies.is_empty()
         })
-        .map(|&s| (s, s.text.as_str()))
+        .map(|&s| (s, feed_prose(s)))
         .collect();
-    let mut check = classify(fact, &rows, String::new());
+    let mut check = classify_with(fact, &rows, String::new(), equivalent);
     check.revision = 2;
     // The evidence date stays stable across requests for an unchanged edition.
     check.checked_at = sources
@@ -606,6 +1354,161 @@ mod tests {
     fn news_alone_cannot_document_an_act() {
         let fact = "La BCE ha tagliato i tassi di interesse.";
         assert_eq!(judge(fact, &[report("desk", fact)]).status, "unknown");
+    }
+
+    #[test]
+    fn recurring_footer_cannot_upgrade_a_card() {
+        let fact = "Council approves restoration plan";
+        let mut s = report(
+            "local",
+            "First sentence. The council approved the restoration plan.",
+        );
+        s.editorial_end = Some("First sentence. ".len());
+        assert_eq!(feed_prose(&s), "First sentence.");
+        assert_eq!(feed_check(fact, &[&s]).level, None);
+    }
+
+    #[test]
+    fn a_repeated_rss_title_cannot_verify_itself() {
+        let title = "Council approves restoration plan";
+        for (prefix, suffix) in [
+            ("The post", "appeared first on Journal."),
+            ("L’articolo", "proviene da Diario."),
+        ] {
+            let mut s = report(
+                "feed",
+                &format!("Only background. {prefix} {title} {suffix}"),
+            );
+            s.title = title.into();
+            assert_eq!(feed_prose(&s), "Only background.");
+            assert_eq!(feed_check(title, &[&s]).level, None);
+            s.text =
+                format!("The council approved the restoration plan. {prefix} {title} {suffix}");
+            let check = feed_check(title, &[&s]);
+            assert_eq!(check.level, Some(1));
+            assert!(!check.proofs[0].translated);
+        }
+    }
+
+    #[test]
+    fn limits_estimates_and_exact_counts_are_not_interchangeable() {
+        assert_eq!(
+            quantities("at least 12 and up to 20"),
+            quantities("almeno 12 e fino a 20")
+        );
+        assert_ne!(
+            quantities("at least 12 and up to 20"),
+            quantities("up to 12 and at least 20")
+        );
+        assert_eq!(quantities("recover 14"), quantities("14"));
+        let e = Event {
+            title: "Council approves rail project for 12 years".into(),
+            ..Default::default()
+        };
+        for bound in ["at least", "up to", "more than", "around"] {
+            let s = report(
+                "rail",
+                &format!("Council approves rail project for {bound} 12 years."),
+            );
+            let check = headline_check(&e, &[&s], "en");
+            assert!(check.level.is_none());
+            assert!(check.reason.contains("whether 12"));
+        }
+        assert_eq!(
+            headline_check(
+                &e,
+                &[&report(
+                    "rail",
+                    "The council approved the rail project for 12 years."
+                )],
+                "en"
+            )
+            .level,
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn another_headline_is_for_comparison_only() {
+        let mut a = report("first", "Inspections continue on the northern line.");
+        a.title = "Rail authority closes 14 mountain stations".into();
+        let mut b = report("other", "Inspectors review safety of the line.");
+        b.title = "Closures hit rail network in the north".into();
+        let mut event = Event {
+            title: a.title.clone(),
+            sources: vec![a.clone(), b.clone()],
+            ..Default::default()
+        };
+        let check = headline_check(&event, &[&a, &b], "en");
+        assert_eq!(check.comparison, b.id);
+        assert!(check.reason.contains("14"));
+        assert_eq!(check.level, None);
+        assert!(check.proofs.is_empty());
+        assert!(headline_check(&event, &[&a], "en").comparison.is_empty());
+        for hidden in [
+            Source {
+                local_only: true,
+                ..b.clone()
+            },
+            Source {
+                url: a.url.clone(),
+                ..b.clone()
+            },
+            Source {
+                origin: a.origin.clone(),
+                ..b.clone()
+            },
+            Source {
+                social: true,
+                ..b.clone()
+            },
+            Source {
+                title: a.title.clone(),
+                ..b.clone()
+            },
+        ] {
+            assert!(
+                headline_check(&event, &[&a, &hidden], "en")
+                    .comparison
+                    .is_empty()
+            );
+        }
+        event.sources.pop();
+        assert!(
+            headline_check(&event, &[&a, &b], "en")
+                .comparison
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn headline_scope_preserves_uncertainty_and_evidence() {
+        let mut e = Event {
+            title: "Council approves river restoration plan. Work starts soon".into(),
+            ..Default::default()
+        };
+        let mut source = report(
+            "nearby",
+            "The council approved the river restoration plan at a public meeting.",
+        );
+        source.lang = "en".into();
+        let check = headline_check(&e, &[&source], "en");
+        assert_eq!(check.fact, "Council approves river restoration plan");
+        assert_eq!(check.level, Some(1));
+        assert_eq!(check.proofs[0].source, source.id);
+        for tail in [
+            "But officials deny it",
+            "Correction issued",
+            "Work starts in 2029",
+            "Could there be a delay?",
+        ] {
+            e.title = format!("Council approves river restoration plan. {tail}");
+            let check = headline_check(&e, &[&source], "en");
+            assert!(check.level.is_none(), "{tail}");
+            assert!(!check.reason.is_empty());
+        }
+        source.local_only = true;
+        assert!(headline_check(&e, &[&source], "en").proofs.is_empty());
     }
     #[test]
     fn recognizes_rephrasing_and_keeps_actions_distinct() {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Web and Android open a short daily edition. Explore follows the same stories through shared topics. The reader keeps unfinished stories first and reopens reports when they change.
+- Expand the reliability index to inspect the original passages, compare differing accounts and see which claim a rating covers. A headline without sufficient evidence stays unrated.
 - Today presents top events and a chronological feed. Expand Event connections to trace developments and reports by origin. Inspect the five-point reliability assessment separately from personal relevance.
 - Reaching the end of the current sheet completes the event as opened. Mark unread reverses completion. Late developments and corrections remain available.
 - Live operators can enable a capped, shared Svincolo event editor. Database migration 2 adds its cache. See [the event feed](docs/event-feed.md).

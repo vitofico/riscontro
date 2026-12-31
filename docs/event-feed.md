@@ -44,7 +44,140 @@ The Rust matcher uses local headline concepts and optional existing vectors. Pla
 
 The matcher recognizes multilingual expressions of the same central bank decision, including equivalent changes in basis points. A different institution, a rate increase instead of a cut, or meeting minutes can separate two similar headlines. Election counts distinguish provisional results, final declarations and recounts. These rules use only the headline and incur no model call.
 
-Today selects up to three events from the leading day with preference for public safety and civic impact and room for distinct topics. The other events are ordered by the first report of their current development. A follow, alert or pinned country can explain personal relevance. Live cards and their sheets open on an unfinished step first, then an unread change, then the latest development. This order also applies after switching to chronological or other explicit sorts. A cached summary of an earlier step stays on that step. The fictional edition keeps its curated lead order. Its seven developments appear under five events. The housing example puts the proposal, vote and Senate review under one card and leaves all ten reports available.
+In the full feed, up to three events from the leading day are highlighted for public safety and civic impact. The other events are ordered by the first report of their current development. A follow, alert or pinned country can explain personal relevance. Live cards and their sheets open on an unfinished step first, then an unread change, then the latest development. This order also applies after switching to chronological or other explicit sorts. A cached summary of an earlier step stays on that step. The fictional edition keeps its curated lead order. Its seven developments appear under five events. The housing example puts the proposal, vote and Senate review under one card and leaves all ten reports available.
+
+## Automatic daily selection
+
+Live editions include an optional `editorial` index alongside the full events.
+It selects up to five leads from the most recent eligible publication day
+(today or yesterday in UTC). The default web and Android front pages use this
+order. A local unfinished episode keeps its place. The complete feed, explicit
+sorts and filters keep their existing ordering. Older servers still work.
+
+The index groups visible episode members, near-identical ungrouped headlines
+and bulletins naming the same storm. It retains source IDs and distinct
+development steps. Newer steps take precedence over reprints. Ranking considers
+public impact, reporting origins, language availability and time of day,
+then discounts repeated desks and publishers. Each lead retains its own
+reliability check. Origins reported for a reading group do not establish
+corroboration of a specific claim. A connection requires a common specific
+topic on the selected leads. The connection list can be empty. A lead with
+no connection inside the five can offer one optional related story from
+the same day. These paths are picked after ranking and never take a slot.
+Both clients resolve each link against visible events when the story opens.
+
+Explore opens the same paths as the edition, starting with a connection
+between leads when one exists. Select a topic to see its stories. The labels
+show each lead's position in the edition and distinguish extra reading. The
+centre picker opens the full topic map. A date or source filter that removes
+either endpoint removes the path. When no paths remain, Explore uses the full
+map. Neither route changes the order of the edition.
+
+Two reports can appear side by side when their reported death tolls differ.
+This requires a shared hazard, matching names, distinct outlets, explicit
+counts and publication times within eight hours. These are comparison links.
+They do not resolve discrepancies or combine the reporting into a single claim.
+
+When at least five leads are available in the requested language, the short
+edition uses only those. The full feed stays multilingual. Ranking gives
+priority to ongoing disruptions and decisions over reactions, retrospective
+pieces and questions. A third hazard or road incident gets a lower priority.
+No reliability score is used to establish newsworthiness.
+
+After selection, `insight.edition` supplies optional daily wording. The
+publisher title and the reading revision stay intact. The editor removes
+known live-blog prefixes, expands headline grammar and moves a count or
+delay into a clearer position. It keeps numeric bounds, attributions and
+uncertainty. Unsupported constructions and quotations keep the original
+wording. The edition section comes from the same topics as Explore.
+
+If a compound report contains a mutual accusation and a completed exchange,
+the editor can put the exchange in the headline and keep the accusations
+as a separate sentence. This requires another visible, dated dispatch with
+explicit prose matching the parties, action and count. The reliability
+panel spells out the scope. It never gives the accusations that score.
+
+The clients keep the original daily selection and move completed leads
+below the remaining ones. Opening an unread lead skips finished entries
+in the next-story sequence. A completed entry remains available to reopen.
+Returning readers can see newly added outlets or context from a previous
+development when the earlier story is still visible and its saved revision
+matches. A shared topic or a difference in reported death tolls cannot
+establish that relationship. Paused history disables this personalization.
+The server receives no additional reading history.
+
+An unrated lead includes an explanation in the reader's language. If the
+headline contains several sentences, the checker can assess a complete
+first claim when later text has no figures or conflicting qualifications.
+The checked wording is visible. A repeated title in an RSS attribution
+footer is excluded from evidence. Missing evidence never counts as zero.
+An exact count, a lower or upper bound and an estimate are checked separately.
+An unrated headline can include a second publisher's wording from the same
+event. The client looks up the source by ID and keeps it separate from proofs.
+The collapsed row can distinguish a partial passage, a short excerpt, a
+missing figure, differing qualifications or differing tolls. Expanding it
+keeps the unrated state explicit.
+
+When the lead has no public excerpt, a separate source in the event can
+supply context. A hazard report outside the event must be the only qualifying
+match, in the same language and day, within eight hours, with the same
+hazard and matching names. A differing estimate remains unverified.
+
+An ungraded comparison may include `comparison_passage`. It belongs to
+`difference` when present, otherwise to `comparison`. The clients show
+the passage only while that visible source still has exactly that text.
+A shared number must refer to the same quantity and role, including
+whether a prisoner count is per side. These comparisons never raise a grade.
+
+For an unqualified headline reporting a completed prisoner exchange,
+the checker can also use an original English dispatch in the visible feed.
+It requires the same pair of named countries, a dated release within
+eight hours and explicit completion in prose. This rule cannot verify
+a specific round or a per-side total. A single report earns at most 1/5
+under this rule. The original wording and source language remain visible.
+
+For a reproducible offline replay, export the following query results in one
+read-only transaction using the live schema and unaligned, tuples-only output.
+The first line records the clock and publication date. Each remaining line is
+one published event. Treat this input as private and keep it outside version
+control.
+
+```sql
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SELECT json_build_object('captured',now(),'refresh',max(verified_at)) FROM publication;
+SELECT evidence FROM reports WHERE lang='en'
+  AND EXISTS (SELECT 1 FROM publication WHERE verified_at>now()-interval '24 hours')
+  AND EXISTS (SELECT 1 FROM articles WHERE seen_at>now()-interval '24 hours'
+              AND data->>'social' IS DISTINCT FROM 'true')
+ORDER BY position,id;
+COMMIT;
+```
+
+```sh
+cargo run --locked -- editorial-replay en /path/to/snapshot.jsonl > /tmp/edition.json
+python3 scripts/editorial_preview.py /tmp/edition.json > /tmp/edition.html
+```
+
+Replay uses the configured catalogue, no personal exclusions, and original
+headlines. It runs the same grouping, claim checks and selection function
+without a database connection, model calls, shared briefs or translation
+service. This can yield several languages in a thin edition. The Italian readability filter
+still applies. Preview renders the selected lead IDs in order, with no
+replacement stories, scoring or rewriting.
+
+To compare changes, replay the same private snapshot with both builds.
+Keep the JSON files separate and use descriptive filenames. Run
+`python3 scripts/editorial_compare.py original.json revised.json > comparison.html`.
+The report checks capture metadata and rejects overlapping coverage, broken
+links and repeated optional targets. It preserves headline order and counts
+links between leads separately from optional paths. Inspect the actual pairs
+for relevance. Counts alone cannot establish that two stories belong together.
+
+Freeze the chosen build before reading the next publication. Check that the
+publication timestamp advanced and compare the input IDs to measure overlap.
+Replay both builds on that new snapshot and generate a separate comparison.
+Repeat the revised replay and check that its output is byte-identical.
+Use fictional fixtures for committed regression tests.
 
 ## Quiet reading and catch-up
 
@@ -76,6 +209,10 @@ The feed checks the central claim against eligible passages after source selecti
 | 5/5 | An on-site account and an independent check of relevant records |
 
 This is a conservative language-dependent heuristic. A translation can remain unrated when the original cannot be matched. The fictional edition uses its reviewed agreement claims. Earlier generated readings retain their own four-level checks. The model writing a brief cannot assign the score.
+
+The local checker can read the longer public excerpt already collected for eligible Pressenza and Global Voices reports. Cards, translations and generated briefs keep their short previews. The replay field `extendedReports` counts distinct visible reports for which the checker had more text.
+
+For an unrated daily lead, **Source excerpt** lets readers inspect the publisher’s wording. If a number is missing, a separate same-day report from the same outlet may supply context when the count, qualifier and subject match. This lookup adds no reporting origin or grade. A separate check can credit a full claim in that day’s visible coverage only when an eligible passage satisfies the evidence rules. The clients withhold an external score if its proof disappears or the source text changes. The offline replay includes the referenced previews in `previews`, original titles in `title`, and the optional presentation in `reading`.
 
 ## Shared editor for live operators
 

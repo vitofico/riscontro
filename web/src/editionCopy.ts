@@ -1,6 +1,12 @@
 import type { Language } from "./data";
 
 const labels = {
+  mapLead: ["Story","Notizia","Noticia","Article","Beitrag"],
+  mapExtra: ["Related","Correlata","Relacionada","À lire aussi","Zum Thema"],
+  readEdition: ["Read the edition","Leggi l’edizione","Leer la edición","Lire l’édition","Ausgabe lesen"],
+  sections: ["More","Altro","Más","Plus","Mehr"],
+  allStories: ["All stories","Tutte le notizie","Todas las noticias","Tous les articles","Alle Beiträge"],
+  editionEnd: ["End of today’s selection","Fine della selezione di oggi","Fin de la selección de hoy","Fin de la sélection du jour","Ende der heutigen Auswahl"],
   quiet: ["Quiet reading","Lettura tranquilla","Lectura tranquila","Lecture au calme","In Ruhe lesen"],
   sinceRead: ["Since you last read","Dall’ultima lettura","Desde tu última lectura","Depuis votre dernière lecture","Seit deiner letzten Lektüre"],
   caught: ["You’re caught up","Sei in pari","Estás al día","Vous êtes à jour","Du bist auf dem Laufenden"],

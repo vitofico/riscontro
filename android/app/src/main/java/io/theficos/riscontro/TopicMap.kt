@@ -15,7 +15,28 @@ internal data class TopicNode(val key: String, val label: String, val count: Int
 internal data class TopicMap(val topic: String, val from: String, val rows: List<Story>, val total: Int,
     val nodes: List<TopicNode>, val page: Int, val pages: Int)
 
-internal class TopicIndex(stories: List<Story>, requestedDay: String) {
+internal const val EDITION_TOPIC = "@edition"
+
+internal data class EditionPath(val a: Story, val b: Story, val topic: String)
+
+internal fun editionPaths(stories: List<Story>, plan: EditorialEdition?): List<EditionPath> {
+    if (plan == null) return emptyList()
+    val visible = stories.associateBy { it.id }
+    val leads = plan.items.map { it.lead }.toSet()
+    val direct = plan.connections.filter { it.from in leads && it.to in leads }
+    val optional = plan.items.mapNotNull { item ->
+        item.related?.takeIf { it.from == item.lead && it.to !in leads }
+    }
+    return (direct + optional).mapNotNull { edge ->
+        val a = visible[edge.from] ?: return@mapNotNull null
+        val b = visible[edge.to] ?: return@mapNotNull null
+        if (a.id == b.id || edge.topic.isBlank() || b.id in a.timeline || a.id in b.timeline ||
+            a.episode != null && a.episode.key == b.episode?.key) return@mapNotNull null
+        EditionPath(a, b, edge.topic)
+    }
+}
+
+internal class TopicIndex(stories: List<Story>, requestedDay: String, plan: EditorialEdition? = null) {
     val days = stories.map { it.date }.filter(String::isNotBlank).distinct().sortedDescending()
     val day = requestedDay.takeIf { it in days }.orEmpty()
     val labels = mutableMapOf<String, String>()
@@ -33,6 +54,12 @@ internal class TopicIndex(stories: List<Story>, requestedDay: String) {
         val event = story.episode?.key?.takeIf(String::isNotEmpty)?.let { "e:$it" } ?: "s:${story.id}"
         Entry(story, keys, story.developmentTime(), event)
     }.sortedWith(compareByDescending<Entry> { it.time }.thenBy { it.story.id })
+    private val paths = editionPaths(entries.map { it.story }, plan).groupBy { it.topic }.mapValues { (_, edges) ->
+        edges.flatMap { listOf(it.a, it.b) }.distinctBy { it.id }
+    }
+    val hasEdition = paths.isNotEmpty()
+    val editionDay = plan?.day
+    val positions = plan?.items?.mapIndexed { i,item -> item.lead to i+1 }?.toMap().orEmpty()
     private val start = run {
         val linked = mutableMapOf<String, MutableSet<String>>()
         for (entry in entries) if (entry.keys.size > 1) for (key in entry.keys)
@@ -42,6 +69,14 @@ internal class TopicIndex(stories: List<Story>, requestedDay: String) {
 
     // Only the same report can establish an edge. Then count each event once.
     fun select(selection: MapSelection): TopicMap {
+        if (hasEdition && (selection.topic == null || selection.topic == EDITION_TOPIC)) {
+            val pages = (paths.size + 3) / 4
+            val page = selection.page % pages
+            val nodes = paths.entries.drop(page * 4).take(4).map { (key, rows) -> TopicNode(key, key, rows.size) }
+            val from = nodes.find { it.key == selection.from }?.key ?: nodes.first().key
+            val rows = paths.getValue(from)
+            return TopicMap(EDITION_TOPIC, from, rows, rows.size, nodes, page, pages)
+        }
         val topic = selection.topic?.takeIf { it.isEmpty() || it in labels } ?: start
         val all = mutableMapOf<String, Story>()
         val peers = mutableMapOf<String, MutableMap<String, Story>>()

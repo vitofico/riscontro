@@ -150,7 +150,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                         val enabled = !loading && !screen.busy
                         val match = state.result
                         if (match == null && !secondary) {
-                            Button({ search(story.id, oneTap) }, Modifier.weight(1f), enabled = enabled) {
+                            OutlinedButton({ search(story.id, oneTap) }, Modifier.weight(1f), enabled = enabled) {
                                 Text(title + " · " + tr(if (oneTap) R.string.one_cost else R.string.one_online))
                             }
                         } else {

@@ -185,6 +185,9 @@
   margin: 0;
   width: auto;
 }
+.reader-list li:has(.verification[open] .check-excerpt) .card-excerpt {
+  -webkit-line-clamp: unset;
+}
 .card-excerpt {
   display: -webkit-box;
   -webkit-line-clamp: 3;

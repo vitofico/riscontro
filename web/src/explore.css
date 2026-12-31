@@ -36,6 +36,8 @@
 .map-story {width:100%;padding-block:1rem;text-align:start;justify-content:space-between;gap:1rem;border-top:1px solid var(--rule)}
 .map-story strong {margin:.3rem 0 0;font:600 calc(1.3rem * var(--reading-scale))/1.18 var(--reading-face)}
 .map-story svg {color:var(--green)}
+.map-story small b {display:inline-block;margin-inline-end:.6rem;padding:.1rem .45rem;border-radius:.35rem;color:var(--green);background:var(--mint);font-variant-numeric:tabular-nums}
+.map-node[aria-pressed=true] {box-shadow:inset 0 0 0 1px var(--green)}
 .map-story:hover strong,.map-controls button:hover,.map-caption button:hover {text-decoration:underline;text-underline-offset:.18em}
 @media (max-width:800px) {
   .topic-map {margin-block-start:1rem}

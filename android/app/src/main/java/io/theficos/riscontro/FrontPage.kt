@@ -73,9 +73,67 @@ internal fun Snapshot.readingState(story: Story): ReadingState {
     }
 }
 
-internal data class FrontPage(val stories: List<Story>, val total: Int, val unread: Int, val resume: Story?, val coverage: Map<String,Coverage> = emptyMap(), val featured: Int = 0)
+internal fun Story.catchUp(events: List<Story>, profile: Profile): Pair<Int?, String>? {
+    if (profile.paused) return null
+    val reading = insight?.edition ?: return null
+    val cursor = lastCursor(profile)
+    if (cursor != null) {
+        if (cursor.version == readingVersion || cursor.ids.size >= 32) return null
+        val added = sources.filter { it.aiEligible && !it.context_only && it.id !in cursor.ids }
+        return if (added.isEmpty()) null else R.string.desk_gap_added to added.map { it.outlet }.distinct().joinToString()
+    }
+    if (reading.previous.isEmpty()) return null
+    val earlier = events.find { it.id == reading.previous } ?: return null
+    if (earlier.lastCursor(profile)?.version != earlier.readingVersion) return null
+    return if (reading.detail.isNotBlank()) R.string.desk_in_report to reading.detail else R.string.desk_gap_previous to earlier.title
+}
 
-internal fun Snapshot.frontPage(base: List<Story>, filters: Refinements, dismissed: Set<String>): FrontPage {
+private const val FRONT_PAGE_SIZE = 5
+
+internal fun Edition.topicLinks(story: Story): List<Pair<String,Story>> {
+    val plan = editorial ?: return emptyList()
+    if (plan.items.none { it.lead == story.id }) return emptyList()
+    return editionPaths(events, plan).mapNotNull { (a,b,topic) ->
+        val target = when (story.id) {
+            a.id -> b
+            b.id -> a
+            else -> return@mapNotNull null
+        }
+        if (target.id in story.timeline ||
+            target.episode != null && target.episode.key == story.episode?.key) return@mapNotNull null
+        topic to target
+    }
+}
+
+internal data class FrontPage(
+    val stories: List<Story>, val total: Int, val unread: Int, val resume: Story?,
+    val coverage: Map<String,Coverage> = emptyMap(), val featured: Int = 0,
+    val limited: Boolean = false, val editorial: EditorialEdition? = null,
+    val remainingIds: Set<String>? = null
+) {
+    // Select before checking read status, so finishing the fifth story does not refill Today.
+    val visible = if (!limited) stories else if (editorial == null || editorial.items.isEmpty()) {
+        stories.take(FRONT_PAGE_SIZE)
+    } else {
+        // Respect local removals and any unfinished step in the same episode.
+        val index = stories.associateBy { it.id }.toMutableMap()
+        for (story in stories) {
+            coverage[story.episode?.key]?.members?.forEach { index[it.id] = story }
+        }
+        editorial.items.take(FRONT_PAGE_SIZE).mapNotNull { index[it.lead] }
+            .distinctBy { it.id }.ifEmpty { stories.take(FRONT_PAGE_SIZE) }
+            .sortedBy { remainingIds != null && it.id !in remainingIds }
+    }
+
+    val finishedCount get() = if (remainingIds == null) 0 else visible.count { it.id !in remainingIds }
+
+    fun readingOrder(opened: String): List<String> = visible.filter {
+        it.id == opened || remainingIds == null || it.id in remainingIds
+    }.map { it.id }
+}
+
+internal fun Snapshot.frontPage(base: List<Story>, filters: Refinements, dismissed: Set<String>,
+    expanded: Boolean = false): FrontPage {
     val matches = refineEdition(base, profile, filters.copy(unread = false))
     val coverage = coverageIndex(matches, profile)
     val all = groupStories(matches, coverage, preferLatest = edition?.live == true) { unfinished(it) != null }.filterNot { it.revision in dismissed || coverage[it.episode?.key]?.members?.any { row -> row.revision in dismissed } == true }
@@ -93,7 +151,11 @@ internal fun Snapshot.frontPage(base: List<Story>, filters: Refinements, dismiss
     val (ordered, featured) = if (filters.sort == EditionSort.DEFAULT && !profile.chronological)
         if (edition?.live == false) shown to minOf(3, shown.size)
         else todayRows(shown, coverage) else shown to 0
-    return FrontPage(ordered, all.size, remaining.size, recent?.takeUnless { it.id == ordered.firstOrNull()?.id }, coverage, featured)
+    return FrontPage(ordered, all.size, remaining.size, recent?.takeUnless { it.id == ordered.firstOrNull()?.id },
+        coverage, featured, limited = edition?.live != false && !expanded && filters.count == 0 && ordered.isNotEmpty(),
+        editorial = edition?.editorial?.takeUnless { profile.chronological || multipleFirst },
+        remainingIds = if (edition?.editorial == null || profile.paused || profile.chronological ||
+            multipleFirst || expanded || filters.count != 0) null else remaining.mapTo(hashSetOf()) { it.id })
 }
 
 @Composable
@@ -115,7 +177,15 @@ internal fun UpdateMasthead(screen: Screen, filters: Refinements, dismissed: Set
 @Composable
 internal fun FeedControls(page: FrontPage, filters: Refinements, open: Boolean, toggle: () -> Unit, change: (Refinements) -> Unit) {
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        if (page.total == page.unread && !filters.unread) {
+        val daily = page.limited && page.editorial != null && !open
+        if (daily && page.finishedCount > 0) {
+            val label = if (page.finishedCount == page.visible.size)
+                EditionLabels(LocalReaderResources.current.configuration.locales[0].language)("caught")
+            else tr(R.string.refine_read) + " · " + page.finishedCount + " / " + page.visible.size
+            Text(label, Modifier.align(Alignment.CenterVertically).padding(horizontal = 4.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.titleMedium)
+        } else if (daily || page.total == page.unread && !filters.unread) {
             // On a first visit there is no reason to choose between two identical lists.
             val locale = LocalReaderResources.current.configuration.locales[0]
             val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, "EEEEMMMMd")
@@ -124,8 +194,12 @@ internal fun FeedControls(page: FrontPage, filters: Refinements, open: Boolean, 
                 color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium)
         } else Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (unread in listOf(false, true)) {
-                val label = tr(if (unread) R.string.refine_unread else R.string.feed_all)
-                val count = if (unread) page.unread else page.total
+                val label = tr(when {
+                    unread -> R.string.refine_unread
+                    page.visible.size < page.total -> R.string.edition
+                    else -> R.string.feed_all
+                })
+                val count = if (unread) page.unread else if (page.limited) page.visible.size else page.total
                 val selected = unread == filters.unread
                 val colors = MaterialTheme.colorScheme
                 Box(Modifier.heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton) {
@@ -140,7 +214,7 @@ internal fun FeedControls(page: FrontPage, filters: Refinements, open: Boolean, 
                 }
             }
         }
-        val description = tr(R.string.refine_edition) + " · " + tr(R.string.refine_results) + " " + page.stories.size
+        val description = tr(R.string.refine_edition) + " · " + tr(R.string.refine_results) + " " + (if (daily) page.visible.size else page.stories.size)
         TextButton(toggle, Modifier.expandedState(open).semantics {
             contentDescription = description
             liveRegion = LiveRegionMode.Polite
@@ -165,7 +239,7 @@ internal fun ContinueStory(story: Story, open: () -> Unit) {
 }
 
 @Composable
-internal fun StoryKicker(story: Story, state: ReadingState) {
+internal fun StoryKicker(story: Story, state: ReadingState, daily: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (state != ReadingState.NEW) {
@@ -180,7 +254,7 @@ internal fun StoryKicker(story: Story, state: ReadingState) {
                     style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
             }
         }
-        Box(Modifier.padding(vertical = 3.dp)) { StoryDateline(story) }
+        Box(Modifier.padding(vertical = 3.dp)) { StoryDateline(story, daily) }
     }
 }
 

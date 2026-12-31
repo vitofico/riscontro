@@ -29,7 +29,8 @@ internal fun todayRows(rows: List<Story>, groups: Map<String,Coverage>): Pair<Li
 
 @Composable
 internal fun InsightLine(story: Story, profile: Profile, members: List<Story>, detail: Boolean,
-    showSummary: Boolean = true, facts: (@Composable () -> Unit)? = null) {
+    showSummary: Boolean = true, events: List<Story> = members, shownText: String? = null,
+    onExpanded: (Boolean) -> Unit = {}, facts: (@Composable () -> Unit)? = null) {
     val insight = story.insight ?: return
     val brief = insight.brief
     val watch = story.match(profile)
@@ -39,11 +40,11 @@ internal fun InsightLine(story: Story, profile: Profile, members: List<Story>, d
         story.country in profile.pins -> tr(R.string.desk_pinned) + " · " + story.country
         else -> null
     }
-    val impact = tr(when (insight.impact) {
-        "safety" -> R.string.desk_safety
-        "policy" -> R.string.desk_policy
-        else -> R.string.desk_other
-    })
+    val impact = when (insight.impact) {
+        "safety" -> tr(R.string.desk_safety)
+        "policy" -> tr(R.string.desk_policy)
+        else -> null
+    }
     val refs = remember(story, members) {
         val key = story.episode?.key
         val reports = if (key == null) story.sources else story.sources +
@@ -57,7 +58,10 @@ internal fun InsightLine(story: Story, profile: Profile, members: List<Story>, d
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             if (detail) brief.sources.mapNotNull { refs[it] }.forEach { OriginalLink(it, byline = true) }
         }
-        VerificationLine(insight.check, refs, if (facts == null) listOfNotNull(impact, personal).joinToString(" · ")
-            else personal, facts)
+        val note = if (facts == null) listOfNotNull(impact, personal).joinToString(" · ").ifBlank { null }
+            else personal
+        VerificationLine(insight.check, refs, note, headline = if (insight.check.fact == story.title) story.title else story.editionHeadline,
+            scoped = !insight.edition?.detail.isNullOrEmpty(), events = events,
+            shownText = shownText, onExpanded = onExpanded, facts = facts)
     }
 }

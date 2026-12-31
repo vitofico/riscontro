@@ -38,7 +38,7 @@ internal fun Snapshot.withQuestion(q:FollowedQuestion, enabled:Boolean):Snapshot
 }
 
 internal fun Story.quietText(): String {
-    val text = insight?.brief?.summary ?: summary.trim().takeIf {
+    val text = insight?.edition?.detail?.takeIf { it.isNotBlank() } ?: insight?.brief?.summary ?: summary.trim().takeIf {
         it.isNotBlank() && summary_kind != "metadata" && summary_kind != "related"
     } ?: sources.find { !it.social && !it.context_only && it.text.isNotBlank() }?.text?.trim().orEmpty()
     return text.takeUnless { it == title.trim() }.orEmpty()
