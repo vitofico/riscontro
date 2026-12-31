@@ -1282,6 +1282,9 @@ function App({ access }: { access: Access }) {
               onClick={() => setPanel(panel === "more" ? null : "more")}>
               <Ellipsis size={21}/><span>{ux("tools")}</span>
             </button>
+            {plan && !daily && (
+              <QuietEntry plan={plan} lang={lang} start={() => startQuiet({key: sessionKey, plan})} />
+            )}
             <div id="story-search" data-active={panel === "search" || !!query} className={"find" + (query ? " has-query" : "")} role="search" aria-label={t("search")}>
               <label>
                 <Search size={16} aria-hidden />
@@ -1568,10 +1571,7 @@ function App({ access }: { access: Access }) {
                   {listLabel}
                 </CollectionHeading>
               </div>
-              {plan && <>
-                <QuietEntry plan={plan} lang={lang} start={()=>startQuiet({key:sessionKey,plan})}/>
-                <Questions {...questionProps}/>
-              </>}
+              {plan && <Questions {...questionProps}/>}
               {scope === "updates" && feed.length > 0 && (
                 <div className="brief-note">
                   <small>
