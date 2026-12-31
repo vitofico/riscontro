@@ -1485,6 +1485,7 @@ fn french_prices(text: String) -> String {
 mod continuity;
 mod matching;
 mod pairing;
+pub(crate) use pairing::headline as headline_terms;
 pub(crate) mod places;
 pub(crate) use pairing::coverage::semantic::suggest as suggest_episodes;
 #[cfg(test)]

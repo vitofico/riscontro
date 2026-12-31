@@ -40,7 +40,7 @@ const country = {
 
 export function QuietArt({area,small=false}:{area:string;small?:boolean}) {
   const shape = area === "IT" || area === "ES" ? country[area] : undefined;
-  return <svg className="quiet-art" viewBox={small ? "12 0 182 100" : "0 0 360 100"} aria-hidden="true">
+  return <svg className="quiet-art" preserveAspectRatio="xMinYMid slice" viewBox={small ? "12 0 182 100" : "0 0 360 100"} aria-hidden="true">
     {landscape.map(([fill,d],i)=><path key={i} fill={fill} d={d}/>)}
     {shape && <>
       <circle cx="278" cy="50" r="44" fill="#FBF2D8"/>

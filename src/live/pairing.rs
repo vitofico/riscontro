@@ -59,7 +59,7 @@ pub(super) fn add_source(group: &mut Vec<Source>, mut item: Source) {
 pub(super) mod coverage;
 mod lexicon;
 
-pub(super) fn headline(title: &str) -> Terms {
+pub(crate) fn headline(title: &str) -> Terms {
     let mut keys = lexicon::tokens(title);
     let lower = title.to_lowercase();
     if lower.contains("madrid")

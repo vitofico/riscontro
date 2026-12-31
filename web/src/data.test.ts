@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  calendarDay, cardDate, date, dateLabel, dateTime, reportingDate, sensitive, storyDate,
+  calendarDay, cardDate, date, dateLabel, dateTime, headlineTime, reportingDate, sensitive, storyDate,
   filterStories, elapsedUpdates,
   timeline,
   originCount,
@@ -127,6 +127,9 @@ it("shows the hour only for a report published today", () => {
     timeline: [], claims: [], sources: [source] } as Story;
   const card = (sources: object[], when = now) => cardDate({ ...story, sources: sources as Story["sources"] }, "it", when);
   expect(card([source])).toEqual({ instant: at.toISOString(), text: "14:35" });
+  const second = {...source,id:"b",published_at:new Date(2026,11,29,17,0).toISOString()};
+  expect(headlineTime({...story,sources:[source,second]},"it")).toBe("14:35");
+  expect(headlineTime({...story,sources:[{...source,update_only:true},second]},"it")).toBe("");
   // A later update does not make the publication look newer.
   expect(card([source, { ...source, update_only: true, published_at: new Date(2026, 11, 29, 17, 0).toISOString() }]).text).toBe("14:35");
   expect(card([{ ...source, published_at: undefined }])).toEqual({ instant: "2026-12-29", text: storyDate(story, "it") });

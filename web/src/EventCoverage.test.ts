@@ -1,5 +1,9 @@
 import { graphNodes } from "./EventGraph";
-import { todayRows } from "./Today";
+import { sectionLabel } from "./evidence";
+import { Verification } from "./Verification";
+import { catchUp, editorialStories, todayRows, TopicLinks } from "./Today";
+import {createElement} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
 import { record } from "./profile";
 import { expect, test } from "vitest";
 import { coverageIndex, groupStories } from "./EventCoverage";
@@ -12,6 +16,98 @@ function report(id:string,step:string,hour:string,rank=1):Story {
       text:"",origin:id,outlet:id,published_at:date+"T"+hour+":00:00Z"}]};
 }
 const first=report("a","strike","09",2), repeat=report("b","strike","11",2);
+test("comparison prose stays ungraded and disappears with a revised or unavailable source",()=>{
+  const source={...first.sources[0],url:"https://example.test/a",text:"A second account."};
+  const check={revision:2,status:"unknown",fact:"New report",checked_at:date,
+    comparison:source.id,comparison_passage:source.text,proofs:[]};
+  const render=(sources:Story["sources"])=>renderToStaticMarkup(createElement(Verification,
+    {check,lang:"en",sources}));
+  expect(render([source])).toContain(source.text);
+  expect(render([source])).not.toContain("/5");
+  for(const hidden of [[],[{...source,context_only:true}],[{...source,social:true}],
+    [{...source,local_only:true}],[{...source,text:source.text+" Correction."}]]) {
+    expect(render(hidden)).not.toContain(source.text);
+  }
+});
+test("returning readers see changes only against a completed visible step",()=>{
+  const updated:Story={...repeat,insight:{impact:"policy",edition:{previous:first.id,detail:"Talks resume."},
+    check:{status:"unknown",fact:repeat.title,proofs:[],checked_at:date}}};
+  const seen=record(empty,first);
+  expect(catchUp(updated,[first],seen,"en")).toBe("New in this report · Talks resume.");
+  expect(catchUp(updated,[],seen,"en")).toBeUndefined();
+  expect(catchUp(updated,[first],{...seen,paused:true},"en")).toBeUndefined();
+  expect(catchUp(updated,[{...first,version:2}],seen,"en")).toBeUndefined();
+  const read=record(seen,updated);
+  expect(catchUp(updated,[first],read,"en")).toBeUndefined();
+  expect(catchUp({...updated,version:2,sources:[...updated.sources,...first.sources]},[first],read,"en")).toBe("New reporting · a");
+});
+test("a cross-report rating requires the same visible proof, including after a correction",()=>{
+  const source={...first.sources[0],url:"https://example.test/a",text:"A new dispatch."};
+  const check={revision:2,status:"scored",level:1,fact:"New report",checked_at:date,
+    excerpt:{source:"a",passage:source.text},proofs:[{source:"a",passage:source.text,basis:"report",translated:false}]};
+  const render=(sources:Story["sources"])=>renderToStaticMarkup(createElement(Verification,
+    {check,lang:"en",sources:[],events:[{...first,sources}]}));
+  expect(render([source])).toContain("1/5");
+  for (const hidden of [[],[{...source,local_only:true}],[{...source,text:source.text+" Correction."}]]) {
+    expect(render(hidden)).not.toContain("1/5");
+    expect(render(hidden)).not.toContain(source.text);
+  }
+});
+test("the section label shows a repeated country and topic once",()=>{
+  expect(sectionLabel(first,"en")).toBe("World");
+  expect(sectionLabel({...first,topic:" world "},"en")).toBe("World");
+  expect(sectionLabel({...first,topic:"Trade"},"en")).toBe("World · Trade");
+});
+test("an alternative headline is visible for comparison only while the report is available",()=>{
+  const sources=[{...first.sources[0],url:"https://example.test/one",title:"A second headline"}];
+  const check={revision:2,status:"unknown",fact:"A different title",proofs:[],comparison:sources[0].id,checked_at:date};
+  const show=(rows:Story["sources"])=>renderToStaticMarkup(createElement(Verification,{check,sources:rows,lang:"en"}));
+  expect(show(sources)).toContain("Compare the wording");
+  expect(show(sources)).toContain("Unrated");
+  expect(show([])).not.toContain("Compare the wording");
+  expect(show([{...sources[0],local_only:true}])).not.toContain("A second headline");
+});
+test("the excerpt and its explanation depend on the same visible public report",()=>{
+  const source={...repeat.sources[0],url:"https://example.test/two",text:"A separate dispatch"};
+  const check={revision:2,status:"unknown",fact:"A different title",proofs:[],reason:"Missing figure",
+    excerpt:{source:source.id,passage:source.text,reason:"Same outlet"},checked_at:date};
+  const show=(events:Story[],status="unknown")=>renderToStaticMarkup(createElement(Verification,
+    {check:{...check,status},sources:first.sources,events,lang:"en"}));
+  const visible=[{...repeat,sources:[source]}];
+  expect(show(visible)).toContain("A separate dispatch");
+  expect(show(visible)).toContain("Same outlet");
+  expect(show(visible)).toContain("Unrated");
+  const alreadyShown=renderToStaticMarkup(createElement(Verification,
+    {check,sources:[source],shownText:source.text,lang:"en"}));
+  expect(alreadyShown).toContain("Source excerpt");
+  expect(alreadyShown).not.toContain(source.text);
+  expect(show(visible,"conflict")).not.toContain("A separate dispatch");
+  expect(show([])).toContain("Missing figure");
+  for (const flags of [{local_only:true},{social:true},{context_only:true},{retrospective:true},{text:"Revised"},{url:""}]) {
+    const markup=show([{...repeat,sources:[{...source,...flags}]}]);
+    expect(markup).not.toContain("A separate dispatch");
+    expect(markup).not.toContain("Same outlet");
+  }
+});
+test("topic paths never show hidden sources or fill an extra slot",()=>{
+  const other={...report("other","update","12"),episode:undefined};
+  const edition={day:date,items:[{lead:"a",members:["a"],related:{from:"a",to:"other",topic:"Housing"}}],connections:[]};
+  const render=(events:Story[],story=first)=>renderToStaticMarkup(
+    createElement(TopicLinks,{edition,events,story,open:()=>{}}));
+  expect(render([first,other])).toContain("Housing");
+  expect(render([first])).toBe("");
+  expect(render([first,other],{...first,timeline:["other"]})).toBe("");
+  expect(editorialStories([other,first],new Map(),edition)).toEqual([first]);
+});
+test("the finite edition uses server order with local episode representatives and no filler",()=>{
+  const single={...report("c","update","12"),episode:undefined};
+  const groups=coverageIndex([first,repeat,single],empty);
+  const selection={day:date,items:[{lead:"c",members:["c"]},{lead:"a",members:["a","b"]}],connections:[]};
+  expect(editorialStories([repeat,single],groups,selection)).toEqual([single,repeat]);
+  expect(editorialStories([single],new Map(),selection)).toEqual([single]);
+  expect(editorialStories([repeat,single],groups,{...selection,items:selection.items.slice(0,1)})).toEqual([single]);
+  expect(editorialStories([repeat,single],groups)).toEqual([repeat,single]);
+});
 const profile={...empty,read:{a:{at:Date.parse(date+"T10:00:00Z"),date,version:1,ids:["a"]}}};
 test("a repeat never marks its source read and stays out of Unread",()=>{
   const rows=[repeat,first];

@@ -1,12 +1,31 @@
-import { developmentTime, type Story } from "./data";
+import { developmentTime, type EditorialEdition, type Story } from "./data";
 
 const byKey = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
 export type MapSelection = { topic?: string; from?: string; day?: string; page?: number };
+export const editionTopic = "@edition";
+
+// The daily map is an index of the exact paths available from the reader.
+// Check both endpoints after filtering. Never infer an edge from a shared desk.
+export function editionPaths(stories: Story[], plan?: EditorialEdition) {
+  if (!plan) return [];
+  const byId = new Map(stories.map(s => [s.id, s]));
+  const leads = new Set(plan.items.map(i => i.lead));
+  const paths = plan.connections.filter(e => leads.has(e.from) && leads.has(e.to));
+  for (const {lead, related} of plan.items) {
+    if (related?.from === lead && !leads.has(related.to)) paths.push(related);
+  }
+  return paths.flatMap(({from,to,topic}) => {
+    const a=byId.get(from), b=byId.get(to);
+    if (!a || !b || a===b || !topic.trim() || a.timeline.includes(to) || b.timeline.includes(from)
+      || (a.episode && a.episode.key===b.episode?.key)) return [];
+    return [{a,b,topic}];
+  });
+}
 
 // Each edge needs a single visible story carrying both labels. Grouping by
 // event happens afterwards so two unrelated reports cannot invent an edge.
-export function topicIndex(stories: Story[], requestedDay?: string) {
+export function topicIndex(stories: Story[], requestedDay?: string, plan?: EditorialEdition) {
   const days = [...new Set(stories.map(s => s.date).filter(Boolean))].sort().reverse();
   const day = requestedDay && days.includes(requestedDay) ? requestedDay : "";
   const labels = new Map<string,string>();
@@ -30,11 +49,26 @@ export function topicIndex(stories: Story[], requestedDay?: string) {
     linked.get(key)!.add(event);
   }
   const start = [...linked.keys()].sort((a,b)=>linked.get(b)!.size-linked.get(a)!.size || byKey(a,b))[0] ?? "";
-  return {entries, labels, options, start, days, day};
+  const paths = new Map<string,Set<Story>>();
+  for (const {a,b,topic} of editionPaths(entries.map(e=>e.story),plan)) {
+    if (!paths.has(topic)) paths.set(topic,new Set());
+    paths.get(topic)!.add(a).add(b);
+  }
+  const positions = new Map(plan?.items.map(({lead}, i)=>[lead,i+1]));
+  return {entries, labels, options, start, days, day, paths, positions, editionDay:plan?.day};
 }
 
 export function topicMap(index: ReturnType<typeof topicIndex>, selection: MapSelection) {
   const {entries, labels} = index;
+  if (index.paths.size && (selection.topic == null || selection.topic === editionTopic)) {
+    const paths = [...index.paths];
+    const pages = Math.ceil(paths.length / 4);
+    const page = (selection.page ?? 0) % pages;
+    const nodes = paths.slice(page*4,page*4+4).map(([key,rows])=>({key,label:key,count:rows.size}));
+    const from = nodes.find(n=>n.key===selection.from)?.key ?? nodes[0].key;
+    const rows = [...index.paths.get(from)!];
+    return {topic:editionTopic, from, rows, total:rows.length, pages, page, nodes};
+  }
   const topic = selection.topic === "" || labels.has(selection.topic ?? "") ? selection.topic! : index.start;
   const all = new Map<string,Story>();
   const adjacent = new Map<string,Map<string,Story>>();

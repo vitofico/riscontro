@@ -1,4 +1,18 @@
 <resources>
+    <string name="desk_in_report">Novità in questo articolo</string>
+    <string name="desk_difference">Bilanci diversi</string>
+    <string name="desk_difference_note">Le fonti riportano numeri di vittime diversi. L’ora di pubblicazione non basta a stabilire il bilancio più recente.</string>
+    <string name="desk_gap_partial">Riscontro parziale</string>
+    <string name="desk_gap_missing">Solo titolo</string>
+    <string name="desk_gap_clipped">Estratto breve</string>
+    <string name="desk_gap_qualification">Formulazione diversa</string>
+    <string name="desk_gap_figure">Cifra assente</string>
+    <string name="desk_gap_review">Da verificare</string>
+    <string name="desk_gap_previous">Hai letto</string>
+    <string name="desk_gap_added">Nuove fonti</string>
+    <string name="desk_gap_scope">Il punteggio riguarda solo lo scambio.</string>
+    <string name="desk_excerpt">Estratto dalla fonte</string>
+    <string name="desk_compare">Confronta le versioni</string>
     <string name="desk_top">In primo piano</string>
     <string name="desk_latest">Ultimi sviluppi</string>
     <string name="desk_safety">Sicurezza pubblica</string>

@@ -13,6 +13,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal fun FactCheck.labelId(): Int = when (status) {
     "documented" -> R.string.verify_documented
@@ -33,17 +34,61 @@ internal fun localTime(raw: String, locale: Locale, zone: ZoneId): String? = run
         .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale))
 }.getOrNull()
 
+internal fun FactCheck.visibleComparison(s: Source): String? =
+    comparison_passage.takeIf { text ->
+        revision == 2 && status == "unknown" && proofs.isEmpty() && text.isNotBlank() &&
+            s.id.isNotBlank() && s.id == difference.ifEmpty { comparison } && s.id != excerpt?.source &&
+            s.aiEligible && !s.context_only && !s.retrospective && s.text == text && text.trim() != s.title.trim() &&
+            s.url.toHttpUrlOrNull()?.let { it.isHttps && it.username.isEmpty() && it.password.isEmpty() } == true
+    }
+
+internal fun FactCheck.visibleExcerpt(sources: Sequence<Source>): Source? {
+    val ref = excerpt ?: return null
+    val supporting = status == "scored" && proofs.singleOrNull()?.let {
+        it.source == ref.source && it.passage.isNotBlank() && ref.passage.contains(it.passage)
+    } == true
+    if (revision != 2 || !(supporting || status == "unknown" && proofs.isEmpty()) ||
+        ref.source.isBlank() || ref.passage.isBlank()) return null
+    return sources.firstOrNull { s ->
+        s.id == ref.source && s.aiEligible && !s.context_only && !s.retrospective &&
+            (if (supporting || ref.reason.isNotBlank()) s.text == ref.passage else s.text.startsWith(ref.passage)) && ref.passage.trim() != s.title.trim() &&
+            s.url.toHttpUrlOrNull()?.let { it.isHttps && it.username.isEmpty() && it.password.isEmpty() } == true
+    }
+}
+
 @Composable
-internal fun VerificationLine(check: FactCheck, references: Map<String, Source>, impact: String? = null,
-    facts: (@Composable () -> Unit)? = null) {
+internal fun VerificationLine(check: FactCheck, references: Map<String, Source>, impact: String? = null, headline: String? = null,
+    events: List<Story>? = null, shownText: String? = null, scoped: Boolean = false,
+    onExpanded: (Boolean) -> Unit = {}, facts: (@Composable () -> Unit)? = null) {
     var open by remember(check) { mutableStateOf(false) }
     val feed = check.revision == 2
-    val score = check.level?.takeIf { if (feed) it in 1..5 && (check.status == "scored" || check.status == "documented") else check.status == "scored" && it in 1..4 }
+    val excerpt = remember(check, references, events) {
+        check.visibleExcerpt(events?.asSequence()?.flatMap { it.sources } ?: references.values.asSequence())
+    }
+    val external = feed && check.status == "scored" && check.excerpt != null
+    val missing = external && excerpt == null
+    val contrast = remember(check,events) {
+        if (feed && check.status == "unknown" && check.difference.isNotBlank())
+            events?.asSequence()?.flatMap { it.sources }?.firstOrNull {
+                it.id == check.difference && it.aiEligible && !it.context_only && !it.retrospective &&
+                    it.url.toHttpUrlOrNull()?.isHttps == true
+            } else null
+    }
+    val gap = if (contrast != null) tr(R.string.desk_difference) else tr(when (check.gap) {
+        "partial" -> R.string.desk_gap_partial
+        "missing" -> if (excerpt != null && !check.excerpt?.reason.isNullOrBlank()) R.string.desk_gap_partial else R.string.desk_gap_missing
+        "clipped" -> R.string.desk_gap_clipped
+        "qualification" -> R.string.desk_gap_qualification
+        "figure" -> R.string.desk_gap_figure
+        "review" -> R.string.desk_gap_review
+        else -> R.string.desk_unrated
+    })
+    val score = check.level?.takeUnless { missing }?.takeIf { if (feed) it in 1..5 && (check.status == "scored" || check.status == "documented") else check.status == "scored" && it in 1..4 }
     val warning = check.status == "conflict" || check.status == "correction"
     val style = MaterialTheme.typography.bodyMedium
     Column {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton({ open = !open }, Modifier.expandedState(open), contentPadding = PaddingValues(0.dp)) {
+            TextButton({ open = !open; onExpanded(open) }, Modifier.expandedState(open), contentPadding = PaddingValues(0.dp)) {
                 if (facts != null) {
                     Column(Modifier.weight(1f)) { facts() }
                     Spacer(Modifier.width(8.dp))
@@ -51,7 +96,7 @@ internal fun VerificationLine(check: FactCheck, references: Map<String, Source>,
                     val label = when {
                         warning -> tr(check.labelId())
                         score != null -> "$reliability $score/5"
-                        else -> tr(R.string.desk_unrated)
+                        else -> gap
                     }
                     Text(label, Modifier.widthIn(max = 132.dp).semantics {
                         if (score == null) contentDescription = "$reliability · $label"
@@ -62,7 +107,7 @@ internal fun VerificationLine(check: FactCheck, references: Map<String, Source>,
                     Spacer(Modifier.width(8.dp))
                     Surface(shape = MaterialTheme.shapes.small,
                         color = if (score == null) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primary) {
-                        Text(score?.let { "$it/5" } ?: tr(R.string.desk_unrated),
+                        Text(score?.let { "$it/5" } ?: gap,
                             Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelLarge)
                     }
                 } else Text(tr(check.labelId()) + (score?.let { " · $it/4" } ?: ""))
@@ -78,9 +123,10 @@ internal fun VerificationLine(check: FactCheck, references: Map<String, Source>,
         }
         if (check.detail.isNotBlank()) Text(tr(R.string.verify_detail) + " · " + check.detail, style = style)
         if (open) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (facts != null && score == null) Text(tr(R.string.desk_reliability) +
-                if (warning) " · " + tr(R.string.desk_unrated) else "", style = MaterialTheme.typography.labelMedium)
-            Text(check.fact, style = MaterialTheme.typography.titleMedium)
+            if (feed && score == null && (facts != null || check.gap.isNotEmpty())) Text(tr(R.string.desk_reliability) +
+                if (warning || check.gap.isNotEmpty()) " · " + tr(R.string.desk_unrated) else "", style = MaterialTheme.typography.labelMedium)
+            if (scoped && score != null) Text(tr(R.string.desk_gap_scope), style = MaterialTheme.typography.titleSmall)
+            if (check.fact != headline) Text(check.fact, style = MaterialTheme.typography.titleMedium)
             if (feed && facts == null && warning) Text(tr(check.labelId()))
             if (feed && score == 2) Text(tr(R.string.desk_separate), style = style)
             else if (score != null) Text(tr(when (if (feed && score > 2) score - 1 else score) {
@@ -89,18 +135,41 @@ internal fun VerificationLine(check: FactCheck, references: Map<String, Source>,
                 3 -> R.string.verify_why3
                 else -> R.string.verify_why4
             }), style = style)
-            Text(tr(when (check.status) {
+            val reason = if (contrast != null) tr(R.string.desk_difference_note) else check.excerpt?.reason?.takeIf { excerpt != null && it.isNotBlank() } ?: check.reason
+            if (missing) Text(tr(R.string.verify_missing), style = style)
+            else if (check.status == "unknown" && reason.isNotBlank()) Text(reason, style = style)
+            else Text(tr(when (check.status) {
                 "documented" -> R.string.verify_limits
                 "unknown" -> R.string.verify_missing
                 else -> R.string.verify_why
             }), style = style)
+            if (!external && excerpt != null && check.excerpt != null) {
+                Text(tr(R.string.desk_excerpt), style = MaterialTheme.typography.labelMedium)
+                if (shownText?.trim()?.startsWith(check.excerpt.passage.trim()) != true) Text(check.excerpt.passage, style = style)
+                OriginalLink(excerpt, byline = true)
+            }
+            if (feed && check.status == "unknown" && (contrast != null || check.comparison.isNotEmpty() && check.comparison != excerpt?.id)) {
+                (contrast ?: references[check.comparison])?.takeIf { it.aiEligible && !it.context_only && !it.retrospective }?.let {
+                    val passage = check.visibleComparison(it)
+                    val heading = if (passage == null) tr(R.string.desk_compare)
+                        else tr(R.string.desk_compare) + " · " + it.lang.uppercase()
+                    Text(heading, style = MaterialTheme.typography.labelMedium)
+                    Text(passage ?: it.title, style = style)
+                    OriginalLink(it, byline = true)
+                }
+            }
             for (proof in check.proofs) {
-                val source = references[proof.source]?.takeIf { it.aiEligible } ?: continue
+                val source = (if (external) excerpt?.takeIf { it.id == proof.source } else references[proof.source])?.takeIf { it.aiEligible } ?: continue
                 val basis = proofLabel(proof.basis)
                 if (source.url.isBlank()) Text(source.outlet)
                 else if (proof.basis != "document" || check.status != "documented") OriginalLink(source, byline = true)
-                Text(tr(basis) + if (proof.translated) " · " + tr(R.string.verify_translated) else "",
-                    style = MaterialTheme.typography.labelMedium)
+                val language = LocalReaderResources.current.configuration.locales[0].language
+                val note = when {
+                    proof.translated -> " · " + tr(R.string.verify_translated)
+                    source.lang.isNotBlank() && source.lang != language -> " · " + source.lang.uppercase()
+                    else -> ""
+                }
+                Text(tr(basis) + note, style = MaterialTheme.typography.labelMedium)
                 Text(proof.passage, style = style)
             }
             if (feed) Text(tr(R.string.desk_through) + " " + displayDay(check.checked_at), style = MaterialTheme.typography.labelSmall)

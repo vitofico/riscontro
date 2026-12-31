@@ -9,6 +9,7 @@ mod briefing;
 mod catalogue;
 mod edition_delta;
 mod editor;
+mod editorial;
 mod embeddings;
 mod episodes;
 mod ingest;
@@ -208,6 +209,8 @@ struct Language {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct EditionResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    editorial: Option<editorial::Edition>,
     coverage: Value,
     sources: Option<catalogue::Selection>,
     usage: Value,
@@ -243,16 +246,22 @@ impl App {
         let social = social.ok().and_then(Result::ok);
         let budget = budget?;
         let (mut leads, social_next) = social.unwrap_or_default();
+        let mut originals = editor::Originals::default();
         if self.db.live {
+            originals = editor::Originals::capture(&events);
             tokio::join!(
                 translation::present(&mut events, lang),
                 translation::present_leads(&mut leads, lang)
             );
             translation::retain_readable(&mut events, lang);
         }
-        editor::present(&self.db, &mut events, lang).await;
+        editor::present(&self.db, &mut events, lang, &originals).await;
         social::relate(&mut leads, &events);
         Ok(EditionResponse {
+            editorial: self
+                .db
+                .live
+                .then(|| editorial::prepare(&mut events, lang, chrono::Utc::now().date_naive())),
             coverage: briefing::coverage(&events),
             sources,
             usage: usage?,
@@ -1111,6 +1120,9 @@ fn build_info() -> serde_json::Value {
 
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    if env::args().nth(1).as_deref() == Some("editorial-replay") {
+        return editorial::replay(&env::args().skip(2).collect::<Vec<_>>());
+    }
     if env::args().nth(1).as_deref() == Some("--version") {
         println!("{}", build_info());
         return Ok(());

@@ -72,6 +72,10 @@ export function useProgress(story: Story|undefined, blocked: boolean,
       const preview = changes ?? pane.querySelector<HTMLElement>(".desk-brief") ?? (!titleOnly && pane.querySelector<HTMLElement>(".dek"));
       const body = answer ? Array.from(pane.querySelectorAll<HTMLElement>('p[id^="answer-ref-text-"]'))
         : [preview || pane.querySelector<HTMLElement>("#story-title")!];
+      // The summary and its earlier development form one preview. A later
+      // revision notice or a generated article still has its own endpoint.
+      const previous = !answer && !changes && pane.querySelector<HTMLElement>(".previous-development");
+      if (previous) body.push(previous);
       if (!body.length) return;
       if (first !== body[0]) {
         first = body[0]; elapsed = 0; paragraph = -1; finished = false; previousVisible = false;
@@ -81,8 +85,9 @@ export function useProgress(story: Story|undefined, blocked: boolean,
       const top = Math.max(bounds.top,0,pane.querySelector(".reading-bar")?.getBoundingClientRect().bottom ?? 0);
       const bottom = Math.min(innerHeight,bounds.bottom);
       const rects = body.map(el=>el.getBoundingClientRect());
-      const visible = rects.findIndex(r=>Math.min(bottom,r.bottom)-Math.max(top,r.top)>=12);
-      if (visible<0) { previousVisible=false; return; }
+      const index = rects.findIndex(r=>Math.min(bottom,r.bottom)-Math.max(top,r.top)>=12);
+      if (index<0) { previousVisible=false; return; }
+      const visible = answer ? index : 0;
       if (previousVisible) elapsed+=delta;
       previousVisible=true;
       const end=rects[rects.length-1];

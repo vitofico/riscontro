@@ -13,6 +13,10 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 internal enum class EditionSort(val label: Int) {
     DEFAULT(R.string.refine_default),
@@ -156,11 +160,25 @@ internal fun EditionFilters(base: List<Story>, page: FrontPage, filters: Refinem
 }
 
 @Composable
-internal fun StoryDateline(story: Story) {
+internal fun Story.headlineTime(): String? {
+    val source = sources.firstOrNull()?.takeIf {
+        !it.update_only && !it.retrospective && it.published_at.isNotBlank() && it.date == date
+    } ?: return null
+    val time = source.reportTime()?.atZone(ZoneId.systemDefault()) ?: return null
     val locale = LocalReaderResources.current.configuration.locales[0]
-    val section = listOf(localCountry(story.country), story.topic).filter(String::isNotBlank).distinct()
+    val stamp = time.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale))
+    val day = time.toLocalDate().toString()
+    return if (day == date) stamp else displayDay(day) + " · " + stamp
+}
+
+@Composable
+internal fun StoryDateline(story: Story, daily: Boolean = false) {
+    val locale = LocalReaderResources.current.configuration.locales[0]
+    val section = story.insight?.edition?.section?.takeIf { daily && it.isNotBlank() }?.let { listOf(it) }
+        ?: listOf(localCountry(story.country), story.topic).filter(String::isNotBlank).distinct()
     val colors = MaterialTheme.colorScheme
-    val date = story.reportDate()
+    val time = if (daily && story.localDay() == LocalDate.now().toString()) story.headlineTime() else null
+    val date = time ?: story.reportDate()
     Text(buildAnnotatedString {
         if (section.isNotEmpty()) {
             withStyle(SpanStyle(color = colors.primary, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)) {
@@ -191,7 +209,8 @@ internal fun CardStatus(story: Story, profile: Profile, finished: Boolean, conci
             append(" · ")
         }
         withStyle(SpanStyle(color = if (warning) colors.error else colors.onSurfaceVariant)) { append(evidence) }
-        if (!finished && (!concise || story.headlineOnly)) append(" · $estimate")
+        val gapAlreadyShown = concise && story.insight?.check?.let { it.revision == 2 && it.gap == "missing" } == true
+        if (!finished && (!concise || story.headlineOnly && !gapAlreadyShown)) append(" · $estimate")
         if (status.isNotEmpty()) {
             withStyle(SpanStyle(color = colors.primary)) { append(" · " + status.joinToString(" · ")) }
         }

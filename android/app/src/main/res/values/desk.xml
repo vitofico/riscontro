@@ -1,4 +1,18 @@
 <resources>
+    <string name="desk_in_report">New in this report</string>
+    <string name="desk_difference">Tolls differ</string>
+    <string name="desk_difference_note">Outlets report different death tolls. Publication times alone cannot establish the latest count.</string>
+    <string name="desk_gap_partial">Partial evidence</string>
+    <string name="desk_gap_missing">Headline only</string>
+    <string name="desk_gap_clipped">Short excerpt</string>
+    <string name="desk_gap_qualification">Wording differs</string>
+    <string name="desk_gap_figure">Figure missing</string>
+    <string name="desk_gap_review">Needs review</string>
+    <string name="desk_gap_previous">You read</string>
+    <string name="desk_gap_added">New reporting</string>
+    <string name="desk_gap_scope">The score covers the exchange only.</string>
+    <string name="desk_excerpt">Source excerpt</string>
+    <string name="desk_compare">Compare the wording</string>
     <string name="desk_top">Top stories</string>
     <string name="desk_latest">Latest developments</string>
     <string name="desk_safety">Public safety</string>

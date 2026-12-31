@@ -3,7 +3,12 @@ package io.theficos.riscontro
 // Standalone document labels follow the web reader. No Android context is needed for rendering.
 private val editionLanguages = listOf("it", "en", "es", "fr", "de")
 private val editionLabels = mapOf(
+    "mapLead" to listOf("Notizia","Story","Noticia","Article","Beitrag"),
+    "mapExtra" to listOf("Correlata","Related","Relacionada","À lire aussi","Zum Thema"),
+    "openStory" to listOf("Apri la notizia", "Open story", "Abrir noticia", "Ouvrir l’article", "Artikel öffnen"),
+    "editionEnd" to listOf("Fine della selezione di oggi", "End of today’s selection", "Fin de la selección de hoy", "Fin de la sélection du jour", "Ende der heutigen Auswahl"),
     "quiet" to listOf("Lettura tranquilla","Quiet reading","Lectura tranquila","Lecture au calme","In Ruhe lesen"),
+    "readEdition" to listOf("Leggi l’edizione","Read the edition","Leer la edición","Lire l’édition","Ausgabe lesen"),
     "sinceRead" to listOf("Dall’ultima lettura","Since you last read","Desde tu última lectura","Depuis votre dernière lecture","Seit deiner letzten Lektüre"),
     "caught" to listOf("Sei in pari","You’re caught up","Estás al día","Vous êtes à jour","Du bist auf dem Laufenden"),
     "quietDone" to listOf("Fine della selezione","End of your selection","Fin de tu selección","Fin de votre sélection","Ende deiner Auswahl"),

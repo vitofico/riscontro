@@ -1,11 +1,32 @@
 import { expect, test } from "vitest";
 import type { Story } from "./data";
-import { topicIndex, topicMap } from "./topicMap";
+import { editionTopic, topicIndex, topicMap } from "./topicMap";
 
 function row(id:string, topic:string, tags:string[], event=id, date="2026-12-30"):Story {
   return {id,topic,tags,title:id,date,version:1,country:"IT",summary:"",sources:[],claims:[],timeline:[],
     episode:{key:event,step:id,rank:1}};
 }
+
+test("the edition map opens a single path and drops filtered or duplicate steps",()=>{
+  const [a,b,c,d]=["a","b","c","d"].map(id=>row(id,"News",[]));
+  const plan={day:a.date, items:[{lead:"a",members:["a"]},{lead:"b",members:["b"]},
+    {lead:"c",members:["c"],related:{from:"c",to:"d",topic:"Trade"}}],
+    connections:[{from:"a",to:"b",topic:"Housing"}]};
+  const index=topicIndex([d,c,b,a],undefined,plan);
+  const start=topicMap(index,{});
+  expect(index.positions.get("b")).toBe(2);
+  expect(index.positions.has("d")).toBe(false);
+  expect(start.topic).toBe(editionTopic);
+  expect(start.rows).toEqual([a,b]);
+  expect(start.nodes.map(n=>n.key)).toEqual(["Housing","Trade"]);
+  expect(topicMap(index,{topic:editionTopic,from:"Trade"}).rows).toEqual([c,d]);
+  expect(topicMap(index,{topic:""}).rows).toHaveLength(4);
+  expect(topicIndex([a,c,d],undefined,plan).paths.has("Housing")).toBe(false);
+  expect(topicIndex([a,{...b,timeline:["a"]},c],undefined,plan).paths.size).toBe(0);
+  expect(topicIndex([a,{...b,episode:a.episode}],undefined,plan).paths.size).toBe(0);
+  const old=topicIndex([a,{...b,date:"2026-12-29"}],"2026-12-29",plan);
+  expect(topicMap(old,{topic:editionTopic,from:"Housing"}).rows.map(s=>s.id)).toEqual(["b"]);
+});
 
 test("only co-tagged stories establish connections, one per event",()=>{
   const index=topicIndex([

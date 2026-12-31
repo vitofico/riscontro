@@ -4,7 +4,7 @@ import {unfinished} from "./progress";
 import { editionCopy } from "./editionCopy";
 import { estimatedSeconds, hasCited } from "./editionFilter";
 import { Listen } from "./Listen";
-import { CardFacts, countryName } from "./evidence";
+import { CardFacts, sectionLabel } from "./evidence";
 import {
   preview,
   sensitive,
@@ -124,7 +124,7 @@ export function FrontPage({
               <button data-story={e.id} key={e.id} onClick={() => choose(e.id)}>
                 <small>
                   {state === "read" && <ReadCheck lang={lang} />}
-                  ≈ {Math.ceil(estimatedSeconds(e) / 60)} min · {countryName(e, lang)} · {e.topic} · {reportingDate(e, lang)}
+                  ≈ {Math.ceil(estimatedSeconds(e) / 60)} min · {sectionLabel(e, lang)} · {reportingDate(e, lang)}
                 </small>
                 <strong lang={subdued ? lang : e.display_lang || e.sources[0]?.lang}>
                   {subdued ? t("clipWatch") : e.title}

@@ -15,10 +15,12 @@ use std::{
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Insight {
-    impact: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) edition: Option<crate::editorial::Reading>,
+    pub(crate) impact: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     brief: Option<Brief>,
-    check: verification::Check,
+    pub(crate) check: verification::Check,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     answers: Vec<verification::questions::Answer>,
 }
@@ -49,7 +51,7 @@ pub(super) fn config() -> Option<Config> {
 
 // Keep public impact independent of the reader, publisher count and score.
 // Ambiguous words such as "warning", "rates" and "funding" need context.
-fn impact(event: &Event) -> &'static str {
+pub(crate) fn impact(event: &Event) -> &'static str {
     let terms = live::terms(&event.title);
     let has = |words: &str| words.split_whitespace().any(|w| terms.contains(w));
     if has(
@@ -193,7 +195,7 @@ fn validate(entry: Brief, rows: &[&Source], lang: &str) -> Option<Brief> {
 }
 
 // Rendering never waits for the router. A cache outage only removes generated copy.
-pub async fn present(db: &Database, events: &mut [Event], lang: &str) {
+pub async fn present(db: &Database, events: &mut [Event], lang: &str, originals: &Originals) {
     let config = config().filter(|cfg| db.live && lang == cfg.lang);
     let reviewed = if db.live {
         HashMap::new()
@@ -206,27 +208,86 @@ pub async fn present(db: &Database, events: &mut [Event], lang: &str) {
             })
             .collect()
     };
+    let pending = assess(events, lang, &reviewed, config.as_ref(), originals);
+    if pending.is_empty() {
+        return;
+    }
+    attach_briefs(db, events, pending, lang).await;
+}
+
+// Keep the permitted feed excerpt across card rendering. Only the local
+// checker can read it. Translation, question extraction and model packets
+// continue to see the short preview. Rejoin only to still-visible reports.
+#[derive(Default)]
+pub(crate) struct Originals(HashMap<String, Source>);
+
+impl Originals {
+    pub(crate) fn capture(events: &[Event]) -> Self {
+        Self(
+            events
+                .iter()
+                .flat_map(|e| &e.sources)
+                .filter(|s| {
+                    crate::translation::needs_preview(s)
+                        && research::searchable(s)
+                        && !s.retrospective
+                        && !s.id.is_empty()
+                        && s.text.chars().nth(960).is_none()
+                })
+                .map(|s| (s.id.clone(), s.clone()))
+                .collect(),
+        )
+    }
+
+    pub(crate) fn resolve<'a>(&'a self, s: &'a Source) -> &'a Source {
+        self.0
+            .get(&s.id)
+            .filter(|old| {
+                research::searchable(s)
+                    && !s.retrospective
+                    && old.url == s.url
+                    && old.title == s.title
+                    && old.date == s.date
+                    && old.lang == s.lang
+                    && old.origin == s.origin
+                    && old.joint_agencies == s.joint_agencies
+                    && old.outlet == s.outlet
+                    && crate::live::card_excerpt(&old.text) == s.text
+            })
+            .unwrap_or(s)
+    }
+}
+
+pub(crate) fn assess(
+    events: &mut [Event],
+    lang: &str,
+    reviewed: &HashMap<String, verification::Check>,
+    config: Option<&Config>,
+    originals: &Originals,
+) -> Vec<(String, Vec<usize>)> {
     let mut pending = Vec::new();
     for group in bundles(events) {
         let rows = reports(events, &group);
-        if let Some(cfg) = &config
+        if let Some(cfg) = config
             && let Some((key, _)) = packet(&rows, cfg)
         {
             pending.push((key, group.clone()));
         }
         let answers = verification::questions::extract(&rows, lang);
+        let evidence: Vec<_> = rows.iter().map(|s| originals.resolve(s)).collect();
         let checks: Vec<_> = group
             .iter()
             .map(|&i| {
                 reviewed
                     .get(&events[i].id)
                     .cloned()
-                    .unwrap_or_else(|| verification::feed_check(&events[i].title, &rows))
+                    .unwrap_or_else(|| verification::headline_check(&events[i], &evidence, lang))
             })
             .collect();
         for (i, check) in group.into_iter().zip(checks) {
             let e = &mut events[i];
             e.insight = Some(Insight {
+                edition: None,
                 impact: impact(e).into(),
                 brief: None,
                 answers: if matches!(check.status.as_str(), "correction" | "conflict") {
@@ -238,9 +299,15 @@ pub async fn present(db: &Database, events: &mut [Event], lang: &str) {
             });
         }
     }
-    if pending.is_empty() {
-        return;
-    }
+    pending
+}
+
+async fn attach_briefs(
+    db: &Database,
+    events: &mut [Event],
+    pending: Vec<(String, Vec<usize>)>,
+    lang: &str,
+) {
     let keys: Vec<_> = pending.iter().map(|(key, _)| key).collect();
     let Ok(db) = db.connect().await else { return };
     let Ok(found)=db.query("SELECT fingerprint,result FROM feed_entries WHERE fingerprint=ANY($1) AND result IS NOT NULL AND started>now()-interval '48 hours'",&[&keys]).await else{return};
@@ -462,6 +529,49 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn full_public_passages_are_available_only_to_the_checker() {
+        let fact = "City council approves Riverside railway extension";
+        let text = format!(
+            "{} Officials confirmed the city council approved Riverside railway extension yesterday.",
+            "Local context. ".repeat(20)
+        );
+        let mut source = row("abc", fact, &text);
+        source.outlet = "Global Voices".into();
+        source.url = "https://globalvoices.org/story".into();
+        let mut events = vec![Event {
+            title: fact.into(),
+            sources: vec![source],
+            ..Default::default()
+        }];
+        for i in 0..6 {
+            let mut hidden = events.clone();
+            let s = &mut hidden[0].sources[0];
+            match i {
+                0 => s.local_only = true,
+                1 => s.private_preview = "private".into(),
+                2 => s.context_only = true,
+                3 => s.social = true,
+                4 => s.outlet = "Other".into(),
+                _ => s.text = "x".repeat(961),
+            }
+            assert!(Originals::capture(&hidden).0.is_empty());
+        }
+        let originals = Originals::capture(&events);
+        crate::translation::originals(&mut events, "en");
+        let card = &events[0].sources[0];
+        assert!(card.text.len() <= 240 && !card.text.contains("Riverside"));
+        assert!(verification::feed_check(fact, &[card]).proofs.is_empty());
+        assert_eq!(originals.resolve(card).text, text);
+        let mut replaced = card.clone();
+        replaced.url.push_str("/other");
+        assert_eq!(originals.resolve(&replaced).text, card.text);
+        assess(&mut events, "en", &HashMap::new(), None, &originals);
+        let check = &events[0].insight.as_ref().unwrap().check;
+        assert_eq!(check.proofs.len(), 1, "{check:?}");
+        assert!(!events[0].sources[0].text.contains("Riverside"));
+    }
+
     #[test]
     fn one_packet_per_development_only_public_distinct_reports() {
         let first = row("a", "Bridge closes", "The bridge closed at noon.");

@@ -1,11 +1,11 @@
 import {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {ArrowDown, ArrowLeft, ArrowRight, Check, X} from "lucide-react";
-import {dateLabel, originLink, reportingDate, type Language, type Story} from "./data";
+import {editionHeadline,dateLabel, originLink, reportingDate, type Language, type Story} from "./data";
 import {editionCopy} from "./editionCopy";
 import {deskCopy} from "./deskCopy";
 import {SourceLink} from "./SourceLink";
 import {Verification} from "./Verification";
-import {countryName} from "./evidence";
+import {sectionLabel} from "./evidence";
 import {questionKinds, type Question} from "./profile";
 import {matchesQuestion, minutes, readingText, resolveQuestion, type Part, type ReadingPlan} from "./quiet";
 import {focusRegion} from "./navigation";
@@ -63,20 +63,22 @@ export function Questions({lang, story, events, saved, update, openStory}:{
   </details>;
 }
 
-export function QuietEntry({lang,plan,start}:{lang:Language;plan:ReadingPlan;start:()=>void}) {
+export function QuietEntry({lang,plan,start,cover}:{cover?:boolean;lang:Language;plan:ReadingPlan;start:()=>void}) {
   const t = editionCopy(lang);
   const count = plan.parts.length;
   if (!count) return null;
   return <button className="quiet-entry" data-changes={plan.changes} onClick={start}>
-    <QuietArt area="" small/>
-    <span><strong>{t(plan.changes?"sinceRead":"quiet")}</strong>
+    <QuietArt area="" small={!cover}/>
+    <span><strong>{t(plan.changes?"sinceRead":cover?"readEdition":"quiet")}</strong>
       <small>{count} {t(count===1?"eventOne":"eventMany")} · {minutes(plan)} min</small>
     </span>
     <ArrowRight size={20} aria-hidden="true"/>
   </button>;
 }
 
-export function QuietReader({lang,plan,close,complete}:{
+export function QuietReader({lang,plan,close,complete,open,suspended,events}:{
+  events?:Story[];
+  open?:(id:string)=>void; suspended:boolean;
   lang:Language; plan:ReadingPlan; close:()=>void; complete:(part:Part)=>void;
 }) {
   const t = editionCopy(lang);
@@ -98,10 +100,12 @@ export function QuietReader({lang,plan,close,complete}:{
   const title = t(plan.changes?"sinceRead":"quiet");
 
   useLayoutEffect(()=>{
+    if (suspended) return;
     const node=dialog.current!;
     node.showModal();
+    scroller.current?.focus({preventScroll:true});
     return ()=>node.close();
-  },[]);
+  },[suspended]);
   useLayoutEffect(()=>{
     const box=scroller.current;
     if (!box) return;
@@ -174,13 +178,16 @@ export function QuietReader({lang,plan,close,complete}:{
         }}>
         {story ? <div key={event+"-"+index} className="quiet-body">
           <QuietArt area={story.country}/>
-          <div className="quiet-meta">{countryName(story,lang)} · {story.topic} · {reportingDate(story,lang)}</div>
-          <h2 id="quiet-title" lang={story.display_lang || lang}>{story.title}</h2>
+          <div className="quiet-meta">{sectionLabel(story,lang)} · {reportingDate(story,lang)}</div>
+          <h2 id="quiet-title" lang={story.display_lang || lang}>{editionHeadline(story)}</h2>
           {story.insight?.brief && <small>{deskCopy[lang].summary}</small>}
           {text && <p className="quiet-text" lang={story.insight?.brief?lang:story.display_lang || story.sources[0]?.lang || lang}>{text}</p>}
           <hr ref={tail}/>
+          {open && <button className="quiet-open" onClick={()=>open(story.id)}>
+            {t("openStory")} <ArrowRight size={17} aria-hidden="true"/>
+          </button>}
           {story.insight && <div className="story-evidence">
-            <Verification check={story.insight.check} lang={lang} sources={reports}/>
+            <Verification check={story.insight.check} lang={lang} events={events} sources={reports} shownText={text || undefined} scoped={!!story.insight.edition?.detail} headline={story.insight.check.fact===story.title?story.title:editionHeadline(story)}/>
           </div>}
           {!!reports.length && <details className="quiet-sources">
             <summary>{t("quietInfo")} · {reports.length}</summary>

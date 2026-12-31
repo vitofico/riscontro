@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.time.Instant
 import java.time.ZoneId
 
@@ -33,6 +34,37 @@ internal fun graphNodes(story: Story, events: List<Story>): List<EventNode> {
         EventNode(lead, first.developmentTime(), first, origins.values.toList())
     }.sortedWith(compareBy<EventNode> { it.time }.thenBy { it.lead.id })
 }
+
+// Keep only the immediate predecessor, using the first publication of each
+// retained step. Ambiguous chronology and disputed reports need the full graph.
+internal fun Coverage.previousDevelopment(current: Story): Story? {
+    if (current.history_gap || developments.size < 2) return null
+    val steps = developments.mapTo(hashSetOf()) { it.episode?.step }
+    val nodes = graphNodes(current, members).filter { it.lead.episode?.step in steps }
+    val index = nodes.indexOfFirst { it.lead.id == current.id }
+    if (index < 1) return null
+    val before = nodes[index - 1]
+    val now = nodes[index]
+    if (before.time >= now.time || nodes.getOrNull(index - 2)?.time == before.time ||
+        nodes.getOrNull(index + 1)?.time == now.time || !before.precise || !now.precise) return null
+    val earlier = before.first
+    val source = earlier.sources.firstOrNull() ?: return null
+    if (earlier.history_gap || earlier.title.isBlank() || earlier.title.trim().equals(current.title.trim(), true) ||
+        source.social || source.local_only || source.context_only || source.title.endsWith('…') || source.outlet.isBlank()) return null
+    val url = source.url.toHttpUrlOrNull() ?: return null
+    if (url.username.isNotEmpty() || url.password.isNotEmpty() ||
+        current.sources.any { it.id == source.id || it.url.toHttpUrlOrNull() == url }) return null
+    if (members.any { row ->
+        (row.episode?.step == earlier.episode?.step || row.episode?.step == current.episode?.step) &&
+            (row.insight?.check?.status in listOf("correction", "conflict") ||
+                row.claims.any { it.kind == "correction" || it.kind == "disputed" })
+    }) return null
+    return earlier
+}
+
+private val EventNode.precise: Boolean get() = runCatching {
+    Instant.parse(first.sources.firstOrNull()?.published_at).toEpochMilli()
+}.getOrNull() == time
 
 @Composable
 internal fun EventGraph(story: Story, events: List<Story>, language: String, updates: List<Story>, open: (String) -> Unit) {
@@ -64,8 +96,7 @@ internal fun EventGraph(story: Story, events: List<Story>, language: String, upd
                     drawCircle(if (current) accent else line, 6.dp.toPx(), Offset(x, 11.dp.toPx()))
                 }.padding(start = 24.dp, bottom = 10.dp)) {
                     val stamp = node.first.sources.firstOrNull()?.published_at.orEmpty()
-                    val precise = runCatching { Instant.parse(stamp).toEpochMilli() }.getOrNull() == node.time
-                    val date = if (precise) localTime(stamp, locale, ZoneId.systemDefault()) else null
+                    val date = if (node.precise) localTime(stamp, locale, ZoneId.systemDefault()) else null
                     Text(date ?: displayDay(node.first.date), style = MaterialTheme.typography.labelMedium)
                     val badges = listOfNotNull(
                         if (current && nodes.size > 1) tr(R.string.desk_reading) else null,

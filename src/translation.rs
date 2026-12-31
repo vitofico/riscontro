@@ -905,11 +905,14 @@ pub(crate) async fn citations(
     }
 }
 
+pub(crate) fn needs_preview(source: &crate::types::Source) -> bool {
+    matches!(source.outlet.as_str(), "Pressenza" | "Global Voices")
+        && source.text.chars().nth(240).is_some()
+}
+
 fn compact_previews(events: &mut [Event]) {
     for source in events.iter_mut().flat_map(|e| &mut e.sources) {
-        if matches!(source.outlet.as_str(), "Pressenza" | "Global Voices")
-            && source.text.chars().nth(240).is_some()
-        {
+        if needs_preview(source) {
             source.text = crate::live::card_excerpt(&source.text);
         }
     }
@@ -924,7 +927,16 @@ pub async fn present(events: &mut [Event], lang: &str) {
             texts
         })
         .unwrap_or_default();
-    apply(events, lang, &texts);
+    finish_presentation(events, lang, &texts);
+}
+
+pub(crate) fn originals(events: &mut [Event], lang: &str) {
+    compact_previews(events);
+    finish_presentation(events, lang, &Texts::new());
+}
+
+fn finish_presentation(events: &mut [Event], lang: &str, texts: &Texts) {
+    apply(events, lang, texts);
     // The Italian edition must not fill a missing translated excerpt with
     // a foreign preview. Source details still contain the original wording.
     if lang != "it" {

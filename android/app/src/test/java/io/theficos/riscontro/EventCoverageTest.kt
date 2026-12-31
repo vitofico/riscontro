@@ -7,12 +7,93 @@ import java.time.Instant
 class EventCoverageTest {
     private val date = "2026-03-01"
     private fun report(id: String, step: String, hour: String, rank: Int = 1): Story {
-        val source = Source(id,id,"en","Headline",date,origin=id,published_at=date+"T"+hour+":00:00Z")
+        val source = Source(id,id,"en","Headline",date,url="https://example.test/$id",origin=id,published_at=date+"T"+hour+":00:00Z")
         return Story(id,1,id,date,"World","WORLD",listOf(source),episode=Episode("incident",step,rank))
     }
     private val first = report("a","strike","09",2)
     private val copy = report("b","strike","11",2)
     private val updated = report("c","response","12")
+    @Test fun changesRequireTheCompletedVisibleRevision() {
+        val now = updated.copy(insight = Insight("policy",FactCheck("unknown",updated.title),
+            edition = EditionReading(previous = first.id, detail = "Talks resume.")))
+        val profile = Profile(read = mapOf(first.id to first.cursor()))
+        assertEquals("Talks resume.", now.catchUp(listOf(first),profile)?.second)
+        assertNull(now.catchUp(emptyList(),profile))
+        assertNull(now.catchUp(listOf(first.copy(version=2)),profile))
+        assertNull(now.catchUp(listOf(first),profile.copy(paused=true)))
+        val read = profile.copy(read=mapOf(now.id to now.cursor()))
+        assertNull(now.catchUp(listOf(first),read))
+        assertEquals("a",now.copy(version=2,sources=now.sources+first.sources).catchUp(listOf(first),read)?.second)
+    }
+
+    @Test fun remainingLeadsComeFirstWithoutRefillingTheEdition() {
+        val rows=(1..7).map { first.copy(id="lead$it",episode=null) }
+        val plan=EditorialEdition(date,rows.take(5).map { EditorialItem(it.id,listOf(it.id)) })
+        val issue=Edition(rows,Budget(0,0,0),live=true,editorial=plan)
+        val profile=Profile(read=rows.take(3).associate { it.id to it.cursor() })
+        val page=Snapshot(edition=issue,profile=profile).frontPage(rows,Refinements(),emptySet())
+        assertEquals(3,page.finishedCount)
+        assertEquals(rows.slice(3..4)+rows.take(3),page.visible)
+        assertEquals(listOf("lead4","lead5"),page.readingOrder("lead4"))
+        val paused=Snapshot(edition=issue,profile=profile.copy(paused=true)).frontPage(rows,Refinements(),emptySet())
+        assertEquals(rows.take(5),paused.visible)
+    }
+
+    @Test fun comparisonProseBelongsToOneVisibleUnchangedSource() {
+        val s = first.sources.first().copy(text="A separate account.")
+        val check = FactCheck("unknown","New report",revision = 2,
+            comparison = s.id,comparison_passage = s.text)
+        assertEquals(s.text, check.visibleComparison(s))
+        assertNull(check.copy(status="scored").visibleComparison(s))
+        assertNull(check.copy(difference="other").visibleComparison(s))
+        for (excluded in listOf(s.copy(text=s.text+" Correction."),s.copy(id="other"),s.copy(local_only=true),
+            s.copy(social=true),s.copy(context_only=true),s.copy(retrospective=true))) {
+            assertNull(check.visibleComparison(excluded))
+        }
+    }
+
+    @Test fun aSeparateProofMustRemainAvailableAndUnchanged() {
+        val s = first.sources.first().copy(text="A new dispatch.")
+        val check = FactCheck("scored", "New report", level = 1, revision = 2,
+            proofs = listOf(FactProof(s.id,s.text,"report")),excerpt = CheckExcerpt(s.id,s.text))
+        assertEquals(s,check.visibleExcerpt(sequenceOf(s)))
+        assertNull(check.visibleExcerpt(sequenceOf(s.copy(text=s.text+" Correction."))))
+        assertNull(check.visibleExcerpt(sequenceOf(s.copy(local_only=true))))
+        assertNull(check.visibleExcerpt(emptySequence()))
+    }
+    @Test fun anExcerptRequiresTheVisiblePublicSource() {
+        val source = copy.sources.first().copy(text = "A separate dispatch")
+        val check = FactCheck("unknown", "Claim", revision = 2, excerpt = CheckExcerpt(source.id, source.text))
+        assertEquals(source, check.visibleExcerpt(sequenceOf(source)))
+        assertNull(check.visibleExcerpt(first.sources.asSequence()))
+        assertNull(check.copy(status = "correction").visibleExcerpt(sequenceOf(source)))
+        for (excluded in listOf(source.copy(social = true), source.copy(local_only = true),
+            source.copy(retrospective = true), source.copy(text = "Revised"), source.copy(context_only = true), source.copy(url = ""))) {
+            assertNull(check.visibleExcerpt(sequenceOf(excluded)))
+        }
+    }
+
+    @Test fun topicBranchesStayOutsideTheEditionAndRespectRemovedEvents() {
+        val target = first.copy(id = "more", episode = null)
+        val path = EditorialConnection("a","more","Housing")
+        val plan = EditorialEdition(date,listOf(EditorialItem("a",listOf("a"),path)))
+        val issue = Edition(listOf(first,target),Budget(0,0,0),live=true,editorial=plan)
+        assertEquals(listOf("Housing" to target),issue.topicLinks(first))
+        assertTrue(issue.copy(events=listOf(first)).topicLinks(first).isEmpty())
+        assertTrue(issue.topicLinks(first.copy(timeline=listOf("more"))).isEmpty())
+        assertEquals(listOf(first),Snapshot(edition=issue).frontPage(issue.events,Refinements(),emptySet()).visible)
+    }
+    @Test fun serverSelectionKeepsLocalEpisodeAndLeavesFullListAvailable() {
+        val one = first.copy(id = "one", episode = null)
+        val other = first.copy(id = "other", episode = null)
+        val rows = listOf(first,updated,one,other)
+        val plan = EditorialEdition(date,listOf(EditorialItem("one",listOf("one")), EditorialItem("a",listOf("a","c"))))
+        val snap = Snapshot(edition = Edition(rows,Budget(0,0,0),live = true,editorial = plan))
+        val page = snap.frontPage(rows,Refinements(),emptySet())
+        assertEquals(listOf(one,updated), page.visible)
+        assertEquals(page.stories,snap.frontPage(rows,Refinements(),emptySet(),true).visible)
+        assertEquals(listOf(updated),snap.frontPage(rows,Refinements(),setOf(one.revision)).visible)
+    }
     private val read = Profile(read=mapOf("a" to Cursor(Instant.parse(date+"T10:00:00Z").toEpochMilli(),1,date,listOf("a"))))
     @Test fun latestVisitSkipsSupersededDetailsUnlessCorrected() {
         val latest = read.copy(read=read.read + ("b" to Cursor(Instant.parse(date+"T13:00:00Z").toEpochMilli(),1,date,listOf("b"))))
@@ -25,6 +106,51 @@ class EventCoverageTest {
             assertEquals(listOf(correction,updated),coverageIndex(listOf(rows[1],updated,correction),latest).getValue("incident").updates)
         }
     }
+    @Test fun earlierContextUsesDistinctSourcedStepsAndCannotLookForwardOnAReprint() {
+        val late = report("late", "strike", "15")
+        val next = report("next", "result", "13")
+        val rows = listOf(first, copy, updated, late, next)
+        val group = coverageIndex(rows, read).getValue("incident")
+        assertNull(group.previousDevelopment(late))
+        assertEquals(first, group.previousDevelopment(updated))
+        assertEquals(updated, group.previousDevelopment(next))
+        for (invalid in listOf(
+                first.copy(title = updated.title),
+                first.copy(history_gap = true),
+                first.copy(claims = listOf(Claim("correction", "Earlier text withdrawn", listOf("a")))),
+                first.copy(sources = first.sources.map { it.copy(local_only = true) }),
+                first.copy(sources = first.sources.map { it.copy(url = updated.sources.first().url) }),
+                first.copy(sources = first.sources.map { it.copy(published_at = "") }),
+                first.copy(sources = first.sources.map { it.copy(context_only = true) }),
+                first.copy(sources = first.sources.map { it.copy(social = true) }),
+                first.copy(sources = first.sources.map { it.copy(id = updated.sources.first().id) }),
+                report("tie", "strike", "12"))) {
+            assertNull(coverageIndex(listOf(invalid, updated), read).getValue("incident").previousDevelopment(updated))
+        }
+    }
+
+    @Test fun todayLimitsGroupedEventsAndPreservesAllMatchesAndCatchUp() {
+        val more = (1..5).map { first.copy(id = "story$it", episode = null) }
+        val rows = more + listOf(first, copy, updated)
+        val snapshot = Snapshot(profile = read.copy(chronological = true))
+        val page = snapshot.frontPage(rows, Refinements(), emptySet())
+        assertEquals(more, page.visible)
+        assertTrue(page.limited)
+        assertEquals(more + updated, page.stories)
+        assertFalse(quietPlan(page.visible, page.coverage, snapshot.profile).changes)
+        val finished = snapshot.copy(profile = snapshot.profile.copy(read = read.read + more.associate { it.id to it.cursor() }))
+        val complete = finished.frontPage(rows, Refinements(), emptySet())
+        assertEquals(more, complete.visible)
+        assertTrue(quietPlan(complete.visible, complete.coverage, finished.profile).parts.isEmpty())
+        val expanded = finished.frontPage(rows, Refinements(), emptySet(), expanded = true)
+        assertEquals(listOf(updated), quietPlan(expanded.visible, expanded.coverage, finished.profile).parts.single().steps)
+        assertEquals(page.stories, snapshot.frontPage(rows, Refinements(), emptySet(), expanded = true).visible)
+        assertEquals(page.stories, snapshot.frontPage(rows, Refinements(language = "en"), emptySet()).visible)
+        assertFalse(snapshot.frontPage(rows, Refinements(unread = true), emptySet()).limited)
+        assertFalse(snapshot.frontPage(rows, Refinements(sort = EditionSort.NEWEST), emptySet()).limited)
+        assertEquals(more, snapshot.frontPage(rows, Refinements(), setOf(first.revision)).visible)
+    }
+
     @Test fun repetitionDoesNotReopenAnEvent() {
         val group = coverageIndex(listOf(first,copy),read).getValue("incident")
         assertTrue(group.caughtUp)

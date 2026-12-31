@@ -9,7 +9,7 @@ export type ReadingPlan = {changes: boolean; parts: Part[]};
 export function readingText(story:Story) {
   const summary = story.summary_kind !== "metadata" && story.summary_kind !== "related" && story.summary.trim();
   const report = story.sources.find(s=>!s.social && !s.context_only && s.text?.trim());
-  const text = story.insight?.brief?.summary || summary || report?.text?.trim();
+  const text = story.insight?.edition?.detail || story.insight?.brief?.summary || summary || report?.text?.trim();
   return text && text !== story.title.trim() ? text : "";
 }
 

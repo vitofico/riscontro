@@ -12,7 +12,7 @@ import {
 } from "./data";
 import { translate, type Label } from "./i18n";
 
-export function CardFacts({ story, lang }: { story: Story; lang: Language }) {
+export function CardFacts({ story, lang, inlineEvidence }: { story: Story; lang: Language; inlineEvidence?: boolean }) {
   const t = translate(lang);
   const lead = leadSource(story);
   return (
@@ -20,18 +20,21 @@ export function CardFacts({ story, lang }: { story: Story; lang: Language }) {
       {lead && !lead.social && <>{lead.outlet} · </>}
       <Signal story={story} lang={lang}/>
       {lead && lead.lang !== lang && " · " + lead.lang.toUpperCase()}
-      {headlineOnly(story) && " · " + t("titleOnly")}
+      {headlineOnly(story) && !(inlineEvidence && story.insight?.check.gap==="missing") && " · " + t("titleOnly")}
       {lead?.format === "video" && " · " + t("clip")}
     </>
   );
 }
 
-export function countryName(story: Story, lang: Language) {
-  return translate(lang)(
+export function sectionLabel(story: Story, lang: Language) {
+  const country = translate(lang)(
     story.country === "WORLD" && !international(story)
       ? "missingArea"
       : story.country,
   );
+  const topic = story.topic.trim();
+  return !topic || country.localeCompare(topic, lang, { sensitivity: "accent" }) === 0
+    ? country : `${country} · ${topic}`;
 }
 
 export function linkLabel(story: Story, id: string, lang: Language) {

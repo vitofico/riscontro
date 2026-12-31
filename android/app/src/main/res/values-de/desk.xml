@@ -1,4 +1,18 @@
 <resources>
+    <string name="desk_in_report">Neu in diesem Bericht</string>
+    <string name="desk_difference">Zahlen weichen ab</string>
+    <string name="desk_difference_note">Die Berichte nennen unterschiedliche Opferzahlen. Die aktuelle Zahl lässt sich aus der Veröffentlichungszeit allein nicht ableiten.</string>
+    <string name="desk_gap_partial">Teilweise belegt</string>
+    <string name="desk_gap_missing">Nur Überschrift</string>
+    <string name="desk_gap_clipped">Kurzer Auszug</string>
+    <string name="desk_gap_qualification">Andere Wortwahl</string>
+    <string name="desk_gap_figure">Zahl fehlt</string>
+    <string name="desk_gap_review">Prüfung nötig</string>
+    <string name="desk_gap_previous">Schon gelesen</string>
+    <string name="desk_gap_added">Neue Berichte</string>
+    <string name="desk_gap_scope">Die Bewertung betrifft nur den Austausch.</string>
+    <string name="desk_excerpt">Quellenauszug</string>
+    <string name="desk_compare">Berichte vergleichen</string>
     <string name="desk_top">Topmeldungen</string>
     <string name="desk_latest">Neueste Entwicklungen</string>
     <string name="desk_safety">Öffentliche Sicherheit</string>

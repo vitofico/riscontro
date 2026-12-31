@@ -1,4 +1,18 @@
 <resources>
+    <string name="desk_in_report">Nouveau dans cet article</string>
+    <string name="desk_difference">Bilans différents</string>
+    <string name="desk_difference_note">Les bilans divergent. L’heure de publication ne suffit pas à identifier le dernier bilan.</string>
+    <string name="desk_gap_partial">Éléments partiels</string>
+    <string name="desk_gap_missing">Titre seul</string>
+    <string name="desk_gap_clipped">Extrait court</string>
+    <string name="desk_gap_qualification">Nuance différente</string>
+    <string name="desk_gap_figure">Chiffre absent</string>
+    <string name="desk_gap_review">À vérifier</string>
+    <string name="desk_gap_previous">Déjà lu</string>
+    <string name="desk_gap_added">Nouvelles sources</string>
+    <string name="desk_gap_scope">La note concerne uniquement l’échange.</string>
+    <string name="desk_excerpt">Extrait de la source</string>
+    <string name="desk_compare">Comparer les versions</string>
     <string name="desk_top">À la une</string>
     <string name="desk_latest">Derniers développements</string>
     <string name="desk_safety">Sécurité publique</string>

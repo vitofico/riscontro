@@ -1,10 +1,10 @@
 import { ArrowLeft, ArrowRight, Check, ChevronDown, Plus } from "lucide-react";
-import { dateLabel, storyDate, type Language } from "./data";
+import { editionHeadline, dateLabel, headlineTime, storyDate, type Language } from "./data";
 import { translate } from "./i18n";
 import { editionCopy } from "./editionCopy";
 import { watched, watchLimit, words } from "./watch";
 import { focusRegion } from "./navigation";
-import type { MapSelection, topicIndex, topicMap } from "./topicMap";
+import { editionTopic, type MapSelection, type topicIndex, type topicMap } from "./topicMap";
 import "./explore.css";
 
 type Model = ReturnType<typeof topicMap>;
@@ -16,7 +16,8 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
   const t = translate(lang), ux = editionCopy(lang);
   const {labels, day, days, options} = index;
   const {topic, from, rows, nodes, total, page, pages} = map;
-  const name = labels.get(topic) ?? t("mapAll");
+  const daily = topic === editionTopic;
+  const name = daily ? t("today") : labels.get(topic) ?? t("mapAll");
   const existing = watch.find(item => words(item) === words(name));
   const full = !existing && watch.length >= watchLimit;
   const hint = !topic ? "mapStart" : nodes.length ? "mapHint" : "mapNone";
@@ -29,10 +30,11 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
     return <div className={"map-branch" + (lower ? " lower" : "")}>
       {items.map(item => <button key={item.key} type="button" className="map-node"
         data-linked={item.key===from}
-        onClick={() => pick(item.key, item.key === from ? undefined : topic)}>
-        {item.key === from && <><ArrowLeft size={17} aria-hidden="true"/><span className="visually-hidden">{t("mapBack")} </span></>}
+        aria-pressed={daily ? item.key===from : undefined}
+        onClick={() => daily ? change({topic,from:item.key,day,page}) : pick(item.key, item.key === from ? undefined : topic)}>
+        {!daily && item.key === from && <><ArrowLeft size={17} aria-hidden="true"/><span className="visually-hidden">{t("mapBack")} </span></>}
         <span>{item.label}</span>
-        {item.key !== from && <span className="map-count"><span className="visually-hidden">{t(topic ? "mapBoth" : "mapStories")} </span>{item.count}</span>}
+        {!daily && item.key !== from && <span className="map-count"><span className="visually-hidden">{t(topic ? "mapBoth" : "mapStories")} </span>{item.count}</span>}
       </button>)}
       <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true">
         {items.map((item, i) => <path key={item.key} data-linked={item.key === from}
@@ -43,8 +45,8 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
   return <section className="topic-map" aria-labelledby="collection-title">
     <div className="map-header">
       <h1 id="collection-title" tabIndex={-1}>{t("mapTitle")}</h1>
-      {days.length>1 && <select aria-label={t("mapDates")} value={day}
-        onChange={e=>change({topic,from,day:e.target.value})}>
+      {days.length>1 && <select aria-label={t("mapDates")} value={daily && index.editionDay ? index.editionDay : day}
+        onChange={e=>change(daily ? {topic:"",day:e.target.value} : {topic,from,day:e.target.value})}>
         <option value="">{t("mapDates")}</option>
         {days.map(value=><option key={value} value={value}>{dateLabel(value,lang)}</option>)}
       </select>}
@@ -58,6 +60,7 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
             <span aria-hidden="true">{name}</span><ChevronDown size={18} aria-hidden="true"/>
             <select id="map-topic" aria-label={ux("topic")} value={topic}
               onChange={e=>change({day,topic:e.target.value})}>
+              {index.paths.size>0 && <option value={editionTopic}>{t("today")}</option>}
               <option value="">{t("mapAll")}</option>
               {options.map(key=><option key={key} value={key}>{labels.get(key)}</option>)}
             </select>
@@ -65,7 +68,7 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
           {branches(nodes.slice(2),true)}
         </div>
         <div className="map-controls">
-          {topic && watched([name]).length>0 && <button type="button" disabled={full}
+          {!daily && topic && watched([name]).length>0 && <button type="button" disabled={full}
             onClick={()=>update(existing ? watch.filter(item=>item!==existing) : watched([...watch,name]))}>
             {existing ? <Check size={17} aria-hidden="true"/> : <Plus size={17} aria-hidden="true"/>}
             {t(existing ? "mapUnwatch" : "mapWatch")}
@@ -74,21 +77,23 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
             {t("mapMore")} · {page+1}/{pages} <ArrowRight size={16} aria-hidden="true"/>
           </button>}
         </div>
-        {topic && (existing || full) && <small role="status">{full ? t("watchFull") : t("mapWatching")+" · "+existing}</small>}
+        {!daily && topic && (existing || full) && <small role="status">{full ? t("watchFull") : t("mapWatching")+" · "+existing}</small>}
       </div>
       <section className="map-results" aria-labelledby="map-results-title">
         <div className="map-caption">
           <h2 id="map-results-title" aria-live="polite">
-            <small>{t(from ? "mapBoth" : "mapStories")} · {rows.length}</small>
-            {from ? labels.get(from)+" + "+name : name}
+            <small>{t(from && !daily ? "mapBoth" : "mapStories")} · {rows.length}</small>
+            {daily ? from : from ? labels.get(from)+" + "+name : name}
           </h2>
           {from && total > rows.length && <button type="button" onClick={()=>pick(topic)}>{t("mapShow")} · {total}</button>}
         </div>
         {rows.slice(0,limit).map((story,i)=><button type="button" key={story.id}
           className="map-story" data-story={story.id} id={"map-story-"+i} onClick={()=>open(story.id)}>
           <span>
-            <small>{[story.sources[0]?.outlet,storyDate(story,lang)].filter(Boolean).join(" · ")}</small>
-            <strong lang={story.display_lang || story.sources[0]?.lang}>{story.title}</strong>
+            <small>{daily ? <><b>{index.positions.has(story.id) ? ux("mapLead")+" "+index.positions.get(story.id) : ux("mapExtra")}</b>
+              {[story.sources[0]?.outlet,headlineTime(story,lang)].filter(Boolean).join(" · ")}</>
+              : [story.sources[0]?.outlet,storyDate(story,lang)].filter(Boolean).join(" · ")}</small>
+            <strong lang={story.display_lang || story.sources[0]?.lang}>{editionHeadline(story)}</strong>
           </span><ArrowRight size={18} aria-hidden="true"/>
         </button>)}
         {limit<rows.length && <button className="map-load" onClick={()=>{more();focusRegion("map-story-"+limit)}}>{ux("more")}</button>}

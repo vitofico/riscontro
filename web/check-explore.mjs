@@ -12,7 +12,10 @@ export async function checkExplore(browser, home) {
     const date = i === 4 ? prior : today;
     return {
       id, title, version: 1, date, topic: i === 5 ? "Energy" : "Economy", tags: [tag],
-      summary: title, country: "IT", timeline: [], claims: [],
+      summary: "Reporting from the city desk.", country: "IT", timeline: [], claims: [],
+      insight: { impact: "policy", check: {
+        revision: 2, status: "unknown", fact: title, checked_at: date, proofs: [],
+      } },
       sources: [{ id, title, date, outlet: "City Times", origin: "City desk", lang: "en",
         url: "https://example.org/" + id, text: title, social: false }],
     };
@@ -31,7 +34,37 @@ export async function checkExplore(browser, home) {
   try {
     await page.goto(home);
     await page.locator(".card").first().waitFor();
-    await page.locator(".scope-picker select").selectOption("explore");
+    const cards = page.locator(".card");
+    assert.equal(await cards.count(), 5);
+    assert.equal(await page.locator("article").count(), 0);
+    const selection = await cards.evaluateAll(rows => rows.map(row => row.dataset.story));
+    await page.getByRole("button", { name: /Read the edition/ }).click();
+    const room = page.locator(".quiet-reader[open]");
+    await room.locator(".quiet-nav button").last().click();
+    const headline = await room.locator("#quiet-title").innerText();
+    await room.getByRole("button", { name: "Open story" }).click();
+    await page.locator("#story-title:focus").waitFor();
+    assert.equal(await page.locator("#story-title").innerText(), headline);
+    await page.getByRole("button", { name: "Back to reading" }).click();
+    await room.locator(".quiet-scroll:focus").waitFor();
+    assert.equal(await room.locator("#quiet-title").innerText(), headline);
+    for (let n = 2; n <= 5; n++) {
+      assert.match(await room.locator(".quiet-count").innerText(), new RegExp(n + "/5"));
+      await room.locator(".quiet-nav button").last().click();
+    }
+    await room.locator(".quiet-finish button").click();
+    await page.getByText("You’re caught up", {exact:true}).waitFor();
+    assert.deepEqual(await cards.evaluateAll(rows => rows.map(row => row.dataset.story)), selection);
+    assert.equal(await page.locator(".card[data-finished=true]").count(), 5);
+    await page.getByRole("button", {name: /All stories/}).click();
+    await page.locator("#card-5:focus").waitFor();
+    assert.equal(await cards.count(), 6);
+    await cards.last().click();
+    await page.locator(".reading-bar .back").click();
+    await page.locator("#card-5:focus").waitFor();
+    await page.locator("[data-section=all]").click();
+    assert.equal(await cards.count(), 5);
+    await page.locator("[data-section=explore]").click();
     const nodes = page.locator(".map-node"), stories = page.locator(".map-story");
     await nodes.first().waitFor();
     assert.equal(await nodes.count(), 4);
@@ -59,6 +92,31 @@ export async function checkExplore(browser, home) {
     await page.locator(".map-header select").selectOption(prior);
     assert.equal(await stories.count(), 1);
     assert.match(await stories.innerText(), /Water/);
+    // The automatic edition opens its own visible connections. A detour
+    // through related reading must preserve the branch and keyboard focus.
+    edition.editorial = {
+      day: today,
+      items: events.slice(0, 3).map(({ id }, i) => ({
+        lead: id, members: [id],
+        ...(i === 2 ? { related: { from: id, to: events[3].id, topic: "School transport" } } : {}),
+      })),
+      connections: [{ from: events[0].id, to: events[1].id, topic: "City budget" }],
+    };
+    await page.goto(home);
+    await page.locator("[data-section=explore]").click();
+    await nodes.filter({ hasText: "City budget" }).waitFor();
+    assert.deepEqual(await stories.evaluateAll(items => items.map(s => s.dataset.story)), ["report-0", "report-1"]);
+    assert.equal(await page.locator(".map-header select").inputValue(), today);
+    await nodes.filter({ hasText: "School transport" }).click();
+    assert.deepEqual(await stories.locator("small b").allTextContents(), ["Story 3", "Related"]);
+    await stories.last().click();
+    await page.locator("#story-title:focus").waitFor();
+    assert.equal(await page.locator("#story-title").textContent(), events[3].title);
+    await page.locator(".reading-bar .back").click();
+    await page.locator(".map-story:focus").waitFor();
+    assert.equal(await page.locator(".map-node[aria-pressed=true]").innerText(), "School transport");
+    await page.locator("#map-topic").selectOption("");
+    assert.equal(await stories.count(), events.length);
     assert.deepEqual(errors, []);
   } finally {
     await page.close();
