@@ -102,6 +102,28 @@ export async function checkExplore(browser, home) {
       })),
       connections: [{ from: events[0].id, to: events[1].id, topic: "City budget" }],
     };
+    // Both preferences predate the short edition and can persist on upgrades.
+    // Today must still match Explore without deleting either preference.
+    for (const chronological of [true, false]) {
+      await page.evaluate(chronological => {
+        localStorage.setItem("riscontro.profile.1", JSON.stringify({chronological, initialized: true}));
+        localStorage.setItem("riscontro.multiple.first", chronological ? "off" : "on");
+      }, chronological);
+      await page.reload();
+      await page.locator(".front-page .edition-date").waitFor();
+      const ids = () => cards.evaluateAll(rows => rows.map(row => row.dataset.story));
+      const leads = edition.editorial.items.map(item => item.lead);
+      assert.deepEqual(await ids(), leads);
+      await page.getByRole("button", {name: /All stories/}).click();
+      await page.locator("#card-0:focus").waitFor();
+      assert.equal(await cards.count(), events.length);
+      await page.locator(".open-more").click();
+      const clock = page.getByRole("button", {name:"Chronological order"});
+      assert.equal(await clock.getAttribute("aria-pressed"), String(chronological));
+      await page.locator("[data-section=all]").click();
+      assert.deepEqual(await ids(), leads);
+      assert.equal(await page.evaluate(() => localStorage.getItem("riscontro.multiple.first")), chronological ? "off" : "on");
+    }
     await page.goto(home);
     await page.locator("[data-section=explore]").click();
     await nodes.filter({ hasText: "City budget" }).waitFor();
