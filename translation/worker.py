@@ -5,12 +5,13 @@ from functools import lru_cache
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from queue import Queue, Full
+from queue import PriorityQueue
 from threading import Thread, Lock
 from urllib.request import urlopen
 from zipfile import ZipFile
 import json
 import re
+import secrets
 import os
 import shutil
 import sys
@@ -28,8 +29,10 @@ CACHE = OrderedDict()  # Translation and time of last use, least recent first.
 CACHE_LIMIT = 16000
 CACHE_SECONDS = 86400
 LOCK = Lock()
-QUEUE = Queue(maxsize=8)
+QUEUE = PriorityQueue()  # What a reader waits for sorts before background work.
+QUEUE_LIMIT = 8  # Unfinished tasks of each kind.
 PENDING = set()
+PROCESS = secrets.token_hex(8)  # Tells the server that the memory cache is new.
 
 
 def unpack(archive, dest):
@@ -334,7 +337,13 @@ def recall(key, now):
     return value
 
 
-def process(task):
+def overtaken():
+    """Whether a reader's task waits. Only the working thread takes tasks."""
+    with QUEUE.mutex:
+        return bool(QUEUE.queue) and not QUEUE.queue[0][0]
+
+
+def process(task, background=False):
     groups = defaultdict(list)
     for source, target, text in task:
         groups[source, target].append(text)
@@ -343,7 +352,13 @@ def process(task):
         with LOCK:
             missing = [t for t in texts if cache_key((source, target, t)) not in CACHE]
         for start in range(0, len(missing), 32):
-            batch = missing[start:start + 32]
+            while background and overtaken():
+                run(*QUEUE.get())
+            # The reader's task may have translated some of these meanwhile.
+            with LOCK:
+                batch = [t for t in missing[start:start + 32] if cache_key((source, target, t)) not in CACHE]
+            if not batch:
+                continue
             try:
                 output = via_english(source, target, batch)
             except Exception as exc:
@@ -359,20 +374,22 @@ def process(task):
         print(f"Translation failed {source}_{target} {reason} batches={batches}", flush=True)
 
 
+def run(background, queued, task):
+    started = time.monotonic()
+    try:
+        process(task, background)
+    finally:
+        with LOCK:
+            PENDING.discard((background, task))
+        if os.environ.get("TRANSLATION_TIMINGS") == "1":
+            print(json.dumps(dict(queue_ms=round(1000*(started-queued)),
+                                  execution_ms=round(1000*(time.monotonic()-started)),
+                                  engines=engine.cache_info()._asdict())), flush=True)
+
+
 def work():
     while True:
-        queued, task = QUEUE.get()
-        started = time.monotonic()
-        try:
-            process(task)
-        finally:
-            with LOCK:
-                PENDING.discard(task)
-            if os.environ.get("TRANSLATION_TIMINGS") == "1":
-                print(json.dumps(dict(queue_ms=round(1000*(started-queued)),
-                                      execution_ms=round(1000*(time.monotonic()-started)),
-                                      engines=engine.cache_info()._asdict())), flush=True)
-            QUEUE.task_done()
+        run(*QUEUE.get())
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -399,24 +416,25 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             trim(time.monotonic())
             poll=self.headers.get("X-Cache-Only")=="1"
-            if not poll and task not in PENDING and any(cache_key(key) not in CACHE for key in task):
-                try:
-                    QUEUE.put_nowait((time.monotonic(), task))
-                    PENDING.add(task)
-                except Full:
-                    pass
+            background=self.headers.get("X-Background")=="1"
+            entry=(background, task)
+            if (not poll and entry not in PENDING and sum(kind == background for kind, _ in PENDING) < QUEUE_LIMIT
+                    and any(cache_key(key) not in CACHE for key in task)):
+                PENDING.add(entry)
+                QUEUE.put((background, time.monotonic(), task))
         deadline = time.monotonic() + (.45 if poll else 1.5)
         while time.monotonic() < deadline:
             with LOCK:
-                if (all(cache_key(key) in CACHE for key in task) if poll else task not in PENDING):
+                if (all(cache_key(key) in CACHE for key in task) if poll else entry not in PENDING):
                     break
             time.sleep(.05)
         with LOCK:
-            pending=task in PENDING
+            pending=entry in PENDING
             now = time.monotonic()
             body = json.dumps([recall(cache_key(key), now) for key in task], ensure_ascii=False).encode()
         self.send_response(200)
         self.send_header("X-Model-Bundle", BUNDLE)
+        self.send_header("X-Process", PROCESS)
         if pending:
             self.send_header("X-Pending","1")
         self.send_header("Content-Type", "application/json")

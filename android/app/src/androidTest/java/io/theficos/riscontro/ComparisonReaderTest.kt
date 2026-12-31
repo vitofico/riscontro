@@ -2011,6 +2011,63 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun aPlaceIsWrittenWithTheNextSaveOrOnLeaving() {
+        val puts = java.util.concurrent.atomic.AtomicInteger()
+        val other = park.copy(id = "other", title = "The harbour opens")
+        val base = sample(park, other).snapshot
+        withReader("held", base.copy(profile = base.profile.copy(paused = false), lastRefresh = System.currentTimeMillis()), { request ->
+            if (request.method == "PUT") puts.incrementAndGet()
+            null
+        }) { reader, vault ->
+            fun point() = Checkpoint(System.currentTimeMillis(), 1, 2, 0)
+            fun places(snapshot: Snapshot) = snapshot.checkpoints.keys
+            val session = base.session!!.id
+            reader.resume().join()
+            reader.saveCheckpoint(session, park, point()).join()
+            assertEquals(setOf(park.id), places(reader.state.value.snapshot))
+            assertTrue(places(vault.read()).isEmpty())
+            reader.edit(Edit("saved", park.id, true)).join()
+            assertEquals(setOf(park.id), places(vault.read()))
+            await("the first sync") { reader.state.value.snapshot.edits.isEmpty() }
+
+            reader.saveCheckpoint(session, other, point()).join()
+            assertEquals(setOf(park.id), places(vault.read()))
+            val before = puts.get()
+            reader.leave()
+            await("the last place in the vault") { places(vault.read()) == setOf(park.id, other.id) }
+            await("the last place on the server") { puts.get() > before }
+            // The article can report its place after the app has left the screen.
+            val late = point().copy(item = 5)
+            reader.saveCheckpoint(session, other, late).join()
+            assertEquals(late, vault.read().checkpoints[other.id])
+
+            reader.resume().join()
+            await("the late sync") { reader.state.value.snapshot.edits.isEmpty() }
+            reader.saveCheckpoint(session, park, point()).join()
+            val sent = puts.get()
+            reader.logout().join()
+            assertEquals(sent + 1, puts.get())
+            reader.leave()
+            Thread.sleep(500)
+            assertNull(vault.read().session)
+            assertTrue(places(vault.read()).isEmpty())
+        }
+    }
+
+    @Test fun signingOutDoesNotWaitForAServerThatDoesNotAnswer() {
+        val base = sample(park).snapshot
+        withReader("stuck", base.copy(profile = base.profile.copy(paused = false)), { request ->
+            if (request.url.encodedPath.endsWith("/profile")) Thread.sleep(20_000)
+            null
+        }) { reader, vault ->
+            reader.resume().join()
+            reader.saveCheckpoint(base.session!!.id, park, Checkpoint(System.currentTimeMillis(), 1, 2, 0)).join()
+            kotlinx.coroutines.withTimeout(8000) { reader.logout().join() }
+            assertNull(reader.state.value.snapshot.session)
+            assertNull(vault.read().session)
+        }
+    }
+
     @Test fun skippingAnEventLowersItsInterest() {
         val today = java.time.LocalDate.now().toString()
         val event = (0..1).map { park.copy(id = "event$it", title = "Harbour talks, day $it", date = today, topic = "Transport",

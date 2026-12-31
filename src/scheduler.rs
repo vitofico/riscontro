@@ -174,7 +174,14 @@ async fn process(app: &App, job: &Job, progress: &mut Progress) -> Result<Outcom
         app.check_revision(&job.reader, &job.lang, event, None)
             .await?;
         match app
-            .generate(&job.reader, event, &job.lang, None, Mode::Scheduled(job))
+            .generate(
+                &job.reader,
+                event,
+                &job.lang,
+                None,
+                Mode::Scheduled(job),
+                &Default::default(),
+            )
             .await
         {
             Ok(_) => progress.prepared += 1,
@@ -269,7 +276,7 @@ mod tests {
             .get(0);
         for lang in ["fr", "de"] {
             db.schedule(&reader, lang, Some(hour)).await.unwrap();
-            let saved = db.scheduled(&reader).await.unwrap().unwrap();
+            let saved = db.scheduled(&client, &reader).await.unwrap().unwrap();
             assert_eq!(saved["lang"], lang);
             assert_eq!(saved["hour"], hour);
             assert_eq!(saved["active"], false);
