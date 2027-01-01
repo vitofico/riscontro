@@ -1,7 +1,7 @@
 import { useEffect, useState, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ArrowRight, BookOpen, Check, ChevronDown, Ellipsis, Network, Bookmark, X } from "lucide-react";
 import { dateLabel, editionHeadline, originLink, preview, type EditorialEdition, type Language, type Story } from "./data";
-import type { LeadPair } from "./topicMap";
+import { archiveDay, type LeadPair } from "./topicMap";
 import { translate } from "./i18n";
 import { editionCopy } from "./editionCopy";
 import { sectionLabel } from "./evidence";
@@ -172,8 +172,29 @@ function context(story:Story) {
   return preview(text);
 }
 
-export function FolioStory({edition,story,index,lang,events,read,hidden,change,open,link,related,map,status,secondary,day,match,showEvent}:{
-  secondary?:boolean;day?:string;match?:ReactNode;showEvent?:()=>void;
+// Scope each sticky heading to its own list so the next day pushes it away.
+// Keep global card indices for focus restoration and incremental loading.
+export function StoryList({cards,byDay,lang,folio,today,hidden,children}:{
+  cards:Story[];byDay:boolean;lang:Language;folio:boolean;today:boolean;hidden:boolean;
+  children:(story:Story,index:number)=>ReactNode;
+}) {
+  if (!byDay) return <ol className={folio?"folio-stories":"reader-list"} role="list" hidden={hidden} data-today={today}>
+    {cards.map(children)}
+  </ol>;
+  const days = new Map<string,ReactNode[]>();
+  cards.forEach((card,index)=>{
+    const day = archiveDay(card);
+    if (!days.has(day)) days.set(day,[]);
+    days.get(day)!.push(children(card,index));
+  });
+  return [...days].map(([day,rows])=><div key={day} className="folio-day-group" hidden={hidden}>
+    {day && <h2 className="folio-day"><time dateTime={day}>{dateLabel(day,lang)}</time></h2>}
+    <ol className="folio-stories" role="list">{rows}</ol>
+  </div>);
+}
+
+export function FolioStory({edition,story,index,lang,events,read,hidden,change,open,link,related,map,status,secondary,match,showEvent}:{
+  secondary?:boolean;match?:ReactNode;showEvent?:()=>void;
   edition?:EditorialEdition; story:Story; index:number; lang:Language; events:Story[]; read:boolean; hidden:boolean;
   change?:string; open:()=>void; link?:LeadPair; related?:{key:string;topic:string};
   map?:(edge:string)=>void;status?:string
@@ -189,7 +210,6 @@ export function FolioStory({edition,story,index,lang,events,read,hidden,change,o
   const path = start ? link : related;
   const label = path && (start ? ux("connection") : ux("mapExtra")+" · "+path.topic);
   return <li className="folio-entry" data-linked={link ? start?"start":"end":undefined} data-lead={!read && !secondary && !index}>
-    {day && <h2 className="folio-day"><time dateTime={day}>{dateLabel(day,lang)}</time></h2>}
     <div className="folio-row">
       <button className="card folio-headline" id={"card-"+index} data-story={story.id} data-episode={story.episode?.key}
         data-finished={read} onClick={open}>

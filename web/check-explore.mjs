@@ -382,13 +382,19 @@ export async function checkExplore(browser, home) {
     events.push(...extraRows);
     await page.goto(home);
     await page.getByRole("button",{name:/All stories/}).click();
+    const pinnedDay = () => page.locator(".folio-day").evaluateAll(headings =>
+      headings.filter(h=>Math.abs(h.getBoundingClientRect().top)<1).map(h=>h.querySelector("time").dateTime));
+    await page.locator("#card-2").evaluate(el=>el.scrollIntoView({block:"start",behavior:"instant"}));
+    assert.deepEqual(await pinnedDay(), [today]);
     await page.locator("#card-39").scrollIntoViewIfNeeded();
     await page.locator("#card-52").waitFor();
     assert.equal(await page.locator(".folio-day").count(),2);
+    assert.deepEqual(await pinnedDay(), [prior]);
     await page.locator("#card-51").click();
     await page.locator(".folio-detail #story-title:focus").waitFor();
     await page.locator(".reading-bar .back").click();
     await page.locator("#card-51:focus").waitFor();
+    assert.deepEqual(await pinnedDay(), [prior]);
     await page.locator("[data-section=explore]").click();
     await page.locator("#network-center").waitFor();
     await page.locator("[data-section=all]").click();
@@ -396,6 +402,9 @@ export async function checkExplore(browser, home) {
       const row=document.getElementById("card-51")?.getBoundingClientRect();
       return row && row.bottom>0 && row.top<innerHeight;
     });
+    assert.deepEqual(await pinnedDay(), [prior]);
+    await page.locator("#card-2").evaluate(el=>el.scrollIntoView({block:"start",behavior:"instant"}));
+    assert.deepEqual(await pinnedDay(), [today]);
     await page.locator("[data-section=all]").click();
     await page.locator(".edition-end").waitFor();
     assert.deepEqual(errors, []);

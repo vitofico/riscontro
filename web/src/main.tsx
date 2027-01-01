@@ -1,5 +1,5 @@
 import { Verification } from "./Verification";
-import { ContinueList, eventReports, FolioMenu, FolioDate, FolioNav, FolioStory } from "./Folio";
+import { ContinueList, eventReports, FolioMenu, FolioDate, FolioNav, FolioStory, StoryList } from "./Folio";
 import { QuietReader, QuietEntry, Questions } from "./QuietReader";
 import { readingPlan, finishPart, type ReadingPlan } from "./quiet";
 import { Explore } from "./Explore";
@@ -2228,8 +2228,8 @@ function App({ access }: { access: Access }) {
               {done && completed && <section className="folio-finished">
                 <h2>{ux("caught")}</h2><button onClick={()=>setCompleted(false)}>{ux("backEdition")}</button>
               </section>}
-              <ol className={folio?"folio-stories":"reader-list"} role="list" hidden={!!(done && completed)} data-today={live && grouping}>
-                {cards.map((e, index) => {
+              <StoryList cards={cards} byDay={byDay} lang={lang} folio={folio} today={live && grouping} hidden={!!(done && completed)}>
+                {(e, index) => {
                   const group = e.episode && grouped.get(e.episode.key);
                   const headline = live || editionRows ? e : group?.lead ?? e;
                   const extra = headline !== e ? e : group?.highlight?.id !== e.id ? group?.highlight : undefined;
@@ -2251,7 +2251,6 @@ function App({ access }: { access: Access }) {
                   if(folio) return <FolioStory edition={dailyIndex} key={e.id} story={e} index={index} lang={lang}
                     events={visibleEvents} hidden={!evidence}
                     open={()=>choose(e.id)} read={state==="read" && !profile.paused} change={update} secondary={!frontPage}
-                    day={byDay && (!index || archiveDay(e)!==archiveDay(cards[index-1])) ? archiveDay(e) : undefined}
                     match={<>{why}{fresh && <small>{t("freshVersion")}</small>}
                       {scope==="updates" && <small>{t(development(profile,e).label)} {development(profile,e).count || ""}</small>}</>}
                     status={state==="updated"?ux("updated"):state==="resume"?ux("resume"):undefined}
@@ -2354,8 +2353,8 @@ function App({ access }: { access: Access }) {
                     {frontPage && !index && plan && <QuietEntry cover lang={lang} plan={plan}
                       start={()=>startQuiet({key:quietKey,plan,cover:true})}/>}
                   </li>;
-                })}
-              </ol>
+                }}
+              </StoryList>
               {done && !completed && <button className="folio-finish" onClick={()=>{setCompleted(true);window.scrollTo(0,0);}}>
                 {ux("finishEdition")} <ArrowRight size={17}/></button>}
               {frontPage && !(done && completed) && <div className="edition-end">

@@ -707,6 +707,10 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                             if (graph.topic == EDITION_TOPIC) it.date else it.archiveDay()
                         }
                     }
+                    val byDay = folioNav && page != null && !page.limited
+                    val storyGroups = remember(stories, byDay) {
+                        if (byDay) stories.groupBy { it.archiveDay() } else mapOf("" to stories)
+                    }
                     val done = cover && page != null && !snapshot.profile.paused && stories.isNotEmpty() &&
                         page.finishedCount == stories.size
                     EditionList(list, sectionTitle, screen.busy, reader::refresh, tracking, modifier = Modifier.weight(1f),
@@ -918,7 +922,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 }
                             }
                         }
-                        itemsIndexed(stories, key = { _, story -> rowKey(story) }) { index, story ->
+                        editionStories(storyGroups, ::rowKey) { index, story ->
                             val group = page?.coverage?.get(story.episode?.key)
                             if (!folioNav && page != null && !page.limited && page.featured > 0 && (index == 0 || index == page.featured)) {
                                 Text(tr(if (index == 0) R.string.desk_top else R.string.desk_latest),
@@ -932,10 +936,6 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 else -> ReadingState.NEW
                             }
                             if (folioNav) {
-                                if (page != null && !page.limited) {
-                                    val day = story.archiveDay()
-                                    if (index == 0 || stories[index - 1].archiveDay() != day) MapDay(day)
-                                }
                                 FolioRow(story,page,snapshot,state,cover && index == 0,open = {
                                     val skipped = exposures.opened(story.id)
                                     if (skipped.isNotEmpty()) reader.skipped(snapshot.session?.id, skipped)
@@ -957,7 +957,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                         FeedMenu(reader, story, snapshot, screen.foreground, hide.takeIf { tab == Section.TODAY })
                                     }
                                 }
-                                return@itemsIndexed
+                                return@editionStories
                             }
                             val finished = state == ReadingState.READ
                             val compactRead = page?.limited == true && !snapshot.profile.paused && finished
