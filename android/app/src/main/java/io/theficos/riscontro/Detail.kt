@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -365,11 +366,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         if (focused) item(key = "advance:" + story.id) {
             Column(Modifier.fillMaxWidth()) {
                 for ((topic,target) in edition.topicLinks(story)) {
-                    if (next?.id != target.id) TextButton({ open(target.id) },Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Text("$topic →",style=MaterialTheme.typography.labelLarge)
-                            Text(target.editionHeadline,style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.onSurface)
-                        }
+                    if (next?.id != target.id) {
+                        TopicLink(topic, target.editionHeadline, focused = true) { open(target.id) }
                     }
                 }
                 EventGraph(story, edition.events, snapshot.editionLanguage, group?.updates.orEmpty(), open, stepsOnly = true)
@@ -388,13 +386,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 EventGraph(story, edition.events, snapshot.editionLanguage, group?.updates.orEmpty(), open)
                 if (group != null) EventCoverage(story,group,snapshot.editionLanguage,open)
                 for ((topic,target) in remember(edition,story) { edition.topicLinks(story) }) {
-                    TextButton({ open(target.id) }, Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Text("$topic →", style = MaterialTheme.typography.labelLarge)
-                            Text(target.title, style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface)
-                        }
-                    }
+                    TopicLink(topic, target.title, focused = false) { open(target.id) }
                 }
             }
         }
@@ -427,6 +419,24 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             if (list.canScrollBackward) TextButton({ scope.launch { list.scrollToItem(0); navigation(true) } }, Modifier.fillMaxWidth()) {
                 Text(tr(R.string.story_top))
             }
+        }
+    }
+}
+
+// Long headlines need a rectangular target so the first line stays
+// clear of the button corners. Use the same accent as the map.
+@Composable
+private fun TopicLink(topic: String, title: String, focused: Boolean, open: () -> Unit) {
+    val accent = connectionColor()
+    TextButton(open, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small,
+        contentPadding = PaddingValues(vertical = 8.dp)) {
+        Column(Modifier.fillMaxWidth().drawBehind {
+            val width = 3.dp.toPx()
+            drawLine(accent, Offset(width / 2, 0f), Offset(width / 2, size.height), width)
+        }.padding(start = 12.dp)) {
+            Text("$topic →", style = MaterialTheme.typography.labelLarge, color = accent)
+            Text(title, style = if (focused) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
