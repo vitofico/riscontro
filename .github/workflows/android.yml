@@ -55,7 +55,7 @@ jobs:
             if [[ ! -f "$ANDROID_HOME/${part/;/\/}/package.xml" ]]; then missing+=("$part"); fi
           done
           if (( ${#missing[@]} )); then "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "${missing[@]}"; fi
-      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           cache-cleanup: never
