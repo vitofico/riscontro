@@ -330,7 +330,20 @@ internal fun Snapshot.withItalianCards(): Snapshot {
     }
     val leads = old.social.filter { it.lang == "it" }
     if (visible == old.events && leads == old.social) return this
-    val filtered = old.copy(events = visible, social = leads, editorial = null)
+    // Removing a mixed-language excerpt during restore must not discard the
+    // whole daily edition. Keep only links to cards still available offline.
+    val plan = old.editorial?.let { edition ->
+        val ids = visible.mapTo(mutableSetOf()) { it.id }
+        val items = edition.items.filter { it.lead in ids }.map { item ->
+            item.copy(members = item.members.filter { it in ids },
+                related = item.related?.takeIf { it.from in ids && it.to in ids })
+        }
+        val retained = items.map { it.lead }.toSet()
+        edition.copy(items = items, connections = edition.connections.filter {
+            it.from in retained && it.to in retained
+        }).takeIf { items.isNotEmpty() }
+    }
+    val filtered = old.copy(events = visible, social = leads, editorial = plan)
     return copy(edition = filtered, archived = archivedFor(filtered, profile), editionTag = null, lastRefresh = 0)
 }
 

@@ -1,5 +1,5 @@
 import { useState, useLayoutEffect, useRef, type ReactNode } from "react";
-import { ArrowRight, BookOpen, Check, Ellipsis, Network, Bookmark, X } from "lucide-react";
+import { ArrowRight, BookOpen, Check, ChevronDown, Ellipsis, Network, Bookmark, X } from "lucide-react";
 import { editionHeadline, originLink, preview, type EditorialEdition, type Language, type Story } from "./data";
 import { editionPaths } from "./topicMap";
 import { translate } from "./i18n";
@@ -33,11 +33,11 @@ export function pairLeads(rows: Story[], index: EditorialEdition, read: (s:Story
 
 export function FolioDate({lang,day}:{lang:Language;day:string}) {
   const d = new Date(day+"T12:00:00");
-  const hour=new Date().getHours();
+  const now=new Date(), hour=now.getHours();
   const ux=editionCopy(lang);
   return <time className="folio-date" dateTime={day}>
     {d.toLocaleDateString(lang==="en"?"en-GB":lang,{dateStyle:"full"})}
-    {" · "}{ux(hour<12?"morning":hour<18?"afternoon":"evening")}
+    {d.toDateString()===now.toDateString() && " · "+ux(hour<12?"morning":hour<18?"afternoon":"evening")}
   </time>;
 }
 
@@ -89,12 +89,21 @@ export function EventReports({story,events,index,lang}:{story:Story;events:Story
   if (!others.length) return null;
   return <section className="event-reports">
     <h3>{editionCopy(lang)("eventExtras")}</h3>
-    {others.map(s=>{
-      const href = originLink(s.url);
-      const label = <><small>{s.outlet} · {s.lang.toUpperCase()}</small><span lang={s.lang}>{s.title}</span></>;
-      return href ? <a key={s.id} href={href} target="_blank" rel="noopener noreferrer">{label}</a> : <div key={s.id}>{label}</div>;
-    })}
+    <ReportLinks reports={others} lang={lang}/>
   </section>;
+}
+
+function ReportLinks({reports,lang,headline}:{reports:Story["sources"];lang:Language;headline?:string}) {
+  const format = new Intl.DateTimeFormat(lang, {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+  return reports.map(s=>{
+    const href = originLink(s.url);
+    const published = Date.parse(s.published_at ?? "");
+    const label = <>
+      <small>{s.outlet} · {s.lang.toUpperCase()}{Number.isFinite(published) && " · "+format.format(published)}{href && " ↗"}</small>
+      <span className={s.title===headline ? "visually-hidden" : undefined} lang={s.lang}>{s.title}</span>
+    </>;
+    return href ? <a key={s.id} href={href} target="_blank" rel="noopener noreferrer">{label}</a> : <div key={s.id}>{label}</div>;
+  });
 }
 
 function context(story:Story) {
@@ -127,11 +136,18 @@ export function FolioStory({edition,story,index,lang,members,events,read,hidden,
           {shared}{section}{status && " · "+status}</span>
         <strong lang={hidden?lang:story.display_lang || story.sources[0]?.lang}>{headline}</strong>
         {deck && <span className="folio-deck" lang={change?lang:story.display_lang || story.sources[0]?.lang}>{deck}</span>}
-        {reports.length>1 && <span className="event-count">{ux("episodeReports")} {reports.length} · {outlets.slice(0,2).join(" · ")}{outlets.length>2 && " +"+(outlets.length-2)}</span>}
       </button>
       {check && !hidden && <Verification shield check={check} sources={(members??[story]).flatMap(s=>s.sources)} events={events}
         lang={lang} headline={check.fact===story.title ? story.title : headline} scoped={!!story.insight?.edition?.detail}/>}
     </div>
+    {reports.length>1 && <details className="folio-reports">
+      <summary>
+        <span>{ux("episodeReports")} · {reports.length}</span>
+        <span>{outlets.slice(0,2).join(" · ")}{outlets.length>2 && " +"+(outlets.length-2)}</span>
+        <ChevronDown size={18} aria-hidden="true"/>
+      </summary>
+      <div className="event-reports"><ReportLinks reports={reports} lang={lang} headline={headline}/></div>
+    </details>}
     {link && start && <>
       <button className="folio-joint" aria-expanded={expanded} aria-label={label}
         onClick={e=>{

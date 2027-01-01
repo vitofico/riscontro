@@ -186,7 +186,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     }
     val earlier = if (lookup || answers != null) null else remember(group, story) { group?.previousDevelopment(story) }
     val shortReading = answers == null && !lookup
-    val focused = daily && shortReading && !archived
+    val focused = daily && !lookup && !archived
     val eventReports = remember(edition, story, daily) {
         if (daily) edition.eventReports(story) else emptyList()
     }
@@ -405,7 +405,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         }
         item(key = "reading-end") {
             HorizontalDivider()
-            if (!shortReading) ReadingStep(next, advance, finish)
+            if (!shortReading && !focused) ReadingStep(next, advance, finish)
             if (list.canScrollBackward) TextButton({ scope.launch { list.scrollToItem(0); navigation(true) } }, Modifier.fillMaxWidth()) {
                 Text(tr(R.string.story_top))
             }

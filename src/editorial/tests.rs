@@ -548,13 +548,20 @@ fn one_rate_decision_can_have_different_headline_formats() {
         "b",
         "Brazil says tariffs on imported vehicles and auto parts to rise to 17%",
     );
-    let plan = select(&[a.clone(), b.clone()], "en", midnight());
+    let c = article(
+        "c",
+        "Brazil raises tariffs on imported autos from 12 to 17 percent",
+    );
+    let plan = select(&[a.clone(), b.clone(), c], "en", midnight());
     assert_eq!(plan.items.len(), 1);
-    assert_eq!(plan.items[0].members.len(), 2);
+    assert_eq!(plan.items[0].members.len(), 3);
     for title in [
         "France says tariffs on imported vehicles to rise to 17%",
         "Brazil says tariffs on imported vehicles to fall to 17%",
         "Brazil raises tariff on imported autos to 17% from 10%",
+        "Brazil raises tariff on imported autos from 10 to 17 percent",
+        "Brazil raises tariffs on imported autos from 12% to 19%",
+        "Brazil raises tariffs on imported autos from 12 to 17 percentage points",
         "Brazil says tariffs on imported vehicles to rise to 32%",
         "Brazil says tariffs on imported steel to rise to 17%",
         "Brazil proposes tariffs on imported vehicles at 17%",

@@ -58,7 +58,7 @@ internal fun FolioHeading(page: FrontPage, language: String, paused: Boolean) {
                 }
             }
         }
-        Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)) + " · " + copy(edition),
+        Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)) + if (date == LocalDate.now()) " · " + copy(edition) else "",
             Modifier.padding(top = 5.dp, bottom = 12.dp), color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp)
         HorizontalDivider(thickness = 2.dp, color = colors.onSurface)
     }
@@ -145,6 +145,39 @@ internal fun Edition.eventReports(story: Story): List<Source> {
 }
 
 @Composable
+private fun ReportDisclosure(story: Story, reports: List<Source>, label: String) {
+    var open by rememberSaveable(story.id) { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val outlets = reports.map { it.outlet }.filter(String::isNotBlank).distinct()
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }
+        .expandedState(open).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("$label · ${reports.size}", style = MaterialTheme.typography.labelLarge, color = colors.primary)
+        Text(outlets.take(2).joinToString(" · ") + if (outlets.size > 2) " +" + (outlets.size - 2) else "",
+            Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+        CompositionLocalProvider(LocalContentColor provides colors.primary) { DisclosureMark(open) }
+    }
+    if (open) Column(Modifier.fillMaxWidth().padding(bottom = 14.dp).drawBehind {
+        drawLine(colors.outlineVariant, Offset.Zero, Offset(0f, size.height), 3.dp.toPx())
+    }.padding(start = 14.dp)) {
+        for ((index, report) in reports.withIndex()) {
+            if (index > 0) HorizontalDivider(Modifier.padding(top = 12.dp))
+            val time = localTime(report.published_at, LocalReaderResources.current.configuration.locales[0],
+                java.time.ZoneId.systemDefault())
+            FlowRow(verticalArrangement = Arrangement.Center) {
+                OriginalLink(report, byline = true)
+                Text(listOfNotNull(report.lang.uppercase(), time).joinToString(" · "),
+                    Modifier.align(Alignment.CenterVertically).padding(start = 6.dp),
+                    style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }
+            if (report.title != story.editionHeadline) {
+                Text(report.title, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+    }
+}
+
+@Composable
 internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state: ReadingState,
     first: Boolean, open: () -> Unit, explore: (String) -> Unit, tools: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -190,7 +223,7 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                 tools()
             }
             Column(Modifier.fillMaxWidth().clickable(role = Role.Button,onClick = open)
-                .padding(bottom = spacing)) {
+                .padding(bottom = if (reports.size > 1) 0.dp else spacing)) {
                 val large = first && !read
                 Text(passage(story.editionHeadline,language),Modifier.semantics { heading() },
                     fontFamily = FontFamily.Serif, fontWeight = if (large) FontWeight.Bold else FontWeight.Normal,
@@ -203,14 +236,8 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                     color = if (change == null) colors.onSurfaceVariant else colors.primary,
                     fontSize = (size - 2).sp, lineHeight = (size + 4).sp,
                     maxLines = if (change == null) 4 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                if (reports.size > 1) {
-                    val outlets = reports.map { it.outlet }.filter { it.isNotBlank() }.distinct()
-                    val labelText = listOf(copy("episodeReports") + " " + reports.size) + outlets.take(2)
-                    Text(labelText.joinToString(" · ") + if (outlets.size > 2) " +" + (outlets.size - 2) else "",
-                        Modifier.padding(top = 5.dp), style = MaterialTheme.typography.labelMedium,
-                        color = colors.onSurfaceVariant)
-                }
             }
+            if (reports.size > 1) ReportDisclosure(story, reports, copy("episodeReports"))
             if (start && expanded) {
                 Surface(color = colors.surfaceContainer,shape = RoundedCornerShape(12.dp),modifier = Modifier.padding(bottom=12.dp)) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {

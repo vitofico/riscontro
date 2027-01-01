@@ -190,7 +190,10 @@ class ComparisonReaderTest {
         val screen = sample.copy(snapshot = sample.snapshot.copy(edition = sample.snapshot.edition!!.copy(editorial = plan)))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             show(scenario) { Newspaper(app.reader, screen, 0) {} }
+            tap("More")
             awaitText("Read the edition")
+            automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            awaitGone("Read the edition")
             tap("Explore")
             awaitText(bridge.title)
             awaitText("Story 2")
@@ -582,12 +585,19 @@ class ComparisonReaderTest {
             tap(park.title)
             awaitText("← Today")
             capture("dark")
+            val header = bounds("← Today")
+            automation.waitForIdle(400, 5000)
             swipe(true)
-            awaitGone("← Today")
             awaitGone("More ⋯")
+            // The completion card has its own “← Today” link below the story.
+            await("the header leaving the viewport") {
+                find("← Today") == null || !android.graphics.Rect.intersects(header, bounds("← Today"))
+            }
             swipe(false)
-            awaitText("← Today")
             awaitText("More ⋯")
+            await("the back button returning to the header") {
+                find("← Today") != null && android.graphics.Rect.intersects(header, bounds("← Today"))
+            }
         }
     }
 
@@ -1651,6 +1661,17 @@ class ComparisonReaderTest {
             assertEquals(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE, awaitText("Your reading is ready").liveRegion)
             awaitText("Two paths are open.")
             assertNull(find("Preparing your reading"))
+
+            scenario.onActivity { answer.value = null }
+            tap("Explore further")
+            awaitText("Preparing your reading")
+            scenario.onActivity {
+                answer.value = Answer(park.id, 1, "en", "Report", emptyList(), article = true, insufficient = true)
+                busy.value = false
+            }
+            assertEquals(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE,
+                awaitText("Too little material for an AI article").liveRegion)
+            assertNull(find("Your reading is ready"))
         }
     }
 

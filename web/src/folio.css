@@ -186,10 +186,22 @@ dialog.folio-menu {color:var(--ink);background:var(--paper);border:0;border-radi
 .folio-menu select,.folio-menu small {margin-left:auto;max-width:50%}
 .folio-menu button:hover {background:var(--mint);border-radius:.5rem}
 @media(min-width:801px){dialog.folio-menu{margin:auto;border-radius:1.25rem}}
-.folio-row:has(.event-count) .card.folio-headline {grid-row:1/4}
-.folio-row:has(.event-count):has(.folio-deck) .card.folio-headline {grid-row:1/5}
-.folio-row .folio-headline .event-count {grid-area:-2/1/-1/-1;display:block;font:500 .8rem/1.35 "DM Sans Variable",sans-serif;
-  color:var(--fade);margin:-.56rem 0 .85rem;overflow-wrap:anywhere}
+/* Keep the reports disclosure separate from opening or marking the event read. */
+.folio-entry:has(.folio-reports) .folio-headline :is(strong,.folio-deck):last-child {padding-bottom:0;margin-bottom:0}
+.folio-entry .folio-reports {padding:0}
+.folio-reports summary:focus-visible {outline-offset:-2px}
+.folio-reports summary {display:flex;align-items:center;gap:.65rem;min-height:48px;cursor:pointer;
+  list-style:none;color:var(--green);font:600 .85rem/1.35 "DM Sans Variable",sans-serif}
+.folio-reports summary::-webkit-details-marker {display:none}
+.folio-reports summary span:first-child {flex:none}
+.folio-reports summary span+span {flex:1;min-width:0;color:var(--fade);font-weight:450;overflow-wrap:anywhere}
+.folio-reports summary svg {flex:none}
+.folio-reports[open] summary svg {transform:rotate(180deg)}
+.folio-reports .event-reports {margin-top:.4rem;padding-inline-start:.85rem;border-inline-start:2px solid var(--rule)}
+.folio-reports .event-reports a {min-height:44px;align-content:center;text-decoration:none;color:var(--ink)}
+.folio-reports .event-reports a:hover span {text-decoration:underline}
+.folio-reports .event-reports>:first-child {border-top:0;padding-top:0}
+.folio-reports .event-reports span {font:500 1.08rem/1.3 var(--serif);overflow-wrap:anywhere}
 .event-reports {margin:.3rem 0 .85rem}
 .event-reports h3 {margin:.5rem 0;font-size:1rem;color:var(--green)}
 .event-reports>a,.event-reports>div {display:grid;gap:.26rem;border-top:1px solid var(--rule);padding:.65rem 0}

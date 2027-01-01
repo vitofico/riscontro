@@ -148,7 +148,7 @@ internal fun Exploration(
     LaunchedEffect(answer) {
         if (waiting && answer != null) {
             waiting = false
-            ready = true
+            ready = !answer.insufficient && (answer.claims.isNotEmpty() || answer.reading.isNotEmpty())
             if (answer.question == draft.trim()) edit("")
             expanded = false
             composing = draft.isNotBlank() && answer.question != draft.trim()
@@ -238,7 +238,8 @@ internal fun Exploration(
                     FilterChip(index == selected, { selected = index }, { Text(tr(R.string.answer) + " " + (index + 1)) })
                 }
             }
-            if (turn.insufficient) Text(tr(R.string.read_free), style = MaterialTheme.typography.bodyMedium)
+            if (turn.insufficient) Text(tr(R.string.read_free), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium)
             if (reading.isNotEmpty()) SourceReading(reading, references)
             if (!turn.insufficient && turn.fallback)
                 Text(tr(R.string.reading_unverified), style = MaterialTheme.typography.bodySmall)

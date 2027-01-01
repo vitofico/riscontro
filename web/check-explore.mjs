@@ -102,6 +102,10 @@ export async function checkExplore(browser, home) {
       })),
       connections: [{ from: events[0].id, to: events[1].id, topic: "City budget" }],
     };
+    // A second report belongs inside its event. Inspecting it must not
+    // start a reading session or expand the separate topic connection.
+    events[0].sources.push({...events[0].sources[0], id:"other-report", outlet:"Town Post",
+      title:"A second account", url:"https://example.org/other"});
     // Both preferences predate the short edition and can persist on upgrades.
     // Today must still match Explore without deleting either preference.
     for (const chronological of [true, false]) {
@@ -114,6 +118,16 @@ export async function checkExplore(browser, home) {
       const ids = () => cards.evaluateAll(rows => rows.map(row => row.dataset.story));
       const leads = edition.editorial.items.map(item => item.lead);
       assert.deepEqual(await ids(), leads);
+      const reports = page.locator(".folio-reports");
+      const progress = await page.locator(".edition-progress").first().innerText();
+      await reports.locator("summary").focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await reports.locator("a:visible").count(),2);
+      assert.equal(await reports.getByText("A second account").isVisible(),true);
+      assert.equal(await page.locator(".folio-bridge, #story-title:visible").count(),0);
+      assert.equal(await page.locator(".edition-progress").first().innerText(),progress);
+      await page.keyboard.press("Space");
+      assert.equal(await reports.locator("a:visible").count(),0);
       const menuTrigger = page.locator(".folio-nav button[aria-haspopup=dialog]");
       const scroll = await page.evaluate(()=>window.scrollY);
       await menuTrigger.click();

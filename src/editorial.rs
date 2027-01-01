@@ -242,6 +242,8 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
     let recap = title.contains('?')
         || [
             "year in review",
+            "most-read",
+            "most read stories",
             "in pictures",
             "in photos",
             "what to know",
@@ -331,6 +333,7 @@ struct Headline<'a> {
     time: i64,
     topics: Terms,
     storm: Option<String>,
+    rate: Option<RateChange>,
 }
 
 // Named weather systems can have different consequences and numbers in
@@ -396,6 +399,7 @@ impl<'a> Headline<'a> {
         let words = concepts(event);
         Self {
             storm: named_storm(event),
+            rate: rate_change(event),
             topics: topics(event, &words),
             words,
             time: published(event),
@@ -407,22 +411,24 @@ impl<'a> Headline<'a> {
 // A rate decision can be reported in active or future form. Only group
 // explicit changes to the same rate by the same actor for the same market.
 // This is a navigation hint, never a new evidence or citation relationship.
-#[derive(PartialEq)]
 struct RateChange {
     actor: String,
     market: Vec<String>,
     increase: bool,
-    target: String,
-    previous: Option<String>,
+    target: u32,
+    previous: Option<u32>,
 }
 
 fn rate_change(event: &Event) -> Option<RateChange> {
     let source = event.sources.iter().find(|s| usable(s))?;
     let title = &source.title;
-    if source.lang != "en" || !title.contains('%') || title.contains('?') {
+    if source.lang != "en" || title.contains('?') {
         return None;
     }
     let lower = title.to_lowercase();
+    if !lower.contains('%') && !lower.contains(" percent") {
+        return None;
+    }
     let (main, tail) = lower.split_once(',').unwrap_or((&lower, ""));
     // Only trim an explanatory clause, never a second figure or a reversal.
     if !tail.is_empty()
@@ -437,12 +443,22 @@ fn rate_change(event: &Event) -> Option<RateChange> {
     {
         return None;
     }
-    let (body, previous) = main
-        .rsplit_once(" from ")
-        .map_or((main, None), |(s, n)| (s, Some(n)));
-    let (body, target) = body.rsplit_once(" to ")?;
-    let value = |s: &str| s.strip_suffix('%').and_then(|n| n.parse::<u32>().ok());
-    let amount = value(target)?;
+    // Percentages may share a unit in “from A to B percent”. Never
+    // assume a unit when the target is missing one or accept a delta.
+    let percent = |s: &str| {
+        s.strip_suffix('%')
+            .or_else(|| s.strip_suffix(" percent"))
+            .and_then(|n| n.parse::<u32>().ok())
+    };
+    let (left, right) = main.rsplit_once(" to ")?;
+    let (body, target, previous) = if let Some((target, before)) = right.split_once(" from ") {
+        (left, percent(target)?, Some(percent(before)?))
+    } else if let Some((body, before)) = left.rsplit_once(" from ") {
+        let before = percent(before).or_else(|| before.parse::<u32>().ok())?;
+        (body, percent(right)?, Some(before))
+    } else {
+        (left, percent(right)?, None)
+    };
     let (actor, rest) = body.split_once(' ')?;
     let (market, increase) = if let Some(subject) = rest.strip_prefix("says ") {
         let (subject, verb) = subject.rsplit_once(" to ")?;
@@ -465,11 +481,8 @@ fn rate_change(event: &Event) -> Option<RateChange> {
             },
         )
     };
-    if let Some(before) = previous {
-        let from = value(before)?;
-        if from == amount || (from < amount) != increase {
-            return None;
-        }
+    if previous.is_some_and(|from| from == target || (from < target) != increase) {
+        return None;
     }
     let mut market = market
         .split_whitespace()
@@ -489,8 +502,8 @@ fn rate_change(event: &Event) -> Option<RateChange> {
         actor: actor.to_owned(),
         market: market.into_iter().map(str::to_owned).collect(),
         increase,
-        target: target.to_owned(),
-        previous: previous.map(str::to_owned),
+        target,
+        previous,
     })
 }
 
@@ -502,9 +515,12 @@ fn duplicate(a: &Headline, b: &Headline, rare: &Terms) -> bool {
     }
     let (x, y) = (&a.words, &b.words);
     let common = x.intersection(y).count();
-    if let (Some(mut left), Some(mut right)) = (rate_change(a.event), rate_change(b.event)) {
-        let from = (left.previous.take(), right.previous.take());
-        return left == right && !matches!(from, (Some(x), Some(y)) if x != y);
+    if let (Some(left), Some(right)) = (&a.rate, &b.rate) {
+        return left.actor == right.actor
+            && left.market == right.market
+            && left.increase == right.increase
+            && left.target == right.target
+            && !matches!((left.previous,right.previous), (Some(x), Some(y)) if x != y);
     }
     if common < 3 || common * 3 < 2 * x.len().max(y.len()) {
         return false;

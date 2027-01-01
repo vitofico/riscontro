@@ -126,7 +126,7 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
             } else null
             state.load(id != null, continueReading) {
                 try {
-                    withContext(Dispatchers.IO) { Api(session.origin,session).research(language, query, lang, id) }
+                    reader.research(session, language, query, lang, id)
                 } catch (e: Failure) {
                     reader.rejected(session, e)
                     throw e

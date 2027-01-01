@@ -315,6 +315,9 @@ internal class Reader(
     fun dismissProblem() = ui.update { if (it.canDismissProblem()) it.copy(problem = null) else it }
 
     // Requests sent outside the reader lock report a revoked session here.
+    suspend fun research(session: Session, language: String, query: String, sourceLanguage: String, id: String?) =
+        withContext(Dispatchers.IO) { api(session).research(language, query, sourceLanguage, id) }
+
     fun rejected(session: Session, failure: Failure) = action(foreground = false) {
         if (data.session == session && failure.invalidatesSession()) throw failure
     }
