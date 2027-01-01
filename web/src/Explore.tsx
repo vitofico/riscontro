@@ -42,7 +42,21 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
       </svg>
     </div>;
   }
-  return <section className="topic-map" aria-labelledby="collection-title">
+  // With only one connection the topic is already selected. Connect
+  // the stories themselves instead of drawing a button back to itself.
+  const single=daily && index.paths.size===1;
+  const picker=(
+    <label className="map-hub">
+      <span aria-hidden="true">{name}</span><ChevronDown size={18} aria-hidden="true"/>
+      <select id="map-topic" aria-label={ux("topic")} value={topic}
+        onChange={e=>pick(e.target.value)}>
+        {index.paths.size>0 && <option value={editionTopic}>{ux("connections")}</option>}
+        <option value="">{t("mapAll")}</option>
+        {options.map(key=><option key={key} value={key}>{labels.get(key)}</option>)}
+      </select>
+    </label>
+  );
+  return <section className="topic-map" data-single={single} data-daily={daily} aria-labelledby="collection-title">
     <div className="map-header">
       <h1 id="collection-title" tabIndex={-1}>{t("mapTitle")}</h1>
       {days.length>1 && <select aria-label={t("mapDates")} value={daily && index.editionDay ? index.editionDay : day}
@@ -52,19 +66,11 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
       </select>}
     </div>
     <div className="map-columns">
-      <div className="map-side">
+      {!single && <div className="map-side">
         {!from && <p id="map-hint">{t(hint)}</p>}
         <div className="map-field" role="group" aria-label={t("mapTitle")} aria-describedby={from ? undefined : "map-hint"}>
           {branches(nodes.slice(0,2))}
-          <label className="map-hub">
-            <span aria-hidden="true">{name}</span><ChevronDown size={18} aria-hidden="true"/>
-            <select id="map-topic" aria-label={ux("topic")} value={topic}
-              onChange={e=>change({day,topic:e.target.value})}>
-              {index.paths.size>0 && <option value={editionTopic}>{ux("connections")}</option>}
-              <option value="">{t("mapAll")}</option>
-              {options.map(key=><option key={key} value={key}>{labels.get(key)}</option>)}
-            </select>
-          </label>
+          {picker}
           {branches(nodes.slice(2),true)}
         </div>
         <div className="map-controls">
@@ -78,17 +84,19 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
           </button>}
         </div>
         {!daily && topic && (existing || full) && <small role="status">{full ? t("watchFull") : t("mapWatching")+" · "+existing}</small>}
-      </div>
+      </div>}
       <section className="map-results" aria-labelledby="map-results-title">
         <div className="map-caption">
           <h2 id="map-results-title" aria-live="polite">
             <small>{t(from && !daily ? "mapBoth" : "mapStories")} · {rows.length}</small>
             {daily ? from : from ? labels.get(from)+" + "+name : name}
           </h2>
+          {single && picker}
           {from && total > rows.length && <button type="button" onClick={()=>pick(topic)}>{t("mapShow")} · {total}</button>}
         </div>
         {rows.slice(0,limit).map((story,i)=><button type="button" key={story.id}
-          className="map-story" data-story={story.id} id={"map-story-"+i} onClick={()=>open(story.id)}>
+          className="map-story" data-story={story.id} data-end={i===rows.length-1}
+          id={"map-story-"+i} onClick={()=>open(story.id)}>
           <span>
             <small>{daily ? <><b>{index.positions.has(story.id) ? ux("mapLead")+" "+index.positions.get(story.id) : ux("mapExtra")}</b>
               {[story.sources[0]?.outlet,headlineTime(story,lang)].filter(Boolean).join(" · ")}</>

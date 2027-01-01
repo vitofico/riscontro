@@ -263,6 +263,63 @@ fn copy_preserves_bounds_attribution_and_uncertainty() {
 }
 
 #[test]
+fn a_concrete_outcome_outweighs_a_feature_without_becoming_a_warning() {
+    for title in [
+        "Court overturns conviction in appeal",
+        "La corte assolve due imputati",
+        "El Supremo absuelve a los acusados",
+        "Se aplica la reforma de la edad de jubilación",
+        "La cour rejette la demande",
+        "Gericht stoppt Rodung",
+        "Explosion leaves five injured",
+        "Cyberattaques contre les services publics",
+    ] {
+        let row = article("report", title);
+        let lead = Headline::new(&row);
+        assert!(has_consequence(&lead), "{title}");
+        assert_eq!(relevance(&lead).0, "other", "{title}");
+        let mut newer = article("new", "A guide to the season");
+        newer.sources[0].published_at = "2025-05-06T22:00:00Z".into();
+        assert_eq!(
+            select(&[newer, row], "en", midnight()).items[0].lead,
+            "report"
+        );
+    }
+    for title in [
+        "An interview with the judge",
+        "Court rules for beginners in tennis",
+        "An actor announces retirement",
+    ] {
+        assert!(
+            !has_consequence(&Headline::new(&article("feature", title))),
+            "{title}"
+        );
+    }
+}
+
+#[test]
+fn questions_in_an_excerpt_do_not_hide_reports_or_alerts() {
+    let score = |title: &str, question: bool, second: bool| {
+        let mut row = article("report", title);
+        row.sources[0].text = if question {
+            "Looking for ideas? Try these."
+        } else {
+            "The reason is clear. What next?"
+        }
+        .into();
+        if second {
+            row.sources.push(article("second", title).sources.remove(0));
+        }
+        relevance(&Headline::new(&row)).1
+    };
+    let feature = "New books for winter";
+    assert!(score(feature, true, false) < score(feature, false, false));
+    assert_eq!(score(feature, true, true), score(feature, false, true));
+    let alert = "Storm warning triggers evacuation";
+    assert_eq!(score(alert, true, false), score(alert, false, false));
+}
+
+#[test]
 fn accident_is_not_itself_a_public_warning() {
     let incident = article("1", "Musician dies after accident");
     let alert = article("2", "Storm warning triggers evacuation");

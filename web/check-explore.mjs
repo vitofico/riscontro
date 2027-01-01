@@ -178,6 +178,15 @@ export async function checkExplore(browser, home) {
     await page.locator(".one-fallback > summary").press("Enter");
     await page.locator(".one-fallback [role=status]").filter({hasText:"No matching public coverage"}).waitFor();
     assert.equal(await page.locator(".sources-drawer[open]").count(), 0);
+    await page.route("**/api/v1/research", route => route.fulfill({ json: {
+      ...events[1],id:"research-public",insufficient:true,
+    } }));
+    await page.locator(".one-fallback > button.prep").press("Enter");
+    await page.locator(".back-research:focus").waitFor();
+    await page.keyboard.press("Enter");
+    await page.locator("#story-title:focus").waitFor();
+    await page.locator(".folio-references .sources-drawer").waitFor();
+    assert.equal(await page.locator(".coverage-preview").count(),0);
     await page.goto(home);
     await page.locator("[data-section=explore]").click();
     await nodes.filter({ hasText: "City budget" }).waitFor();
@@ -193,6 +202,16 @@ export async function checkExplore(browser, home) {
     assert.equal(await page.locator(".map-node[aria-pressed=true]").innerText(), "School transport");
     await page.locator("#map-topic").selectOption("");
     assert.equal(await stories.count(), events.length);
+    // A single topic leads directly to its stories with no inert node.
+    delete edition.editorial.items[2].related;
+    await page.goto(home);
+    await page.locator("[data-section=explore]").click();
+    await page.locator(".map-caption #map-topic").waitFor();
+    assert.equal(await nodes.count(),0);
+    assert.equal(await stories.count(),2);
+    assert.match(await page.locator("#map-results-title").innerText(),/City budget/);
+    await page.locator("#map-topic").selectOption("");
+    assert.equal(await stories.count(),events.length);
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

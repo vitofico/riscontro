@@ -886,7 +886,7 @@ export function Ask({
         {answer && !insufficient && !answer.reading_fallback && (answer.claims.length ? t("answer") : t("unsupported"))}
       </div>
       {insufficient && <p className="notice" role="status">{labels.insufficient}</p>}
-      {(!answer || insufficient) && eligible.length>0 && eligible.every(s=>!s.text.trim() || s.text.trim()===s.title.trim()) && <small>{{
+      {(!answer || insufficient) && !(found && insufficient && digest) && eligible.length>0 && eligible.every(s=>!s.text.trim() || s.text.trim()===s.title.trim()) && <small>{{
         en:"Only headlines are available. A supported article needs a quotable passage.",
         it:"Sono disponibili solo i titoli. Serve un passaggio citabile per documentare l’articolo.",
         es:"Solo hay titulares. Para documentar el artículo hace falta un pasaje citable.",
@@ -1068,7 +1068,21 @@ export function Discovery({post, available, fallback, privateOnly, primary, chil
   function change(value:string, language=locale){
     edit(value);choose(language);show("");
   }
+  const returnButton = useRef<HTMLButtonElement>(null);
+  const searchTrigger = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const trigger=searchTrigger.current;
+    if (!result || !trigger) return;
+    searchTrigger.current=null;
+    // The response replaces the disclosure. Keep the keyboard in this
+    // story unless the reader has already moved on to another control.
+    if (document.activeElement===document.body || document.activeElement===trigger) {
+      returnButton.current?.focus({preventScroll:true});
+      returnButton.current?.scrollIntoView({block:"start"});
+    }
+  },[result]);
   async function search(event?:string) {
+    searchTrigger.current = document.activeElement?.closest(".story-lookup") ? document.activeElement : null;
     pending(true);
     setManual(!event);
     show("");
@@ -1142,7 +1156,7 @@ export function Discovery({post, available, fallback, privateOnly, primary, chil
       <button className="prep" disabled={busy} onClick={()=>void search(fallback)}>{props.t("retry")}</button>
     </>}
     {result ? <>
-      {direct && <button className="prep back-research" onClick={()=>{
+      {primary && <button ref={returnButton} className="prep back-research" disabled={busy} onClick={()=>{
         setResult(undefined);
         requestAnimationFrame(()=>document.getElementById("story-title")?.focus());
       }}>← {labels.back}</button>}

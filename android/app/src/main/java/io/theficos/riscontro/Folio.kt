@@ -188,6 +188,10 @@ internal fun Story.connectionText(language: String): Pair<String, String?> {
 }
 
 @Composable
+internal fun connectionColor(): Color =
+    if (MaterialTheme.colorScheme.surface.luminance() < .4f) Color(0xFFFF9869) else Color(0xFFA94019)
+
+@Composable
 internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state: ReadingState,
     first: Boolean, open: () -> Unit, explore: (String) -> Unit, tools: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -197,7 +201,7 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
     val pair = page?.partner(story)
     val start = pair?.a == story
     var expanded by rememberSaveable(story.id,pair?.b?.id,pair?.topic) { mutableStateOf(false) }
-    val orange = if (colors.surface.luminance() < .4f) Color(0xFFFF9869) else Color(0xFFA94019)
+    val orange = connectionColor()
     val read = page != null && state == ReadingState.READ && !snapshot.profile.paused
     val label = story.insight?.edition?.section?.takeIf { it.isNotBlank() }
         ?: story.topic.takeIf { it.isNotBlank() && story.country == "WORLD" && !story.knownWorld }

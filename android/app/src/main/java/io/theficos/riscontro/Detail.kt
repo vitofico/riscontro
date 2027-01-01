@@ -186,7 +186,12 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     }
     val earlier = if (lookup || answers != null) null else remember(group, story) { group?.previousDevelopment(story) }
     val shortReading = answers == null && !lookup
-    val focused = daily && !lookup && !archived
+    val focused = daily && !archived
+    // A public search is a detour within the event. Keep its edition
+    // navigation and return to the original before leaving the reader.
+    androidx.activity.compose.BackHandler(focused && lookup && !covered && !screen.busy) {
+        research.requested = false
+    }
     val sourcesInHeader = focused && story.insight != null && answers == null
     // Keep distinct background and archive links. Avoid listing the same
     // clickable development in the event timeline and again below it.

@@ -30,8 +30,12 @@ export function moveFocus(event: KeyboardEvent<HTMLElement>) {
 let request = 0;
 export function focusRegion(id: string) {
   const current = ++request;
+  const trigger = document.activeElement;
   requestAnimationFrame(() => {
     if (current !== request) return;
+    // A removed control leaves focus on the body. If the reader has
+    // already picked another control, don't redirect their next keystroke.
+    if (document.activeElement !== document.body && document.activeElement !== trigger) return;
     const target = document.getElementById(id) ?? document.getElementById("reading");
     target?.focus({preventScroll: true});
     if(!target)return;

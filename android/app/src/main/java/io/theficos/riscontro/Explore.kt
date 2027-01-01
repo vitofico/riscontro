@@ -7,7 +7,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -96,6 +99,7 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
     val colors = MaterialTheme.colorScheme
     val all = tr(R.string.topic_map_all)
     val daily = map.topic == EDITION_TOPIC
+    val single = daily && map.nodes.size == 1 && map.pages == 1
     val connections = EditionLabels(screen.snapshot.editionLanguage)("connections")
     val name = if (daily) connections else index.labels[map.topic] ?: all
     val watches = screen.snapshot.profile.watch
@@ -107,6 +111,12 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
     }
     val options = remember(index) {
         (if (index.hasEdition) listOf(EDITION_TOPIC, "") else listOf("")) + index.labels.keys.sortedBy { index.labels[it] }
+    }
+    val picker: @Composable () -> Unit = {
+        TopicPicker(tr(R.string.refine_topic), map.topic, options,
+            { if (it == EDITION_TOPIC) connections else index.labels[it] ?: all }, !single) {
+            change(MapSelection(it, day = index.day))
+        }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -124,13 +134,10 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
             else -> R.string.topic_map_hint
         }), Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         else Spacer(Modifier.height(10.dp))
-        Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceVariant) {
+        if (!single) Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceVariant) {
             Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Branch(map.nodes.take(2), map, false, choose)
-                TopicPicker(tr(R.string.refine_topic), map.topic, options,
-                    { if (it == EDITION_TOPIC) connections else index.labels[it] ?: all }, true) {
-                    change(MapSelection(it, day = index.day))
-                }
+                picker()
                 Branch(map.nodes.drop(2), map, true, choose)
             }
         }
@@ -148,14 +155,18 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
             Text(if (full) tr(R.string.watch_full) else tr(R.string.topic_map_watching) + " · $existing",
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
         }
-        Column(Modifier.padding(top = 12.dp).semantics(mergeDescendants = true) {
-            heading()
-            liveRegion = LiveRegionMode.Polite
-        }) {
-            Text(tr(if (daily || map.from.isEmpty()) R.string.topic_map_stories else R.string.topic_map_both) + " · " + map.rows.size,
-                style = MaterialTheme.typography.labelMedium, color = colors.primary)
-            Text(if (daily) map.from else if (map.from.isEmpty()) name else index.labels.getValue(map.from) + " + " + name,
-                style = MaterialTheme.typography.titleLarge)
+        FlowRow(Modifier.fillMaxWidth().padding(top = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.semantics(mergeDescendants = true) {
+                heading()
+                liveRegion = LiveRegionMode.Polite
+            }) {
+                Text(tr(if (daily || map.from.isEmpty()) R.string.topic_map_stories else R.string.topic_map_both) + " · " + map.rows.size,
+                    style = MaterialTheme.typography.labelMedium, color = colors.primary)
+                Text(if (daily) map.from else if (map.from.isEmpty()) name else index.labels.getValue(map.from) + " + " + name,
+                    style = MaterialTheme.typography.titleLarge, color = if (daily) connectionColor() else colors.onSurface)
+            }
+            if (single) picker()
         }
         if (map.from.isNotEmpty() && map.total > map.rows.size) TextButton({ change(MapSelection(map.topic, day = index.day)) }) {
             Text(tr(R.string.topic_map_show) + " · " + map.total)
@@ -164,14 +175,23 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
 }
 
 @Composable
-internal fun MapStory(story: Story, position: String? = null, open: () -> Unit) {
-    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(16.dp),
+internal fun MapStory(story: Story, position: String?, first: Boolean, last: Boolean, open: () -> Unit) {
+    val rail = connectionColor()
+    val paper = MaterialTheme.colorScheme.surface
+    if (position == null) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+    val link = if (position == null) Modifier else Modifier.drawBehind {
+        val x = 25.dp.toPx()
+        val y = 27.dp.toPx()
+        drawLine(rail, Offset(x, if (first) y else 0f), Offset(x, if (last) y else size.height), 2.dp.toPx())
+        drawCircle(paper, 5.dp.toPx(), Offset(x, y))
+        drawCircle(rail, 5.dp.toPx(), Offset(x, y), style = Stroke(2.5.dp.toPx()))
+    }.padding(start = 30.dp)
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).then(link).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1f)) {
             if (position == null) Text(listOfNotNull(story.sources.firstOrNull()?.outlet, displayDay(story.date)).joinToString(" · "),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-            else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.small) {
                     Text(position, Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                         color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)

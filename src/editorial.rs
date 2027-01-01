@@ -258,6 +258,27 @@ fn has_excerpt(e: &Event) -> bool {
     e.sources.iter().any(excerpt)
 }
 
+// Prefer a concrete change over a newer feature or another publisher.
+// These pairs only affect placement. They cannot establish a claim, turn
+// a past incident into an active warning, or join two reports.
+fn has_consequence(lead: &Headline) -> bool {
+    let words = &lead.words;
+    let both = |subject, action| has(words, subject) && has(words, action);
+    both(
+        "court judge giudice cassazione supremo juge bundesgerichtshof",
+        "blocks overturns acquits convicts upholds sentences repeals assolve condanna rejects absuelve condena confirms acquitte condamne verurteilt stoppt bestatigt",
+    ) || both(
+        "reform",
+        "pensions retirement pensione jubilacion retraite rente",
+    ) || both(
+        "blast explosion attack airstrike missile crash shooting esplosione sparatoria tiroteo fusillade anschlag angriff",
+        "injured dead victims",
+    ) || both(
+        "cyberattack cyberattacks ciberataque ciberataques cyberattaque cyberattaques cyberangriff cyberangriffe ransomware",
+        "government services disruption shuts outage hospital traffic transport servizi ospedale traffico servicios trafico hospitales publics trafic hopital krankenhaus verkehr behorden",
+    )
+}
+
 // Keep explainers and political reactions available for context, but give
 // precedence to actual changes. Do not rank by the headline's reliability.
 fn relevance(lead: &Headline) -> (&'static str, i32) {
@@ -284,10 +305,12 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
         ]
         .iter()
         .any(|s| title.contains(s));
-    let event = has(
-        words,
-        "signed signs firmato signe unterzeichnet approves adopts rejects closes opens reopens approved resigns denies bans prohibition tariffs sanctioned freed exchange released killed dead earthquake floods evacuation evacuated",
-    );
+    let consequence = has_consequence(lead);
+    let event = consequence
+        || has(
+            words,
+            "signed signs firmato signe unterzeichnet approves adopts rejects closes opens reopens ouvre apre abre eroffnet approved resigns denies bans prohibition tariffs sanctioned freed exchange released killed dead earthquake floods evacuation evacuated",
+        );
     let reaction = !event
         && (e.title.contains(['“', '«', '„', '"'])
             || has(
@@ -320,8 +343,15 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
     } else {
         editor::impact(e)
     };
-    let excerpt = has_excerpt(e);
-    let adjustment = if recap {
+    let copy = e.sources.iter().find(|s| excerpt(s));
+    // A question opening the blurb often introduces a recommendation
+    // or guide. Prefer reporting when neither an action nor an independent
+    // account is available, without demoting decisions or safety alerts.
+    let teaser = !event
+        && impact == "other"
+        && e.reporting_origins() < 2
+        && copy.is_some_and(|s| s.text.chars().find(|c| matches!(c, '.' | '!' | '?')) == Some('?'));
+    let adjustment = if recap || teaser {
         -18
     } else if reaction {
         -9
@@ -340,14 +370,17 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
         3
     } else if humanitarian {
         4
-    } else if decision {
+    } else if decision || consequence {
         2
     } else if lead.topics.contains("Road safety") && has(words, "dead injured") {
         4
     } else {
         0
     };
-    (impact, adjustment + reach + if excerpt { 2 } else { -2 })
+    (
+        impact,
+        adjustment + reach + if copy.is_some() { 2 } else { -2 },
+    )
 }
 
 struct Headline<'a> {

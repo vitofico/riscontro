@@ -202,6 +202,44 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun dailySearchBackRestoresTheEventBeforeLeavingTheReader() {
+        val lookup = StoryResearch()
+        val found = park.copy(id = "research-extra", title = "Repairs in the park", insufficient = true)
+        runBlocking { lookup.load(true) { found } }
+        val screen = sample(park)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) {
+                Detail(app.reader, screen, park, false, null, {}, {}, lookup, {}, daily = true, finish = {})
+            }
+            awaitText(found.title)
+            awaitText("Finish edition")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitGone(found.title)
+            awaitText(park.summary)
+            assertFalse(lookup.requested)
+        }
+    }
+
+    @Test fun singleTopicConnectsStoriesWithoutARepeatedTopicButton() {
+        val bridge = park.copy(id = "bridge", title = "River bridge reopens")
+        val plan = EditorialEdition(park.date, listOf(
+            EditorialItem(park.id, listOf(park.id)), EditorialItem(bridge.id, listOf(bridge.id))
+        ), listOf(EditorialConnection(park.id, bridge.id, "Flooding")))
+        val sample = sample(park, bridge)
+        val screen = sample.copy(snapshot = sample.snapshot.copy(edition = sample.snapshot.edition!!.copy(editorial = plan)))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) { Newspaper(app.reader, screen, 0) {} }
+            tap("Explore")
+            awaitText("Story 2")
+            awaitText("Flooding")
+            assertEquals(1, nodes().count { it.text?.contains("Flooding") == true })
+            tap("Connections")
+            tap("All topics")
+            awaitText("Choose a topic")
+            awaitGone("Story 2")
+        }
+    }
+
     @Test fun dailyMapKeepsTheSelectedTopicOnReturnFromRelatedReading() {
         val bridge = park.copy(id = "bridge", title = "River bridge reopens")
         val tram = park.copy(id = "tram", title = "Tram service resumes")

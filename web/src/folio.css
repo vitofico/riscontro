@@ -221,4 +221,5 @@ dialog.folio-menu {color:var(--ink);background:var(--paper);border:0;border-radi
 .folio-detail .event-graph {border-bottom:0;margin-block:.6rem 0;padding:0}
 .folio-detail .event-graph > summary {color:var(--green);min-height:48px}
 .folio-detail .story-lookup {margin-block:.65rem}
+.folio-detail .back-research {min-height:44px;font-size:.95rem;scroll-margin-block:5rem}
 .folio-detail .folio-info .sources-drawer[open] {padding-bottom:.8rem}
