@@ -19,6 +19,10 @@ fn product(s: &Source) -> Option<Product> {
     goods_name(&s.title)
 }
 
+pub(super) fn names_goods(source: &Source) -> bool {
+    product(source).is_some()
+}
+
 fn goods_name(text: &str) -> Option<Product> {
     // Preserve short goods such as oil, which the topic index can omit.
     let words: Terms = live::normalized_title(text)
@@ -26,7 +30,7 @@ fn goods_name(text: &str) -> Option<Product> {
         .map(str::to_owned)
         .collect();
     let mut matches = [
-        (["vehicles", "veicoli", "vehículos", "véhicules", "Fahrzeuge"], "car cars vehicle vehicles vehiculos fahrzeuge wagen auto autos automobili coches voitures"),
+        (["vehicles", "veicoli", "vehículos", "véhicules", "Fahrzeuge"], "car cars vehicle vehicles vehiculos vehicules fahrzeuge wagen auto autos automobili coches voitures"),
         (["copper", "rame", "cobre", "cuivre", "Kupfer"], "copper cobre rame cuivre kupfer"),
         (["oil", "petrolio", "petróleo", "pétrole", "Öl"], "oil petrolio petroleo petrole erdol"),
         (["steel", "acciaio", "acero", "acier", "Stahl"], "steel acciaio acero acier stahl"),

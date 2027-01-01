@@ -615,6 +615,21 @@ fn toll_comparison_requires_matching_names_and_a_bound_count() {
 }
 
 #[test]
+fn domestic_age_limits_on_sales_do_not_become_trade_measures() {
+    for title in [
+        "Loi interdisant la vente de cigarettes aux personnes nées après 2009",
+        "Parliament bans alcohol sales to minors",
+        "Legge che vieta la vendita di tabacco ai minori",
+        "Ley que prohíbe la venta de alcohol a menores",
+    ] {
+        let e = article("age-limit", title);
+        let labels = topics(&e, &concepts(&e));
+        assert!(!labels.contains("Trade"), "{title}");
+        assert!(!labels.contains("Economic restrictions"), "{title}");
+    }
+}
+
+#[test]
 fn cross_border_measures_use_the_same_topics_across_languages() {
     for title in [
         "Ley que prohíbe la venta de vehículos",

@@ -215,10 +215,14 @@ fn topics(e: &Event, words: &Terms) -> Terms {
     if both("vehicle bus motorway highway", "crash collision crashes") {
         keys.insert("Road safety".into());
     }
-    if both(
-        "prohibition restrictions",
-        "sale sales import imports export exports",
-    ) {
+    // A sales prohibition alone can be a domestic age limit. Use the same
+    // concrete goods as the map before assigning a trade label to a sale.
+    let restricted_sale = both("prohibition restrictions", "sale sales")
+        && e.sources
+            .iter()
+            .find(|s| usable(s))
+            .is_some_and(connections::names_goods);
+    if restricted_sale || both("prohibition restrictions", "import imports export exports") {
         keys.insert("Trade".into());
     }
     // Both the measure and its economic object must be in the headline.
@@ -228,7 +232,7 @@ fn topics(e: &Event, words: &Terms) -> Terms {
             words,
             "imports import exports export trade remittances gelduberweisungen",
         ) || both("transfers", "bank cash money")
-            || both("sales sale", "bill law order decree government parliament"))
+            || (restricted_sale && has(words, "bill law order decree government parliament")))
     {
         keys.insert("Economic restrictions".into());
     }
