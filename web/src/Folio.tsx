@@ -24,7 +24,12 @@ export function FolioNav({lang,go,tools,more,active}:{lang:Language;active:strin
     <button data-section="all" aria-current={active==="all"?"page":undefined} onClick={()=>go("all")}><BookOpen/>{t("today")}</button>
     <button data-section="explore" aria-current={active==="explore"?"page":undefined} onClick={()=>go("explore")}><Network/>{t("explore")}</button>
     <button data-section="following" aria-current={active==="following"?"page":undefined} onClick={()=>go("following")}><Bookmark/>{t("following")}</button>
-    <button aria-haspopup="dialog" aria-expanded={tools} onClick={more}><Ellipsis/>{editionCopy(lang)("sections")}</button>
+    <button aria-haspopup="dialog" aria-expanded={tools} onClick={event=>{
+      // WebKit does not focus a button on pointer activation. Give the
+      // native dialog the right place to return on dismissal.
+      event.currentTarget.focus({preventScroll:true});
+      more();
+    }}><Ellipsis/>{editionCopy(lang)("sections")}</button>
   </nav>;
 }
 

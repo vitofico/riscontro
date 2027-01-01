@@ -97,7 +97,10 @@ function EvidenceSheet({title,headline,lang,state,trigger,children}:{
   const ref = useRef<HTMLDialogElement>(null);
   return <>
     <button className="folio-shield" data-grade={state} aria-label={[title,headline].join(" · ")}
-      aria-haspopup="dialog" onClick={()=>ref.current?.showModal()}>{trigger}</button>
+      aria-haspopup="dialog" onClick={event=>{
+        event.currentTarget.focus({preventScroll:true});
+        ref.current?.showModal();
+      }}>{trigger}</button>
     <dialog ref={ref} aria-label={title} className="folio-proof"
       onClick={e=>{if(e.target===e.currentTarget)ref.current?.close();}}>
       <div>

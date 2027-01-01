@@ -143,7 +143,11 @@ export async function checkExplore(browser, home) {
       await menu.getByRole("button",{name:"Settings"}).waitFor();
       assert.equal(await menu.locator(".destinations,.scope-picker,.folio-nav").count(),0);
       await page.keyboard.press("Escape");
-      await page.locator(".folio-nav button:focus").waitFor();
+      await page.locator(".folio-nav button[aria-haspopup=dialog]:focus").waitFor();
+      assert.equal(await page.evaluate(()=>window.scrollY),scroll);
+      await menuTrigger.click();
+      await menu.getByRole("button",{name:"Close",exact:true}).click();
+      assert.ok(await menuTrigger.evaluate(b=>document.activeElement===b));
       assert.equal(await page.evaluate(()=>window.scrollY),scroll);
       assert.equal(await page.locator(".folio-shield").count(), 3);
       await page.locator(".folio-shield").first().click();
@@ -151,6 +155,12 @@ export async function checkExplore(browser, home) {
       await sheet.getByText(/Source reports/).waitFor();
       await page.keyboard.press("Escape");
       await page.locator(".folio-shield:focus").waitFor();
+      const shield=page.locator(".folio-shield").first();
+      await shield.click();
+      const atStory=await page.evaluate(()=>window.scrollY);
+      await sheet.getByRole("button",{name:"Close",exact:true}).click();
+      assert.ok(await shield.evaluate(b=>document.activeElement===b));
+      assert.equal(await page.evaluate(()=>window.scrollY),atStory);
       const joint=page.getByRole("button",{name:/What connects these stories · City budget/});
       await joint.press("Enter");
       await page.locator("#collection-title:focus").waitFor();
