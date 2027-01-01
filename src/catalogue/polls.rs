@@ -176,13 +176,6 @@ pub(crate) async fn save_articles(
             SELECT DISTINCT ON (s->>'id') s->>'id' AS id, s AS data
             FROM jsonb_array_elements($1::jsonb) AS s
             ORDER BY s->>'id', s->>'published_at' DESC NULLS LAST, s DESC
-         ), history AS (
-            INSERT INTO headline_history(article_id,title,replaced_at)
-            SELECT a.id, a.data->>'title', greatest(clock_timestamp(),
-                (SELECT max(h.replaced_at)+interval '1 microsecond' FROM headline_history h WHERE h.article_id=a.id))
-            FROM articles a JOIN batch b USING(id)
-            WHERE b.data->>'title' <> a.data->>'title'
-            AND (a.data->>'title_fingerprint' IS NULL OR a.data->>'title_fingerprint' IS DISTINCT FROM b.data->>'title_fingerprint')
          )
          INSERT INTO articles AS a(id,data,first_seen,changed_at)
          SELECT id,data,now(),now() FROM batch
@@ -198,14 +191,6 @@ pub(crate) async fn save_articles(
                                (excluded.data->>'title',excluded.data->>'text')
                             THEN now() ELSE a.changed_at END",
         &[&json!(rows)],
-    )
-    .await?;
-    tx.execute(
-        "DELETE FROM headline_history WHERE ctid IN (
-            SELECT row_id FROM (SELECT ctid AS row_id,replaced_at,row_number() OVER
-            (PARTITION BY article_id ORDER BY replaced_at DESC) AS position FROM headline_history) ranked
-            WHERE position>64 OR replaced_at<now()-interval '7 days')",
-        &[],
     )
     .await?;
     Ok(())

@@ -1145,7 +1145,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                 return Err("Unexpected command argument".into());
             }
             db.migrate(command == "migrate").await?;
-            println!("Schema revision 2 is compatible");
+            println!("Schema revision 3 is compatible");
             return Ok(());
         }
         if env::args().nth(3).is_some() {
