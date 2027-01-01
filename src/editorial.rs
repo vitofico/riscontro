@@ -48,6 +48,8 @@ struct Item {
 
 #[derive(Debug, Serialize)]
 struct Connection {
+    from_source: String,
+    to_source: String,
     from: String,
     to: String,
     topic: String,

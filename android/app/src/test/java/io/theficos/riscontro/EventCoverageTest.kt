@@ -13,6 +13,48 @@ class EventCoverageTest {
     private val first = report("a","strike","09",2)
     private val copy = report("b","strike","11",2)
     private val updated = report("c","response","12")
+    @Test fun eventMapKeepsReportsOnTheirExplicitBranches() {
+        val other = updated.copy(id="other", episode=null, timeline=listOf("a"))
+        val wire = copy.copy(sources=listOf(copy.sources.first().copy(origin="a"), first.sources.first()))
+        val hidden = copy.copy(id="hidden", sources=listOf(copy.sources.first().copy(local_only=true)))
+        val index = TopicIndex(listOf(other, updated, wire, first, hidden), "")
+        val map = index.select(MapSelection(EVENT_TOPIC))
+        assertEquals(2, map.pages)
+        assertEquals(setOf("a","b","c"), map.rows.map { it.id }.toSet())
+        val nodes = reportBranches(index.roots.first().lead, map.rows)
+        assertEquals(listOf("a","c"), nodes.map { it.lead.id })
+        assertEquals(listOf("a","b"), nodes.first().chains.single().map { it.id })
+        assertEquals(listOf(other), index.select(MapSelection(EVENT_TOPIC, edge="s:other")).rows)
+    }
+
+    @Test fun networkChecksBothEndpointsAndNeverSwapsInAnotherReport() {
+        val a = first.copy(episode=null,sources=copy.sources+first.sources)
+        val b = updated.copy(episode=null)
+        val plan = EditorialEdition(date,listOf(EditorialItem("a",listOf("a")),EditorialItem("c",listOf("c"))),
+            listOf(EditorialConnection("a","c","Budget","Two votes","a","c")))
+        fun edges(lead: Story) = TopicIndex(listOf(lead,b),"",plan).network
+        assertEquals(first.sources.single(),edges(a).getValue("s:a").single().here.source)
+        assertEquals(first.sources.single(),edges(a).getValue("s:c").single().there.source)
+        val original=first.sources.single()
+        for (invalid in listOf(original.copy(id="other"),original.copy(social=true),
+            original.copy(context_only=true),original.copy(local_only=true),original.copy(clipped_title=true),
+            original.copy(url=b.sources.single().url))) {
+            assertTrue(edges(a.copy(sources=copy.sources+invalid)).values.all { it.isEmpty() })
+        }
+    }
+
+    @Test fun timelineNeedsTwoMatchingVisibleLinks() {
+        val a=first.copy(episode=null,timeline=listOf("b"),links=listOf(StoryLink("b","follow-up","budget","a")))
+        val b=copy.copy(episode=null,timeline=listOf("a"),links=listOf(StoryLink("a","background","budget","b")))
+        val index=TopicIndex(listOf(a,b),"")
+        assertEquals("follow-up",index.network.getValue("s:a").single().kind)
+        assertEquals("background",index.network.getValue("s:b").single().kind)
+        for (invalid in listOf(b.copy(timeline=emptyList()),b.copy(links=emptyList()),
+            b.copy(links=listOf(StoryLink("a","background","policy","b"))))) {
+            assertTrue(TopicIndex(listOf(a,invalid),"").network.values.all { it.isEmpty() })
+        }
+    }
+
     @Test fun onlyExplicitVisibleBackgroundCanReplaceATwoStoryTimeline() {
         val prior = first.copy(episode=null)
         val link = StoryLink("a","background","coverage")

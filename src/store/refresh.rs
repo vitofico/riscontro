@@ -246,6 +246,7 @@ mod tests {
         assert!(graph(&[event.clone(), other]).is_err());
         event.timeline.push("missing".into());
         event.links.push(crate::types::Link {
+            source: String::new(),
             id: "missing".into(),
             kind: "related".into(),
             reason: String::new(),

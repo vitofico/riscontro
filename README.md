@@ -22,7 +22,7 @@ Riscontro organizes the edition around events. Each event has a timeline of deve
 
 **Today** opens a short live edition with up to five events. The masthead tracks your progress when reading history is on. Tap an orange line between stories to compare the reporting on their shared topic. **All stories** opens the full feed. **Event connections** shows which reports cover each step. Tap **Reliability** for the evidence behind the central claim. A number out of five describes the supporting evidence. Thin, disputed or ambiguous evidence can leave a claim **Unrated**. The public impact label and your personal reason for following an event are separate.
 
-**Explore** opens the topic map next to **Today** and **Following**. **Connections** shows links from the day's edition. Choose another topic to go beyond the selected stories. Tap a nearby topic to see stories that carry both labels. The number beside it counts distinct events, even when several outlets report the same news. Use the center button to change topics, or choose a date from the current edition. **Follow topic** adds the displayed name to your watched phrases.
+**Explore** opens the **Event map**. Select a label on a solid line to compare the two reports behind that link. Select a neighbouring event to centre the map on it, or use **Back to** to retrace your path. Dashed lines lead to the selected event’s articles. Choose one to see its headline, date, reporting origin and original link when available. **All coverage** groups the reports by development. **Browse by topic** opens the separate topic map.
 
 See [how the event feed works](docs/event-feed.md) for a diagram, the evidence scale, and optional shared AI summaries.
 

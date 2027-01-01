@@ -1,13 +1,15 @@
+import {eventNetwork, visibleReport} from "./eventNetwork";
 import { calendarDay, developmentTime, type Article, type EditorialEdition, type TopicConnection, type Story } from "./data";
 
 const byKey = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
-export type MapSelection = { edge?: string; topic?: string; from?: string; day?: string; page?: number };
+export type MapSelection = { trail?:string[]; inspect?:string; edge?: string; topic?: string; from?: string; day?: string; page?: number };
+export const eventTopic = "@events";
 export const editionTopic = "@edition";
 
 // The daily map is an index of the exact paths available from the reader.
 // Check both endpoints after filtering. Never infer an edge from a shared desk.
-type Pair = {a:Story;b:Story;key:string;topic:string;explanation?:string};
+export type Pair = {a:Story;b:Story;key:string;topic:string;explanation:string;fromSource?:string;toSource?:string};
 type Trail = Pair & {continuation?:Pair};
 function editionTrails(stories: Story[], plan?: EditorialEdition): Trail[] {
   if (!plan) return [];
@@ -16,7 +18,7 @@ function editionTrails(stories: Story[], plan?: EditorialEdition): Trail[] {
   const members = new Set(plan.items.flatMap(i=>i.members));
   const seen = new Set<string>();
   const outside = (id:string) => !leads.has(id) && !members.has(id);
-  const resolve = ({from,to,topic,explanation}: TopicConnection) => {
+  const resolve = ({from,to,topic,explanation,from_source,to_source}: TopicConnection) => {
     // Older cached editions only supplied a shared topic. Their reports
     // remain readable, but the topic alone cannot explain a connection.
     const reason=explanation?.trim();
@@ -28,7 +30,7 @@ function editionTrails(stories: Story[], plan?: EditorialEdition): Trail[] {
     const key = JSON.stringify([[from,to].sort(),topic]);
     if (seen.has(key)) return [];
     seen.add(key);
-    return [{a,b,key,topic,explanation:reason}];
+    return [{a,b,key,topic,explanation:reason,fromSource:from_source,toSource:to_source}];
   };
   const paths: Trail[] = plan.connections.filter(e => leads.has(e.from) && leads.has(e.to)).flatMap(resolve);
   for (const {lead, related, continuation} of plan.items) {
@@ -141,11 +143,39 @@ export function topicIndex(stories: Story[], requestedDay?: string, plan?: Edito
   const order = plan ? pairLeads(leads,plan,()=>false).ordered : [];
   const positions = new Map(order.map((story,i)=>[story.id,i+1]));
   const comparisons = headlinePairs(paths.length ? [] : order,visible,plan);
-  return {entries, labels, options, start, days, day, paths, order, positions, comparisons, editionDay:plan?.day};
+  // Only an explicit episode or published event membership can join reports.
+  // Never bring a filtered story back from the editorial plan.
+  const owners = new Map<string,string>();
+  for (const item of plan?.items ?? []) {
+    const lead = visible.get(item.lead);
+    if (!lead) continue;
+    const key = lead.episode?.key ? "e:"+lead.episode.key : "s:"+lead.id;
+    for (const id of item.members) owners.set(id,key);
+  }
+  const buckets = new Map<string,Story[]>();
+  for (const {story,event} of entries) {
+    if (!story.sources.some(visibleReport)) continue;
+    const key = story.episode?.key ? event : owners.get(story.id) ?? event;
+    if (!buckets.has(key)) buckets.set(key,[]);
+    buckets.get(key)!.push(story);
+  }
+  const roots = [...buckets].map(([key,members])=>{
+    const lead = members.find(s=>positions.has(s.id)) ?? members.filter(s=>s.episode?.rank===2).at(-1) ?? members[0];
+    const multiple = members.length>1 || lead.sources.filter(visibleReport).length>1;
+    return {key, lead, members, priority:positions.get(lead.id) ?? order.length+(multiple ? 1 : 2)};
+  }).sort((a,b)=>a.priority-b.priority);
+  const network=eventNetwork(roots,paths.flatMap(p=>p.continuation ? [p,p.continuation] : [p]));
+  roots.sort((a,b)=>Number(!!network.get(b.key)?.length)-Number(!!network.get(a.key)?.length));
+  return {entries, labels, options, start, days, day, paths, order, positions, comparisons, roots, network, editionDay:plan?.day};
 }
 
 export function topicMap(index: ReturnType<typeof topicIndex>, selection: MapSelection) {
   const {entries, labels, paths, order} = index;
+  if (selection.topic===eventTopic && index.roots.length) {
+    const page = Math.max(0,index.roots.findIndex(root=>root.key===selection.edge));
+    const rows = index.roots[page].members;
+    return {topic:eventTopic, trail:selection.trail, inspect:selection.inspect, from:"", rows, total:rows.length, pages:index.roots.length, page, nodes:[], path:undefined};
+  }
   if (order.length && (selection.topic == null || selection.topic === editionTopic)) {
     const page = Math.max(0,paths.findIndex(path=>path.key===selection.edge ||
       (path.continuation && path.continuation.key===selection.edge)));

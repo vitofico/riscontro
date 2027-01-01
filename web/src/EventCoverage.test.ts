@@ -1,5 +1,6 @@
 import { eventReports, FolioStory, reportSections } from "./Folio";
-import { pairLeads } from "./topicMap";
+import { ReportTree } from "./ReportTree";
+import { eventTopic, topicIndex, topicMap, pairLeads } from "./topicMap";
 import { graphNodes, singleBackground } from "./EventGraph";
 import { sectionLabel } from "./evidence";
 import { Verification } from "./Verification";
@@ -351,4 +352,34 @@ test("shared agency credits, untranslated copies and unknown origins remain insp
   expect(graph[0].reports).toBe(4);
   expect(graph[0].chains.size).toBe(3);
   expect([...graph[0].chains.values()][0].map(s=>s.id)).toEqual(["x","y"]);
+});
+
+test("the event map uses visible membership, preserves the first account and links only to originals",()=>{
+  const other={...report("other","strike","14"),episode:undefined,timeline:["a"]};
+  const source={...first.sources[0],url:"https://example.org/a"};
+  const lead={...first,sources:[source,{...source,id:"social",social:true},{...source,id:"context",context_only:true}]};
+  const wire={...repeat,sources:[{...repeat.sources[0],origin:"a",url:"javascript:void(0)"},source]};
+  const next=report("c","response","12");
+  const hidden={...repeat,id:"hidden",sources:[{...source,id:"private",local_only:true}]};
+  const index=topicIndex([other,next,wire,lead,hidden]);
+  const map=topicMap(index,{topic:eventTopic});
+  expect(map.pages).toBe(2);
+  expect(index.roots[0].lead).toBe(lead);
+  expect(map.rows).toEqual([next,wire,lead]);
+  expect(topicMap(index,{topic:eventTopic,edge:"s:other"}).rows).toEqual([other]);
+  const html=renderToStaticMarkup(createElement(ReportTree,{lead,members:map.rows,lang:"en",open:()=>{}}));
+  expect(html.match(/class="tree-origin"/g)).toHaveLength(2);
+  expect(html.match(/class="tree-report"/g)).toHaveLength(3);
+  expect(html.match(/href="[^"]+"/g)).toEqual(['href="https://example.org/a"']);
+  expect(html).not.toContain("javascript:");
+  expect(html.indexOf('data-story="a"')).toBeLessThan(html.indexOf('data-story="c"'));
+});
+
+test("explicit edition membership joins unclassified reports without pulling in absent or conflicting events",()=>{
+  const lead={...first,episode:undefined}, wire={...repeat,episode:undefined};
+  const other=report("d","other","12");
+  const plan={day:date,items:[{lead:"a",members:["a","b","d","missing"]}],connections:[]};
+  const index=topicIndex([lead,wire,other],undefined,plan);
+  expect(topicMap(index,{topic:eventTopic}).rows).toEqual([wire,lead]);
+  expect(topicIndex([wire,other],undefined,plan).roots).toHaveLength(2);
 });

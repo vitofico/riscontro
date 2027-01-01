@@ -30,7 +30,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val aiEligible get() = !local_only && !social && (title.isNotBlank() || text.isNotBlank())
 }
 @Serializable data class ReadingItem(val id: String, val text: String, val headline: Boolean, val translated: Boolean, val translation_withheld: Boolean = false)
-@Serializable data class StoryLink(val id: String, val kind: String, val reason: String)
+@Serializable data class StoryLink(val id: String, val kind: String, val reason: String, val source: String = "")
 @Serializable data class EvidencePassage(val source: String, val text: String, val translation: String? = null, val translation_withheld: Boolean = false)
 @Serializable data class Claim(val kind: String, val text: String, val sources: List<String>,
     val passages: List<EvidencePassage> = emptyList(), val verification: FactCheck? = null)
@@ -127,7 +127,8 @@ internal val Story.editionHeadline get() = insight?.edition?.headline?.takeIf { 
     val lead: String, val members: List<String>, val related: EditorialConnection? = null,
     val continuation: EditorialConnection? = null
 )
-@Serializable data class EditorialConnection(val from: String, val to: String, val topic: String, val explanation: String = "")
+@Serializable data class EditorialConnection(val from: String, val to: String, val topic: String, val explanation: String = "",
+    val from_source: String = "", val to_source: String = "")
 @Serializable data class EditorialEdition(
     val day: String?, val items: List<EditorialItem>, val connections: List<EditorialConnection> = emptyList()
 )

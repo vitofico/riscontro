@@ -13,6 +13,11 @@ export function graphNodes(story:Story,events:Story[]) {
   const links=new Set(story.timeline.filter(id=>!story.links?.some(l=>l.id===id&&l.kind==="related")));
   const rows=events.filter(s=>s.id!==story.id &&
     (story.episode ? s.episode?.key===story.episode.key : links.has(s.id)));
+  return reportBranches(story,rows);
+}
+
+export function reportBranches(story:Story, members:Story[]) {
+  const rows=members.filter(s=>s.id!==story.id);
   const steps=new Map<string,Story[]>();
   // Keep the opened report as the link target for its step. Choose the
   // earliest visible account of every other step, even in a newest-first feed.
@@ -28,7 +33,7 @@ export function graphNodes(story:Story,events:Story[]) {
     const chains=new Map<string,typeof story.sources>();
     const seen=new Set<string>();
     for(const source of group.flatMap(s=>s.sources)) {
-      if (seen.has(source.id)||source.social||source.context_only)continue;
+      if (seen.has(source.id)||source.social||source.context_only||source.local_only)continue;
       seen.add(source.id);
       const origin=source.origin.trim().toLowerCase();
       const joint=source.joint_agencies?.map(name=>name.trim().toLowerCase()).sort();

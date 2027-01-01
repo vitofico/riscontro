@@ -199,6 +199,9 @@ pub struct Event {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Link {
+    // The local lead at matching time. The reciprocal link identifies its peer.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
     pub id: String,
     pub kind: String,
     pub reason: String,

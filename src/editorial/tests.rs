@@ -770,7 +770,8 @@ fn language_preference_and_side_paths_do_not_replace_the_five() {
 #[test]
 fn import_rules_are_bound_to_the_actual_goods_and_action() {
     let edge = |title| {
-        let duty = article("a", "Government sets 12 percent tariff on wood imports");
+        let mut duty = article("a", "Government sets 12 percent tariff on wood imports");
+        duty.sources[0].id = "original".into();
         let other = article("b", title);
         connections::between(
             &duty,
@@ -782,6 +783,8 @@ fn import_rules_are_bound_to_the_actual_goods_and_action() {
         )
     };
     let link = edge("Ban on Canadian steel imports takes effect").unwrap();
+    assert_eq!(link.from_source, "original");
+    assert_eq!(link.to_source, "b");
     assert!(link.explanation.contains("tariff on wood imports"));
     assert!(link.explanation.contains("ban on Canadian steel imports"));
     for title in [

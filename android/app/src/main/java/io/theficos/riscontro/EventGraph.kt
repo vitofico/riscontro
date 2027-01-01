@@ -19,8 +19,13 @@ internal fun graphNodes(story: Story, events: List<Story>): List<EventNode> {
     val members = listOf(story) + events.filter { other ->
         other.id != story.id && (if (story.episode != null) story.episode.key == other.episode?.key else other.id in related)
     }
-    return members.groupBy { it.episode?.let { e -> e.key to e.step } ?: (null to it.id) }.values.map { step ->
-        val reports = step.flatMap { it.sources }.distinctBy { it.id }.filterNot { it.social || it.context_only }
+    return reportBranches(story, members)
+}
+
+internal fun reportBranches(story: Story, members: List<Story>): List<EventNode> {
+    return members.sortedWith(compareByDescending<Story> { it.id == story.id }
+        .thenBy { it.developmentTime() }.thenBy { it.id }).groupBy { it.episode?.let { e -> e.key to e.step } ?: (null to it.id) }.values.map { step ->
+        val reports = step.flatMap { it.sources }.filterNot { it.social || it.context_only || it.local_only }.distinctBy { it.id }
         val origins = reports.groupBy { s ->
             val origin = s.origin.trim().lowercase()
             when {
@@ -81,7 +86,7 @@ internal fun Coverage.previousDevelopment(current: Story): Story? {
     return earlier
 }
 
-private val EventNode.precise: Boolean get() = runCatching {
+internal val EventNode.precise: Boolean get() = runCatching {
     Instant.parse(first.sources.firstOrNull()?.published_at).toEpochMilli()
 }.getOrNull() == time
 

@@ -369,7 +369,9 @@ pub(super) fn connect(cards: &mut [Event], terms: &[Terms], vectors: &Vectors) {
                 .iter()
                 .chain(&cards[j].sources)
                 .any(|s| super::retrospective(&s.title));
+            let source = cards[i].sources[0].id.clone();
             cards[i].links.push(Link {
+                source,
                 id,
                 reason: reason.into(),
                 kind: if historical {
@@ -419,6 +421,11 @@ fn compound_and_milestone_survive_saturation() {
         assert!(last.timeline.iter().any(|id| id == target), "{target}");
     }
     assert!(cards.iter().all(|e| e.timeline.len() <= 6));
+    for event in &cards {
+        for link in &event.links {
+            assert_eq!(link.source, event.sources[0].id);
+        }
+    }
     assert!(
         last.timeline
             .iter()

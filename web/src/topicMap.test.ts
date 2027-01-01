@@ -167,3 +167,47 @@ test("an unlinked event compares two actual headlines and opens one lead",()=>{
   }
   expect(topicMap(topicIndex([a,{...b,date:"2026-12-29"},c]),{topic:""}).rows.map(r=>r.date)).toEqual([a.date,a.date,"2026-12-29"]);
 });
+
+function covered(id:string) {
+  const story=row(id,"Trade",["Transport"]);
+  story.sources=[{id:"s"+id,title:"Headline "+id,lang:"en",url:"https://example.org/"+id,
+    social:false,date:story.date,text:"",outlet:"Press "+id,origin:"Wire"}];
+  return story;
+}
+
+test("event edges cite the exact visible originals in both directions, never the first replacement",()=>{
+  const a=covered("a"), b=covered("b"), c=covered("c");
+  const source=a.sources[0];
+  const bridge={from:"a",to:"b",from_source:"sa",to_source:"sb",topic:"Trade",explanation:"Different trade rules"};
+  const plan={day:a.date, items:[{lead:"a",members:["a"]},{lead:"b",members:["b"]}],connections:[bridge]};
+  const edges=()=>topicIndex([a,b,c],undefined,plan).network;
+  a.sources=[c.sources[0],source];
+  expect(edges().get("e:a")?.[0].here.source).toBe(source);
+  expect(edges().get("e:b")?.[0].there.source).toBe(source);
+  expect(edges().get("e:c")).toEqual([]);
+  for(const flags of [{id:"new"},{context_only:true},{clipped_title:true},{local_only:true},
+      {social:true},{retrospective:true},{title:""},{url:b.sources[0].url}]) {
+    a.sources=[c.sources[0],{...source,...flags}];
+    expect(edges().get("e:a")).toEqual([]);
+    expect(edges().get("e:b")).toEqual([]);
+  }
+});
+
+test("only reciprocal timeline links carry context and preserve direction across a multi-hop path",()=>{
+  const a=covered("a"), b=covered("b"), c=covered("c");
+  a.timeline=["b"]; b.timeline=["a","c"]; c.timeline=["b"];
+  a.links=[{id:"b",kind:"follow-up",reason:"budget",source:"sa"}];
+  b.links=[{id:"a",kind:"background",reason:"budget",source:"sb"},
+    {id:"c",kind:"reaction",reason:"truce",source:"sb"}];
+  c.links=[{id:"b",kind:"background",reason:"truce",source:"sc"}];
+  const network=()=>topicIndex([a,b,c]).network;
+  expect(network().get("e:a")?.map(e=>[e.target.key,e.kind])).toEqual([["e:b","follow-up"]]);
+  expect(network().get("e:b")?.map(e=>e.kind).sort()).toEqual(["background","reaction"]);
+  expect(network().get("e:c")?.[0].there.story).toBe(b);
+  b.timeline=["c"];
+  expect(network().get("e:a")).toEqual([]);
+  b.timeline=["a","c"]; a.links[0].reason="topic";
+  expect(network().get("e:a")).toEqual([]);
+  a.links[0].reason="budget"; a.episode={...b.episode!,step:"other"};
+  expect(network().get("e:b")?.map(e=>e.target.key)).toEqual(["e:c"]);
+});
