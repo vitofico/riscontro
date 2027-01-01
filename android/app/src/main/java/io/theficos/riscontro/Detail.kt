@@ -187,7 +187,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     }
     val earlier = if (lookup || answers != null) null else remember(group, story) { group?.previousDevelopment(story) }
     val shortReading = answers == null && !lookup
-    val focused = daily && !archived
+    val focused = daily
     // A public search is a detour within the event. Keep its edition
     // navigation and return to the original before leaving the reader.
     androidx.activity.compose.BackHandler(focused && lookup && !covered && !screen.busy) {
@@ -203,8 +203,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             else related.filterNot { link -> steps.any { it.lead.id == link.id } }
         }
     }
-    val eventReports = remember(edition, story, daily) {
-        if (daily) edition.eventReports(story) else emptyList()
+    val eventReports = remember(edition, story, daily, archived) {
+        if (daily && !archived) edition.eventReports(story) else emptyList()
     }
     val otherReports = remember(eventReports, sources) {
         val known = sources.map { it.id }.toSet()

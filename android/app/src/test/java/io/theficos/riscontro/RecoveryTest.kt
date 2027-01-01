@@ -56,6 +56,11 @@ class RecoveryTest {
         assertEquals("", card.summary)
         assertEquals(spanish, card.sources.single())
         assertNull(filtered.editionTag)
+        // The only published lead is unavailable, but the translated story is still readable.
+        val plan = EditorialEdition(old.date, listOf(EditorialItem(old.id, listOf(old.id))))
+        val restored = data.copy(edition = data.edition!!.copy(editorial = plan)).withItalianCards()
+        assertEquals(plan.copy(items = emptyList()), restored.edition!!.editorial)
+        assertEquals(listOf(card), restored.edition!!.events)
         assertEquals(2, data.copy(editionLanguage = "es").withItalianCards().edition!!.events.size)
     }
 

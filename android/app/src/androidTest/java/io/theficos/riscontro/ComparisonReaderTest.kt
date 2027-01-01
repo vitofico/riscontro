@@ -340,9 +340,11 @@ class ComparisonReaderTest {
     }
 
     @Test fun dailyMapKeepsTheSelectedTopicOnReturnFromRelatedReading() {
-        val bridge = park.copy(id = "bridge", title = "River bridge reopens")
-        val tram = park.copy(id = "tram", title = "Tram service resumes")
-        val ferry = park.copy(id = "ferry", title = "New ferry route opens")
+        fun story(id: String, title: String) = park.copy(id = id, title = title,
+            sources = listOf(source.copy(id = id, title = title, url = "https://example.org/$id")))
+        val bridge = story(id = "bridge", title = "River bridge reopens")
+        val tram = story(id = "tram", title = "Tram service resumes")
+        val ferry = story(id = "ferry", title = "New ferry route opens")
         val plan = EditorialEdition(park.date, listOf(
             EditorialItem(park.id, listOf(park.id)), EditorialItem(bridge.id, listOf(bridge.id)),
             EditorialItem(tram.id, listOf(tram.id), EditorialConnection(tram.id, ferry.id, "Flooding", "The flood changed both routes."))
@@ -357,6 +359,8 @@ class ComparisonReaderTest {
             awaitGone("Read the edition")
             tap("Related · Flooding")
             awaitText("The flood changed both routes.")
+            tap("Close")
+            awaitText("Event map")
             assertNull(find(bridge.title))
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             awaitText("What connects these stories")
@@ -364,7 +368,7 @@ class ComparisonReaderTest {
             awaitText("Event map")
             tap("Connections")
             awaitText(bridge.title)
-            awaitText("Story 2")
+            awaitText("Open story")
             assertNull(find(ferry.title))
             awaitText("1 / 2")
             await("next published connection") {
@@ -373,14 +377,13 @@ class ComparisonReaderTest {
                     ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
             }
             awaitText("2 / 2")
-            awaitText("The flood changed both routes.")
             awaitText(tram.title)
-            awaitText("Related")
-            tap(ferry.title)
-            awaitGone("The flood changed both routes.")
             awaitText(ferry.title)
+            tap("Open story")
+            awaitGone("Open story")
+            awaitText(tram.title)
+            awaitText(tram.summary)
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            awaitText("The flood changed both routes.")
             awaitText("2 / 2")
             awaitText(tram.title)
             awaitText(ferry.title)
@@ -393,6 +396,48 @@ class ComparisonReaderTest {
             awaitText("1 / 2")
             awaitText(bridge.title)
             awaitGone("The flood changed both routes.")
+        }
+    }
+
+    @Test fun allStoriesKeepsNavigationAndSeparatesDays() {
+        val reports = (0..7).map { i ->
+            val day = if (i < 4) park.date else "2026-12-22"
+            val title = listOf("River bridge reopens", "Library opens on Sundays", "Buses divert east",
+                "New market in the square", "Flood defences approved", "Solar panels for schools",
+                "Tram service resumes", "New ferry route opens")[i]
+            park.copy(id = "row$i", title = title, date = day, summary = "Report number $i",
+                sources = listOf(source.copy(id = "row$i",title = title,date = day,published_at = day + "T13:00:00Z")))
+        }
+        val plan = EditorialEdition(park.date,reports.take(2).map { EditorialItem(it.id,listOf(it.id)) })
+        val original = sample(*reports.toTypedArray())
+        val screen = original.copy(snapshot = original.snapshot.copy(edition = original.snapshot.edition!!.copy(editorial = plan)))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) { Newspaper(app.reader,screen,0) {} }
+            tap("Show all stories")
+            awaitGone("Show all stories")
+            awaitText("Following")
+            assertNull(find("Briefing"))
+            if (find("Dec 22") == null) swipe(true)
+            awaitText("Dec 22")
+            capture("continuous")
+            if (find(reports.last().title) == null) swipe(true)
+            tap(reports.last().title)
+            awaitText(reports.last().summary)
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitText("Following")
+            awaitText(reports.last().title)
+            tap("Explore")
+            awaitText("Event map")
+            tap("Browse by topic")
+            awaitText("Nature")
+            awaitText("Following")
+            capture("topics")
+            tap("More")
+            tap("Saved")
+            awaitText("Following")
+            capture("saved")
+            tap("Today")
+            awaitText(reports.last().title)
         }
     }
 
@@ -479,7 +524,7 @@ class ComparisonReaderTest {
                         capture("quiet-detail")
                         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                         awaitText("Event 2/5")
-                        awaitText("Story 2")
+                        awaitText("Open story")
                     }
                     val label = if (i == 5) "Finish" else "Next"
                     await(label) { find(label)?.isEnabled == true }

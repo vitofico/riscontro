@@ -173,7 +173,10 @@ internal fun Snapshot.frontPage(base: List<Story>, filters: Refinements, dismiss
     val limited = dailyView && ordered.isNotEmpty()
     // Saved sort preferences belong to the full feed, including on an upgrade.
     val daily = plan?.takeIf { limited }
-    return FrontPage(ordered, all.size, remaining.size, recent?.takeUnless { it.id == ordered.firstOrNull()?.id },
+    // Stable sort preserves relevance, saved order and explicit sort choices within each local day.
+    val rows = if (!limited && edition?.editorial != null)
+        ordered.groupBy { it.archiveDay() }.toSortedMap(reverseOrder()).values.flatten() else ordered
+    return FrontPage(rows, all.size, remaining.size, recent?.takeUnless { it.id == ordered.firstOrNull()?.id },
         coverage, featured, limited = limited, editorial = daily,
         remainingIds = if (daily == null || profile.paused) null else remaining.mapTo(hashSetOf()) { it.id })
 }

@@ -1,12 +1,32 @@
-import { useState, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useState, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ArrowRight, BookOpen, Check, ChevronDown, Ellipsis, Network, Bookmark, X } from "lucide-react";
-import { editionHeadline, originLink, preview, type EditorialEdition, type Language, type Story } from "./data";
+import { dateLabel, editionHeadline, originLink, preview, type EditorialEdition, type Language, type Story } from "./data";
 import type { LeadPair } from "./topicMap";
 import { translate } from "./i18n";
 import { editionCopy } from "./editionCopy";
 import { sectionLabel } from "./evidence";
 import { Verification } from "./Verification";
 import "./folio.css";
+
+// Keep the initial DOM small. Appending a batch leaves scroll and focus in place.
+export function ContinueList({more,lang,count}:{more:()=>void;lang:Language;count:number}) {
+  const button=useRef<HTMLButtonElement>(null);
+  const next=useRef(more);
+  next.current=more;
+  useEffect(()=>{
+    const target=button.current;
+    if(!target || !("IntersectionObserver" in window)) return;
+    const observer=new IntersectionObserver(entries=>{
+      if(entries.some(entry=>entry.isIntersecting) && document.activeElement!==target) {
+        observer.disconnect();
+        next.current();
+      }
+    },{rootMargin:"600px 0px"});
+    observer.observe(target);
+    return ()=>observer.disconnect();
+  },[count]);
+  return <button className="map-load" ref={button} onClick={more}>{editionCopy(lang)("more")}</button>;
+}
 
 export function FolioDate({lang,day}:{lang:Language;day:string}) {
   const d = new Date(day+"T12:00:00");
@@ -24,7 +44,7 @@ export function FolioNav({lang,go,tools,more,active}:{lang:Language;active:strin
     <button data-section="all" aria-current={active==="all"?"page":undefined} onClick={()=>go("all")}><BookOpen/>{t("today")}</button>
     <button data-section="explore" aria-current={active==="explore"?"page":undefined} onClick={()=>go("explore")}><Network/>{t("explore")}</button>
     <button data-section="following" aria-current={active==="following"?"page":undefined} onClick={()=>go("following")}><Bookmark/>{t("following")}</button>
-    <button aria-haspopup="dialog" aria-expanded={tools} onClick={event=>{
+    <button aria-current={["all","explore","following"].includes(active)?undefined:"page"} aria-haspopup="dialog" aria-expanded={tools} onClick={event=>{
       // WebKit does not focus a button on pointer activation. Give the
       // native dialog the right place to return on dismissal.
       event.currentTarget.focus({preventScroll:true});
@@ -152,11 +172,11 @@ function context(story:Story) {
   return preview(text);
 }
 
-export function FolioStory({edition,story,index,lang,events,read,hidden,change,open,link,related,map,status,secondary}:{
-  secondary?:boolean;
+export function FolioStory({edition,story,index,lang,events,read,hidden,change,open,link,related,map,status,secondary,day,match,showEvent}:{
+  secondary?:boolean;day?:string;match?:ReactNode;showEvent?:()=>void;
   edition?:EditorialEdition; story:Story; index:number; lang:Language; events:Story[]; read:boolean; hidden:boolean;
   change?:string; open:()=>void; link?:LeadPair; related?:{key:string;topic:string};
-  map:(edge:string)=>void;status?:string
+  map?:(edge:string)=>void;status?:string
 }) {
   const ux=editionCopy(lang),t=translate(lang);
   const check=story.insight?.check;
@@ -169,6 +189,7 @@ export function FolioStory({edition,story,index,lang,events,read,hidden,change,o
   const path = start ? link : related;
   const label = path && (start ? ux("connection") : ux("mapExtra")+" · "+path.topic);
   return <li className="folio-entry" data-linked={link ? start?"start":"end":undefined} data-lead={!read && !secondary && !index}>
+    {day && <h2 className="folio-day"><time dateTime={day}>{dateLabel(day,lang)}</time></h2>}
     <div className="folio-row">
       <button className="card folio-headline" id={"card-"+index} data-story={story.id} data-episode={story.episode?.key}
         data-finished={read} onClick={open}>
@@ -180,8 +201,10 @@ export function FolioStory({edition,story,index,lang,events,read,hidden,change,o
       {check && !hidden && <Verification shield check={check} sources={story.sources} events={events}
         lang={lang} headline={check.fact===story.title ? story.title : headline} scoped={!!story.insight?.edition?.detail}/>}
     </div>
+    {match}
     {reports.length>1 && <ReportDisclosure story={story} events={events} reports={reports} lang={lang} headline={headline}/>}
-    {!hidden && path && <button type="button" className="folio-joint"
+    {showEvent && <button className="folio-joint" onClick={showEvent}><Network size={15}/>{ux("eventMap")}</button>}
+    {!hidden && path && map && <button type="button" className="folio-joint"
       aria-label={start ? label+" · "+path.topic : label} onClick={()=>map(path.key)}>
       {label} <ArrowRight size={17} aria-hidden="true"/>
     </button>}

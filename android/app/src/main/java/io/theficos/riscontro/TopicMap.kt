@@ -88,7 +88,7 @@ internal class PairedLeads(selected: List<Story>, editorial: EditorialEdition?, 
     // article outside Today can be opened from the story, never promoted.
     private val links = editionPaths(selected, editorial)
     private val partners = mutableMapOf<String, EditionPath>()
-    val visible = buildList<Story> {
+    val visible = if (links.isEmpty()) selected else buildList<Story> {
         val pending = selected.toMutableList()
         while (pending.isNotEmpty()) {
             val first = pending.removeAt(0)
@@ -187,6 +187,14 @@ internal class TopicIndex(stories: List<Story>, requestedDay: String, plan: Edit
     }
     val network = eventNetwork(grouped, paths)
     val roots = grouped.sortedByDescending { network.getValue(it.key).isNotEmpty() }
+    fun connection(pair: EditionPath, origin: String): MapSelection? {
+        val root = roots.find { it.members.any { story -> story.id == origin } } ?: return null
+        val edge = network.getValue(root.key).find {
+            it.topic == pair.topic && it.here.story.id == origin && pair.contains(it.there.story.id)
+        } ?: return null
+        return MapSelection(EVENT_TOPIC, edge = root.key, inspect = edge.key, evidenceOpen = true)
+    }
+
     val start = run {
         val linked = mutableMapOf<String, MutableSet<String>>()
         for (entry in entries) if (entry.keys.size > 1) for (key in entry.keys)

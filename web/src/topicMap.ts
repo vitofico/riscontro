@@ -3,7 +3,7 @@ import { calendarDay, developmentTime, type Article, type EditorialEdition, type
 
 const byKey = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
-export type MapSelection = { trail?:string[]; inspect?:string; edge?: string; topic?: string; from?: string; day?: string; page?: number };
+export type MapSelection = { origin?:string; trail?:string[]; inspect?:string; edge?: string; topic?: string; from?: string; day?: string; page?: number };
 export const eventTopic = "@events";
 export const editionTopic = "@edition";
 
@@ -169,8 +169,22 @@ export function topicIndex(stories: Story[], requestedDay?: string, plan?: Edito
   return {entries, labels, options, start, days, day, paths, order, positions, comparisons, roots, network, editionDay:plan?.day};
 }
 
+// Opening a link from the cover and paging through Connections use the
+// very same cited edge. Cover items may be in reverse reading order.
+export function connectionFor(index:ReturnType<typeof topicIndex>, pair:Pair, origin=pair.a.id) {
+  const root=index.roots.find(r=>r.members.some(story=>story.id===origin));
+  const edge=root && index.network.get(root.key)?.find(link=>link.topic===pair.topic &&
+    link.here.story.id===origin && (link.there.story===pair.a || link.there.story===pair.b));
+  return root && edge ? {root, edge} : undefined;
+}
+
 export function topicMap(index: ReturnType<typeof topicIndex>, selection: MapSelection) {
   const {entries, labels, paths, order} = index;
+  if (selection.origin && selection.edge) {
+    const pair=paths.flatMap(p=>p.continuation ? [p,p.continuation] : [p]).find(p=>p.key===selection.edge);
+    const connection=pair && connectionFor(index,pair,selection.origin);
+    if (connection) selection={topic:eventTopic,edge:connection.root.key,inspect:connection.edge.key};
+  }
   if (selection.topic===eventTopic && index.roots.length) {
     const page = Math.max(0,index.roots.findIndex(root=>root.key===selection.edge));
     const rows = index.roots[page].members;
@@ -182,7 +196,7 @@ export function topicMap(index: ReturnType<typeof topicIndex>, selection: MapSel
     const path = paths[page];
     const rows = path ? [path.a,path.b] : order.filter(s=>index.comparisons.has(s.id));
     if (path?.continuation) rows.push(path.continuation.b);
-    return {topic:editionTopic, from:"", rows, total:rows.length, pages:paths.length, page, nodes:[], path};
+    return {topic:editionTopic, inspect:selection.inspect, from:"", rows, total:rows.length, pages:paths.length, page, nodes:[], path};
   }
   const topic = selection.topic === "" || labels.has(selection.topic ?? "") ? selection.topic! : index.start;
   const all = new Map<string,Story>();
