@@ -504,8 +504,21 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
     } else {
         0
     };
-    // A report of an individual death is not necessarily a continuing threat.
-    // Preserve a smaller boost for transport incidents with casualties.
+    // Give a reported consequence of an existing hazard modest priority
+    // over a newer scene from the same news cycle. The size of a toll
+    // never increases its weight. Active warnings get a larger boost.
+    let reported_harm = urgent
+        && !recap
+        && !has(
+            words,
+            "negation deny denies correction forecast could would might anniversary",
+        )
+        && !title.contains("one year since")
+        && words.iter().any(|term| {
+            term.strip_prefix("dead:")
+                .or_else(|| term.strip_prefix("injured:"))
+                .is_some_and(|count| count.parse::<u32>().is_ok_and(|n| n > 0))
+        });
     let reach = if urgent
         && has(
             words,
@@ -518,6 +531,8 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
         2
     } else if lead.topics.contains("Road safety") && has(words, "dead injured") {
         4
+    } else if reported_harm {
+        2
     } else {
         0
     };

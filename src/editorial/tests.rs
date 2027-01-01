@@ -397,6 +397,36 @@ fn family_coverage_does_not_displace_public_changes_or_lose_attribution() {
 }
 
 #[test]
+fn a_newer_weather_feature_does_not_displace_a_reported_human_impact() {
+    let mut scene = article("scene", "Floods wash away a parked van");
+    scene.sources[0].published_at = "2025-05-06T16:30:00Z".into();
+    let mut report = article("report", "At least 3 killed in flash flooding");
+    report.sources[0].published_at = "2025-05-06T15:30:00Z".into();
+    let edition = select(&[scene, report], "en", midnight());
+    assert_eq!(edition.items[0].lead, "report");
+    assert_eq!(edition.items.len(), 2);
+
+    let score = |title: &str| relevance(&Headline::new(&article("test", title))).1;
+    assert_eq!(score("Floods leave 3 dead"), score("Floods leave 90 dead"));
+    assert_eq!(
+        score("Floods cause bus crash with 3 dead"),
+        score("Floods cause bus crash with passengers dead")
+    );
+    assert!(score("Floods leave 3 injured") > score("Floods sweep away 3 cars"));
+    assert!(score("Floods leave 3 injured") < score("Floods leave 3 trapped"));
+    for title in [
+        "Floods leave 0 dead",
+        "Floods wash away 3 cars",
+        "Floods leave 3 dead?",
+        "Floods could leave 3 dead",
+        "Anniversary of floods that left 3 dead",
+        "Officials deny floods left 3 dead",
+    ] {
+        assert!(score(title) < score("Floods leave 3 dead"), "{title}");
+    }
+}
+
+#[test]
 fn accident_is_not_itself_a_public_warning() {
     let incident = article("1", "Musician dies after accident");
     let alert = article("2", "Storm warning triggers evacuation");
