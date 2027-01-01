@@ -81,7 +81,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     showNavigation: (Boolean) -> Unit, advance: (String) -> Unit,
     research: StoryResearch = remember(screen.snapshot.session?.id, story.id, story.version,
         screen.snapshot.editionLanguage) { StoryResearch() },
-    open: (String) -> Unit, quiet: ((QuietPlan) -> Unit)? = null, daily: Boolean = false, finish: (() -> Unit)? = null) {
+    open: (String) -> Unit, quiet: ((QuietPlan) -> Unit)? = null, daily: Boolean = false, finish: (() -> Unit)? = null, caughtUp: Boolean = false) {
     val snapshot = screen.snapshot
     val profile = snapshot.profile
     val edition = snapshot.edition ?: return
@@ -372,6 +372,9 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 }
                 EventGraph(story, edition.events, snapshot.editionLanguage, group?.updates.orEmpty(), open, stepsOnly = true)
                 if (group != null) EventCoverage(story, group, snapshot.editionLanguage, open)
+                if (caughtUp && finish != null && next == null) Text("✓ " + labels("caught"),
+                    Modifier.padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
                 ReadingStep(next, advance, finish, true)
                 var tools by rememberSaveable(story.id) { mutableStateOf(false) }
                 TextButton({ tools = !tools }, Modifier.expandedState(tools)) {
@@ -450,7 +453,7 @@ private fun ReadingStep(next: Story?, advance: (String) -> Unit, finish: (() -> 
         TextButton({ if (next != null) advance(next.id) else finish?.invoke() },
             Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = MaterialTheme.shapes.small,
             contentPadding = PaddingValues(vertical = 12.dp)) {
-            Text(if (next == null) copy("finishEdition") + " ✓" else
+            Text(if (next == null) copy("finishEdition") + " →" else
                 tr(R.string.next_story) + " · " + (next.insight?.edition?.section?.takeIf { it.isNotBlank() } ?: next.topic) + " →",
                 style = MaterialTheme.typography.titleMedium)
         }

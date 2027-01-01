@@ -399,6 +399,45 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun returningFromLastLeadAcknowledgesOnlyToday() {
+        val other = park.copy(id = "more", title = "The market is open")
+        val leads = listOf(park) + (2..5).map { park.copy(id = "story$it", title = "Story $it", summary = "Report $it") }
+        val initial = sample(*leads.toTypedArray(), other).snapshot
+        val plan = EditorialEdition(park.date, leads.map { EditorialItem(it.id, listOf(it.id)) })
+        val start = initial.copy(profile = initial.profile.copy(paused = false, initialized = true),
+            edition = initial.edition!!.copy(editorial = plan))
+        withReader("finish-today", start) { reader, _ ->
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                show(scenario) {
+                    val screen by reader.state.collectAsState()
+                    Newspaper(reader, screen, 0) {}
+                }
+                tap(park.title)
+                awaitText(park.summary)
+                for (i in 1..4) {
+                    await("read $i leads") { reader.state.value.snapshot.profile.read.size == i }
+                    assertNull(find("You’re caught up"))
+                    tap("Next story")
+                    awaitText("Report " + (i + 1))
+                }
+                awaitText("You’re caught up")
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitText("Back to the edition")
+                awaitText("You’re caught up")
+                awaitText("5 of 5 read")
+                capture("complete")
+                tap("Back to the edition")
+                tap(park.title)
+                tap("Finish edition")
+                awaitText("You’re caught up")
+                tap("Show all stories")
+                awaitText(other.title)
+                awaitGone("You’re caught up")
+                assertFalse(other.id in reader.state.value.snapshot.profile.read)
+            }
+        }
+    }
+
     @Test fun allStoriesKeepsNavigationAndSeparatesDays() {
         val reports = (0..19).map { i ->
             val day = if (i < 4) park.date else "2026-12-22"
@@ -2305,15 +2344,21 @@ class ComparisonReaderTest {
     // Answers like the server. A handler returns null for the default reply or throws.
     private fun withReader(name: String, start: Snapshot, handle: (okhttp3.Request) -> Pair<Int, String>? = { null }, block: suspend (Reader, Vault) -> Unit) {
         val vault = Vault(app, "$name.db", "riscontro.test.$name")
+        // The next sync starts with a GET. Return the last acknowledged profile
+        // so a second batch of read cursors does not undo the first one.
+        val remote = java.util.concurrent.atomic.AtomicReference(payload(Revision(1), start.profile.copy(initialized = true)))
         val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val (code, body) = handle(request) ?: (200 to when {
                 request.method == "PUT" -> {
                     val sent = okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()
-                    json.decodeFromString<Revision>(sent).let { json.encodeToString(Revision.serializer(), it.copy(revision = it.revision + 1)) }
+                    val update = json.decodeFromString<Revision>(sent)
+                    val saved = update.copy(revision = update.revision + 1)
+                    if (request.url.encodedPath.endsWith("/profile")) remote.set(saved)
+                    json.encodeToString(Revision.serializer(), saved)
                 }
                 request.url.encodedPath.endsWith("/profile") ->
-                    json.encodeToString(Revision.serializer(), payload(Revision(1), start.profile.copy(initialized = true)))
+                    json.encodeToString(Revision.serializer(), remote.get())
                 request.url.encodedPath.endsWith("/edition") -> json.encodeToString(Edition.serializer(), start.edition!!)
                 else -> "{}"
             })
