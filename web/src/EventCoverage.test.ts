@@ -185,6 +185,14 @@ test("topic paths never show hidden sources or fill an extra slot",()=>{
   expect(render([first,other],{...first,timeline:["other"]})).toBe("");
   expect(editorialStories([other,first],new Map(),edition)).toEqual([first]);
 });
+test("another outlet covering the same step cannot displace the edition's language",()=>{
+  const local={...first,sources:[{...first.sources[0],lang:"es"}]};
+  const wire={...repeat,sources:[{...repeat.sources[0],lang:"de"}]};
+  const rows=[wire,local], groups=coverageIndex(rows,empty);
+  expect(groupStories(rows,groups,empty,false,true)).toEqual([wire]);
+  expect(groupStories(rows,groups,empty,false,true,new Set([local.id]))).toEqual([local]);
+  expect(groups.get("incident")?.articles).toBe(2);
+});
 test("the archive's latest stage cannot displace a newer edition lead with yesterday's response",()=>{
   const response=report("response","response","15");
   const lead={...repeat,date:"2026-03-02"};

@@ -97,11 +97,12 @@ export function groupStories(rows: Story[], groups: Map<string,Coverage>, profil
     } else if (!seen.has(key)) {
       seen.add(key);
       const resume = group.members.find(s => unfinished(profile,s));
-      // The timeline uses the first appearance of each step. Don't
-      // replace today's lead with yesterday's reaction to an earlier wire.
+      // A newer report of the same step may be in another language.
+      // Keep the edition's choice unless a different development supersedes it.
       const selected = leads && group.members.find(s=>leads.has(s.id));
       const latest = preferLatest ? group.developments[0] : undefined;
-      const current = selected && (!latest || selected.date > latest.date) ? selected : latest;
+      const current = selected && (!latest || selected.date > latest.date ||
+        (selected.date === latest.date && selected.episode?.step === latest.episode?.step)) ? selected : latest;
       if (!unread || !group.caughtUp || resume)
         result.push(resume ?? group.updates[0] ?? current ?? group.lead);
     }

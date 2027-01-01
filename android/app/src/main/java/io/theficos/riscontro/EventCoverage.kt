@@ -72,11 +72,14 @@ internal fun groupStories(
     return rows.mapNotNull { story ->
         val group = coverage[story.episode?.key] ?: return@mapNotNull story
         if (!seen.add(story.episode!!.key)) return@mapNotNull null
-        // An older reaction can sort first when a step began yesterday.
-        // Keep newer developments on the same day, updates and resumes.
+        // A newer report of the same step may be in another language.
+        // Keep the edition's choice unless a different development supersedes it.
         val selected = group.members.firstOrNull { it.id in leads }
         val latest = if (preferLatest) group.developments.firstOrNull() else null
-        val current = selected?.takeIf { latest == null || it.date > latest.date } ?: latest
+        val current = selected?.takeIf {
+            latest == null || it.date > latest.date ||
+                (it.date == latest.date && it.episode?.step == latest.episode?.step)
+        } ?: latest
         group.members.firstOrNull(resume) ?: group.updates.firstOrNull() ?: current ?: group.lead
     }
 }

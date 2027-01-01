@@ -26,6 +26,18 @@ class EventCoverageTest {
         assertNull(story.singleBackground(listOf(prior.copy(sources=listOf(prior.sources.first().copy(local_only=true))))))
     }
 
+    @Test fun sameStepFromAnotherOutletKeepsEditionLanguage() {
+        val local = first.copy(sources = listOf(first.sources.first().copy(lang = "es")))
+        val wire = copy.copy(sources = listOf(copy.sources.first().copy(lang = "de")))
+        val rows = listOf(wire,local)
+        val index = coverageIndex(rows,Profile())
+        assertEquals(listOf(wire),groupStories(rows,index,preferLatest = true))
+        assertEquals(listOf(local),groupStories(rows,index,preferLatest = true, leads = setOf(local.id)))
+        assertEquals(2,index.getValue("incident").articles)
+        val next = listOf(updated) + rows
+        assertEquals(listOf(updated),groupStories(next,coverageIndex(next,Profile()),preferLatest = true, leads = setOf(local.id)))
+    }
+
     @Test fun keepFreshEditionLeadWithoutChangingArchiveOrResume() {
         val lead = copy.copy(date = "2026-03-02")
         val rows = listOf(updated, first, lead)
