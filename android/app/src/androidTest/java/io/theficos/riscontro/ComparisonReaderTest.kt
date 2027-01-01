@@ -400,13 +400,14 @@ class ComparisonReaderTest {
     }
 
     @Test fun allStoriesKeepsNavigationAndSeparatesDays() {
-        val reports = (0..7).map { i ->
+        val reports = (0..19).map { i ->
             val day = if (i < 4) park.date else "2026-12-22"
             val title = listOf("River bridge reopens", "Library opens on Sundays", "Buses divert east",
                 "New market in the square", "Flood defences approved", "Solar panels for schools",
-                "Tram service resumes", "New ferry route opens")[i]
-            park.copy(id = "row$i", title = title, date = day, summary = "Report number $i",
-                sources = listOf(source.copy(id = "row$i",title = title,date = day,published_at = day + "T13:00:00Z")))
+                "Tram service resumes", "New ferry route opens").getOrElse(i) { "Local report $i" }
+            val id = "row" + i.toString().padStart(2, '0')
+            park.copy(id = id, title = title, date = day, summary = "Report number $i",
+                sources = listOf(source.copy(id = id,title = title,date = day,published_at = day + "T13:00:00Z")))
         }
         val plan = EditorialEdition(park.date,reports.take(2).map { EditorialItem(it.id,listOf(it.id)) })
         val original = sample(*reports.toTypedArray())
@@ -420,12 +421,21 @@ class ComparisonReaderTest {
             if (find("Dec 22") == null) swipe(true)
             awaitText("Dec 22")
             capture("continuous")
-            if (find(reports.last().title) == null) swipe(true)
+            for (step in 1..10) {
+                if (find(reports.last().title) != null) break
+                swipe(true)
+            }
+            awaitText(reports.last().title)
+            awaitGone(reports[4].title)
+            awaitGone("Dec 24")
+            awaitText("Dec 22")
+            capture("pinned")
             tap(reports.last().title)
             awaitText(reports.last().summary)
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             awaitText("Following")
             awaitText(reports.last().title)
+            awaitText("Dec 22")
             tap("Explore")
             awaitText("Event map")
             tap("Browse by topic")

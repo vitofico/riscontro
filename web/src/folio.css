@@ -225,13 +225,14 @@ dialog.folio-menu {color:var(--ink);background:var(--paper);border:0;border-radi
 .folio-detail .story-lookup {margin-block:.65rem}
 .folio-detail .back-research {min-height:44px;font-size:.95rem;scroll-margin-block:5rem}
 .folio-detail .folio-info .sources-drawer[open] {padding-bottom:.8rem}
-.folio-stories .folio-day {display:flex;align-items:center;gap:.9rem;margin:1.15rem 0 0;padding:.6rem 0;
+.folio-day-group .folio-day {display:flex;align-items:center;gap:.9rem;margin:0;padding:.6rem 0;
+  position:sticky;top:0;z-index:2;background:var(--paper);
   color:var(--ink);font:650 .96rem/1.3 var(--body-face);letter-spacing:.01em;text-transform:none}
-.folio-stories .folio-day:after {content:"";flex:1;border-top:1px solid var(--rule)}
-.folio-stories .folio-day time {font:inherit;color:inherit}
+.folio-day-group .folio-day:after {content:"";flex:1;border-top:1px solid var(--rule)}
+.folio-day-group .folio-day time {font:inherit;color:inherit}
 .folio-cover .map-results .folio-row .folio-headline strong {font-size:calc(1.25rem * var(--reading-scale))}
 .folio-cover .map-results .folio-joint {color:var(--green)}
 .folio-cover .map-results .folio-shield {max-width:min(38vw,10rem)}
 .folio-cover .folio-entry>.search-hit,.folio-cover .folio-entry>small {display:block;margin:0 0 .7rem}
-.folio-stories .folio-entry:first-child .folio-day {margin-top:0}
+.folio-day-group :is(button,a,summary) {scroll-margin-top:4rem}
 .folio-cover .folio-row .folio-headline small {color:var(--fade);font:.92rem/1.4 var(--body-face)}

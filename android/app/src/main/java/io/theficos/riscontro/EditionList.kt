@@ -3,6 +3,7 @@ package io.theficos.riscontro
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,5 +60,22 @@ internal fun EditionList(
         PullToRefreshDefaults.Indicator(
             state = state, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter)
         )
+    }
+}
+
+// Keep the story keys and global indices stable when adding headers to the archive.
+internal fun LazyListScope.editionStories(
+    groups: Map<String,List<Story>>,
+    key: (Story) -> String,
+    row: @Composable (Int, Story) -> Unit
+) {
+    var offset = 0
+    for ((day, stories) in groups) {
+        if (day.isNotBlank()) stickyHeader(key = "archive-day-$day") { MapDay(day) }
+        val start = offset
+        itemsIndexed(stories, key = { _, story -> key(story) }) { index, story ->
+            row(start + index, story)
+        }
+        offset += stories.size
     }
 }
