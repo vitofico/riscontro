@@ -219,7 +219,7 @@ impl Database {
             0 => {
                 return Err("Database upgrade required. Run riscontro migrate with a schema owner");
             }
-            1 | 2 => {
+            1..=3 => {
                 let matches:bool=tx.query_one("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE revision=1 AND migration='publication-scheduler-and-ledger' AND oldest_compatible=1)",&[]).await.map_err(migration_error)?.get(0);
                 if !matches {
                     return Err(
@@ -243,6 +243,22 @@ impl Database {
             ).await.map_err(migration_error)?.get(0);
             if !valid {
                 return Err("Schema migration 2 identity mismatch");
+            }
+        }
+        if revision < 3 {
+            if !apply {
+                return Err("Database upgrade required. Run riscontro migrate with a schema owner");
+            }
+            tx.batch_execute(include_str!("retire_headlines.sql"))
+                .await
+                .map_err(migration_error)?;
+        } else {
+            let valid: bool = tx.query_one(
+                "SELECT migration='retire-headline-history' FROM schema_migrations WHERE revision=3",
+                &[],
+            ).await.map_err(migration_error)?.get(0);
+            if !valid {
+                return Err("Schema migration 3 identity mismatch");
             }
         }
         let result = tx.commit().await.map_err(migration_error);

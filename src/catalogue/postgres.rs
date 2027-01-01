@@ -18,6 +18,21 @@ async fn source_isolation() {
     db.load(true).await.unwrap();
     db.migrate(true).await.unwrap();
     db.migrate(false).await.unwrap();
+    // Going back to revision 2, then upgrading again, as an operator would.
+    client
+        .batch_execute(include_str!("../../scripts/restore-headline-history.sql"))
+        .await
+        .unwrap();
+    assert!(db.migrate(false).await.is_err());
+    db.migrate(true).await.unwrap();
+    db.migrate(false).await.unwrap();
+    assert!(
+        client
+            .query_one("SELECT to_regclass('headline_history') IS NULL", &[])
+            .await
+            .unwrap()
+            .get::<_, bool>(0)
+    );
     let app = App {
         db: db.clone(),
         connection: None,
@@ -270,22 +285,10 @@ async fn collection(db: &Database, reader: &str, other: &str) {
         .await
         .unwrap();
     assert_eq!(a.id, "original");
-    assert_eq!(
-        tx.query_one(
-            "SELECT title FROM headline_history WHERE article_id='original'",
-            &[]
-        )
-        .await
-        .unwrap()
-        .get::<_, String>(0),
-        "One"
-    );
     a.title = "Three".into();
     save_articles(&tx, std::slice::from_mut(&mut a))
         .await
         .unwrap();
-    let titles:Vec<String>=tx.query_one("SELECT array_agg(title ORDER BY replaced_at) FROM headline_history WHERE article_id='original'",&[]).await.unwrap().get(0);
-    assert_eq!(titles, ["One", "Two"]);
     a.title_fingerprint = "same".into();
     save_articles(&tx, std::slice::from_mut(&mut a))
         .await
@@ -294,15 +297,15 @@ async fn collection(db: &Database, reader: &str, other: &str) {
     save_articles(&tx, std::slice::from_mut(&mut a))
         .await
         .unwrap();
-    assert_eq!(
+    assert!(
         tx.query_one(
-            "SELECT count(*) FROM headline_history WHERE article_id='original'",
+            "SELECT NOT data ? 'change_window' FROM articles WHERE id='original'",
             &[]
         )
         .await
         .unwrap()
-        .get::<_, i64>(0),
-        2
+        .get::<_, bool>(0),
+        "A rewording with the same fingerprint is not a headline change"
     );
     a.title = "Four".into();
     a.title_fingerprint = "edited".into();
@@ -318,26 +321,6 @@ async fn collection(db: &Database, reader: &str, other: &str) {
         .unwrap()
         .get::<_, i32>(0),
         2
-    );
-    tx.execute(
-        "INSERT INTO headline_history(article_id,title,replaced_at)
-        SELECT 'original','version '||i,now()-i*interval '1 minute' FROM generate_series(1,100)i",
-        &[],
-    )
-    .await
-    .unwrap();
-    save_articles(&tx, std::slice::from_mut(&mut a))
-        .await
-        .unwrap();
-    assert_eq!(
-        tx.query_one(
-            "SELECT count(*) FROM headline_history WHERE article_id='original'",
-            &[]
-        )
-        .await
-        .unwrap()
-        .get::<_, i64>(0),
-        64
     );
     tx.execute("INSERT INTO articles(id,data) SELECT 'bulk-'||n,jsonb_build_object('id','bulk-'||n,'date',$1::text,'social',false,'outlet','bulk','lang','es') FROM generate_series(1,1820) n",&[&a.date]).await.unwrap();
     tx.execute("INSERT INTO articles(id,data) VALUES ('old','{\"id\":\"old\",\"date\":\"2000-01-01\",\"social\":false}')",&[]).await.unwrap();

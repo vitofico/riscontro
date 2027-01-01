@@ -201,4 +201,3 @@ The live feed status retains 35 UTC days of aggregate poll, usable response
 and accepted item counts per active endpoint. Run **scripts/feed-health.sql**
 with the live schema in the search path for a seven-day comparison and up to
 four previous matching weekdays. Feed country describes the outlet scope.
-Headline history retains at most 64 earlier titles per article for seven days.
