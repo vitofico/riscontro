@@ -1,10 +1,10 @@
 name: Android
 on:
   pull_request:
-    paths: ["android/**", "!android/**/*.md", ".github/workflows/android.yml", "scripts/*android_version.py"]
+    paths: ["android/**", "!android/**/*.md", ".github/workflows/android.yml", "scripts/*android_version.py", "distribution/fdroid/metadata/**"]
   push:
     branches: [main]
-    paths: ["android/**", "!android/**/*.md", ".github/workflows/android.yml", "scripts/*android_version.py"]
+    paths: ["android/**", "!android/**/*.md", ".github/workflows/android.yml", "scripts/*android_version.py", "distribution/fdroid/metadata/**"]
   workflow_dispatch:
 concurrency:
   group: android-${{ github.event.pull_request.number || github.run_id }}
@@ -61,7 +61,7 @@ jobs:
           cache-cleanup: never
       - name: Test, lint and build
         run: |
-          ./gradlew --no-daemon -PreleaseCode=${{ steps.version.outputs.code }} -PreleaseName=${{ steps.version.outputs.version }} \
+          ./gradlew --no-daemon --no-build-cache -PreleaseCode=${{ steps.version.outputs.code }} -PreleaseName=${{ steps.version.outputs.version }} \
             :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
       - name: Check universal APK size
         run: |
@@ -152,3 +152,24 @@ jobs:
           gh release create "$tag" -R "$repo" --target "$GITHUB_SHA" --latest --title "Riscontro $VERSION" \
             --notes "Android 8+. Install app-release.apk or add https://github.com/$repo to Obtainium. Signing certificate SHA-256 is $CERT." \
             app-release.apk app-release.apk.sha256
+      - name: Mark the published source for F-Droid updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          tag="v$VERSION"
+          test "$(gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release view "$tag" -R "$repo" --json isDraft,isPrerelease | jq -e '(.isDraft or .isPrerelease) | not'
+          gh release download "$tag" -R "$repo" --dir published -p app-release.apk -p app-release.apk.sha256
+          cmp app-release.apk.sha256 published/app-release.apk.sha256
+          cmp app-release.apk published/app-release.apk
+
+          # Create only. A retry can repair a missing tag but must never move one.
+          marker="fdroid/$VERSION/$CODE"
+          existing=$(gh api "repos/$repo/git/matching-refs/tags/$marker" \
+            --jq ".[] | select(.ref == \"refs/tags/$marker\") | .object.sha")
+          if [[ -z "$existing" ]]; then
+            gh api "repos/$repo/git/refs" -f ref="refs/tags/$marker" -f sha="$GITHUB_SHA" --silent
+          fi
+          test "$(gh api "repos/$repo/git/ref/tags/$marker" --jq .object.sha)" = "$GITHUB_SHA"

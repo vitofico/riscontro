@@ -1,0 +1,1 @@
+Android-Versionen enthalten jetzt die Angaben, mit denen F-Droid Aktualisierungen erkennt. Für reproduzierbare APKs verwendet der Build die ursprünglichen Leistungsprofile.

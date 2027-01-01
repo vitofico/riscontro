@@ -1,0 +1,1 @@
+Les versions Android contiennent les informations nécessaires à F-Droid pour détecter les mises à jour. La compilation utilise les profils d’origine pour produire des APK reproductibles.

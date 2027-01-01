@@ -33,11 +33,12 @@ Builds:
 AllowedAPKSigningKeys: a9b32251a0380ccaf5e2a8eb27f8acee2a4ea0f0a477837842243be997ac2d77
 
 MaintainerNotes: |-
-  Upstream sets versionName from the release tag without v and versionCode from
-  git rev-list --first-parent --count on the tagged commit. Neither value is
-  stored in the source tree. Verify both against the signed APK for each update.
+  After verifying the published APK, Android CI adds fdroid/<versionName>/<versionCode>
+  to the same commit as v<versionName>. The code is the first-parent commit count.
+  Pass both values to Gradle just as CI does. Build without cached R8 outputs.
 
-AutoUpdateMode: None
-UpdateCheckMode: None
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^fdroid/[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*/[1-9][0-9]*$
+UpdateCheckData: '|/(\d+)$||^fdroid/([\d.]+)/'
 CurrentVersion: 2027.01.01.1
 CurrentVersionCode: 83

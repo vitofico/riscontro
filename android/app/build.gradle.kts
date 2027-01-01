@@ -17,6 +17,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("en", "es", "it", "fr", "de")
     }
+    // Keep the original ART profiles mapped by R8 for reproducible release builds.
+    experimentalProperties["android.experimental.art-profile-r8-rewriting"] = false
     buildTypes {
         release {
             isMinifyEnabled = true

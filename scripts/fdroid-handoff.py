@@ -51,6 +51,11 @@ def main():
     require(run("git", "rev-list", "--first-parent", "--count", commit) == code,
             "Release code differs from tagged first-parent count")
 
+    # The original bootstrap release predates publication of F-Droid tags.
+    if int(code) > 83:
+        marker = run("git", "rev-parse", "--verify", f"refs/tags/fdroid/{version}/{code}^{{commit}}")
+        require(marker == commit, "F-Droid tag differs from the signed release source")
+
     candidate = recipe
     for field, value in [("  - versionName", version), ("    versionCode", code),
                          ("    commit", commit), ("CurrentVersion", version),

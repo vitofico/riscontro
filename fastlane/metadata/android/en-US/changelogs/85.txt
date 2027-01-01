@@ -1,0 +1,1 @@
+Android releases now include the version information F-Droid needs to detect updates. The build also uses the original performance profiles for reproducible APKs.

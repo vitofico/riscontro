@@ -1,0 +1,1 @@
+Le versioni Android ora includono le informazioni necessarie per rilevare gli aggiornamenti su F-Droid. La compilazione usa i profili originali per produrre APK riproducibili.

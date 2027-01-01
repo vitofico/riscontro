@@ -17,7 +17,9 @@ For F-Droid preparation, see the [build recipe, verification steps and listing a
 
 Android source changes on main trigger testing and publication. Workflow-only changes test both variants without releasing a duplicate APK. Manual runs on main can still publish. Release names use `YYYY.MM.DD.N`. The first release for each UTC commit date starts at 1. Later releases use the highest suffix for that date plus one, and retries reuse the existing tag. The first-parent commit count remains the Android version code. Keep main history append-only to keep updates increasing.
 
-Release builds use R8 and resource shrinking. CI limits the unsigned universal APK to 3,900,000 bytes, below half the 7,943,483-byte baseline at c66de03. Release workflows retain the matching R8 mapping as the `android-mapping` artifact for 30 days to decode stack traces.
+After publication, CI checks that the public APK and checksum match the signed files. It adds a lightweight tag named `fdroid/<versionName>/<versionCode>` to the same commit as the GitHub release. This lets F-Droid read both values without reconstructing the main branch history. Re-running publication can create a missing tag. An existing tag pointing elsewhere fails verification. Only the original `v` tag identifies the joint server release.
+
+Release builds use R8 and resource shrinking. CI skips the Gradle build cache and maps the original ART profiles through R8 to keep independent builds reproducible. CI limits the unsigned universal APK to 3,900,000 bytes, below half the 7,943,483-byte baseline at c66de03. Release workflows retain the matching R8 mapping as the `android-mapping` artifact for 30 days to decode stack traces.
 
 After tests, lint and assembly, a separate runner signs the universal APK using the repository secrets `RISCONTRO_KEYSTORE_B64` and `RISCONTRO_STORE_PASSWORD` with the PKCS12 alias `riscontro`. It checks the pinned certificate, package, version, release flags and alignment before publishing. Pull requests only build and test. Keep an encrypted backup of the original keystore for future updates.
 

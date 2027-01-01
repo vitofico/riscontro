@@ -1,0 +1,1 @@
+Las versiones de Android incluyen los datos que F-Droid necesita para detectar actualizaciones. La compilación utiliza los perfiles originales para generar APK reproducibles.
