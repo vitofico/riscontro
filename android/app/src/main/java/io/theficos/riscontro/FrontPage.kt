@@ -145,7 +145,10 @@ internal fun Snapshot.frontPage(base: List<Story>, filters: Refinements, dismiss
     val dailyView = edition?.live != false && !expanded && filters.count == 0
     val plan = edition?.editorial?.takeIf { dailyView && it.items.isNotEmpty() }
     val coverage = coverageIndex(matches, profile, plan?.day)
-    val all = groupStories(matches, coverage, preferLatest = edition?.live == true) { unfinished(it) != null }.filterNot { it.revision in dismissed || coverage[it.episode?.key]?.members?.any { row -> row.revision in dismissed } == true }
+    val leads = plan?.items?.map { it.lead }?.toSet().orEmpty()
+    val all = groupStories(matches, coverage, preferLatest = edition?.live == true, leads = leads) {
+        unfinished(it) != null
+    }.filterNot { it.revision in dismissed || coverage[it.episode?.key]?.members?.any { row -> row.revision in dismissed } == true }
     var recent: Story? = null
     var latest = Long.MIN_VALUE
     val remaining = all.filter { story ->

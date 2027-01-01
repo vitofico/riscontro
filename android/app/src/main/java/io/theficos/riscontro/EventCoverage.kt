@@ -65,15 +65,18 @@ internal fun coverageIndex(stories: List<Story>, profile: Profile, editionDay: S
 
 internal fun groupStories(
     rows: List<Story>, coverage: Map<String,Coverage>, preferLatest: Boolean = false,
-    resume: (Story) -> Boolean = { false }
+    leads: Set<String> = emptySet(), resume: (Story) -> Boolean = { false }
 ): List<Story> {
     if (coverage.isEmpty()) return rows
     val seen = hashSetOf<String>()
     return rows.mapNotNull { story ->
         val group = coverage[story.episode?.key] ?: return@mapNotNull story
         if (!seen.add(story.episode!!.key)) return@mapNotNull null
-        // Every live sort opens the same step, even after the update has been read.
-        val current = if (preferLatest) group.developments.firstOrNull() else null
+        // An older reaction can sort first when a step began yesterday.
+        // Keep newer developments on the same day, updates and resumes.
+        val selected = group.members.firstOrNull { it.id in leads }
+        val latest = if (preferLatest) group.developments.firstOrNull() else null
+        val current = selected?.takeIf { latest == null || it.date > latest.date } ?: latest
         group.members.firstOrNull(resume) ?: group.updates.firstOrNull() ?: current ?: group.lead
     }
 }

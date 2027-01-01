@@ -453,7 +453,8 @@ function App({ access }: { access: Access }) {
     [eventList,matchingReports,profile,editionDay]);
   const allGroups = useMemo(() => coverageIndex(detail ? events : [],profile),[detail,events,profile]);
   const baseFeed = eventList ? groupStories(matchingReports,grouped,profile,
-    scope === "updates" || scope === "all" && refinements.unread, edition?.live === true) : matchingReports;
+    scope === "updates" || scope === "all" && refinements.unread, edition?.live === true,
+    dailyView && dailyIndex ? new Set(dailyIndex.items.map(item=>item.lead)) : undefined) : matchingReports;
   const editionRows = grouping && !sorted && !profile.chronological && baseFeed.some(s=>s.insight)
     ? !edition?.live ? {rows:baseFeed, count:Math.min(3,baseFeed.length)} : todayRows(baseFeed,grouped,true) : undefined;
   const feed=useMemo(()=>{

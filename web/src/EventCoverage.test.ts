@@ -1,4 +1,4 @@
-import { connectionText, eventReports, FolioStory } from "./Folio";
+import { connectionText, eventReports, FolioStory, reportSections } from "./Folio";
 import { pairLeads } from "./topicMap";
 import { graphNodes } from "./EventGraph";
 import { sectionLabel } from "./evidence";
@@ -153,6 +153,30 @@ test("topic paths never show hidden sources or fill an extra slot",()=>{
   expect(render([first])).toBe("");
   expect(render([first,other],{...first,timeline:["other"]})).toBe("");
   expect(editorialStories([other,first],new Map(),edition)).toEqual([first]);
+});
+test("the archive's latest stage cannot displace a newer edition lead with yesterday's response",()=>{
+  const response=report("response","response","15");
+  const lead={...repeat,date:"2026-03-02"};
+  const rows=[response,first,lead];
+  const groups=coverageIndex(rows,empty);
+  expect(groupStories(rows,groups,empty,false,true)).toEqual([response]);
+  expect(groupStories(rows,groups,empty,false,true,new Set([lead.id]))).toEqual([lead]);
+  expect(groupStories(rows,groups,empty,false,true,new Set([first.id]))).toEqual([response]);
+});
+test("a large group previews one public report per other development without losing coverage",()=>{
+  const newer=report("new","response","13");
+  const foreign=report("foreign","response","14");
+  foreign.sources[0].lang="fr";
+  const privateReport=report("hidden","evacuation","16");
+  privateReport.sources[0].local_only=true;
+  const rows=[first,repeat,report("old","response","12"),newer,foreign,privateReport,
+    report("analysis","coverage","15",0),report("reopen","reopened","11")];
+  const all=eventReports(first,rows);
+  const parts=reportSections(first,rows,all,"en");
+  expect(parts.lead.map(r=>r.id)).toEqual(["a"]);
+  expect(parts.changes.map(r=>r.id)).toEqual(["new","reopen"]);
+  expect(parts.rest.map(r=>r.id)).toEqual(["b","old","foreign","analysis"]);
+  expect(all.map(r=>r.id)).toEqual(["a","b","old","new","foreign","analysis","reopen"]);
 });
 test("the finite edition uses server order with local episode representatives and no filler",()=>{
   const single={...report("c","update","12"),episode:undefined};

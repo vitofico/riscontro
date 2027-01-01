@@ -146,12 +146,51 @@ internal fun Edition.eventReports(story: Story): List<Source> {
         .filterNot { it.social || it.local_only || it.context_only }.distinctBy { it.id }
 }
 
+internal data class ReportSections(val lead: List<Source>, val changes: List<Source>, val rest: List<Source>)
+
+// Presentation only. Keep the original order in the reader and in citations.
+internal fun Edition.reportSections(story: Story, reports: List<Source>, language: String): ReportSections {
+    if (reports.size <= 4) return ReportSections(reports, emptyList(), emptyList())
+    val direct = story.sources.mapTo(hashSetOf()) { it.id }
+    val lead = reports.filter { it.id in direct }.take(3)
+    val used = lead.mapTo(hashSetOf()) { it.id }
+    val visible = reports.mapTo(hashSetOf()) { it.id }
+    val changes = mutableListOf<Source>()
+    val episode = story.episode
+    if (episode != null) {
+        val seen = hashSetOf(episode.step)
+        data class Candidate(val source: Source, val step: String, val time: Long)
+        val candidates = events.flatMap { row ->
+            val stage = row.episode
+            if (stage == null || stage.key != episode.key || stage.rank <= 0 || stage.step.isEmpty()) return@flatMap emptyList()
+            row.sources.filter {
+                it.id in visible && it.id !in direct && !it.retrospective && !it.update_only &&
+                    !it.social && !it.local_only && !it.context_only && it.lang == language &&
+                    it.title.isNotBlank() && '?' !in it.title && it.title.trim() != story.title.trim()
+            }.map { Candidate(it, stage.step, runCatching { java.time.Instant.parse(it.published_at).toEpochMilli() }.getOrDefault(0L)) }
+        }.sortedWith(compareByDescending<Candidate> { it.time }.thenBy { it.source.id })
+        for ((source, step) in candidates) {
+            if (step in seen || source.id in used) continue
+            seen.add(step)
+            used.add(source.id)
+            changes.add(source)
+            if (changes.size == 3) break
+        }
+    }
+    val rest = reports.filterNot { it.id in used }
+    val extra = if (changes.isEmpty()) 3 - lead.size else 0
+    return ReportSections(lead + rest.take(extra), changes, rest.drop(extra))
+}
+
 @Composable
-private fun ReportDisclosure(story: Story, reports: List<Source>, label: String) {
+private fun ReportDisclosure(story: Story, issue: Edition, reports: List<Source>, language: String) {
+    val copy = EditionLabels(language)
+    val label = copy("episodeReports")
+    var limit by rememberSaveable(story.id) { mutableIntStateOf(0) }
     var open by rememberSaveable(story.id) { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val outlets = reports.map { it.outlet }.filter(String::isNotBlank).distinct()
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open; limit = 0 }
         .expandedState(open).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("$label · ${reports.size}", style = MaterialTheme.typography.labelLarge, color = colors.primary)
@@ -162,8 +201,16 @@ private fun ReportDisclosure(story: Story, reports: List<Source>, label: String)
     if (open) Column(Modifier.fillMaxWidth().padding(bottom = 14.dp).drawBehind {
         drawLine(colors.outlineVariant, Offset.Zero, Offset(0f, size.height), 3.dp.toPx())
     }.padding(start = 14.dp)) {
-        for ((index, report) in reports.withIndex()) {
+        val parts = remember(story,issue,language) { issue.reportSections(story, reports, language) }
+        @Composable fun section(key: String) {
+            Text(copy(key).uppercase(), Modifier.padding(top = 14.dp).semantics { heading() },
+                style = MaterialTheme.typography.labelLarge, color = colors.primary)
+        }
+        val visible = parts.lead + parts.changes + parts.rest.take(limit)
+        for ((index, report) in visible.withIndex()) {
             if (index > 0) HorizontalDivider(Modifier.padding(top = 12.dp))
+            if (index == parts.lead.size && parts.changes.isNotEmpty()) section("developments")
+            if (index == parts.lead.size + parts.changes.size) section("allCoverage")
             val time = localTime(report.published_at, LocalReaderResources.current.configuration.locales[0],
                 java.time.ZoneId.systemDefault())
             FlowRow(verticalArrangement = Arrangement.Center) {
@@ -175,6 +222,10 @@ private fun ReportDisclosure(story: Story, reports: List<Source>, label: String)
             if (report.title != story.editionHeadline) {
                 Text(report.title, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.bodyLarge)
             }
+        }
+        if (limit < parts.rest.size) TextButton({ limit += 6 }) {
+            Text(copy("moreReports") + " · " + (parts.rest.size - limit))
+            DisclosureMark(false)
         }
     }
 }
@@ -253,7 +304,7 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                     fontSize = (size - 2).sp, lineHeight = (size + 4).sp,
                     maxLines = if (change == null && deck.length > 240) 4 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
-            if (reports.size > 1) ReportDisclosure(story, reports, copy("episodeReports"))
+            if (reports.size > 1) ReportDisclosure(story, issue, reports, snapshot.editionLanguage)
             if (start && expanded) {
                 Surface(color = colors.surfaceContainer,shape = RoundedCornerShape(12.dp),modifier = Modifier.padding(bottom=12.dp)) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {

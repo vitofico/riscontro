@@ -85,7 +85,7 @@ export function coverageIndex(rows: Story[], profile: Profile, editionDay?: stri
   return result;
 }
 
-export function groupStories(rows: Story[], groups: Map<string,Coverage>, profile: Profile, unread: boolean, preferLatest = false) {
+export function groupStories(rows: Story[], groups: Map<string,Coverage>, profile: Profile, unread: boolean, preferLatest = false, leads?: Set<string>) {
   const seen = new Set<string>();
   const result: Story[] = [];
   for (const story of rows) {
@@ -97,8 +97,11 @@ export function groupStories(rows: Story[], groups: Map<string,Coverage>, profil
     } else if (!seen.has(key)) {
       seen.add(key);
       const resume = group.members.find(s => unfinished(profile,s));
-      // Every live sort opens the same step, even after the update has been read.
-      const current = preferLatest ? group.developments[0] : undefined;
+      // The timeline uses the first appearance of each step. Don't
+      // replace today's lead with yesterday's reaction to an earlier wire.
+      const selected = leads && group.members.find(s=>leads.has(s.id));
+      const latest = preferLatest ? group.developments[0] : undefined;
+      const current = selected && (!latest || selected.date > latest.date) ? selected : latest;
       if (!unread || !group.caughtUp || resume)
         result.push(resume ?? group.updates[0] ?? current ?? group.lead);
     }

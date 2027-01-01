@@ -209,6 +209,8 @@ dialog.folio-menu {color:var(--ink);background:var(--paper);border:0;border-radi
 .event-reports h3 {margin:.5rem 0;font-size:1rem;color:var(--green)}
 .event-reports>a,.event-reports>div {display:grid;gap:.26rem;border-top:1px solid var(--rule);padding:.65rem 0}
 .event-reports small {color:var(--fade)}
+.folio-reports .more-reports {gap:.4rem;min-height:48px;color:var(--green);font-weight:600}
+.folio-reports .event-reports h3 {margin-top:1rem;font:600 .85rem/1.35 var(--body-face);letter-spacing:.045em;text-transform:uppercase}
 .folio-references .sources-drawer > summary {
   width:fit-content;max-width:100%;margin-inline-start:auto;overflow:hidden;list-style-position:inside;
   border:0;text-align:right;min-height:48px;font-size:.94rem;padding-block:.85rem

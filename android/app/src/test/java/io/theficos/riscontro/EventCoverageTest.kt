@@ -13,6 +13,35 @@ class EventCoverageTest {
     private val first = report("a","strike","09",2)
     private val copy = report("b","strike","11",2)
     private val updated = report("c","response","12")
+    @Test fun keepFreshEditionLeadWithoutChangingArchiveOrResume() {
+        val lead = copy.copy(date = "2026-03-02")
+        val rows = listOf(updated, first, lead)
+        val index = coverageIndex(rows,Profile())
+        assertEquals(listOf(updated),groupStories(rows,index,preferLatest = true))
+        assertEquals(listOf(lead),groupStories(rows,index,preferLatest = true, leads = setOf(lead.id)))
+        assertEquals(listOf(updated),groupStories(rows,index,preferLatest = true, leads = setOf(lead.id)) { it == updated })
+    }
+
+    @Test fun broadCoverageKeepsOneVisibleReportPerOtherDevelopmentAndAllOriginals() {
+        fun row(id: String, step: String, hour: String, rank: Int = 1): Story {
+            val item = report(id,step,hour,rank)
+            return item.copy(sources = listOf(item.sources.first().copy(title = id)))
+        }
+        val foreign = row("foreign","response","14")
+        val hidden = row("hidden","evacuation","16")
+        val rows = listOf(first,copy,row("old","response","12"),row("new","response","13"),
+            foreign.copy(sources = listOf(foreign.sources.first().copy(lang = "fr"))),
+            hidden.copy(sources = listOf(hidden.sources.first().copy(local_only = true))),
+            row("analysis","coverage","15",0),row("reopen","reopened","11"))
+        val issue = Edition(rows,Budget(0,0,0),live=true)
+        val all = issue.eventReports(first)
+        val parts = issue.reportSections(first,all,"en")
+        assertEquals(listOf("a"),parts.lead.map { it.id })
+        assertEquals(listOf("new","reopen"),parts.changes.map { it.id })
+        assertEquals(listOf("b","old","foreign","analysis"),parts.rest.map { it.id })
+        assertEquals(listOf("a","b","old","new","foreign","analysis","reopen"),all.map { it.id })
+    }
+
     @Test fun connectionKeepsInlineAttributionWithoutAddingLeadPublisher() {
         val text = "The line reopens on Friday."
         val row = first.copy(sources = first.sources + copy.sources.first().copy(text = text))
