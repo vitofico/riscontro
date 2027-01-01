@@ -1135,6 +1135,51 @@ fn pump_price_rises_need_the_same_expiry_and_compatible_deltas() {
             "{title}"
         );
     }
+    // A partially clustered feed must not take two front-page slots.
+    let mut clustered = range.clone();
+    clustered.episode = Some(Episode {
+        key: "first".into(),
+        step: "report".into(),
+        rank: 2,
+    });
+    let outside = [rise.clone(), jump.clone(), clustered.clone()];
+    let plan = select(&outside, "de", midnight());
+    assert_eq!(plan.items.len(), 1);
+    assert_eq!(plan.items[0].members, ["a", "b", "c"]);
+    assert_eq!(plan.items[0].lead, "b");
+    assert_eq!(
+        select(&[jump.clone(), clustered.clone()], "de", midnight())
+            .items
+            .len(),
+        2
+    );
+    let incompatible = report("d", "Spritpreise steigen um 22 Cent", expiry);
+    assert_eq!(
+        select(&[incompatible, clustered.clone()], "de", midnight())
+            .items
+            .len(),
+        2
+    );
+    let mut another = clustered.clone();
+    another.id = "different".into();
+    another.episode.as_mut().unwrap().key = "second".into();
+    assert_eq!(
+        select(
+            &[rise.clone(), clustered.clone(), another],
+            "de",
+            midnight()
+        )
+        .items
+        .len(),
+        3
+    );
+    clustered.episode.as_mut().unwrap().step = "proposal".into();
+    assert_eq!(
+        select(&[rise.clone(), clustered], "de", midnight())
+            .items
+            .len(),
+        2
+    );
     let mut late = rise.clone();
     late.sources[0].published_at = "2025-05-06T01:00:00Z".into();
     assert_eq!(

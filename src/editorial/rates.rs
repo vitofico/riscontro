@@ -342,6 +342,10 @@ impl PumpRise {
         Some(Self { cents })
     }
 
+    pub(super) fn overlaps(&self, other: &Self) -> bool {
+        self.cents.is_some() && other.cents.is_some() && self.compatible(other)
+    }
+
     pub(super) fn compatible(&self, other: &Self) -> bool {
         match (self.cents, other.cents) {
             (Some((a, b)), Some((x, y))) => a <= y && x <= b,

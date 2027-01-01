@@ -1,6 +1,6 @@
 import { eventReports, FolioStory, reportSections } from "./Folio";
 import { pairLeads } from "./topicMap";
-import { graphNodes } from "./EventGraph";
+import { graphNodes, singleBackground } from "./EventGraph";
 import { sectionLabel } from "./evidence";
 import { Verification } from "./Verification";
 import { catchUp, editorialStories, todayRows, TopicLinks } from "./Today";
@@ -18,6 +18,18 @@ function report(id:string,step:string,hour:string,rank=1):Story {
       text:"",origin:id,outlet:id,published_at:date+"T"+hour+":00:00Z"}]};
 }
 const first=report("a","strike","09",2), repeat=report("b","strike","11",2);
+test("only explicit visible background can replace a two-story timeline",()=>{
+  const prior={...first,episode:undefined};
+  const link={id:"a",kind:"background",reason:"coverage"};
+  const news={...repeat,episode:undefined,timeline:["a"],links:[link]};
+  expect(singleBackground(news,[prior])).toBe(prior);
+  expect(singleBackground(news,[])).toBeUndefined();
+  expect(singleBackground(news,[first])).toBeUndefined();
+  expect(singleBackground({...news,links:[{...link,kind:"related"}]},[prior])).toBeUndefined();
+  expect(singleBackground({...news,timeline:["a","c"]},[prior])).toBeUndefined();
+  expect(singleBackground({...news,history_gap:true},[prior])).toBeUndefined();
+  expect(singleBackground(news,[{...prior,sources:[{...prior.sources[0],local_only:true}]}])).toBeUndefined();
+});
 test("a long lead leaves a long publisher excerpt in the reader and keeps updates",()=>{
   const summary="The change will affect households across the region. ".repeat(4).trim();
   const title="Regional transport ".repeat(6).trim();

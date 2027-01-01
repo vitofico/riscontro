@@ -812,6 +812,46 @@ fn groups<'a>(rows: &'a [Headline<'a>]) -> Vec<Vec<&'a Headline<'a>>> {
         }
         grouped[id].push(row);
     }
+    // A feed episode can cover some publishers before the others join it.
+    // Attach outside coverage only when both sides report an overlapping
+    // price change. Keep the episode's lead, stages and claim checks intact.
+    if pump_rises.len() == 1 {
+        let outside = *pump_rises.first().unwrap();
+        let coverage = &grouped[outside];
+        let mut matches = episodes.values().copied().filter(|&id| {
+            let episode = &grouped[id];
+            if !episode.iter().all(|row| {
+                row.event
+                    .episode
+                    .as_ref()
+                    .is_some_and(|p| p.step == "report" && p.rank > 0)
+            }) {
+                return false;
+            }
+            let mut overlap = false;
+            for row in episode {
+                let Some(rise) = &row.pump_rise else { continue };
+                for external in coverage {
+                    let Some(other) = &external.pump_rise else {
+                        return false;
+                    };
+                    if !nearby_reports(row.event, external.event) || !rise.compatible(other) {
+                        return false;
+                    }
+                    overlap |= rise.overlaps(other);
+                }
+            }
+            overlap
+        });
+        if let Some(id) = matches.next()
+            && matches.next().is_none()
+        {
+            let extra = std::mem::take(&mut grouped[outside]);
+            grouped[id].extend(extra);
+            grouped[id].sort_by_key(|row| &row.event.id);
+            grouped.remove(outside);
+        }
+    }
     grouped
 }
 

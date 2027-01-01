@@ -382,6 +382,25 @@ it("does not offer passage actions on private or social originals", () => {
   }
 });
 
+it("keeps a cited report but drops wording that cannot be found in the original", () => {
+  const cited = {...claim, passages:[
+    {source:"ref", text:"Uno"},
+    {source:"ref", text:"Missing wording", translation:"Unsupported translation"},
+    {source:"other", text:"Dos"},
+  ]};
+  const html = renderToStaticMarkup(
+    <Ask {...idle} lang="en" t={translate("en")} event={story} sources={[source]} jump={()=>{}}
+      conversations={new Map([[JSON.stringify([story.id, story.version]), [{
+        question:"Read", article:true, coverage:"single", claims:[cited],
+      }]]])} />
+  );
+  expect(html).toContain("<mark>Uno</mark>");
+  expect(html).not.toContain("Missing wording");
+  expect(html).not.toContain("Unsupported translation");
+  expect(html.match(/class="cited-passage"/g)).toHaveLength(1);
+  expect(html).toContain(source.title);
+});
+
 it("keeps claims with a private citation readable without passage tools", () => {
   for (const local_only of [false, true]) {
     const html = renderToStaticMarkup(

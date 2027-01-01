@@ -13,6 +13,19 @@ class EventCoverageTest {
     private val first = report("a","strike","09",2)
     private val copy = report("b","strike","11",2)
     private val updated = report("c","response","12")
+    @Test fun onlyExplicitVisibleBackgroundCanReplaceATwoStoryTimeline() {
+        val prior = first.copy(episode=null)
+        val link = StoryLink("a","background","coverage")
+        val story = copy.copy(episode=null, timeline=listOf("a"), links=listOf(link))
+        assertEquals(prior,story.singleBackground(listOf(prior)))
+        assertNull(story.singleBackground(emptyList()))
+        assertNull(story.singleBackground(listOf(first)))
+        assertNull(story.copy(history_gap=true).singleBackground(listOf(prior)))
+        assertNull(story.copy(timeline=listOf("a","c")).singleBackground(listOf(prior)))
+        assertNull(story.copy(links=listOf(link.copy(kind="related"))).singleBackground(listOf(prior)))
+        assertNull(story.singleBackground(listOf(prior.copy(sources=listOf(prior.sources.first().copy(local_only=true))))))
+    }
+
     @Test fun keepFreshEditionLeadWithoutChangingArchiveOrResume() {
         val lead = copy.copy(date = "2026-03-02")
         val rows = listOf(updated, first, lead)

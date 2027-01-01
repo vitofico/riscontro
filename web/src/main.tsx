@@ -4,7 +4,7 @@ import { QuietReader, QuietEntry, Questions } from "./QuietReader";
 import { readingPlan, finishPart, type ReadingPlan } from "./quiet";
 import { Explore } from "./Explore";
 import { editionPaths, editionTopic, pairLeads, topicIndex, topicMap, type MapSelection } from "./topicMap";
-import { EventGraph, PreviousDevelopment } from "./EventGraph";
+import { EventGraph, PreviousDevelopment, singleBackground } from "./EventGraph";
 import { editionHeadline } from "./data";
 import { catchUp, briefSource, editorialStories, InsightLine, todayRows, TopicLinks } from "./Today";
 import { deskCopy } from "./deskCopy";
@@ -65,7 +65,7 @@ import { ReferenceDirectory } from "./ReferenceDirectory";
 import { ReportList } from "./ReportList";
 import { AbsentStories } from "./AbsentStories";
 import { studio } from "./studioCopy";
-import { Claims, Discovery, Evidence } from "./Reader";
+import { Claims, Discovery, Evidence, restoreCitation } from "./Reader";
 import { AppearanceControl } from "./AppearanceControl";
 import { EvidenceLens, Evolution, FrontPage } from "./FrontPage";
 import {
@@ -817,6 +817,7 @@ function App({ access }: { access: Access }) {
   }
   useEffect(() => {
     function back() {
+      if (restoreCitation()) return;
       startQuiet(current => current?.cover ? current : undefined);
       setSelectedClaim(undefined);
       setMoreStory("");
@@ -831,14 +832,18 @@ function App({ access }: { access: Access }) {
       setPrevious(restored ? lastRead(profile, restored) : undefined);
       setPanel(state?.tools ? "more" : null);
       if (linkId()) {
-        focusArticle();
+        if (!state?.fromBackground) focusArticle();
         if(Number.isFinite(state?.scrollY)) requestAnimationFrame(()=>requestAnimationFrame(()=>{
           if(history.state?.scrollY!==state.scrollY)return;
           if(pane.current) pane.current.scrollTop=state.scrollPane??0;
           window.scrollTo({top:state.scrollY,behavior:"instant"});
+          if (state.fromBackground) {
+            const origin = document.getElementById("background-story") ?? document.getElementById("story-title");
+            origin?.focus({preventScroll:true});
+          }
         }));
         if (state?.citation) requestAnimationFrame(showEvidence);
-        else if (view === "history" || view === "sources") requestAnimationFrame(() => {
+        else if (state?.sourcesOpen && (view === "history" || view === "sources")) requestAnimationFrame(() => {
           const drawer = pane.current?.querySelector<HTMLDetailsElement>(".sources-drawer");
           if (drawer) drawer.open = true;
         });
@@ -1012,7 +1017,7 @@ function App({ access }: { access: Access }) {
   useEffect(() => {
     if (overdue.current) revisit.current();
   }, [detail, coverTools, panel, settings, manage, busy, quiet]);
-  function choose(id: string, question?: string) {
+  function choose(id: string, question?: string, fromBackground = false) {
     const item = events.find((e) => e.id === id);
     if (!item) return;
     if (detail && item.id === story?.id) {
@@ -1036,11 +1041,13 @@ function App({ access }: { access: Access }) {
     if (linkId() !== id) {
       const depth = detail ? history.state?.listDepth : 0;
       history.replaceState(
-        { ...history.state, scrollY:window.scrollY, scrollPane:pane.current?.scrollTop, tools: !detail && panel === "more", view: tab, citation, anchor: anchor.startsWith("claim-ref-") ? anchor : "" },
+        { ...history.state, scrollY:window.scrollY, scrollPane:pane.current?.scrollTop,
+          fromBackground, sourcesOpen:!!pane.current?.querySelector(".sources-drawer[open]"),
+          tools: !detail && panel === "more", view: tab, citation, anchor: anchor.startsWith("claim-ref-") ? anchor : "" },
         "",
       );
       history.pushState(
-        { listDepth: depth == null ? undefined : depth + 1 },
+        { listDepth: depth == null ? undefined : depth + 1, returnToReading: fromBackground },
         "",
         "/?story=" + encodeURIComponent(id),
       );
@@ -1295,6 +1302,7 @@ function App({ access }: { access: Access }) {
   // Keep the original reading action, source selection, price and consent together.
   // Other reporting is available for inspection only. Keep the claim
   // references and the sources eligible for synthesis scoped to the lead.
+  const background = focused && story ? singleBackground(story, visibleEvents) : undefined;
   const reporting = focused && story ? eventReports(story,visibleEvents,dailyIndex) : [];
   const sourceCount = new Set([...(story?.sources ?? []), ...reporting].map(s=>s.id)).size;
   const readStatus = story && detail && (
@@ -1321,7 +1329,17 @@ function App({ access }: { access: Access }) {
       <Questions key={story.id} {...questionProps} story={story}/>
     </div>
   );
-  const developmentGraph = story && (detail || (live && previewGroup)) && (
+  const developmentGraph = background ? (
+    <div className="previous-development">
+      <div>
+        <span>{t("backstory")}</span>
+        <time>{reportingDate(background, lang)}</time>
+        {background.sources[0].outlet}
+      </div>
+      <button id="background-story" lang={background.display_lang || background.sources[0].lang}
+        onClick={() => choose(background.id, undefined, true)}>{background.title}</button>
+    </div>
+  ) : story && (detail || (live && previewGroup)) && (
     <EventGraph stepsOnly={focused} key={JSON.stringify([detail,story.id,profile.clearAt,profile.paused,profile.retention])}
       group={profile.soften && activeGroup?.members.some(sensitive) ? undefined : activeGroup}
       story={story} events={visibleEvents} lang={lang} open={choose}/>
@@ -1360,7 +1378,7 @@ function App({ access }: { access: Access }) {
       <div className="tabs" onKeyDown={moveFocus} role="group" aria-label={t("readerView")}>
         {Object.entries(tabs).filter(([id]) =>
           (id !== "compare" || !singleReport) &&
-          (id !== "history" || story.history_gap || thread.length > 1 || tab === "history")).map(([id, Icon]) => (
+          (id !== "history" || story.history_gap || (!background && thread.length > 1) || tab === "history")).map(([id, Icon]) => (
           <button
             key={id}
             aria-pressed={id === tab}
@@ -2329,10 +2347,10 @@ function App({ access }: { access: Access }) {
             )}
             {story && !subduedPreview && (
               <article ref={pane} aria-labelledby="story-title">
-                {detail && <ReadingBar lang={lang} key={story.id} label={readingFurther ? ux("quietBack") : focused && position>=0 ? t(scope==="all"?"today":scope) : t("back")} position={readingFurther ? -1 : position} total={order.length}
+                {detail && <ReadingBar lang={lang} key={story.id} label={readingFurther || history.state?.returnToReading ? ux("quietBack") : focused && position>=0 ? t(scope==="all"?"today":scope) : t("back")} position={readingFurther ? -1 : position} total={order.length}
                   back={() => {
                     const depth = history.state?.listDepth;
-                    if (focused && position<0 && depth>1) history.back();
+                    if (history.state?.returnToReading || (focused && position<0 && depth>1)) history.back();
                     else if (depth && returnAnchor.current) history.go(-depth);
                     else {
                       clear();
@@ -2514,7 +2532,7 @@ function App({ access }: { access: Access }) {
                       video={story.sources[0]?.format === "video"}
                     />
                   )}
-                  {(before || after) && (
+                  {!background && (before || after) && (
                     <div className="related-stories">
                       <b>{ux("related")}</b>
                       <div className="thread-links">

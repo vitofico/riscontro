@@ -1323,6 +1323,30 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun fullCitationShowsTheOriginalOnceAndOnlyPartialQuotesNeedAnExcerpt() {
+        val report = Source("r", "RaiNews", "it", "Il nuovo parco", "2026-12-24",
+            url="https://example.org/report", text="Il parco apre sabato.")
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun show(quote: String) = scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        Column(Modifier.safeDrawingPadding()) {
+                            Report(report, compact=true, number=1, excerpts=listOf(EvidencePassage(report.id, quote)))
+                        }
+                    }
+                }
+            }
+            show(report.text)
+            awaitText("«Il parco apre sabato.»")
+            awaitText("example.org")
+            assertNull(find("Estratto dal feed"))
+            show("apre sabato")
+            awaitText("«apre sabato»")
+            tap("Estratto dal feed")
+            awaitText("Il parco apre sabato.")
+        }
+    }
+
     @Test fun compactOriginalKeepsExcerptClosedUntilRequested() {
         val report = Source("r", "RaiNews", "it", "Il nuovo parco", "2026-12-24",
             url="https://example.org/report", text="Anteprima riservata", local_only=true)

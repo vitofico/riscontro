@@ -558,18 +558,29 @@ internal fun OriginalLink(source: Source, compact: Boolean = false, report: Bool
 
 @Composable
 internal fun Report(source: Source, compact: Boolean = false, number: Int? = null, actions: PassageActions? = null,
-    quotedHeadline: Boolean = false) {
+    excerpts: List<EvidencePassage> = emptyList()) {
     Column {
         if (number != null) ReportCredit(source, number)
         else if (!compact) SourceLabel(source)
         if (source.lookup_terms.isNotEmpty()) Text("⌕ " + source.lookup_terms.joinToString(" · "), style=MaterialTheme.typography.labelSmall)
         val quotation = actions?.takeIf { source.aiEligible }
-        val title = if (quotedHeadline) "«" + source.title + "»" else source.title
+        if (excerpts.isNotEmpty()) {
+            val translated = excerpts.any { !it.translation_withheld && !it.translation.isNullOrBlank() }
+            var original by remember(source, excerpts) { mutableStateOf(false) }
+            CitedPassages(source, excerpts, quotation, translated, original) { original = !original }
+            if (translated && !original) {
+                OriginalLink(source, compact = true)
+                return@Column
+            }
+        }
+        val title = if (excerpts.any { it.text == source.title }) "«" + source.title + "»" else source.title
         ReadingText(passage(title, source.lang), quotation, Modifier.semantics { heading() },
             if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, original = true)
         if ((!compact || number != null) && source.byline.isNotBlank()) Text(source.byline, style = MaterialTheme.typography.bodySmall)
         if (!compact && source.text.isNotBlank()) ReadingText(passage(source.text, source.lang), quotation, original = true)
         OriginalLink(source, compact, report = true)
+        // An exact full passage already provides selectable original wording.
+        if (excerpts.any { it.text == source.text }) return@Column
         if (number != null && !source.social && source.text.isNotBlank()) {
             var expanded by rememberSaveable(source.id) { mutableStateOf(false) }
             val name = tr(R.string.reports_excerpt) + " · " + source.title

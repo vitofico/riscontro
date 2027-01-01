@@ -45,6 +45,23 @@ export function graphNodes(story:Story,events:Story[]) {
   }).sort((a,b)=>a.at-b.at || a.lead.id.localeCompare(b.lead.id));
 }
 
+// One explicit background report needs only one link. Do not infer the
+// relationship from publication order or label a related event as a step.
+export function singleBackground(story: Story, visible: Story[]) {
+  if (story.episode || story.history_gap || story.timeline.length !== 1) return;
+  const id = story.timeline[0];
+  if (!story.links?.some(link => link.id === id && link.kind === "background")) return;
+  const prior = visible.find(item => item.id === id);
+  const source = prior?.sources[0];
+  if (!prior || prior.episode || prior.id === story.id || !source || source.social ||
+      source.local_only || source.context_only || source.clipped_title || !source.outlet.trim() ||
+      !prior.title.trim() || prior.title.trim() === story.title.trim() ||
+      story.sources.some(s=>s.id === source.id || (s.url && s.url === source.url))) return;
+  if ([story,prior].some(row=>["correction","conflict"].includes(row.insight?.check.status ?? "") ||
+      row.claims.some(c=>c.kind==="correction" || c.kind==="disputed"))) return;
+  return prior;
+}
+
 type EventProps = {
   story:Story;events:Story[];lang:Language;open:(id:string)=>void;group?:Coverage
 };
