@@ -4,6 +4,7 @@ package io.theficos.riscontro
 private val editionLanguages = listOf("it", "en", "es", "fr", "de")
 private val editionLabels = mapOf(
     "recenter" to listOf("Ricentra mappa", "Recenter map", "Centrar mapa", "Recentrer la carte", "Karte zentrieren"),
+    "allStories" to listOf("Tutte le notizie", "All stories", "Todas las noticias", "Tous les articles", "Alle Beiträge"),
     "mapReturn" to listOf("Torna a", "Back to", "Volver a", "Retour à", "Zurück zu"),
     "mapWhy" to listOf("Perché questi eventi sono collegati", "Why these events connect", "Qué une estos eventos", "Ce qui relie ces événements", "Was diese Ereignisse verbindet"),
     "mapMoreLinks" to listOf("Altri legami", "More connections", "Más conexiones", "Plus de liens", "Weitere Verbindungen"),

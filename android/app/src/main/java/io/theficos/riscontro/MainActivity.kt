@@ -429,11 +429,11 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
             reader.interacted()
     }
     DisposableEffect(reader) { onDispose { reader.reading = false } }
-    val cover = dailySelection && current == null && !snapshot.edition?.editorial?.items.isNullOrEmpty()
-    val folioReader = (dailySelection || tab == Section.WATCH || tab == Section.EXPLORE) &&
-        !snapshot.edition?.editorial?.items.isNullOrEmpty()
-    val folioNav = cover || (current == null && (tab == Section.EXPLORE || tab == Section.WATCH) &&
-        !snapshot.edition?.editorial?.items.isNullOrEmpty())
+    // The edition format chooses the shell. A filter, a tab or the size of
+    // the reading selection must never replace it while browsing.
+    val folioReader = snapshot.edition?.editorial != null
+    val folioNav = folioReader && current == null
+    val cover = folioNav && dailySelection
     var menuOpen by rememberSaveable(folioNav) { mutableStateOf(false) }
     var editionTools by rememberSaveable(folioNav) { mutableStateOf(false) }
     var finishedEdition by rememberSaveable(snapshot.edition?.editorial?.day) { mutableStateOf(false) }
@@ -443,7 +443,10 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
         finishedEdition = false
         reader.interacted()
         if (latest.held != null && section != tab) reader.showUpdates()
-        if (section == Section.TODAY && (tab == section || folioNav)) allStories = false
+        if (section == Section.TODAY && tab == section) {
+            allStories = false
+            if (folioReader) refinements = Refinements()
+        }
         if (tab == section) {
             scope.launch { list.scrollToItem(0) }
         }
@@ -487,7 +490,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     LaunchedEffect(current, selected, screen.archiveDeferred) {
         if (current == null && !screen.archiveDeferred && selected != null) closeDetail()
     }
-    BackHandler(account || selected != null || interruptedTab >= 0 || tab != Section.TODAY || allStories) {
+    BackHandler(account || selected != null || interruptedTab >= 0 || tab != Section.TODAY || allStories || folioReader && refinements.count > 0) {
         when {
             account -> account = false
             selected != null && trail.isEmpty() -> closeDetail()
@@ -514,7 +517,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     var navigation by remember(current?.id, current?.version) { mutableStateOf(true) }
     // Hide a revision for this session. The story returns when its evidence changes.
     var dismissed by rememberSaveable { mutableStateOf(emptySet<String>()) }
-    androidx.compose.animation.AnimatedVisibility(visible = navigation && (!folioNav || latest.held != null && cover)) {
+    androidx.compose.animation.AnimatedVisibility(visible = navigation && (!folioNav || latest.held != null && tab == Section.TODAY && current == null)) {
         Row(Modifier.fillMaxWidth().padding(start = if (current == null) 20.dp else 8.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 if (current == null && latest.held != null && tab == Section.TODAY) {
@@ -682,12 +685,12 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                         settings = { menuOpen = false; account = true },
                         refresh = { menuOpen = false; reader.refresh() }, busy = screen.busy,
                         leads = if (social.isEmpty()) null else ({ menuOpen = false; leads = true }),
-                        tools = if (!cover && tab != Section.WATCH) null else ({
+                        tools = if (tab != Section.TODAY && tab != Section.WATCH) null else ({
                             menuOpen = false
                             editionTools = true
                             scope.launch { list.scrollToItem(0) }
                         }),
-                        quiet = if (!cover || page == null || stories.isEmpty()) null else ({
+                        quiet = if (page == null || stories.isEmpty()) null else ({
                             menuOpen = false
                             beginQuiet(quietPlan(stories, page.coverage, snapshot.profile))
                         }), language = snapshot.editionLanguage)
@@ -708,8 +711,8 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                         page.finishedCount == stories.size
                     EditionList(list, sectionTitle, screen.busy, reader::refresh, tracking, modifier = Modifier.weight(1f),
                         stories = remember(stories) { stories.associate { rowKey(it) to it.id } }) {
-                        if (cover && page != null && !editionTools) item(key = "folio-heading") {
-                            FolioHeading(page, snapshot.editionLanguage, snapshot.profile.paused)
+                        if (folioNav && page != null && !editionTools) item(key = "folio-heading") {
+                            FolioHeading(page, snapshot.editionLanguage, snapshot.profile.paused || !cover)
                         }
                         if (done && finishedEdition && !editionTools) {
                             item {
@@ -730,17 +733,25 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     scope.launch { list.scrollToItem(0) }
                                 }
                             }
-                            if (graph.topic == EVENT_TOPIC && graphIndex.roots.isNotEmpty()) {
-                                val root = graphIndex.roots[graph.page]
+                            val connection = graph.path?.let { graphIndex.connection(it, it.a.id) }
+                            val root = when {
+                                graph.topic == EVENT_TOPIC -> graphIndex.roots.getOrNull(graph.page)
+                                connection != null -> graphIndex.roots.find { it.key == connection.edge }
+                                else -> null
+                            }
+                            if (root != null) {
+                                // Keep the connection pager while inspecting its sources.
+                                val state = if (connection == null) mapSelection else mapSelection.copy(
+                                    edge = root.key, inspect = mapSelection.inspect.ifEmpty { connection.inspect })
                                 val openNode: (String) -> Unit = { id ->
-                                    mapSelection = mapSelection.copy(edge = root.key)
+                                    if (connection == null) mapSelection = state
                                     order = root.members.map { it.id }
                                     trail = emptyList()
                                     selected = id
                                 }
                                 item(key = "event-network:" + root.key) {
-                                    NetworkView(root, graphIndex, mapSelection, snapshot.editionLanguage,
-                                        update = { mapSelection = it },
+                                    NetworkView(root, graphIndex, state, snapshot.editionLanguage,
+                                        update = { mapSelection = if (connection == null) it else it.copy(edge = graph.path.key) },
                                         move = { nextMap ->
                                             mapSelection = nextMap
                                             selected = null
@@ -757,6 +768,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                         ReportBranch(node, index == nodes.lastIndex, node.lead.title) { openNode(node.lead.id) }
                                     }
                                 }
+                                return@EditionList
                             }
                             for ((day, group) in mapGroups) {
                                 if (day.isNotBlank()) stickyHeader(key = "map-day-$day") { MapDay(day) }
@@ -773,7 +785,16 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                         selected = story.id
                                     }
                                     val pair = if (position != null) graphIndex.comparisons[story.id] else null
-                                    if (pair != null) MapCoverage(pair, openEvent)
+                                    if (folioNav && position == null) {
+                                        FolioRow(story, null, snapshot, snapshot.readingState(story), false,
+                                            open = openEvent, explore = {}) {
+                                            val root = graphIndex.roots.find { story in it.members }
+                                            if (root != null && graphIndex.network.getValue(root.key).isNotEmpty()) TextButton({
+                                                mapSelection = MapSelection(EVENT_TOPIC, edge = root.key)
+                                                scope.launch { list.scrollToItem(0) }
+                                            }) { Text(EditionLabels(snapshot.editionLanguage)("eventMap")) }
+                                        }
+                                    } else if (pair != null) MapCoverage(pair, openEvent)
                                     else MapStory(story, position, connected = graph.path != null,
                                         first = index == 0, last = index == group.lastIndex, open = openEvent)
                                     if (index == 0) graph.path?.let { MapExplanation(it) }
@@ -797,8 +818,8 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     style = MaterialTheme.typography.bodyMedium)
                             }
                         }
-                        if (folioNav && tab == Section.WATCH) item {
-                            Text(EditionLabels(snapshot.editionLanguage)("followingTab"),
+                        if (folioNav && tab != Section.TODAY && tab != Section.EXPLORE) item {
+                            Text(if (tab == Section.WATCH) EditionLabels(snapshot.editionLanguage)("followingTab") else sectionTitle,
                                 Modifier.padding(horizontal = 19.dp,vertical = 14.dp).semantics { heading() },
                                 style = MaterialTheme.typography.headlineMedium)
                         }
@@ -844,7 +865,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelMedium)
                             }
                         }
-                        if (tab == Section.TODAY && (!cover || editionTools)) item {
+                        if (tab == Section.TODAY && (!folioNav || editionTools)) item {
                             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp)) {
                                 if (base.any { it.revision in dismissed }) TextButton({ dismissed = emptySet() }) { Text(tr(R.string.show_dismissed)) }
                                 EditionFilters(base, requireNotNull(page), refinements, status = { expanded ->
@@ -860,9 +881,9 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 }
                             }
                         }
-                        if (tab == Section.TODAY && page != null && (!cover || editionTools)) item(key = "quiet-entry") {
+                        if (tab == Section.TODAY && page != null && (!folioNav || editionTools)) item(key = "quiet-entry") {
                             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                                if (!cover) {
+                                if (!folioNav) {
                                     val plan = remember(stories, page.coverage, snapshot.profile) {
                                         quietPlan(stories, page.coverage, snapshot.profile)
                                     }
@@ -875,7 +896,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 }
                             }
                         }
-                        if (tab == Section.TODAY && page?.resume != null && (!cover || editionTools)) item {
+                        if (tab == Section.TODAY && page?.resume != null && (!folioNav || editionTools)) item {
                             ContinueStory(page.resume) {
                                 order = stories.map { it.id }
                                 trail = emptyList()
@@ -898,16 +919,8 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                             }
                         }
                         itemsIndexed(stories, key = { _, story -> rowKey(story) }) { index, story ->
-                            if (folioNav && tab == Section.WATCH) {
-                                FolioRow(story,null,snapshot,snapshot.readingState(story),false,open = {
-                                    order = stories.map { it.id }
-                                    trail = emptyList()
-                                    selected = story.id
-                                },explore = {}) {}
-                                return@itemsIndexed
-                            }
                             val group = page?.coverage?.get(story.episode?.key)
-                            if (page != null && !page.limited && page.featured > 0 && (index == 0 || index == page.featured)) {
+                            if (!folioNav && page != null && !page.limited && page.featured > 0 && (index == 0 || index == page.featured)) {
                                 Text(tr(if (index == 0) R.string.desk_top else R.string.desk_latest),
                                     modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp).semantics { heading() },
                                     style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
@@ -918,22 +931,30 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 group.updates.isNotEmpty() -> ReadingState.UPDATED
                                 else -> ReadingState.NEW
                             }
-                            if (cover && page != null) {
-                                FolioRow(story,page,snapshot,state,index == 0,open = {
+                            if (folioNav) {
+                                if (page != null && !page.limited) {
+                                    val day = story.archiveDay()
+                                    if (index == 0 || stories[index - 1].archiveDay() != day) MapDay(day)
+                                }
+                                FolioRow(story,page,snapshot,state,cover && index == 0,open = {
                                     val skipped = exposures.opened(story.id)
                                     if (skipped.isNotEmpty()) reader.skipped(snapshot.session?.id, skipped)
                                     finishedEdition = false
-                                    order = page.readingOrder(story.id)
+                                    order = page?.readingOrder(story.id) ?: stories.map { it.id }
                                     trail = emptyList()
                                     selected = story.id
                                 }, explore = { pair ->
-                                    mapSelection = pair.selection()
+                                    val index = TopicIndex(snapshot.edition.events, "", snapshot.edition.editorial)
+                                    mapSelection = index.connection(pair, story.id) ?: pair.selection()
                                     navigate(Section.EXPLORE)
                                     scope.launch { lists[Section.EXPLORE.ordinal].scrollToItem(0) }
                                 }) {
-                                    if (editionTools) FeedMenu(reader, story, snapshot, screen.foreground) {
-                                        exposures.reset()
-                                        dismissed = dismissed + story.revision
+                                    if (editionTools || !cover && tab != Section.WATCH) {
+                                        val hide = {
+                                            exposures.reset()
+                                            dismissed = dismissed + story.revision
+                                        }
+                                        FeedMenu(reader, story, snapshot, screen.foreground, hide.takeIf { tab == Section.TODAY })
                                     }
                                 }
                                 return@itemsIndexed
@@ -1037,8 +1058,6 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                     }
                     if (folioNav) FolioNav(snapshot.editionLanguage,tab, { section ->
                         if (section == Section.EXPLORE) mapSelection = MapSelection(EVENT_TOPIC)
-                        if (section == Section.TODAY && tab != section)
-                            scope.launch { lists[section.ordinal].scrollToItem(0) }
                         navigate(section)
                     }, menuOpen) { menuOpen = true }
                 }

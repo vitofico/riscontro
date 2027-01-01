@@ -1,16 +1,18 @@
+import { ContinueList, FolioStory } from "./Folio";
 import { Fragment } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, Plus } from "lucide-react";
-import { editionHeadline, dateLabel, headlineTime, type Language, type Story } from "./data";
+import { editionHeadline, dateLabel, headlineTime, type Language, type Story, type EditorialEdition } from "./data";
 import { translate } from "./i18n";
 import { editionCopy } from "./editionCopy";
 import { watched, watchLimit, words } from "./watch";
 import { focusRegion } from "./navigation";
 import { EventNetwork } from "./NetworkView";
-import { archiveDay, editionTopic, eventTopic, type MapSelection, type topicIndex, type topicMap } from "./topicMap";
+import { archiveDay, connectionFor, editionTopic, eventTopic, type MapSelection, type topicIndex, type topicMap } from "./topicMap";
 import "./explore.css";
 
 type Model = ReturnType<typeof topicMap>;
-export function Explore({index, map, lang, change, watch, update, open, limit, more}: {
+export function Explore({index, map, lang, change, watch, update, open, limit, more, edition, events}: {
+  edition?:EditorialEdition; events:Story[];
   index: ReturnType<typeof topicIndex>; map: Model; lang: Language;
   change: (next: MapSelection) => void; watch: string[]; update: (next: string[]) => void;
   open: (id: string) => void; limit: number; more: () => void;
@@ -46,6 +48,7 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
     </section>;
   }
   const daily = topic === editionTopic;
+  const connection = path && connectionFor(index,path);
   const groups = new Map<string,{story:Story; i:number}[]>();
   rows.slice(0,limit).forEach((story,i)=>{
     const day = daily ? story.date : archiveDay(story);
@@ -141,9 +144,20 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
         </div>}
         {daily && !path && <p className="map-unlinked">{ux("noConnections")}</p>}
         {daily && !rows.length && <button className="map-load" onClick={()=>pick("")}>{ux("browseTopics")} <ArrowRight size={17} aria-hidden="true"/></button>}
-        {[...groups].map(([date,items])=><div key={date} className="map-group">
+        {connection && path ? <EventNetwork key={path.key} root={connection.root} roots={index.roots}
+          links={index.network.get(connection.root.key)!} lang={lang} picked={map.inspect ?? connection.edge.key}
+          change={next=>change(next.edge===connection.root.key
+            ? {topic:editionTopic,edge:path.key,inspect:next.inspect ?? ""} : next)} open={open}/>
+          : [...groups].map(([date,items])=><div key={date} className="map-group">
           {!daily && date && <time className="map-day" dateTime={date}>{dateLabel(date,lang)}</time>}
-          {items.map(({story,i})=>{
+          {edition && !daily ? <ol className="folio-stories" role="list">
+            {items.map(({story,i})=>{
+              const root=index.roots.find(r=>r.members.includes(story));
+              return <FolioStory key={story.id} edition={edition} story={story} index={i} lang={lang}
+                events={events} hidden={false} read={false} secondary open={()=>open(story.id)}
+                showEvent={root && index.network.get(root.key)?.length ? ()=>{change({topic:eventTopic,edge:root.key});focusRegion("network-center")} : undefined}/>;
+            })}
+          </ol> : items.map(({story,i})=>{
           const pair = daily && !path ? index.comparisons.get(story.id) : undefined;
           return <Fragment key={story.id}>
           {i===1 && path?.explanation && <p className="map-explanation">{path.explanation}</p>}
@@ -165,7 +179,7 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
           </button>
         </Fragment>})}
         </div>)}
-        {limit<rows.length && <button className="map-load" onClick={()=>{more();focusRegion("map-story-"+limit)}}>{ux("more")}</button>}
+        {limit<rows.length && <ContinueList count={limit} lang={lang} more={more}/>}
       </section>
     </div>
   </section>;

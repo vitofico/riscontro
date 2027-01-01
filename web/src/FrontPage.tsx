@@ -1,3 +1,4 @@
+import { FolioStory } from "./Folio";
 import { CardStatus, ReadCheck, readingState } from "./EditionFilters";
 import {lastRead,type Profile} from "./profile";
 import {unfinished} from "./progress";
@@ -9,7 +10,7 @@ import {
   preview,
   sensitive,
   reportingDate,
-  type Language,
+  type Language, type EditorialEdition,
   type Story,
 } from "./data";
 import { translate } from "./i18n";
@@ -18,7 +19,7 @@ import "./desk.css";
 
 export function FrontPage({
   reader,profile,
-  stories,
+  stories,edition,events,
   lang,
   choose,
   mode,
@@ -29,7 +30,7 @@ export function FrontPage({
   soften,
 }: {
   reader?:string; profile:Profile;
-  stories: Story[];
+  stories: Story[];edition?:EditorialEdition;events:Story[];
   lang: Language;
   choose: (id: string) => void;
   mode: Window;
@@ -114,7 +115,11 @@ export function FrontPage({
         lang={lang}
         stories={soften ? stories.filter((s) => !sensitive(s)) : stories}
       />
-      {stories.length > 0 && (
+      {edition ? <ol className="folio-stories" role="list">
+        {stories.map((story,index)=><FolioStory key={story.id} edition={edition} story={story} index={index}
+          lang={lang} events={events} read={readingState(profile,story)==="read"} hidden={!!soften && sensitive(story)}
+          open={()=>choose(story.id)} status={"≈ "+Math.ceil(estimatedSeconds(story)/60)+" min"} />)}
+      </ol> : stories.length > 0 && (
         <div className="front-grid">
           {stories.map((e) => {
             const state = readingState(profile, e);

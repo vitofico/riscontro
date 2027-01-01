@@ -67,10 +67,10 @@ private fun Branch(nodes: List<TopicNode>, map: TopicMap, lower: Boolean, choose
         for (node in nodes) {
             val linked = node.key == map.from
             val width = if (nodes.size == 1) Modifier.fillMaxWidth(.65f) else Modifier.weight(1f)
-            OutlinedButton({ choose(node.key) }, width.fillMaxHeight().heightIn(min = 52.dp),
+            TextButton({ choose(node.key) }, width.fillMaxHeight().heightIn(min = 52.dp),
                 shape = MaterialTheme.shapes.large,
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = if (linked) colors.primaryContainer else colors.surface,
+                colors = ButtonDefaults.textButtonColors(
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
                     contentColor = if (linked) colors.onPrimaryContainer else colors.onSurface),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
                 if (linked) {
@@ -187,7 +187,7 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
             else -> R.string.topic_map_hint
         }), Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         else Spacer(Modifier.height(10.dp))
-        Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceVariant) {
+        Surface(color = colors.surface) {
             Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Branch(map.nodes.take(2), map, false, choose)
                 picker()
@@ -229,8 +229,11 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
 @Composable
 internal fun MapDay(day: String) {
     Surface(Modifier.fillMaxWidth(),color = MaterialTheme.colorScheme.surface) {
-        Text(displayDay(day), Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { heading() },
-            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 19.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(displayDay(day), Modifier.semantics { heading() }, style = MaterialTheme.typography.labelLarge)
+            HorizontalDivider(Modifier.weight(1f))
+        }
     }
 }
 

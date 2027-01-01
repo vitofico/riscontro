@@ -1,9 +1,9 @@
 import { Verification } from "./Verification";
-import { eventReports, FolioMenu, FolioDate, FolioNav, FolioStory } from "./Folio";
+import { ContinueList, eventReports, FolioMenu, FolioDate, FolioNav, FolioStory } from "./Folio";
 import { QuietReader, QuietEntry, Questions } from "./QuietReader";
 import { readingPlan, finishPart, type ReadingPlan } from "./quiet";
 import { Explore } from "./Explore";
-import { editionPaths, editionTopic, eventTopic, pairLeads, topicIndex, topicMap, type MapSelection } from "./topicMap";
+import { archiveDay, editionPaths, editionTopic, eventTopic, pairLeads, topicIndex, topicMap, type MapSelection } from "./topicMap";
 import { EventGraph, PreviousDevelopment, singleBackground } from "./EventGraph";
 import { editionHeadline } from "./data";
 import { catchUp, briefSource, editorialStories, InsightLine, todayRows, TopicLinks } from "./Today";
@@ -273,6 +273,7 @@ function App({ access }: { access: Access }) {
   const [coverTools, setCoverTools] = useState(false);
   const [completed, setCompleted] = useState(false);
   const [allStories, showAllStories] = useState(false);
+  const archivePosition = useRef<{limit:number;top:number;session:string} | null>(null);
   const [panel, setPanel] = useState<keyof typeof panels | null>(null);
   const filtersButton = useRef<HTMLButtonElement>(null);
   const [resetCount, resetConversations] = useState(0);
@@ -310,6 +311,7 @@ function App({ access }: { access: Access }) {
         setPanel(null);
         const toggle = document.querySelector<HTMLElement>(`button[aria-controls="${panels[panel]}"]`);
         if (toggle?.getClientRects().length) toggle.focus();
+        else document.querySelector<HTMLElement>(".folio-nav [aria-haspopup]")?.focus();
         return;
       }
       // The slash sits on another key, often with Shift, outside US keyboards.
@@ -446,6 +448,9 @@ function App({ access }: { access: Access }) {
   const eventList = grouping || scope === "updates" || scope === "following" || (scope === "all" && !!query.trim());
   const matchingReports = daily ? daily.stories : scope === "all" ? refineEdition(filtered, profile,
     grouping ? {...refinements,unread:false} : refinements) : filtered;
+  // The format of the edition determines navigation, independently of
+  // whether the current view is the short selection, a filter or an archive.
+  const folio = !!edition?.editorial;
   const dailyIndex = edition?.editorial?.items.length ? edition.editorial : undefined;
   const dailyView = !!edition?.live && grouping && !allStories && country === "all" &&
     !multiOnly && !refinementCount(refinements);
@@ -458,13 +463,23 @@ function App({ access }: { access: Access }) {
     dailyView && dailyIndex ? new Set(dailyIndex.items.map(item=>item.lead)) : undefined) : matchingReports;
   const editionRows = grouping && !sorted && !profile.chronological && baseFeed.some(s=>s.insight)
     ? !edition?.live ? {rows:baseFeed, count:Math.min(3,baseFeed.length)} : todayRows(baseFeed,grouped,true) : undefined;
+  const byDay=folio && grouping && !dailyView;
   const feed=useMemo(()=>{
+    if (byDay) {
+      const days=new Map<string,Story[]>();
+      for (const row of editionRows?.rows ?? baseFeed) {
+        const date=archiveDay(row);
+        if (!days.has(date)) days.set(date,[]);
+        days.get(date)!.push(row);
+      }
+      return [...days.keys()].sort().reverse().flatMap(date=>days.get(date)!);
+    }
     if (graph) return graph.rows;
     if (editionRows) return editionRows.rows;
     if(!relevance||!query.trim())return baseFeed;
     const scores=new Map(baseFeed.map(s=>[s,Number(!!searchHit(s,query)?.title)]));
     return [...baseFeed].sort((a,b)=>scores.get(b)!-scores.get(a)!);
-  },[relevance,query,baseFeed,editionRows,graph]);
+  },[relevance,query,baseFeed,editionRows,graph,byDay]);
   function whyMatched(event:Story, id:string){
     if(!query.trim()||profile.soften&&sensitive(event))return;
     const hit=searchHit(event,query);
@@ -480,7 +495,7 @@ function App({ access }: { access: Access }) {
   const followingPage = !!dailyIndex && scope==="following" && !detail;
   const story = detail
     ? linkedStory(events,selected)
-    : frontPage || followingPage ? undefined : feed[0];
+    : folio || frontPage ? undefined : feed[0];
   const view = useRef({ detail, story: story?.id });
   view.current = { detail, story: story?.id };
   const here = (item: StoryRequest) =>
@@ -537,7 +552,7 @@ function App({ access }: { access: Access }) {
   const live = !!edition?.live;
   const needsToken = !!edition?.route && !edition.managed;
   const noAI = live && !edition?.route;
-  const focused = !!(dailyIndex && detail && (frontPage || scope==="explore" || scope==="following") && !readingFurther);
+  const focused = folio && detail;
   const tab = selectedTab ?? (focused ? "sources" : "compare");
   const thread = story ? timeline(events, story) : [];
   const refs = story
@@ -628,7 +643,14 @@ function App({ access }: { access: Access }) {
             published(e) === published(story),
         ),
     );
-  useEffect(() => setLimit(40), [lang, country, scope, query, multiOnly, refinements]);
+  useLayoutEffect(() => {
+    const saved=archivePosition.current;
+    if (scope==="all" && allStories && saved?.session===sessionKey) {
+      archivePosition.current=null;
+      setLimit(saved.limit);
+      requestAnimationFrame(()=>window.scrollTo({top:saved.top,behavior:"instant"}));
+    } else setLimit(40);
+  }, [lang, country, scope, query, multiOnly, refinements]);
   const selectedRows = useMemo(() => {
     if (!frontPage) return feed.slice(0,limit);
     const selected = editorialStories(feed,grouped,dailyIndex);
@@ -861,7 +883,7 @@ function App({ access }: { access: Access }) {
             origin.scrollIntoView({block:"center"});
         });
       } else if (coverLink.current && state?.editionPath===coverLink.current.key && scope!=="explore") {
-        setMapSelection({edge:coverLink.current.edge});
+        setMapSelection({edge:coverLink.current.edge, origin:coverLink.current.id});
         switchScope("explore");
         focusRegion("collection-title");
       } else if (!readingFurther) {
@@ -1152,7 +1174,11 @@ function App({ access }: { access: Access }) {
     setCompleted(false);
     clear();
     setPanel(null);
-    showAllStories(false);
+    if (scope==="all" && folio) {
+      archivePosition.current=next!=="all" && allStories && !query && !detail
+        ? {limit,top:window.scrollY,session:sessionKey} : null;
+    }
+    showAllStories(next==="all" && archivePosition.current?.session===sessionKey);
     setScope(next);
   }
   async function copyQuery() {
@@ -1238,7 +1264,7 @@ function App({ access }: { access: Access }) {
       </button>}
   </div>;
   const done = cover && !profile.paused && cards.length===finishedCount;
-  const bookNav = !!(cover || dailyIndex && !detail && (scope==="explore" || scope==="following"));
+  const bookNav = folio && !detail;
   const showMenu = bookNav && panel === "more";
   function openPanel(value: keyof typeof panels) {
     setCoverTools(false);
@@ -1734,9 +1760,9 @@ function App({ access }: { access: Access }) {
             })}
           </div>
           <div className="menu-list">
-            {cover && plan && <button onClick={()=>{
+            {plan && <button onClick={()=>{
               setCoverTools(false);
-              startQuiet({key:quietKey,plan,cover:true});
+              startQuiet({key:quietKey,plan,cover:!!cover});
             }}><BookOpen/>{ux("readEdition")}</button>}
             {areas.filter(s=>s==="briefing" || s==="discover").map(s=>
               <button key={s} onClick={()=>{switchScope(s); window.scrollTo(0,0);}}>
@@ -1766,6 +1792,7 @@ function App({ access }: { access: Access }) {
               history.back();
               return;
             }
+            if(where==="all" && scope==="all" && constrained) resetResults();
             if(where==="explore") setMapSelection({topic:eventTopic});
             switchScope(where);
             window.scrollTo(0,0);
@@ -1863,7 +1890,7 @@ function App({ access }: { access: Access }) {
                     if (e.key === "Enter" && feed.length) {
                       e.preventDefault();
                       if (detail) clear();
-                      requestAnimationFrame(() => document.querySelector<HTMLElement>(".reader-list .card, .front-grid button, .map-story")?.focus());
+                      requestAnimationFrame(() => document.querySelector<HTMLElement>(".folio-headline, .reader-list .card, .front-grid button, .map-story")?.focus());
                     }
                   }}
                   value={query}
@@ -2101,7 +2128,7 @@ function App({ access }: { access: Access }) {
         ) : graphIndex && graph && !detail ? (
           <>
             {alert}
-            <Explore index={graphIndex} map={graph} lang={lang}
+            <Explore index={graphIndex} map={graph} lang={lang} edition={edition.editorial} events={visibleEvents}
               change={next => { setLimit(40); setMapSelection(next); }}
               watch={profile.watch} update={watch=>patch({watch,watchRules:cleanWatches(watch,profile.watchRules)})}
               open={choose} limit={limit} more={()=>setLimit(n=>n+40)}/>
@@ -2130,11 +2157,12 @@ function App({ access }: { access: Access }) {
               setMinutes={setMinutes}
               soften={profile.soften}
               paused={!!profile.paused}
+              edition={edition.editorial} events={visibleEvents}
             />
             {emptyResults}
           </>
         ) : (
-          <div className={"layout " + (detail ? "opened" : frontPage || followingPage ? "front-page" : "")}>
+          <div className={"layout " + (detail ? "opened" : frontPage || bookNav ? "front-page" : "")}>
             <aside aria-labelledby="collection-title">
               <div className="line list-heading">
                 <CollectionHeading
@@ -2155,7 +2183,10 @@ function App({ access }: { access: Access }) {
                   <span aria-hidden="true">{cards.map(item=><i key={item.id} data-read={cardState(item) === "read"}/>)}</span>
                 </div>}
               </div>}
-              {plan && (!cover || showMenu) && <Questions {...questionProps} openStory={choose}/>}
+              {bookNav && !frontPage && !followingPage && <div className="folio-following-title">
+                {scope==="all" ? query.trim() ? t("search") : ux("allStories") : listLabel}
+              </div>}
+              {plan && (!bookNav || showMenu) && <Questions {...questionProps} openStory={choose}/>}
               {scope === "updates" && feed.length > 0 && (
                 <div className="brief-note">
                   <small>
@@ -2197,7 +2228,7 @@ function App({ access }: { access: Access }) {
               {done && completed && <section className="folio-finished">
                 <h2>{ux("caught")}</h2><button onClick={()=>setCompleted(false)}>{ux("backEdition")}</button>
               </section>}
-              <ol className={cover || followingPage?"folio-stories":"reader-list"} role="list" hidden={!!(done && completed)} data-today={live && grouping}>
+              <ol className={folio?"folio-stories":"reader-list"} role="list" hidden={!!(done && completed)} data-today={live && grouping}>
                 {cards.map((e, index) => {
                   const group = e.episode && grouped.get(e.episode.key);
                   const headline = live || editionRows ? e : group?.lead ?? e;
@@ -2217,9 +2248,12 @@ function App({ access }: { access: Access }) {
                   const compactRead = frontPage && !profile.paused && state==="read";
                   const update = frontPage && !hideHeadline && state!=="resume" && !compactRead
                     ? catchUp(headline,visibleEvents,profile,lang) : undefined;
-                  if(cover || followingPage) return <FolioStory edition={dailyIndex} key={e.id} story={e} index={index} lang={lang}
+                  if(folio) return <FolioStory edition={dailyIndex} key={e.id} story={e} index={index} lang={lang}
                     events={visibleEvents} hidden={!evidence}
-                    open={()=>choose(e.id)} read={compactRead} change={update} secondary={followingPage}
+                    open={()=>choose(e.id)} read={state==="read" && !profile.paused} change={update} secondary={!frontPage}
+                    day={byDay && (!index || archiveDay(e)!==archiveDay(cards[index-1])) ? archiveDay(e) : undefined}
+                    match={<>{why}{fresh && <small>{t("freshVersion")}</small>}
+                      {scope==="updates" && <small>{t(development(profile,e).label)} {development(profile,e).count || ""}</small>}</>}
                     status={state==="updated"?ux("updated"):state==="resume"?ux("resume"):undefined}
                     link={linkedRows?.pairs.get(e.id)} related={linkedRows?.related.get(e.id)}
                     map={edge=>{
@@ -2227,7 +2261,7 @@ function App({ access }: { access: Access }) {
                       coverLink.current = {key,edge,id:e.id,top:window.scrollY};
                       history.replaceState({...history.state,editionOrigin:key},"");
                       history.pushState({editionPath:key},"");
-                      setMapSelection({edge});
+                      setMapSelection({edge, origin:e.id});
                       switchScope("explore");
                       focusRegion("collection-title");
                       window.scrollTo(0,0);
@@ -2333,7 +2367,9 @@ function App({ access }: { access: Access }) {
                   focusRegion("card-" + (dailyIndex ? 0 : cards.length));
                 }}>{ux("allStories")} · {feed.length} <ArrowRight size={17} aria-hidden="true"/></button>}
               </div>}
-              {!frontPage && feed.length > 40 && <div className="batch">
+              {bookNav && !frontPage && limit < feed.length &&
+                <ContinueList count={limit} lang={lang} more={()=>setLimit(n=>n+40)}/>}
+              {!folio && !frontPage && feed.length > 40 && <div className="batch">
                 <small>{cards.length} / {feed.length}</small>
                 {limit < feed.length && <button onClick={() => {
                   setLimit(limit + 40);

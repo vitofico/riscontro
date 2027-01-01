@@ -58,8 +58,9 @@ internal fun FolioHeading(page: FrontPage, language: String, paused: Boolean) {
                 }
             }
         }
-        Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)) + if (date == LocalDate.now()) " · " + copy(edition) else "",
+        if (page.limited) Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)) + if (date == LocalDate.now()) " · " + copy(edition) else "",
             Modifier.padding(top = 5.dp, bottom = 12.dp), color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp)
+        else Text(copy("allStories"), Modifier.padding(vertical = 9.dp), style = MaterialTheme.typography.titleMedium)
         HorizontalDivider(thickness = 2.dp, color = colors.onSurface)
     }
 }
@@ -251,7 +252,10 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
     val colors = MaterialTheme.colorScheme
     val copy = EditionLabels(snapshot.editionLanguage)
     val issue = requireNotNull(snapshot.edition)
-    val reports = remember(issue, story) { issue.eventReports(story) }
+    val archived = snapshot.archived.any { it.id == story.id }
+    val reports = remember(issue, story, archived) {
+        if (archived) story.sources.filter { it.visibleReport() } else issue.eventReports(story)
+    }
     val pair = page?.partner(story)
     val start = pair?.a == story
     val path = if (start) pair else page?.related(story)
@@ -282,7 +286,7 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                     ReadingState.IN_PROGRESS -> tr(R.string.feed_in_progress) + " · "
                     else -> ""
                 }
-                val section = listOfNotNull(pair?.topic,label).distinctBy { it.lowercase() }.joinToString(" · ")
+                val section = listOfNotNull(if (archived) tr(R.string.archive) else null, pair?.topic,label).distinctBy { it.lowercase() }.joinToString(" · ")
                 Text(prefix + section.uppercase(Locale.forLanguageTag(snapshot.editionLanguage)),
                     Modifier.weight(1f).padding(end = 4.dp, top = 5.dp, bottom = 5.dp),
                     fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = .65.sp, fontWeight = FontWeight.Bold,
@@ -333,7 +337,7 @@ internal fun FolioNav(language: String, current: Section, navigate: (Section)->U
                     null -> tr(R.string.more_sections)
                     else -> tr(entry.label)
                 }
-                val chosen = if (menu) entry == null else entry == current
+                val chosen = if (menu || current !in entries) entry == null else entry == current
                 val color = if (chosen) colors.primary else colors.onSurfaceVariant
                 Column(Modifier.weight(1f).clickable(role=Role.Button) { if (entry==null) more() else navigate(entry) }
                     .semantics { selected = chosen }.padding(vertical = 2.dp),horizontalAlignment=Alignment.CenterHorizontally) {

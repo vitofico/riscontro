@@ -194,7 +194,8 @@ internal val Story.editionHeadline get() = insight?.edition?.headline?.takeIf { 
         fun visible(story: Story) = story.sources.none { it.outlet in muted }
         val filtered = edition?.copy(sources = if (confirmed) edition.sources?.copy(muted = outlets) else edition.sources,
             social = edition.social.filterNot { it.outlet in muted }, events = edition.events.filter(::visible),
-            editorial = null)
+            // Clear stale links while retaining the edition layout after an offline mute.
+            editorial = edition.editorial?.let { EditorialEdition(it.day, emptyList()) })
         return copy(editionTag = null, edition = filtered, archived = archived.filter(::visible), lastRefresh = 0)
     }
 
@@ -346,7 +347,7 @@ internal fun Snapshot.withItalianCards(): Snapshot {
         val retained = items.map { it.lead }.toSet()
         edition.copy(items = items, connections = edition.connections.filter {
             it.from in retained && it.to in retained
-        }).takeIf { items.isNotEmpty() }
+        })
     }
     val filtered = old.copy(events = visible, social = leads, editorial = plan)
     return copy(edition = filtered, archived = archivedFor(filtered, profile), editionTag = null, lastRefresh = 0)
