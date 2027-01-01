@@ -472,7 +472,7 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
     // A question opening the blurb often introduces a recommendation
     // or guide. Prefer reporting when neither an action nor an independent
     // account is available, without demoting decisions or safety alerts.
-    let advice = [
+    let guide = [
         "right time to ",
         "best time to ",
         "right year to ",
@@ -481,13 +481,20 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
         "mejor momento para ",
         "meilleur moment pour ",
         "beste zeit fur ",
+        "what changes on ",
+        "what changes from ",
+        "cosa cambia dal",
+        "que cambia a partir de ",
+        "ce qui change au ",
+        "ce qui change le ",
     ]
     .iter()
-    .any(|phrase| title.contains(phrase));
+    .any(|phrase| title.contains(phrase))
+        || (title.contains("was sich ab ") && title.contains("andert"));
     let teaser = !event
         && impact == "other"
         && e.reporting_origins() < 2
-        && (advice
+        && (guide
             || copy.is_some_and(|s| {
                 s.text.chars().find(|c| matches!(c, '.' | '!' | '?')) == Some('?')
             }));

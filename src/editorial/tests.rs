@@ -305,6 +305,27 @@ fn a_concrete_outcome_outweighs_a_feature_without_becoming_a_warning() {
 }
 
 #[test]
+fn routine_change_guides_leave_room_for_new_reporting() {
+    let score = |title: &str| relevance(&Headline::new(&article("item", title))).1;
+    let report = score("People injured after a fire at a town festival");
+    for title in [
+        "What changes on Monday for households",
+        "Cosa cambia dal primo maggio per le famiglie",
+        "Qué cambia a partir de mayo para las familias",
+        "France : ce qui change au 1er mai pour les ménages",
+        "Was sich ab Mai für Familien ändert",
+    ] {
+        assert!(score(title) < report, "{title}");
+    }
+    for title in [
+        "New law takes effect today: what changes on Monday",
+        "What changes on the route as floods leave 12 trapped",
+    ] {
+        assert!(score(title) >= report, "{title}");
+    }
+}
+
+#[test]
 fn questions_in_an_excerpt_do_not_hide_reports_or_alerts() {
     let score = |title: &str, question: bool, second: bool| {
         let mut row = article("report", title);
