@@ -848,3 +848,138 @@ fn tariff_in_an_opening_sentence_must_match_the_announced_market_and_rate() {
         assert_eq!(issue.items.len(), slots, "{title}");
     }
 }
+
+#[test]
+fn same_tariff_under_a_section_heading_does_not_create_a_trade_link() {
+    let report = |id: &str, title: &str| {
+        let mut row = article(id, title);
+        row.display_lang = "de".into();
+        row.sources[0].lang = "de".into();
+        row
+    };
+    let mut rise = report(
+        "a",
+        "Handelsstreit spitzt sich zu – USA erhöhen Zölle auf kanadische Autos",
+    );
+    rise.sources[0].text =
+        "Von 25 auf 35 Prozent: Die USA erhöhen die Zölle auf Autos und Autoteile aus Kanada."
+            .into();
+    let announce = report(
+        "b",
+        "Trumps Zollkrieg: USA kündigen 35-Prozent-Zoll auf Autos aus Kanada an",
+    );
+    let issue = select(&[rise.clone(), announce], "de", midnight());
+    assert_eq!(issue.items.len(), 1);
+    assert_eq!(issue.items[0].members, ["a", "b"]);
+    assert!(issue.connections.is_empty());
+    assert!(issue.items[0].related.is_none());
+    for label in [
+        "Dementi",
+        "Gerücht",
+        "Kein Zollkrieg",
+        "15 Prozent",
+        "Falschmeldung",
+    ] {
+        let claim = report(
+            "c",
+            &format!("{label}: USA kündigen 35-Prozent-Zoll auf Autos aus Kanada an"),
+        );
+        assert!(rate_change(&claim).is_none());
+    }
+    let cars = article(
+        "cars",
+        "US raises tariffs on Canadian autos from 25 to 35 percent",
+    );
+    let copper = article(
+        "copper",
+        "Trump announces 15 percent tariff on copper imports to US",
+    );
+    let issue = select(&[cars, copper], "en", midnight());
+    assert_eq!(issue.items.len(), 2);
+    assert_eq!(issue.connections.len(), 1);
+    assert_eq!(issue.connections[0].topic, "Trade");
+}
+
+#[test]
+fn pump_price_rises_need_the_same_expiry_and_compatible_deltas() {
+    let report = |id, title, text: &str| {
+        let mut row = article(id, title);
+        row.display_lang = "de".into();
+        row.sources[0].lang = "de".into();
+        row.sources[0].text = text.into();
+        row
+    };
+    let jump = report(
+        "a",
+        "Bundespolitik: Tankrabatt vorbei – Preissprung an den Zapfsäulen",
+        "Direkt nach Mitternacht haben die Preise an vielen Tankstellen in Deutschland einen Sprung nach oben gemacht.",
+    );
+    let range = report(
+        "b",
+        "Ende des Tankrabatts: Spritpreise explodieren wie Silvesterfeuerwerk",
+        "Tankrabatt und 12-Uhr-Regel sind mit dem Jahreswechsel Geschichte. Preise steigen um 12 bis 15 Cent je Liter.",
+    );
+    let expiry = "Seit Mitternacht ist der Tankrabatt Geschichte.";
+    let rise = report(
+        "c",
+        "Spritpreise steigen zum Jahresstart um rund 15 Cent",
+        expiry,
+    );
+    let issue = select(
+        &[jump.clone(), range.clone(), rise.clone()],
+        "de",
+        midnight(),
+    );
+    assert_eq!(issue.items.len(), 1);
+    assert_eq!(issue.items[0].members, ["a", "b", "c"]);
+    assert_eq!(issue.items[0].origins, 3);
+    assert!(issue.connections.is_empty());
+
+    for (title, text) in [
+        ("Spritpreise steigen um 25 Cent", expiry),
+        ("Spritpreise steigen um 1,5 Cent", expiry),
+        ("Spritpreise steigen erst nächste Woche", expiry),
+        ("Spritpreise steigen ab Montag um 15 Cent", expiry),
+        ("Spritpreise steigen voraussichtlich um 15 Cent", expiry),
+        ("Korrektur: Spritpreise steigen um 15 Cent", expiry),
+        (
+            "Spritpreise steigen um 15 Cent",
+            "Richtigstellung: Seit Mitternacht ist der Tankrabatt Geschichte.",
+        ),
+        ("Spritpreise steigen nicht", expiry),
+        ("Spritpreise steigen in Österreich", expiry),
+        (
+            "Spritpreise steigen wegen höherer Ölpreise",
+            "Seit Mitternacht gilt ein höherer Preis.",
+        ),
+        (
+            "Spritpreise steigen",
+            "Der Tankrabatt wird um Mitternacht verlängert.",
+        ),
+        ("Tankrabatt vorbei – Andrang an den Tankstellen", expiry),
+        ("Ende des Tankrabatts: Spritpreise sinken", expiry),
+    ] {
+        let second = report("d", title, text);
+        assert_eq!(
+            select(&[range.clone(), second], "de", midnight())
+                .items
+                .len(),
+            2,
+            "{title}"
+        );
+    }
+    let mut late = rise.clone();
+    late.sources[0].published_at = "2025-05-06T01:00:00Z".into();
+    assert_eq!(
+        select(&[range.clone(), late], "de", midnight()).items.len(),
+        2
+    );
+    let other = report("d", "Spritpreise steigen um 22 Cent", expiry);
+    // A report without figures must not bridge incompatible increases.
+    assert_eq!(
+        select(&[jump, range, rise, other], "de", midnight())
+            .items
+            .len(),
+        2
+    );
+}

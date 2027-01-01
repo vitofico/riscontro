@@ -135,8 +135,12 @@ body:has(.folio-proof[open]) {overflow:hidden}
 .folio-detail .story-footer:has(.folio-next) .back-top {display:none}
 .folio-detail .layout.opened article .story-footer .folio-next {
   display:flex;align-items:center;justify-content:center;gap:.5rem;
-  width:100%;border-radius:1.75rem;background:var(--green);color:var(--paper);min-height:48px;
-  padding:.75rem 1rem;font-weight:650;line-height:1.35
+  width:100%;border-radius:0;background:transparent;color:var(--green);min-height:52px;
+  border:0;border-block:1px solid var(--rule);padding:.75rem 0;font:650 1rem/1.35 var(--body-face)
+}
+.folio-detail .layout.opened article .story-footer .folio-next:hover {background:var(--mint)}
+.folio-detail .layout.opened :is(.ask .read-article:enabled,.discovery.one-fallback>summary) {
+  background:var(--green);color:var(--on-accent);border-color:transparent;text-align:center
 }
 .folio-detail .story-footer:only-child,.folio-detail .story-footer:has(>.back-top:only-child){display:none}
 .folio-detail .kicker {text-transform:uppercase;letter-spacing:.04em}

@@ -140,7 +140,7 @@ fn german_tariff(title: &str, text: &str) -> Option<RateChange> {
     let (actor, goods, target, previous, increase) =
         if let Some((actor, change)) = headline.split_once(" kündigen ") {
             let actor = match actor.split_once(": ") {
-                Some((label, name)) if label == name => name,
+                Some((label, name)) if label == name || trade_label(label) => name,
                 Some(_) => return None,
                 None => actor,
             };
@@ -198,4 +198,154 @@ fn german_tariff(title: &str, text: &str) -> Option<RateChange> {
         previous,
         increase,
     })
+}
+
+// Keep a section heading distinct from a denial or a conditional claim.
+fn trade_label(label: &str) -> bool {
+    let subject = match label.split_once(' ') {
+        Some((owner, topic)) if owner.ends_with('s') && owner.chars().all(char::is_alphabetic) => {
+            topic
+        }
+        Some(_) => return false,
+        None => label,
+    };
+    matches!(subject, "handelsstreit" | "zollkrieg" | "zollstreit")
+}
+
+// A rise at the pump after a discount expires is distinct from coverage
+// of queues, proposed tax cuts or the discount itself. Require the price
+// movement in the original headline and the expiry and timing up front.
+pub(super) struct PumpRise {
+    cents: Option<(u32, u32)>,
+}
+
+impl PumpRise {
+    pub(super) fn reported(event: &Event) -> Option<Self> {
+        let s = event.sources.iter().find(|s| usable(s))?;
+        if s.lang != "de" || s.local_only() || s.text.is_empty() {
+            return None;
+        }
+        let title = crate::live::normalized_title(&s.title);
+        let words = title
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>();
+        let rise = words
+            .windows(2)
+            .any(|w| matches!(w, ["spritpreise", "steigen" | "explodieren"]))
+            || words
+                .windows(4)
+                .any(|w| w == ["preissprung", "an", "den", "zapfsaulen"]);
+        // The expiry can be past even when the price rise is still a
+        // forecast. Check the headline separately from the opening.
+        if !rise
+            || words.iter().any(|w| {
+                w.starts_with("nachst")
+                    || w.starts_with("kommend")
+                    || matches!(
+                        *w,
+                        "ab" | "erst"
+                            | "bald"
+                            | "demnachst"
+                            | "kunftig"
+                            | "spater"
+                            | "erwartet"
+                            | "voraussichtlich"
+                            | "wohl"
+                            | "sollen"
+                            | "werden"
+                    )
+            })
+        {
+            return None;
+        }
+        let text = crate::live::normalized_title(&s.text);
+        let opening = text.split('.').next()?;
+        let expiry = words
+            .windows(3)
+            .any(|w| w == ["ende", "des", "tankrabatts"])
+            || words.windows(2).any(|w| w == ["tankrabatt", "vorbei"])
+            || opening.contains("ist der tankrabatt geschichte");
+        if !expiry
+            || !(opening.contains("seit mitternacht")
+                || opening.contains("nach mitternacht")
+                || opening.contains("mit dem jahreswechsel"))
+        {
+            return None;
+        }
+        let report = format!("{title} {text}");
+        if report.contains('?')
+            || event.claims.iter().any(|c| c.kind == "correction")
+            || event.places.iter().any(|p| p != "DE")
+            || report.split(|c: char| !c.is_alphabetic()).any(|w| {
+                crate::live::places::word(w).is_some_and(|p| p != "germany")
+                    || matches!(
+                        w,
+                        "nicht"
+                            | "kein"
+                            | "keine"
+                            | "dementi"
+                            | "korrektur"
+                            | "richtigstellung"
+                            | "berichtigung"
+                            | "korrigiert"
+                            | "erratum"
+                            | "falschmeldung"
+                            | "prognose"
+                            | "vor"
+                            | "falls"
+                            | "droht"
+                            | "wurden"
+                            | "konnten"
+                            | "morgen"
+                            | "gestern"
+                            | "fallen"
+                            | "sinken"
+                    )
+            })
+        {
+            return None;
+        }
+        // Only accept an explicit delta. Don't interpret a price level,
+        // decimal fraction, or another figure as a comparable change.
+        let mut cents = None;
+        let words = report
+            .split_whitespace()
+            .map(|w| w.trim_end_matches(['.', ',', ':']))
+            .collect::<Vec<_>>();
+        for (i, w) in words.iter().enumerate() {
+            if *w == "cent" {
+                if cents.is_some() {
+                    return None;
+                }
+                let (low, high) = match &words[..i] {
+                    [.., "um", lo, "bis", hi] => (lo.parse().ok()?, hi.parse().ok()?),
+                    [.., "um", "rund", n] | [.., "um", n] => {
+                        let amount = n.parse().ok()?;
+                        (amount, amount)
+                    }
+                    _ => return None,
+                };
+                if low == 0 || low > high {
+                    return None;
+                }
+                cents = Some((low, high));
+            } else if w.chars().any(|c| c.is_ascii_digit())
+                && !w
+                    .strip_suffix("-uhr-regel")
+                    .is_some_and(|hour| hour.parse::<u8>().is_ok_and(|h| h < 24))
+                && !matches!(&words[i + 1..], ["cent", ..] | ["bis", _, "cent", ..])
+            {
+                return None;
+            }
+        }
+        Some(Self { cents })
+    }
+
+    pub(super) fn compatible(&self, other: &Self) -> bool {
+        match (self.cents, other.cents) {
+            (Some((a, b)), Some((x, y))) => a <= y && x <= b,
+            _ => true,
+        }
+    }
 }

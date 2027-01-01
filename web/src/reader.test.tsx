@@ -47,6 +47,20 @@ const idle = {
   api: async () => { throw new Error("unexpected request"); },
 };
 
+it("shows web choice and cost before starting a reading and keeps timing in options", () => {
+  const html = renderToStaticMarkup(
+    <Ask {...idle} lang="it" t={translate("it")} event={story} sources={[source]} managed jump={() => {}} />
+  );
+  const action = html.indexOf('class="read-article"');
+  const options = html.indexOf('<details class="explore"');
+  expect(action).toBeGreaterThan(0);
+  expect(html.slice(0, action)).toContain('class="research-switch"');
+  expect(html.slice(0, action)).toContain("1 richiesta IA");
+  expect(html.slice(action, options)).toContain("Approfondisci");
+  expect(html.indexOf("45 secondi")).toBeGreaterThan(options);
+  expect(html.slice(options, html.indexOf("</details>", options))).toContain("45 secondi");
+});
+
 it("keeps labels and citation IDs local when two research panels share a story", () => {
   const html = renderToStaticMarkup(<>
     {["one-", "two-"].map(prefix => (

@@ -436,11 +436,15 @@ private fun ReadingStep(next: Story?, advance: (String) -> Unit, finish: (() -> 
     if (next == null && finish == null) return
     if (focused) {
         val copy = EditionLabels(LocalReaderResources.current.configuration.locales[0].language)
-        Button({ if (next != null) advance(next.id) else finish?.invoke() },
-            Modifier.fillMaxWidth().padding(vertical = 12.dp).heightIn(min = 48.dp)) {
+        HorizontalDivider(Modifier.padding(top = 12.dp))
+        TextButton({ if (next != null) advance(next.id) else finish?.invoke() },
+            Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = MaterialTheme.shapes.small,
+            contentPadding = PaddingValues(vertical = 12.dp)) {
             Text(if (next == null) copy("finishEdition") + " ✓" else
-                tr(R.string.next_story) + " · " + (next.insight?.edition?.section?.takeIf { it.isNotBlank() } ?: next.topic) + " →")
+                tr(R.string.next_story) + " · " + (next.insight?.edition?.section?.takeIf { it.isNotBlank() } ?: next.topic) + " →",
+                style = MaterialTheme.typography.titleMedium)
         }
+        HorizontalDivider()
         return
     }
     Surface(onClick = { if (next != null) advance(next.id) else finish?.invoke() }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),

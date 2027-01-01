@@ -191,6 +191,11 @@ class ComparisonReaderTest {
             tap(lead.title)
             awaitText("Explore further")
             awaitText("Length and sources")
+            awaitText("Search the web")
+            fun searchSwitch() = generateSequence(find("Search the web")) { it.parent }.firstOrNull { it.isCheckable }
+            await("visible web search choice") { searchSwitch()?.isChecked == true }
+            tap("Search the web")
+            await("web search disabled") { searchSwitch()?.isChecked == false }
             tap("Unrated")
             awaitText("Source reports · 1")
             assertNull(find("Source reports · 2"))
@@ -205,6 +210,8 @@ class ComparisonReaderTest {
             awaitText("Explore further")
             tap("Ask a question")
             awaitText("Search the web")
+            assertEquals(1, nodes().count { it.text?.toString() == "Search the web" })
+            assertEquals(false, searchSwitch()?.isChecked)
         }
     }
 

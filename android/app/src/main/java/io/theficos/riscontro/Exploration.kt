@@ -166,13 +166,15 @@ internal fun Exploration(
         }
         val label = tr(if (story.id.startsWith("research-")) R.string.one_details else R.string.deep_explore)
         if (answer == null) {
-            OutlinedButton({
+            if (sourcesInHeader && !found && !composing) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
+            Button({
                 begin()
                 val choice = ArticleRequest(if (depth == "flash") "brief" else "news", depth,
                     sources = eligible.map { it.id }.takeIf { skipped.isNotEmpty() }, quick = quick && fastAvailable)
                 send(label + " · " + depths.getValue(depth), choice, web)
-            }, Modifier.fillMaxWidth().heightIn(min = 50.dp), enabled = enabled && eligible.isNotEmpty()) {
-                Text(label + " · " + tr(R.string.one_cost))
+            }, Modifier.fillMaxWidth().heightIn(min = 50.dp), enabled = enabled && eligible.isNotEmpty(),
+                shape = MaterialTheme.shapes.medium) {
+                Text(label + " · " + tr(R.string.one_cost), style = MaterialTheme.typography.titleMedium)
             }
         }
         val preparing = busy && waiting
@@ -201,7 +203,7 @@ internal fun Exploration(
             }
             if (eligible.isEmpty()) Text(tr(R.string.studio_one))
             if (expanded) {
-                if (!found) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
+                if (!found && !sourcesInHeader) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
                 if (fastAvailable) SettingSwitch(tr(R.string.quick_reading), quick, !busy) { quick = it }
                 Text(tr(R.string.one_why), style = MaterialTheme.typography.bodyMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -294,7 +296,7 @@ internal fun Exploration(
             supportingText = if (draft.isBlank()) null else ({ QuestionCounter(draft) }),
             label = { Text(tr(if (answer == null) R.string.one_ask else R.string.ask)) })
         if (composing) {
-            if (found || answer != null || !expanded) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
+            if (found || answer != null || sourcesInHeader || !expanded) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
             val prompt = tr(if (answer == null) R.string.deep_impact else R.string.deep_gaps)
             if (draft.isBlank()) TextButton({ suggest(prompt) }, enabled = !busy) { Text(prompt) }
             if (parked.isNotBlank()) TextButton({

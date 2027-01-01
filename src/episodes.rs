@@ -402,6 +402,12 @@ fn shared_trial_detail(
     !shared.is_empty()
 }
 
+// Even when too few reports survive filtering to build a timeline, a
+// headline about an ongoing incident can describe a different development.
+pub(crate) fn episode_candidate(s: &Source) -> bool {
+    classify(s).is_some()
+}
+
 fn classify(s: &Source) -> Option<Match> {
     if !crate::research::searchable(s) || s.retrospective || s.clipped_title {
         return None;

@@ -150,8 +150,10 @@ internal fun Discovery(reader: Reader, screen: Screen, post: Source? = null, sto
                         val enabled = !loading && !screen.busy
                         val match = state.result
                         if (match == null && !secondary) {
-                            OutlinedButton({ search(story.id, oneTap) }, Modifier.weight(1f), enabled = enabled) {
-                                Text(title + " · " + tr(if (oneTap) R.string.one_cost else R.string.one_online))
+                            Button({ search(story.id, oneTap) }, Modifier.weight(1f).heightIn(min = 50.dp),
+                                shape = MaterialTheme.shapes.medium, enabled = enabled) {
+                                Text(title + " · " + tr(if (oneTap) R.string.one_cost else R.string.one_online),
+                                    style = MaterialTheme.typography.titleMedium)
                             }
                         } else {
                             TextButton({ if (match == null) search(story.id) else state.requested = !state.requested },

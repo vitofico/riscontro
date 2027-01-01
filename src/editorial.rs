@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod labels;
 mod rates;
-use rates::{RateChange, rate_change};
+use rates::{PumpRise, RateChange, rate_change};
 mod writing;
 pub(crate) use writing::Reading;
 mod replay;
@@ -445,6 +445,7 @@ struct Headline<'a> {
     topics: Terms,
     storm: Option<String>,
     rate: Option<RateChange>,
+    pump_rise: Option<PumpRise>,
 }
 
 // Named weather systems can have different consequences and numbers in
@@ -511,6 +512,7 @@ impl<'a> Headline<'a> {
         Self {
             storm: named_storm(event),
             rate: rate_change(event),
+            pump_rise: PumpRise::reported(event),
             topics: topics(event, &words),
             words,
             time: published(event),
@@ -529,6 +531,13 @@ fn duplicate(a: &Headline, b: &Headline, rare: &Terms) -> bool {
     let common = x.intersection(y).count();
     match (&a.rate, &b.rate) {
         (Some(left), Some(right)) => return left.matches(right),
+        (Some(_), None) | (None, Some(_)) => return false,
+        (None, None) => {}
+    }
+    match (&a.pump_rise, &b.pump_rise) {
+        (Some(left), Some(right)) => {
+            return nearby_reports(a.event, b.event) && left.compatible(right);
+        }
         (Some(_), None) | (None, Some(_)) => return false,
         (None, None) => {}
     }
@@ -667,6 +676,7 @@ fn groups<'a>(rows: &'a [Headline<'a>]) -> Vec<Vec<&'a Headline<'a>>> {
     let mut episodes = BTreeMap::new();
     let mut storms = BTreeMap::new();
     let mut rates = BTreeMap::new();
+    let mut pump_rises = BTreeSet::new();
     let mut index: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
     for row in rows {
         let id = if let Some(p) = &row.event.episode {
@@ -681,12 +691,13 @@ fn groups<'a>(rows: &'a [Headline<'a>]) -> Vec<Vec<&'a Headline<'a>>> {
                 .flatten()
                 .copied()
                 .collect();
-            // The product may be too common to count as a rare term.
-            // Consider exact rate keys as well, then check every member.
+            // A product may be common or named only in the opening.
+            // Index its change separately and still check every member.
             let matches = row
                 .rate
                 .as_ref()
-                .map(|rate| rates.entry(rate.key()).or_insert_with(BTreeSet::new));
+                .map(|rate| rates.entry(rate.key()).or_insert_with(BTreeSet::new))
+                .or_else(|| row.pump_rise.as_ref().map(|_| &mut pump_rises));
             if let Some(ids) = &matches {
                 possible.extend(ids.iter().copied());
             }
