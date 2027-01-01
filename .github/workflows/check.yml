@@ -47,7 +47,7 @@ jobs:
         run: |
           ./node_modules/.bin/playwright install --with-deps webkit
           RISCONTRO_WEBKIT=1 node smoke-a11y.mjs
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: suite-results
@@ -124,7 +124,7 @@ jobs:
           image="${{ steps.registry.outputs.image }}@${{ steps.package.outputs.digest }}"
           docker run --rm --entrypoint cat "$image" /usr/local/bin/riscontro | sha256sum | cut -d" " -f1 > executable.sha256
           cut -d" " -f1 debug-symbols/binary.sha256 | diff -u executable.sha256 -
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: symbols-${{ github.sha }}
           path: debug-symbols/
@@ -132,7 +132,7 @@ jobs:
       - run: echo "Published digest ${{ steps.package.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
       - name: Record verified release dependencies
         run: python3 .github/ci/manifest.py "${{ steps.registry.outputs.image }}@${{ steps.package.outputs.digest }}" "$GITHUB_SHA" > release.json
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-manifest
           path: release.json
