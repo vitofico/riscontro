@@ -3,7 +3,7 @@ import { eventReports, FolioMenu, FolioDate, FolioNav, FolioStory } from "./Foli
 import { QuietReader, QuietEntry, Questions } from "./QuietReader";
 import { readingPlan, finishPart, type ReadingPlan } from "./quiet";
 import { Explore } from "./Explore";
-import { pairLeads, topicIndex, topicMap, type MapSelection } from "./topicMap";
+import { editionTopic, pairLeads, topicIndex, topicMap, type MapSelection } from "./topicMap";
 import { EventGraph, PreviousDevelopment } from "./EventGraph";
 import { editionHeadline } from "./data";
 import { catchUp, briefSource, editorialStories, InsightLine, todayRows, TopicLinks } from "./Today";
@@ -433,8 +433,8 @@ function App({ access }: { access: Access }) {
   const graphIndex = useMemo(() => {
     if (scope !== "explore") return;
     const visible = profile.soften ? filtered.filter(s => !sensitive(s)) : filtered;
-    return topicIndex(visible, mapSelection.day, edition?.editorial);
-  }, [scope, filtered, profile.soften, mapSelection.day, edition?.editorial]);
+    return topicIndex(visible, undefined, edition?.editorial);
+  }, [scope, filtered, profile.soften, edition?.editorial]);
   const graph = useMemo(() => graphIndex && topicMap(graphIndex, mapSelection), [graphIndex, mapSelection]);
   const daily = useMemo(() =>
     scope === "briefing" ? timedBriefing(filtered, snapshot, minutes) : null,
@@ -2053,7 +2053,7 @@ function App({ access }: { access: Access }) {
               change={next => { setLimit(40); setMapSelection(next); }}
               watch={profile.watch} update={watch=>patch({watch,watchRules:cleanWatches(watch,profile.watchRules)})}
               open={choose} limit={limit} more={()=>setLimit(n=>n+40)}/>
-            {emptyResults}
+            {graph.topic!==editionTopic && emptyResults}
           </>
         ) : daily && !detail ? (
           <>

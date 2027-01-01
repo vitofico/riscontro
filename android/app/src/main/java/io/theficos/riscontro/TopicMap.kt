@@ -2,6 +2,8 @@ package io.theficos.riscontro
 
 import androidx.compose.runtime.saveable.listSaver
 import kotlinx.serialization.encodeToString
+import java.time.Instant
+import java.time.ZoneId
 
 internal data class MapSelection(
     val topic: String? = null, val from: String = "", val day: String = "", val page: Int = 0, val edge: String = ""
@@ -88,6 +90,27 @@ internal class PairedLeads(selected: List<Story>, editorial: EditorialEdition?, 
     fun partner(story: Story) = partners[story.id]
 }
 
+// Only compare original headlines from different outlets in the published
+// group. No episode, translation or shared tag can add a report here.
+private fun headlinePair(story: Story, members: List<String>, visible: Map<String, Story>): Pair<Source, Source>? {
+    fun usable(s: Source) = !s.social && !s.local_only && !s.context_only && !s.retrospective &&
+        !s.update_only && !s.clipped_title && s.lang.isNotBlank() && s.outlet.isNotBlank() &&
+        s.title.isNotBlank() && s.url.isNotBlank()
+    val first = story.sources.firstOrNull(::usable) ?: return null
+    val second = (listOf(story.id) + members).distinct().asSequence()
+        .flatMap { visible[it]?.sources.orEmpty() }
+        .firstOrNull { usable(it) && it.id != first.id && it.lang == first.lang &&
+            !it.outlet.trim().equals(first.outlet.trim(), ignoreCase = true) &&
+            !it.title.trim().equals(first.title.trim(), ignoreCase = true) } ?: return null
+    return first to second
+}
+
+// Match the adjacent local time, including publications either side of midnight.
+internal fun Story.archiveDay(zone: ZoneId = ZoneId.systemDefault()): String {
+    val time = developmentTime()
+    return if (time == Long.MIN_VALUE) date else Instant.ofEpochMilli(time).atZone(zone).toLocalDate().toString()
+}
+
 internal class TopicIndex(stories: List<Story>, requestedDay: String, plan: EditorialEdition? = null) {
     val days = stories.map { it.date }.filter(String::isNotBlank).distinct().sortedDescending()
     val day = requestedDay.takeIf { it in days }.orEmpty()
@@ -113,11 +136,15 @@ internal class TopicIndex(stories: List<Story>, requestedDay: String, plan: Edit
     fun pathSelection(page: Int) = if (connected) paths[Math.floorMod(page, paths.size)].selection(day)
         else MapSelection(EDITION_TOPIC, day = day)
     // Keep numbers tied to the published reading order as stories are read.
+    private val visible = entries.filter { it.story.date == editionDay }.associate { it.story.id to it.story }
     private val order = plan?.let {
-        val visible = entries.filter { it.story.date == editionDay }.associate { it.story.id to it.story }
         PairedLeads(it.items.mapNotNull { item -> visible[item.lead] }.distinctBy { story -> story.id }, it).visible
     }.orEmpty()
     val hasEdition = daily && order.isNotEmpty()
+    val comparisons = if (connected) emptyMap() else plan?.items.orEmpty().mapNotNull { item ->
+        val lead = visible[item.lead] ?: return@mapNotNull null
+        headlinePair(lead, item.members, visible)?.let { lead.id to it }
+    }.toMap()
     val positions = order.mapIndexed { i,story -> story.id to i+1 }.toMap()
     private val start = run {
         val linked = mutableMapOf<String, MutableSet<String>>()
@@ -129,7 +156,10 @@ internal class TopicIndex(stories: List<Story>, requestedDay: String, plan: Edit
     // Only the same report can establish an edge. Then count each event once.
     fun select(selection: MapSelection): TopicMap {
         if (hasEdition && (selection.topic == null || selection.topic == EDITION_TOPIC)) {
-            if (!connected) return TopicMap(EDITION_TOPIC, "", order, order.size, emptyList(), 0, 1)
+            if (!connected) {
+                val rows = order.filter { it.id in comparisons }
+                return TopicMap(EDITION_TOPIC, "", rows, rows.size, emptyList(), 0, 1)
+            }
             val page = paths.indexOfFirst { it.key == selection.edge }.coerceAtLeast(0)
             val path = paths[page]
             return TopicMap(EDITION_TOPIC, "", listOf(path.a, path.b), 2, emptyList(), page, paths.size, path)
@@ -152,6 +182,7 @@ internal class TopicIndex(stories: List<Story>, requestedDay: String, plan: Edit
         val pages = maxOf(1, (others.size + size - 1) / size)
         val page = selection.page % pages
         val visible = back + others.drop(page * size).take(size)
-        return TopicMap(topic, from, (peers[from] ?: all).values.toList(), all.size, visible, page, pages)
+        val rows = (peers[from] ?: all).values.toList()
+        return TopicMap(topic, from, rows, all.size, visible, page, pages)
     }
 }

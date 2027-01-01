@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Story } from "./data";
-import { editionTopic, pairLeads, topicIndex, topicMap } from "./topicMap";
+import { archiveDay, editionTopic, pairLeads, topicIndex, topicMap } from "./topicMap";
 
 function row(id:string, topic:string, tags:string[], event=id, date="2026-12-30"):Story {
   return {id,topic,tags,title:id,date,version:1,country:"IT",summary:"",sources:[],claims:[],timeline:[],
@@ -31,7 +31,7 @@ test("the edition map opens a single path and drops filtered or duplicate steps"
   expect(topicMap(old,{topic:editionTopic,edge:index.paths[0].key}).rows.map(s=>s.id)).toEqual(["b"]);
 });
 
-test("unconnected editions list only visible leads without section branches",()=>{
+test("unconnected editions avoid repeating the edition and retain the archive",()=>{
   const a = row("a","News",[]);
   a.insight = {impact:"other", check:{status:"",fact:"",checked_at:"",proofs:[]}, edition:{section:"Trade"}};
   const b = row("b","World",[]), c = row("c","World",[]);
@@ -43,8 +43,9 @@ test("unconnected editions list only visible leads without section branches",()=
   expect(start.topic).toBe(editionTopic);
   expect(start.nodes).toEqual([]);
   expect(start.path).toBeUndefined();
-  expect(start.rows).toEqual([a,b,c]);
-  expect(topicMap(index,{topic:editionTopic,from:"World"}).rows).toEqual([a,b,c]);
+  expect(start.rows).toEqual([]);
+  expect(index.order).toEqual([a,b,c]);
+  expect(topicMap(index,{topic:editionTopic,from:"World"}).rows).toEqual([]);
   expect(topicMap(index,{topic:"Markets"}).rows).toEqual([old]);
   expect(topicMap(topicIndex([a,old],old.date,plan),{}).rows).toEqual([old]);
   expect(topicMap(topicIndex([old],undefined,plan),{}).topic).toBe("Economy");
@@ -76,9 +77,9 @@ test("a related item cannot introduce a group member, another date or an absent 
   const [a,b,c]=["a","b","c"].map(id=>row(id,"Trade",[]));
   const plan={day:a.date,items:[{lead:"a",members:["a","b"],related:{from:"a",to:"b",topic:"Trade"}}],
     connections:[{from:"a",to:"c",topic:"Trade"}]};
-  expect(topicMap(topicIndex([a,b,c],undefined,plan),{}).rows).toEqual([a]);
+  expect(topicMap(topicIndex([a,b,c],undefined,plan),{}).rows).toEqual([]);
   plan.items[0].related.to="c";
-  expect(topicMap(topicIndex([a,b,{...c,date:"2026-12-29"}],undefined,plan),{}).rows).toEqual([a]);
+  expect(topicMap(topicIndex([a,b,{...c,date:"2026-12-29"}],undefined,plan),{}).rows).toEqual([]);
   expect(topicIndex([b,c],undefined,plan).paths).toHaveLength(0);
 });
 
@@ -112,4 +113,23 @@ test("date, translation, stale selections, pagination and sparse editions",()=>{
   expect(topicMap(old,{topic:"Energy",from:"Economy"}).from).toBe("");
   expect(topicMap(topicIndex([row("a","Science",[])]),{}).nodes[0].label).toBe("Science");
   expect(topicMap(topicIndex([]),{}).rows).toEqual([]);
+});
+
+test("an unlinked event compares two actual headlines and opens one lead",()=>{
+  const a=row("a","News",[]), b=row("b","News",[]), c=row("c","News",[]);
+  const report={id:"aa",title:"First title",url:"https://example.org/a",outlet:"Daily",origin:"Wire",lang:"en",date:a.date,text:"",social:false};
+  const late=new Date(2026,11,30,0,15);
+  expect(archiveDay({...a,date:"2026-12-29",sources:[{...report,date:"2026-12-29",published_at:late.toISOString()}]})).toBe("2026-12-30");
+  const other={...report,id:"bb",title:"Second title",url:"https://example.org/b",outlet:"Post"};
+  a.sources=[report]; b.sources=[other]; c.sources=[other];
+  const plan={day:a.date,items:[{lead:"a",members:["a","b"]}],connections:[]};
+  const index=topicIndex([c,b,a],undefined,plan);
+  expect(index.comparisons.get("a")).toEqual([report,other]);
+  expect(topicMap(index,{}).rows).toEqual([a]);
+  expect(topicIndex([c,a],undefined,plan).comparisons.size).toBe(0);
+  for (const flags of [{outlet:"DAILY"},{lang:"it"},{title:"first TITLE"},{context_only:true},{social:true},
+    {clipped_title:true},{update_only:true},{retrospective:true},{local_only:true},{url:""}]) {
+    expect(topicIndex([a,{...b,sources:[{...other,...flags}]}],undefined,plan).comparisons.size).toBe(0);
+  }
+  expect(topicMap(topicIndex([a,{...b,date:"2026-12-29"},c]),{topic:""}).rows.map(r=>r.date)).toEqual([a.date,a.date,"2026-12-29"]);
 });

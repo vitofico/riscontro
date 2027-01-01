@@ -2,7 +2,6 @@
     <string name="topic_explore">Erkunden</string>
     <string name="topic_map_title">Themen erkunden</string>
     <string name="topic_map_all">Alle Themen</string>
-    <string name="topic_map_dates">Alle Tage</string>
     <string name="topic_map_back">Zurück zu</string>
     <string name="topic_map_hint">Wähle ein Thema für gemeinsame Beiträge.</string>
     <string name="topic_map_start">Wähle ein Thema, um die Beiträge zu sehen.</string>

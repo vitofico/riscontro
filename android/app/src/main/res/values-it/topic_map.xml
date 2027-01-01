@@ -2,7 +2,6 @@
     <string name="topic_explore">Esplora</string>
     <string name="topic_map_title">Esplora gli argomenti</string>
     <string name="topic_map_all">Tutti gli argomenti</string>
-    <string name="topic_map_dates">Tutte le date</string>
     <string name="topic_map_back">Torna a</string>
     <string name="topic_map_hint">Scegli un argomento per leggere le notizie in comune.</string>
     <string name="topic_map_start">Scegli un argomento per leggere le notizie.</string>

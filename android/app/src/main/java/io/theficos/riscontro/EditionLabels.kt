@@ -17,6 +17,8 @@ private val editionLabels = mapOf(
     "mapLead" to listOf("Notizia","Story","Noticia","Article","Beitrag"),
     "mapPrevious" to listOf("Legame precedente","Previous connection","Conexión anterior","Lien précédent","Vorherige Verbindung"),
     "mapNext" to listOf("Legame successivo","Next connection","Conexión siguiente","Lien suivant","Nächste Verbindung"),
+    "compareHeadlines" to listOf("Titoli a confronto","Compare headlines","Compara titulares","Comparer les titres","Schlagzeilen vergleichen"),
+    "browseTopics" to listOf("Esplora per tema","Browse by topic","Explorar por tema","Explorer par thème","Nach Thema stöbern"),
     "mapNone" to listOf("Nessun collegamento diretto trovato in questa edizione.","No direct links found in this edition.","No se encontraron vínculos directos en esta edición.","Aucun lien direct trouvé dans cette édition.","Keine direkten Verbindungen in dieser Ausgabe gefunden."),
     "mapExtra" to listOf("Correlata","Related","Relacionada","À lire aussi","Zum Thema"),
     "openStory" to listOf("Apri la notizia", "Open story", "Abrir noticia", "Ouvrir l’article", "Artikel öffnen"),

@@ -3,7 +3,13 @@
 .map-header,.map-caption,.map-controls {display:flex;align-items:center;justify-content:space-between;gap:.45rem 1rem;flex-wrap:wrap}
 .map-header {border-bottom:1px solid var(--rule);padding-bottom:1rem}
 .map-header h1 {margin:0;font-size:clamp(1.9rem,4vw,2.7rem)}
-.map-header select {min-height:44px;max-width:100%;border:1px solid var(--field);border-radius:1.5rem;padding:0 .8rem;background:var(--paper);color:var(--ink);font:600 .9rem var(--body-face)}
+.map-day {font:600 .9rem/1.35 var(--body-face);color:var(--fade);font-variant-numeric:tabular-nums}
+.map-group>.map-day,.topic-map[data-daily=true] .map-header {
+  position:sticky;top:0;z-index:2;background:var(--paper);padding-block:.55rem
+}
+.map-group>.map-day {display:block}
+.map-group .map-story {scroll-margin-block-start:4rem}
+.topic-map[data-daily=true] .map-header h1 {font-size:clamp(1.35rem,5vw,2rem)}
 .map-columns {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(1.5rem,5vw,5rem);margin-top:1.4rem}
 .map-side>p {font:500 1rem/1.45 var(--body-face);color:var(--fade);margin:0 0 1rem}
 .map-field {
@@ -39,6 +45,10 @@
 .map-story small b {display:inline-block;margin-inline-end:.6rem;padding:.1rem .45rem;border-radius:.35rem;color:var(--green);background:var(--mint);font-variant-numeric:tabular-nums}
 .topic-map[data-daily=true] .map-columns {display:block}
 .map-unlinked {font:500 1rem/1.45 var(--body-face);color:var(--fade);margin:0 0 1rem}
+.map-coverage {display:grid;gap:1rem}
+.map-coverage small {color:var(--green);font:650 .94rem var(--body-face)}
+.map-coverage strong {display:block;font-size:calc(1.16rem * var(--reading-scale));line-height:1.28}
+.topic-map[data-daily=true] .map-results {max-width:48rem;margin-inline:auto}
 .map-pager {display:flex;align-items:center;gap:.8rem;font-variant-numeric:tabular-nums;font-weight:600}
 .map-pager button {width:44px;height:44px;border:1px solid var(--rule);border-radius:50%;color:var(--green)}
 .map-pager button:hover {background:var(--mint)}

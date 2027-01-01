@@ -601,8 +601,8 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     // On a phone an open article covers the list. Its place changes every few
     // seconds, so build the list only when it is on screen.
     var mapSelection by rememberSaveable(stateSaver = MapSelection.saver) { mutableStateOf(MapSelection()) }
-    val graphIndex = remember(tab, snapshot.edition, mapSelection.day) {
-        if (tab == Section.EXPLORE) TopicIndex(snapshot.edition.events, mapSelection.day, snapshot.edition.editorial) else null
+    val graphIndex = remember(tab, snapshot.edition) {
+        if (tab == Section.EXPLORE) TopicIndex(snapshot.edition.events, "", snapshot.edition.editorial) else null
     }
     val graph = remember(graphIndex, mapSelection) { graphIndex?.select(mapSelection) }
     val listed = remember(snapshot.edition, snapshot.archived, tab, digestIds, today, found, todayOrder, graph,
@@ -697,6 +697,11 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                     if (tab == Section.SAVED && stories.isNotEmpty())
                         SavedExport(stories, snapshot, reader, screen.busy) { trail = emptyList(); selected = it }
                     val sectionTitle = tr(tab.label)
+                    val mapGroups = remember(graph,stories) {
+                        if (graph == null) emptyMap() else stories.groupBy {
+                            if (graph.topic == EDITION_TOPIC) it.date else it.archiveDay()
+                        }
+                    }
                     val done = cover && page != null && !snapshot.profile.paused && stories.isNotEmpty() &&
                         page.finishedCount == stories.size
                     EditionList(list, sectionTitle, screen.busy, reader::refresh, tracking, modifier = Modifier.weight(1f),
@@ -714,13 +719,37 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                             }
                             return@EditionList
                         }
-                        if (graphIndex != null && graph != null && stories.isNotEmpty()) item {
-                            Explore(graphIndex, graph, reader, screen) { nextMap ->
-                                mapSelection = nextMap
-                                selected = null
-                                trail = emptyList()
-                                scope.launch { list.scrollToItem(0) }
+                        if (graphIndex != null && graph != null && (stories.isNotEmpty() || graph.topic == EDITION_TOPIC)) {
+                            item(key = "map-heading") {
+                                Explore(graphIndex, graph, reader, screen) { nextMap ->
+                                    mapSelection = nextMap
+                                    selected = null
+                                    trail = emptyList()
+                                    scope.launch { list.scrollToItem(0) }
+                                }
                             }
+                            for ((day, group) in mapGroups) {
+                                if (day.isNotBlank()) stickyHeader(key = "map-day-$day") { MapDay(day) }
+                                itemsIndexed(group, key = { _, story -> rowKey(story) }) { index, story ->
+                                    val position = if (graph.topic == EDITION_TOPIC) {
+                                        val labels = EditionLabels(snapshot.editionLanguage)
+                                        graphIndex.positions[story.id]?.let { labels("mapLead") + " " + it }
+                                            ?: labels("mapExtra")
+                                    } else null
+                                    val openEvent = {
+                                        graph.path?.let { mapSelection = it.selection() }
+                                        order = stories.map { it.id }
+                                        trail = emptyList()
+                                        selected = story.id
+                                    }
+                                    val pair = if (position != null) graphIndex.comparisons[story.id] else null
+                                    if (pair != null) MapCoverage(pair, openEvent)
+                                    else MapStory(story, position, connected = graph.path != null,
+                                        first = index == 0, last = index == group.lastIndex, open = openEvent)
+                                    if (index == 0) graph.path?.let { MapExplanation(it) }
+                                }
+                            }
+                            return@EditionList
                         }
                         if (tab == Section.UPDATES && stories.isNotEmpty()) item {
                             val time = stories.sumOf { it.cardSeconds() }
@@ -844,22 +873,6 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     trail = emptyList()
                                     selected = story.id
                                 },explore = {}) {}
-                                return@itemsIndexed
-                            }
-                            if (tab == Section.EXPLORE) {
-                                val position = if (graph?.topic == EDITION_TOPIC) {
-                                    val labels = EditionLabels(snapshot.editionLanguage)
-                                    graphIndex?.positions?.get(story.id)?.let { labels("mapLead") + " " + it }
-                                        ?: labels("mapExtra")
-                                } else null
-                                MapStory(story, position, connected = graph?.path != null,
-                                    first = index == 0, last = index == stories.lastIndex) {
-                                    graph?.path?.let { mapSelection = it.selection(mapSelection.day) }
-                                    order = stories.map { it.id }
-                                    trail = emptyList()
-                                    selected = story.id
-                                }
-                                if (index == 0) graph?.path?.let { MapExplanation(it) }
                                 return@itemsIndexed
                             }
                             val group = page?.coverage?.get(story.episode?.key)

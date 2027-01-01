@@ -71,7 +71,7 @@ class TopicMapTest {
         assertEquals("Winter storms", index.select(index.pathSelection(1)).path?.explanation)
         val stale = TopicIndex(listOf(a,b.copy(date = "2026-12-29")),"",plan)
         assertFalse(stale.connected)
-        assertEquals(listOf(a), stale.select(stale.pathSelection(1)).rows)
+        assertTrue(stale.select(stale.pathSelection(1)).rows.isEmpty())
     }
 
     @Test fun optionalPathsCannotPromoteMembersAndOldConnectionsDecodeWithoutExplanation() {
@@ -84,11 +84,11 @@ class TopicMapTest {
         ))
         val map = TopicIndex(stories,"",plan).select(MapSelection())
         assertNull(map.path)
-        assertEquals(listOf("a","c"), map.rows.map { it.id })
+        assertTrue(map.rows.isEmpty())
         assertTrue(map.nodes.isEmpty())
     }
 
-    @Test fun unconnectedEditionsShowOnlyVisibleLeadsWithoutSectionBranches() {
+    @Test fun unconnectedEditionsAvoidRepeatingTodayAndKeepTheArchive() {
         val a = row("a","News").copy(insight = Insight("other", FactCheck("",""), edition = EditionReading(section = "Trade")))
         val b = row("b","World")
         val c = row("c","World")
@@ -100,8 +100,9 @@ class TopicMapTest {
         assertEquals(EDITION_TOPIC, start.topic)
         assertTrue(start.nodes.isEmpty())
         assertNull(start.path)
-        assertEquals(listOf(a,b,c), start.rows)
-        assertEquals(listOf(a,b,c), index.select(MapSelection(EDITION_TOPIC,"World")).rows)
+        assertEquals(listOf("a","b","c"),index.positions.keys.toList())
+        assertTrue(start.rows.isEmpty())
+        assertTrue(index.select(MapSelection(EDITION_TOPIC,"World")).rows.isEmpty())
         assertEquals(listOf(old), index.select(MapSelection("Markets")).rows)
         assertEquals(listOf(old), TopicIndex(listOf(a,old),old.date,plan).select(MapSelection()).rows)
         assertEquals("Economy", TopicIndex(listOf(old),"",plan).select(MapSelection()).topic)
@@ -136,5 +137,28 @@ class TopicMapTest {
         assertEquals("", old.select(MapSelection("Energy","Economy")).from)
         assertEquals("Science", TopicIndex(listOf(row("a","Science")), "").select(MapSelection()).nodes.single().label)
         assertTrue(TopicIndex(emptyList(), "").select(MapSelection()).rows.isEmpty())
+    }
+
+    @Test fun compareOnlyPublishedMembersWithTwoDistinctVisibleHeadlines() {
+        val one = Source("aa","Daily","en","First title","2026-12-30",url="https://example.org/a")
+        val two = one.copy(id="bb",outlet="Post",title="Second title",url="https://example.org/b")
+        val a = row("a","News").copy(sources=listOf(one))
+        val late = a.copy(sources=listOf(one.copy(published_at="2026-12-30T23:15:00Z")))
+        assertEquals("2026-12-31",late.archiveDay(java.time.ZoneId.of("Europe/Rome")))
+        assertEquals("2026-12-30",late.archiveDay(java.time.ZoneId.of("UTC")))
+        val b = row("b","News").copy(sources=listOf(two))
+        val c = b.copy(id="c")
+        val plan = EditorialEdition(a.date,listOf(EditorialItem("a",listOf("a","b"))))
+        val index = TopicIndex(listOf(c,b,a),"",plan)
+        assertEquals(one to two,index.comparisons["a"])
+        assertEquals(listOf(a),index.select(MapSelection()).rows)
+        assertTrue(TopicIndex(listOf(c,a),"",plan).comparisons.isEmpty())
+        for (excluded in listOf(two.copy(outlet="DAILY"),two.copy(title="first TITLE"),two.copy(lang="it"),
+            two.copy(social=true),two.copy(local_only=true),two.copy(context_only=true),two.copy(update_only=true),
+            two.copy(retrospective=true),two.copy(clipped_title=true),two.copy(url=""))) {
+            assertTrue(TopicIndex(listOf(a,b.copy(sources=listOf(excluded))),"",plan).comparisons.isEmpty())
+        }
+        val archive = TopicIndex(listOf(a,b.copy(date="2026-12-29"),c),"").select(MapSelection(""))
+        assertEquals(listOf(a.date,a.date,"2026-12-29"),archive.rows.map { it.date })
     }
 }

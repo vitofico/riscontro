@@ -82,16 +82,24 @@ export async function checkExplore(browser, home) {
     await page.locator(".reading-bar .back").click();
     await page.locator(".map-story:focus").waitFor();
     assert.match(await page.locator("#map-results-title").innerText(), /Economy \+ Energy/);
-    await page.locator(".map-header select").selectOption(today);
+    assert.equal(await page.locator(".map-header select").count(),0);
     assert.equal(await stories.count(), 1);
     await page.getByRole("button", { name: "Back to Economy" }).click();
-    assert.equal(await stories.count(), 4);
+    assert.equal(await stories.count(), 5);
     await nodes.filter({ hasText: "Energy" }).click();
     await page.locator(".map-caption button").click();
     assert.equal(await stories.count(), 2);
-    await page.locator(".map-header select").selectOption(prior);
-    assert.equal(await stories.count(), 1);
-    assert.match(await stories.innerText(), /Water/);
+    await page.locator("#map-topic").selectOption("");
+    const days=page.locator(".map-day");
+    assert.deepEqual(await days.evaluateAll(rows=>rows.map(r=>r.dateTime)),[today,prior]);
+    assert.match(await page.locator(".map-group").last().innerText(),/Water/);
+    // Let the picker finish restoring keyboard focus before simulating a scroll.
+    await page.locator("#map-topic:focus").waitFor();
+    await page.setViewportSize({width:360,height:320});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await stories.nth(2).evaluate(row=>row.scrollIntoView({block:"start",behavior:"instant"}));
+    assert.ok(Math.abs((await days.first().boundingBox()).y)<1);
+    await page.setViewportSize({width:360,height:800});
     // The automatic edition opens its own visible connections. A detour
     // through related reading must preserve the pair and keyboard focus.
     edition.editorial = {
@@ -195,7 +203,7 @@ export async function checkExplore(browser, home) {
     assert.equal(await page.locator(".map-explanation").count(),0);
     assert.equal(await page.locator(".map-pager span").textContent(),"1 / 2");
     assert.deepEqual(await stories.evaluateAll(items => items.map(s => s.dataset.story)), ["report-0", "report-1"]);
-    assert.equal(await page.locator(".map-header select").inputValue(), today);
+    assert.equal(await page.locator(".map-day").getAttribute("datetime"), today);
     const next=page.getByRole("button",{name:"Next connection"});
     await next.press("Enter");
     await page.locator(".map-pager button:focus").waitFor();
@@ -226,14 +234,26 @@ export async function checkExplore(browser, home) {
     assert.match(await page.locator("#map-results-title").innerText(),/City budget/);
     await page.locator("#map-topic").selectOption("");
     assert.equal(await stories.count(),events.length);
-    // No edge leaves a simple edition list and access to the topic archive.
+    // With no link only events with comparable original titles remain.
     edition.editorial.connections=[];
     await page.goto(home);
     await page.locator("[data-section=explore]").click();
     await page.locator(".map-unlinked").waitFor();
     assert.equal(await page.locator(".map-node,.map-pager,.map-explanation").count(),0);
-    assert.deepEqual(await stories.evaluateAll(items=>items.map(s=>s.dataset.story)),["report-0","report-1","report-2"]);
-    await page.locator("#map-topic").selectOption("");
+    assert.deepEqual(await stories.evaluateAll(items=>items.map(s=>s.dataset.story)),["report-0"]);
+    assert.deepEqual(await stories.locator(".map-coverage small").allTextContents(),["City Times","Town Post"]);
+    const second = events[0].sources.pop();
+    await page.goto(home);
+    await page.locator("[data-section=explore]").click();
+    await page.locator(".map-unlinked").waitFor();
+    assert.equal(await stories.count(),0);
+    await page.getByRole("button",{name:"Browse by topic"}).press("Enter");
+    await page.locator("#map-topic").selectOption("@edition");
+    await page.locator("#collection-title:focus").waitFor();
+    await page.getByRole("button",{name:"Browse by topic"}).press("Enter");
+    await page.locator("#map-topic:focus").waitFor();
+    events[0].sources.push(second);
+    await page.locator("#map-topic:focus").waitFor();
     assert.equal(await stories.count(),events.length);
     // The second bridge shares a label with the first. Its endpoints,
     // explanation and return focus must survive the round trip.

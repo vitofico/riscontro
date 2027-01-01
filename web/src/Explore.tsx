@@ -1,11 +1,11 @@
 import { Fragment } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, Plus } from "lucide-react";
-import { editionHeadline, dateLabel, headlineTime, storyDate, type Language } from "./data";
+import { editionHeadline, dateLabel, headlineTime, type Language, type Story } from "./data";
 import { translate } from "./i18n";
 import { editionCopy } from "./editionCopy";
 import { watched, watchLimit, words } from "./watch";
 import { focusRegion } from "./navigation";
-import { editionTopic, type MapSelection, type topicIndex, type topicMap } from "./topicMap";
+import { archiveDay, editionTopic, type MapSelection, type topicIndex, type topicMap } from "./topicMap";
 import "./explore.css";
 
 type Model = ReturnType<typeof topicMap>;
@@ -15,9 +15,15 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
   open: (id: string) => void; limit: number; more: () => void;
 }) {
   const t = translate(lang), ux = editionCopy(lang);
-  const {labels, day, days, options} = index;
+  const {labels, options} = index;
   const {topic, from, rows, nodes, total, page, pages, path} = map;
   const daily = topic === editionTopic;
+  const groups = new Map<string,{story:Story; i:number}[]>();
+  rows.slice(0,limit).forEach((story,i)=>{
+    const day = daily ? story.date : archiveDay(story);
+    if (!groups.has(day)) groups.set(day,[]);
+    groups.get(day)!.push({story,i});
+  });
   const connected = index.paths.length > 0;
   const editionLabel = ux(connected ? "connections" : "inEdition");
   const name = daily ? editionLabel : labels.get(topic) ?? t("mapAll");
@@ -25,8 +31,9 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
   const full = !existing && watch.length >= watchLimit;
   const hint = !topic ? "mapStart" : nodes.length ? "mapHint" : "mapNone";
   function pick(key: string, previous?: string) {
-    change({topic:key, day, from:previous});
-    focusRegion("map-topic");
+    change({topic:key, from:previous});
+    const emptyEdition = key===editionTopic && !connected && !index.comparisons.size;
+    focusRegion(emptyEdition ? "collection-title" : "map-topic");
   }
   function branches(items: Model["nodes"], lower = false) {
     if (!items.length) return null;
@@ -46,7 +53,7 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
   }
   function step(delta: number) {
     const next = index.paths[(page + delta + pages) % pages];
-    change({topic, day, edge:next.key});
+    change({topic, edge:next.key});
   }
   const picker=(
     <label className="map-hub">
@@ -62,11 +69,7 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
   return <section className="topic-map" data-single={daily && pages===1} data-daily={daily} data-connected={daily && connected} aria-labelledby="collection-title">
     <div className="map-header">
       <h1 id="collection-title" tabIndex={-1}>{t(daily ? "explore" : "mapTitle")}</h1>
-      {days.length>1 && <select aria-label={t("mapDates")} value={daily && index.editionDay ? index.editionDay : day}
-        onChange={e=>change(daily ? {topic:"",day:e.target.value} : {topic,from,day:e.target.value})}>
-        <option value="">{t("mapDates")}</option>
-        {days.map(value=><option key={value} value={value}>{dateLabel(value,lang)}</option>)}
-      </select>}
+      {daily && index.editionDay && <time className="map-day" dateTime={index.editionDay}>{dateLabel(index.editionDay,lang)}</time>}
     </div>
     <div className="map-columns">
       {!daily && <div className="map-side">
@@ -82,7 +85,7 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
             {existing ? <Check size={17} aria-hidden="true"/> : <Plus size={17} aria-hidden="true"/>}
             {t(existing ? "mapUnwatch" : "mapWatch")}
           </button>}
-          {pages>1 && <button type="button" onClick={()=>change({topic,from,day,page:(page+1)%pages})}>
+          {pages>1 && <button type="button" onClick={()=>change({topic,from,page:(page+1)%pages})}>
             {t("mapMore")} · {page+1}/{pages} <ArrowRight size={16} aria-hidden="true"/>
           </button>}
         </div>
@@ -91,11 +94,11 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
       <section className="map-results" aria-labelledby="map-results-title">
         <div className="map-caption">
           <h2 id="map-results-title" aria-live="polite" aria-atomic="true">
-            {!path && <small>{t(from ? "mapBoth" : "mapStories")} · {rows.length}</small>}
-            {daily ? path?.topic : from ? labels.get(from)+" + "+name : name}
+            {!daily && <small>{t(from ? "mapBoth" : "mapStories")} · {rows.length}</small>}
+            {daily ? path?.topic ?? (rows.length ? ux("compareHeadlines") : ux("connections")) : from ? labels.get(from)+" + "+name : name}
             {path && pages>1 && <span className="visually-hidden"> {page+1} / {pages}</span>}
           </h2>
-          {daily && picker}
+          {daily && rows.length>0 && picker}
           {from && total > rows.length && <button type="button" onClick={()=>pick(topic)}>{t("mapShow")} · {total}</button>}
         </div>
         {daily && pages>1 && <div className="map-pager">
@@ -108,19 +111,30 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
           </button>
         </div>}
         {daily && !path && <p className="map-unlinked">{ux("noConnections")}</p>}
-        {rows.slice(0,limit).map((story,i)=><Fragment key={story.id}>
+        {daily && !rows.length && <button className="map-load" onClick={()=>pick("")}>{ux("browseTopics")} <ArrowRight size={17} aria-hidden="true"/></button>}
+        {[...groups].map(([date,items])=><div key={date} className="map-group">
+          {!daily && date && <time className="map-day" dateTime={date}>{dateLabel(date,lang)}</time>}
+          {items.map(({story,i})=>{
+          const pair = daily && !path ? index.comparisons.get(story.id) : undefined;
+          return <Fragment key={story.id}>
           {i===1 && path?.explanation && <p className="map-explanation">{path.explanation}</p>}
           <button type="button"
           className="map-story" data-story={story.id} data-end={i===rows.length-1}
           id={"map-story-"+i} onClick={()=>open(story.id)}>
-          <span>
+          {pair ? <span className="map-coverage">
+            {pair.map(source=><span key={source.id}>
+              <small>{source.outlet}</small>
+              <strong lang={source.lang}>{source.title}</strong>
+            </span>)}
+          </span> : <span>
             <small>{daily ? <><b>{index.positions.has(story.id) ? ux("mapLead")+" "+index.positions.get(story.id) : ux("mapExtra")}</b>
               {[story.sources[0]?.outlet,headlineTime(story,lang)].filter(Boolean).join(" · ")}</>
-              : [story.sources[0]?.outlet,storyDate(story,lang)].filter(Boolean).join(" · ")}</small>
+              : [story.sources[0]?.outlet,headlineTime(story,lang,date)].filter(Boolean).join(" · ")}</small>
             <strong lang={story.display_lang || story.sources[0]?.lang}>{editionHeadline(story)}</strong>
-          </span><ArrowRight size={18} aria-hidden="true"/>
+          </span>}<ArrowRight size={18} aria-hidden="true"/>
           </button>
-        </Fragment>)}
+        </Fragment>})}
+        </div>)}
         {limit<rows.length && <button className="map-load" onClick={()=>{more();focusRegion("map-story-"+limit)}}>{ux("more")}</button>}
       </section>
     </div>

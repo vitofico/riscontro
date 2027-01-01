@@ -118,19 +118,22 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            if (daily) picker()
-            else Text(tr(R.string.topic_map_title), Modifier.align(Alignment.CenterVertically).semantics { heading() },
+            if (daily && map.rows.isNotEmpty()) picker()
+            else Text(if (daily) labels("connections") else tr(R.string.topic_map_title), Modifier.align(Alignment.CenterVertically).semantics { heading() },
                 style = MaterialTheme.typography.headlineSmall)
-            if (index.days.size > 1) TopicPicker(tr(R.string.topic_map_dates),
-                if (daily) index.editionDay ?: index.day else index.day, listOf("") + index.days,
-                { if (it.isEmpty()) tr(R.string.topic_map_dates) else displayDay(it) }) {
-                change(if (daily) MapSelection("", day = it) else MapSelection(map.topic, map.from, day = it))
-            }
         }
         if (daily) {
+            if (map.rows.isEmpty()) index.editionDay?.let {
+                Text(displayDay(it), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+            }
             if (map.path == null) {
-                Text(labels("mapNone"), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium,
+                if (map.rows.isNotEmpty()) Text(labels("compareHeadlines"),
+                    Modifier.padding(top = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                Text(labels("mapNone"), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant)
+                if (map.rows.isEmpty()) TextButton({ change(MapSelection("", day = index.day)) }) {
+                    Text(labels("browseTopics") + " →")
+                }
             } else {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(map.path.topic, Modifier.weight(1f).semantics { heading() },
@@ -197,6 +200,14 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
 }
 
 @Composable
+internal fun MapDay(day: String) {
+    Surface(Modifier.fillMaxWidth(),color = MaterialTheme.colorScheme.surface) {
+        Text(displayDay(day), Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { heading() },
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
 internal fun MapExplanation(path: EditionPath) {
     if (path.explanation.isBlank()) return
     val rail = connectionColor()
@@ -205,6 +216,21 @@ internal fun MapExplanation(path: EditionPath) {
         drawLine(rail, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
     }.padding(start = 46.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+internal fun MapCoverage(pair: Pair<Source, Source>, open: () -> Unit) {
+    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            for (source in pair.toList()) Column {
+                Text(source.outlet, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                Text(source.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Text("→", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.primary)
+    }
 }
 
 @Composable
@@ -222,7 +248,7 @@ internal fun MapStory(story: Story, position: String?, connected: Boolean, first
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).then(link).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1f)) {
-            if (position == null) Text(listOfNotNull(story.sources.firstOrNull()?.outlet, displayDay(story.date)).joinToString(" · "),
+            if (position == null) Text(listOfNotNull(story.sources.firstOrNull()?.outlet, story.headlineTime(story.archiveDay())).joinToString(" · "),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
             else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.small) {

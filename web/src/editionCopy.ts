@@ -5,6 +5,8 @@ const labels = {
   connections:["Connections","Legami","Conexiones","Liens","Verbindungen"],
   previousConnection: ["Previous connection","Legame precedente","Conexión anterior","Lien précédent","Vorherige Verbindung"],
   nextConnection: ["Next connection","Legame successivo","Siguiente conexión","Lien suivant","Nächste Verbindung"],
+  compareHeadlines: ["Compare headlines","Titoli a confronto","Compara titulares","Comparer les titres","Schlagzeilen vergleichen"],
+  browseTopics: ["Browse by topic","Esplora per tema","Explorar por tema","Explorer par thème","Nach Thema stöbern"],
   noConnections: ["No direct links found in this edition.","Nessun collegamento diretto trovato in questa edizione.","No se encontraron vínculos directos en esta edición.","Aucun lien direct trouvé dans cette édition.","Keine direkten Verbindungen in dieser Ausgabe gefunden."],
   morning: ["Morning edition","Edizione del mattino","Edición matinal","Édition du matin","Morgenausgabe"],
   afternoon: ["Afternoon edition","Edizione del pomeriggio","Edición de tarde","Édition de l’après-midi","Nachmittagsausgabe"],

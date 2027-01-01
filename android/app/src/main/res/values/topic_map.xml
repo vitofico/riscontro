@@ -2,7 +2,6 @@
     <string name="topic_explore">Explore</string>
     <string name="topic_map_title">Explore topics</string>
     <string name="topic_map_all">All topics</string>
-    <string name="topic_map_dates">All dates</string>
     <string name="topic_map_back">Back to</string>
     <string name="topic_map_hint">Choose a topic to read shared stories.</string>
     <string name="topic_map_start">Choose a topic to see its stories.</string>

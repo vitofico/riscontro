@@ -3,7 +3,6 @@ const copy = {
   explore: ["Esplora", "Explore", "Explorar", "Explorer", "Erkunden"],
   mapTitle: ["Esplora gli argomenti", "Explore topics", "Explora los temas", "Explorer les sujets", "Themen erkunden"],
   mapAll: ["Tutti gli argomenti", "All topics", "Todos los temas", "Tous les sujets", "Alle Themen"],
-  mapDates: ["Tutte le date", "All dates", "Todas las fechas", "Toutes les dates", "Alle Tage"],
   mapBack: ["Torna a", "Back to", "Volver a", "Retour à", "Zurück zu"],
   mapHint: ["Scegli un argomento per leggere le notizie in comune.", "Choose a topic to read shared stories.", "Elige un tema para ver las noticias en común.", "Choisissez un sujet pour voir les articles en commun.", "Wähle ein Thema für gemeinsame Beiträge."],
   mapStart: ["Scegli un argomento per leggere le notizie.", "Choose a topic to see its stories.", "Elige un tema para ver sus noticias.", "Choisissez un sujet pour voir ses articles.", "Wähle ein Thema, um die Beiträge zu sehen."],

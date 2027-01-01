@@ -1,4 +1,4 @@
-import { developmentTime, type EditorialEdition, type Story } from "./data";
+import { calendarDay, developmentTime, type Article, type EditorialEdition, type Story } from "./data";
 
 const byKey = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
@@ -52,6 +52,33 @@ export function pairLeads(rows: Story[], index: EditorialEdition, read: (s:Story
   return {ordered,pairs};
 }
 
+// Only compare original headlines inside a published group. A shared topic,
+// an episode or a translated summary is insufficient to identify two reports.
+function headlinePairs(order:Story[], visible:Map<string,Story>, plan?:EditorialEdition) {
+  const pairs = new Map<string,[Article,Article]>();
+  for (const story of order) {
+    const members = plan?.items.find(i=>i.lead===story.id)?.members ?? [];
+    const originals = [story.id,...members.filter(id=>id!==story.id)]
+      .flatMap(id=>visible.get(id)?.sources ?? [])
+      .filter(s=>!s.social && !s.local_only && !s.context_only && !s.retrospective && !s.update_only &&
+        !s.clipped_title && s.lang && s.outlet.trim() && s.title.trim() && s.url.trim());
+    const first = originals[0];
+    if (!first || !story.sources.includes(first)) continue;
+    const second = originals.find(s=>s.id!==first.id && s.lang===first.lang &&
+      s.outlet.trim().toLowerCase()!==first.outlet.trim().toLowerCase() &&
+      s.title.trim().toLowerCase()!==first.title.trim().toLowerCase());
+    if (second) pairs.set(story.id,[first,second]);
+  }
+  return pairs;
+}
+
+// Archive rows already follow developmentTime. Display the local day of
+// the same lead that supplies the adjacent time, including around midnight.
+export function archiveDay(story: Story) {
+  const time = developmentTime(story);
+  return Number.isFinite(time) ? calendarDay(time) : story.date;
+}
+
 // Each edge needs a single visible story carrying both labels. Grouping by
 // event happens afterwards so two unrelated reports cannot invent an edge.
 export function topicIndex(stories: Story[], requestedDay?: string, plan?: EditorialEdition) {
@@ -94,7 +121,8 @@ export function topicIndex(stories: Story[], requestedDay?: string, plan?: Edito
   const leads = plan?.items.flatMap(({lead})=>visible.get(lead) ?? []) ?? [];
   const order = plan ? pairLeads(leads,plan,()=>false).ordered : [];
   const positions = new Map(order.map((story,i)=>[story.id,i+1]));
-  return {entries, labels, options, start, days, day, paths, order, positions, editionDay:plan?.day};
+  const comparisons = headlinePairs(paths.length ? [] : order,visible,plan);
+  return {entries, labels, options, start, days, day, paths, order, positions, comparisons, editionDay:plan?.day};
 }
 
 export function topicMap(index: ReturnType<typeof topicIndex>, selection: MapSelection) {
@@ -102,7 +130,7 @@ export function topicMap(index: ReturnType<typeof topicIndex>, selection: MapSel
   if (order.length && (selection.topic == null || selection.topic === editionTopic)) {
     const page = Math.max(0,paths.findIndex(path=>path.key===selection.edge));
     const path = paths[page];
-    const rows = path ? [path.a,path.b] : order;
+    const rows = path ? [path.a,path.b] : order.filter(s=>index.comparisons.has(s.id));
     return {topic:editionTopic, from:"", rows, total:rows.length, pages:paths.length, page, nodes:[], path};
   }
   const topic = selection.topic === "" || labels.has(selection.topic ?? "") ? selection.topic! : index.start;

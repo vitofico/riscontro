@@ -24,7 +24,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val byline: String = "", val social: Boolean = false, val local_only: Boolean = false,
     val lookup_terms: List<String> = emptyList(),
     val joint_agencies: List<String> = emptyList(), val update_only: Boolean = false, val retrospective: Boolean = false, val occurrence_date: String = "",
-    val context_only: Boolean = false
+    val context_only: Boolean = false, val clipped_title: Boolean = false
 ) {
     val credit get() = joint_agencies.joinToString(" · ").ifBlank { origin }
     val aiEligible get() = !local_only && !social && (title.isNotBlank() || text.isNotBlank())

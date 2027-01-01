@@ -2,7 +2,6 @@
     <string name="topic_explore">Explorer</string>
     <string name="topic_map_title">Explorer les sujets</string>
     <string name="topic_map_all">Tous les sujets</string>
-    <string name="topic_map_dates">Toutes les dates</string>
     <string name="topic_map_back">Retour à</string>
     <string name="topic_map_hint">Choisissez un sujet pour voir les articles en commun.</string>
     <string name="topic_map_start">Choisissez un sujet pour voir ses articles.</string>
