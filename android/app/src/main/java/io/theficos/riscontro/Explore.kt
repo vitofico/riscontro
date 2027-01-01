@@ -99,6 +99,32 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
     val all = tr(R.string.topic_map_all)
     val daily = map.topic == EDITION_TOPIC
     val labels = EditionLabels(screen.snapshot.editionLanguage)
+    if (map.topic == EVENT_TOPIC && index.roots.isNotEmpty()) {
+        val root = index.roots[map.page]
+        val titles = remember(index) { index.roots.associate { it.key to it.lead.editionHeadline } }
+        fun select(key: String) = change(MapSelection(EVENT_TOPIC, edge = key))
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Text(labels("eventMap"), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+            FlowRow {
+                if (index.hasEdition) TextButton({ change(MapSelection(EDITION_TOPIC)) }) { Text(labels("connections")) }
+                TextButton({ change(MapSelection(index.start)) }) { Text(labels("browseTopics")) }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    TopicPicker(labels("eventMap"), root.key, titles.keys.toList(), {
+                        if (it == root.key) labels("eventOne").replaceFirstChar { it.uppercase() } + " · ${map.page+1} / ${map.pages}" else titles.getValue(it)
+                    }, change = ::select)
+                }
+                if (map.pages > 1) for (delta in listOf(-1,1)) {
+                    IconButton({ select(index.roots[Math.floorMod(map.page + delta, map.pages)].key) },
+                        Modifier.semantics { contentDescription = labels(if (delta < 0) "prevEvent" else "nextEvent") }) {
+                        Text(if (delta < 0) "←" else "→", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
+                    }
+                }
+            }
+        }
+        return
+    }
     val editionLabel = labels(if (index.connected) "connections" else "inEdition")
     val name = if (daily) editionLabel else index.labels[map.topic] ?: all
     val watches = screen.snapshot.profile.watch
@@ -118,6 +144,7 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            if (index.roots.isNotEmpty()) TextButton({ change(MapSelection(EVENT_TOPIC)) }) { Text(labels("eventMap")) }
             if (daily && map.rows.isNotEmpty()) picker()
             else Text(if (daily) labels("connections") else tr(R.string.topic_map_title), Modifier.align(Alignment.CenterVertically).semantics { heading() },
                 style = MaterialTheme.typography.headlineSmall)

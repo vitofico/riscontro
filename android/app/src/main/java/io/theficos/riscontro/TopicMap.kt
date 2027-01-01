@@ -6,13 +6,15 @@ import java.time.Instant
 import java.time.ZoneId
 
 internal data class MapSelection(
-    val topic: String? = null, val from: String = "", val day: String = "", val page: Int = 0, val edge: String = ""
+    val topic: String? = null, val from: String = "", val day: String = "", val page: Int = 0, val edge: String = "",
+    val trail: List<String> = emptyList(), val inspect: String = "", val archive: Boolean = false, val evidenceOpen: Boolean = false
 ) {
     companion object {
         val saver = listSaver<MapSelection, Any>(
-            save = { listOf(it.topic.orEmpty(), it.from, it.day, it.page, it.topic == null, it.edge) },
+            save = { listOf(it.topic.orEmpty(), it.from, it.day, it.page, it.topic == null, it.edge, it.inspect, it.archive, it.evidenceOpen) + it.trail },
             restore = { MapSelection(if (it[4] == true) null else it[0] as String, it[1] as String, it[2] as String,
-                it[3] as Int, it.getOrNull(5) as? String ?: "") }
+                it[3] as Int, it.getOrNull(5) as? String ?: "", it.drop(8).filterIsInstance<String>(),
+                it.getOrNull(6) as? String ?: "", it.getOrNull(7) == true, it.getOrNull(8) == true) }
         )
     }
 }
@@ -21,10 +23,12 @@ internal data class TopicNode(val key: String, val label: String, val count: Int
 internal data class TopicMap(val topic: String, val from: String, val rows: List<Story>, val total: Int,
     val nodes: List<TopicNode>, val page: Int, val pages: Int, val path: EditionPath? = null)
 
+internal const val EVENT_TOPIC = "@events"
+internal data class EventRoot(val key: String, val lead: Story, val members: List<Story>)
 internal const val EDITION_TOPIC = "@edition"
 
 internal data class EditionPath(val a: Story, val b: Story, val topic: String, val explanation: String,
-    val continuation: EditionPath? = null) {
+    val continuation: EditionPath? = null, val fromSource: String = "", val toSource: String = "") {
     // The cover can display the endpoints in reverse reading order.
     val key = json.encodeToString(listOf(minOf(a.id, b.id), maxOf(a.id, b.id), topic))
     fun contains(id: String) = a.id == id || b.id == id
@@ -47,7 +51,8 @@ private fun editionTrails(stories: List<Story>, plan: EditorialEdition?): List<E
         if (!plan.day.isNullOrBlank() && (a.date != plan.day || b.date != plan.day)) return null
         if (a.id.isBlank() || b.id.isBlank() || a.id == b.id || edge.topic.isBlank() || b.id in a.timeline || a.id in b.timeline ||
             a.episode != null && a.episode.key == b.episode?.key) return null
-        return EditionPath(a, b, edge.topic.trim(), edge.explanation.trim())
+        return EditionPath(a, b, edge.topic.trim(), edge.explanation.trim(),
+            fromSource = edge.from_source, toSource = edge.to_source)
     }
     val paths = direct.mapNotNullTo(mutableListOf(), ::resolve)
     for (item in plan.items) {
@@ -161,7 +166,28 @@ internal class TopicIndex(stories: List<Story>, requestedDay: String, plan: Edit
         headlinePair(lead, item.members, visible)?.let { lead.id to it }
     }.toMap()
     val positions = order.mapIndexed { i,story -> story.id to i+1 }.toMap()
-    private val start = run {
+    // A topic match is never event membership. Use only visible entries,
+    // with an explicit episode taking precedence over editorial grouping.
+    private val grouped = run {
+        val owners = mutableMapOf<String,String>()
+        for (lead in order) {
+            val key = lead.episode?.key?.takeIf { it.isNotBlank() }?.let { "e:$it" } ?: "s:${lead.id}"
+            plan?.items?.firstOrNull { it.lead == lead.id }?.members?.forEach { owners[it] = key }
+        }
+        entries.filter { it.story.sources.any { s -> s.visibleReport() } }.groupBy {
+            if (it.story.episode?.key.isNullOrBlank()) owners[it.story.id] ?: it.event else it.event
+        }.map { (key, rows) ->
+            val members = rows.map { it.story }
+            val lead = members.firstOrNull { it.id in positions } ?: members.lastOrNull { it.episode?.rank == 2 } ?: members.first()
+            EventRoot(key, lead, members)
+        }.sortedBy { root ->
+            val multiple = root.members.size > 1 || root.lead.sources.count { it.visibleReport() } > 1
+            positions[root.lead.id] ?: (order.size + if (multiple) 1 else 2)
+        }
+    }
+    val network = eventNetwork(grouped, paths)
+    val roots = grouped.sortedByDescending { network.getValue(it.key).isNotEmpty() }
+    val start = run {
         val linked = mutableMapOf<String, MutableSet<String>>()
         for (entry in entries) if (entry.keys.size > 1) for (key in entry.keys)
             linked.getOrPut(key) { mutableSetOf() }.add(entry.event)
@@ -170,6 +196,11 @@ internal class TopicIndex(stories: List<Story>, requestedDay: String, plan: Edit
 
     // Only the same report can establish an edge. Then count each event once.
     fun select(selection: MapSelection): TopicMap {
+        if (selection.topic == EVENT_TOPIC && roots.isNotEmpty()) {
+            val page = roots.indexOfFirst { it.key == selection.edge }.coerceAtLeast(0)
+            val members = roots[page].members
+            return TopicMap(EVENT_TOPIC, "", members, members.size, emptyList(), page, roots.size)
+        }
         if (hasEdition && (selection.topic == null || selection.topic == EDITION_TOPIC)) {
             if (!connected) {
                 val rows = order.filter { it.id in comparisons }

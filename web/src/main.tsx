@@ -3,7 +3,7 @@ import { eventReports, FolioMenu, FolioDate, FolioNav, FolioStory } from "./Foli
 import { QuietReader, QuietEntry, Questions } from "./QuietReader";
 import { readingPlan, finishPart, type ReadingPlan } from "./quiet";
 import { Explore } from "./Explore";
-import { editionPaths, editionTopic, pairLeads, topicIndex, topicMap, type MapSelection } from "./topicMap";
+import { editionPaths, editionTopic, eventTopic, pairLeads, topicIndex, topicMap, type MapSelection } from "./topicMap";
 import { EventGraph, PreviousDevelopment, singleBackground } from "./EventGraph";
 import { editionHeadline } from "./data";
 import { catchUp, briefSource, editorialStories, InsightLine, todayRows, TopicLinks } from "./Today";
@@ -258,7 +258,7 @@ function App({ access }: { access: Access }) {
   }
   const topics = useMemo(() => topicLabels(events), [events]);
   const [scope, setScope] = useState<Scope>("all");
-  const [mapSelection, setMapSelection] = useState<MapSelection>({});
+  const [mapSelection, setMapSelection] = useState<MapSelection>({topic:eventTopic});
   const coverLink = useRef<{id:string; edge:string; top:number; key:number} | undefined>(undefined);
   const [query, setQuery] = useState("");
   const issues=diagnostics(query);
@@ -757,7 +757,7 @@ function App({ access }: { access: Access }) {
     requestAnimationFrame(() => {
       const cards = new Map<string, HTMLElement>();
       for (const node of document.querySelectorAll<HTMLElement>("[data-story]"))
-        cards.set(node.dataset.story!, node);
+        if (!node.closest(".network-archive") || !cards.has(node.dataset.story!)) cards.set(node.dataset.story!, node);
       // Reading a story can move it, or replace it with another report of its
       // event. Then continue at the nearest story of the list it came from.
       const { id = "", episode, order = [], question } = returnAnchor.current ?? {};
@@ -777,6 +777,8 @@ function App({ access }: { access: Access }) {
         (next && cards.get(next));
       const target = (history.state?.tools && document.querySelector<HTMLElement>("#edition-tools .edition-answer h2")) ||
         card || document.getElementById("collection-title");
+      const archive = target?.closest(".network-archive") as HTMLDetailsElement | null;
+      if (archive) archive.open=true;
       target?.focus({ preventScroll: true });
       target?.scrollIntoView({ block: "center" });
     });
@@ -1764,7 +1766,7 @@ function App({ access }: { access: Access }) {
               history.back();
               return;
             }
-            if(where==="explore") setMapSelection({});
+            if(where==="explore") setMapSelection({topic:eventTopic});
             switchScope(where);
             window.scrollTo(0,0);
           }}/>}

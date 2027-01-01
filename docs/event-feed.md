@@ -38,6 +38,14 @@ flowchart TD
 
 ## How to read the graph
 
+Open **Explore** to see a neighbourhood of events. The map starts with connected events when available. The picker and arrows also reach events with no supported connections. Select a neighbouring headline to move there. The same link stays selected in the opposite direction. **Back to** retraces the path. Drag horizontally to pan, then use the recenter control to return. Close the evidence panel with its close button or press Escape on the web. **More connections** and **Show more reports** reveal additional neighbours and articles.
+
+Select a solid line’s label to inspect its evidence. Editorial comparisons carry the original explanation and the two source IDs used to produce it. Timeline comparisons require reciprocal links, a matching reason and compatible directions. Their labels describe context, chronology or a reaction. Each side cites the report attached to that endpoint when the link was made. Neither kind establishes causation. Following two links does not create a third link between their endpoints.
+
+A missing or withdrawn citation removes the connection. For older editions without citation IDs, both endpoint stories must have exactly one report each. A shared tag, an unlabelled timeline entry or a search result alone cannot connect events.
+
+Dashed lines lead to articles from the selected event. Select one to see its original headline, publication date, outlet and credit. **All coverage** groups reports by development and reporting origin. The map uses only visible episode members and published editorial groups. A separate episode takes precedence over an editorial grouping. A report without a usable URL stays visible as text. Exploring the map uses the loaded edition and never starts research.
+
 Open **Event connections** in a sheet. The vertical line orders developments by time. A reprint keeps the time of the earliest visible report for its step. The labels identify the open step and the latest one when its time is distinct. New steps stay labelled throughout a visit while the reader catches up. Select a step to open it. Expand its branches to compare source headlines and original links. A branch describes attribution. It does not imply independent confirmation or causation. The same outlet can publish more than one report. Unknown origins stay separate without increasing the evidence assessment.
 
 The Rust matcher uses local headline concepts and optional existing vectors. Place, actor, number and stage disagreements can veto a match. Only a clear nearest multilingual candidate can use the additional semantic rule. Every member must agree. Direct, reciprocal follow-up and background links from specific event families can build a timeline. A related topic alone is insufficient. Report identities remain available for citations.
@@ -75,12 +83,12 @@ no connection inside the five can offer one optional related story from
 the same day. These paths are picked after ranking and never take a slot.
 Both clients resolve each link against visible events when the story opens.
 
-Explore opens the same paths as the edition, starting with a connection
+**Connections** in Explore opens the same paths as the edition, starting with a connection
 between leads when one exists. Select a topic to see its stories. The labels
 show each lead's position in the edition and distinguish extra reading. The
 centre picker opens the full topic map. A date or source filter that removes
-either endpoint removes the path. When no paths remain, Explore uses the full
-map. Neither route changes the order of the edition.
+either endpoint removes the path. When no paths remain, Connections shows available headline comparisons.
+**Browse by topic** opens the full topic map. Neither route changes the order of the edition.
 
 Two reports can appear side by side when their reported death tolls differ.
 This requires a shared hazard, matching names, distinct outlets, explicit

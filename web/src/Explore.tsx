@@ -5,7 +5,8 @@ import { translate } from "./i18n";
 import { editionCopy } from "./editionCopy";
 import { watched, watchLimit, words } from "./watch";
 import { focusRegion } from "./navigation";
-import { archiveDay, editionTopic, type MapSelection, type topicIndex, type topicMap } from "./topicMap";
+import { EventNetwork } from "./NetworkView";
+import { archiveDay, editionTopic, eventTopic, type MapSelection, type topicIndex, type topicMap } from "./topicMap";
 import "./explore.css";
 
 type Model = ReturnType<typeof topicMap>;
@@ -17,6 +18,33 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
   const t = translate(lang), ux = editionCopy(lang);
   const {labels, options} = index;
   const {topic, from, rows, nodes, total, page, pages, path} = map;
+  if (topic===eventTopic && index.roots.length) {
+    const root=index.roots[page];
+    const select=(edge:string)=>change({topic:eventTopic,edge});
+    return <section className="topic-map event-map" aria-labelledby="collection-title">
+      <div className="map-header">
+        <h1 id="collection-title" tabIndex={-1}>{ux("eventMap")}</h1>
+        <div className="map-controls">
+          {index.order.length>0 && <button onClick={()=>change({topic:editionTopic})}>{ux("connections")}</button>}
+          <button onClick={()=>change({topic:index.start})}>{ux("browseTopics")}</button>
+        </div>
+      </div>
+      <div className="event-switch">
+        <label className="map-hub">
+          <span aria-hidden="true">{ux("eventOne")} · {page+1} / {pages}</span>
+          <ChevronDown size={18} aria-hidden="true"/>
+          <select id="map-event" aria-label={ux("eventMap")} value={root.key} onChange={e=>select(e.target.value)}>
+            {index.roots.map(({lead,key})=><option key={key} value={key}>{editionHeadline(lead)}</option>)}
+          </select>
+        </label>
+        {pages>1 && <div className="map-pager">
+          <button aria-label={ux("prevEvent")} onClick={()=>select(index.roots[(page+pages-1)%pages].key)}><ArrowLeft aria-hidden="true"/></button>
+          <button aria-label={ux("nextEvent")} onClick={()=>select(index.roots[(page+1)%pages].key)}><ArrowRight aria-hidden="true"/></button>
+        </div>}
+      </div>
+      <EventNetwork key={root.key} root={root} roots={index.roots} links={index.network.get(root.key)!} trail={map.trail} picked={map.inspect} lang={lang} change={change} open={open}/>
+    </section>;
+  }
   const daily = topic === editionTopic;
   const groups = new Map<string,{story:Story; i:number}[]>();
   rows.slice(0,limit).forEach((story,i)=>{
@@ -69,6 +97,7 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
   return <section className="topic-map" data-single={daily && pages===1} data-daily={daily} data-connected={daily && connected} aria-labelledby="collection-title">
     <div className="map-header">
       <h1 id="collection-title" tabIndex={-1}>{t(daily ? "explore" : "mapTitle")}</h1>
+      {index.roots.length>0 && <button className="map-load" onClick={()=>change({topic:eventTopic})}>{ux("eventMap")}</button>}
       {daily && index.editionDay && <time className="map-day" dateTime={index.editionDay}>{dateLabel(index.editionDay,lang)}</time>}
     </div>
     <div className="map-columns">

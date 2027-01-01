@@ -600,7 +600,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     }
     // On a phone an open article covers the list. Its place changes every few
     // seconds, so build the list only when it is on screen.
-    var mapSelection by rememberSaveable(stateSaver = MapSelection.saver) { mutableStateOf(MapSelection()) }
+    var mapSelection by rememberSaveable(stateSaver = MapSelection.saver) { mutableStateOf(MapSelection(EVENT_TOPIC)) }
     val graphIndex = remember(tab, snapshot.edition) {
         if (tab == Section.EXPLORE) TopicIndex(snapshot.edition.events, "", snapshot.edition.editorial) else null
     }
@@ -700,7 +700,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                         SavedExport(stories, snapshot, reader, screen.busy) { trail = emptyList(); selected = it }
                     val sectionTitle = tr(tab.label)
                     val mapGroups = remember(graph,stories) {
-                        if (graph == null) emptyMap() else stories.groupBy {
+                        if (graph == null || graph.topic == EVENT_TOPIC) emptyMap() else stories.groupBy {
                             if (graph.topic == EDITION_TOPIC) it.date else it.archiveDay()
                         }
                     }
@@ -728,6 +728,34 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     selected = null
                                     trail = emptyList()
                                     scope.launch { list.scrollToItem(0) }
+                                }
+                            }
+                            if (graph.topic == EVENT_TOPIC && graphIndex.roots.isNotEmpty()) {
+                                val root = graphIndex.roots[graph.page]
+                                val openNode: (String) -> Unit = { id ->
+                                    mapSelection = mapSelection.copy(edge = root.key)
+                                    order = root.members.map { it.id }
+                                    trail = emptyList()
+                                    selected = id
+                                }
+                                item(key = "event-network:" + root.key) {
+                                    NetworkView(root, graphIndex, mapSelection, snapshot.editionLanguage,
+                                        update = { mapSelection = it },
+                                        move = { nextMap ->
+                                            mapSelection = nextMap
+                                            selected = null
+                                            trail = emptyList()
+                                            scope.launch { list.scrollToItem(0) }
+                                        }, open = openNode)
+                                }
+                                if (mapSelection.archive) {
+                                    val nodes = reportBranches(root.lead, root.members)
+                                    item(key = "event-root:" + root.key) {
+                                        EventHeading(root, nodes, snapshot.editionLanguage)
+                                    }
+                                    itemsIndexed(nodes, key = { _, node -> rowKey(node.lead) }) { index, node ->
+                                        ReportBranch(node, index == nodes.lastIndex, node.lead.title) { openNode(node.lead.id) }
+                                    }
                                 }
                             }
                             for ((day, group) in mapGroups) {
@@ -1008,7 +1036,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                         }
                     }
                     if (folioNav) FolioNav(snapshot.editionLanguage,tab, { section ->
-                        if (section == Section.EXPLORE) mapSelection = MapSelection()
+                        if (section == Section.EXPLORE) mapSelection = MapSelection(EVENT_TOPIC)
                         if (section == Section.TODAY && tab != section)
                             scope.launch { lists[section.ordinal].scrollToItem(0) }
                         navigate(section)

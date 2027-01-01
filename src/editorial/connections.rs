@@ -171,6 +171,8 @@ pub(super) fn between(
     };
     let goods = || product(left).zip(product(right)).filter(|(a, b)| a != b);
     let link = |explanation| Connection {
+        from_source: left.id.clone(),
+        to_source: right.id.clone(),
         from: a.id.clone(),
         to: b.id.clone(),
         topic: topic.into(),

@@ -129,6 +129,89 @@ class ComparisonReaderTest {
         edition = Edition(stories.toList(), Budget(0, 10, 0), route = "mock", live = true, managed = true)
     ), ready = true)
 
+    @Test fun exploreFollowsTheEventAndItsOriginalReports() {
+        val lead = park.copy(episode = Episode("park", "open", 2))
+        val copy = source.copy(id = "wire", outlet = "Town Post", title = "The park opens its gates")
+        val wire = lead.copy(id = "copy", title = copy.title, sources = listOf(copy))
+        val unrelated = park.copy(id = "garden", title = "Garden paths close")
+        val screen = sample(lead, wire, unrelated)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) { Newspaper(app.reader, screen, 0) {} }
+            tap("Explore")
+            awaitText("Event map")
+            tap("Town Post")
+            awaitText(copy.title)
+            assertNull(find(unrelated.title))
+            automation.waitForIdle(500,5000)
+            capture("selected-report")
+            tap("Open story")
+            awaitText("Follow a question")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitText("Close")
+            awaitText(copy.title)
+            tap("Close")
+            awaitText("Event map")
+        }
+    }
+
+    @Test fun mapShowsTheReportsOnBothEndsAndRecentres() {
+        fun story(id: String, title: String, outlet: String) = park.copy(id=id,title=title,
+            sources=listOf(source.copy(id=id,title=title,outlet=outlet,origin=outlet,url="https://example.org/$id")))
+        val bridge=story("bridge","Floods close the river bridge","City Post")
+        val buses=story("bus","Buses divert via the east bank","Transit News")
+        val closed=story("park","Flood shuts riverside park","River Gazette")
+        val wire=story("wire","River crossing shut after overnight rain","Daily Wire")
+        val footpath=story("path","Walkers diverted away from the closed park","Evening News")
+        val plan=EditorialEdition(bridge.date,listOf(EditorialItem("bridge",listOf("bridge","wire")),
+            EditorialItem("bus",listOf("bus")),EditorialItem("park",listOf("park")),EditorialItem("path",listOf("path"))),
+            listOf(EditorialConnection("bridge","bus","Diversion","Buses were rerouted when the bridge closed.","bridge","bus"),
+                EditorialConnection("bridge","park","Same flood","Both sites closed during the same flood.","bridge","park"),
+                EditorialConnection("park","path","Footpaths","Walkers had to avoid the closed park.","park","path")))
+        val original=sample(bridge,buses,closed,wire,footpath)
+        val screen=original.copy(snapshot=original.snapshot.copy(edition=original.snapshot.edition!!.copy(editorial=plan)))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) { Newspaper(app.reader,screen,0) {} }
+            tap("Explore")
+            awaitText("Diversion")
+            automation.waitForIdle(500,5000)
+            capture("network")
+            tap("Same flood")
+            // Refresh UiAutomation's cached descendants of the same lazy-list item.
+            fun shown(text: String) = await(text) {
+                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                find(text) != null
+            }
+            shown("Both sites closed")
+            automation.waitForIdle(500,5000)
+            capture("flood")
+            tap("Close")
+            shown(closed.title)
+            assertNull(find(footpath.title))
+            tap(closed.title)
+            shown("Back to")
+            shown(footpath.title)
+            awaitGone(buses.title)
+            tap(footpath.title)
+            shown("Footpaths")
+            tap("Footpaths")
+            shown("Walkers had to avoid")
+            tap("Close")
+            shown("Back to")
+            awaitGone(bridge.title)
+            tap("Back to")
+            shown(bridge.title)
+            shown("Footpaths")
+            tap("Footpaths")
+            shown("Walkers had to avoid")
+            tap("Close")
+            shown("Back to")
+            tap("Back to")
+            shown(buses.title)
+            tap("Same flood")
+            shown("Both sites closed")
+        }
+    }
+
     @Test fun exploreOpensSharedStoriesAndRestoresTheTopic() {
         val edition = sample(
             park.copy(topic = "Economy", tags = listOf("Energy"), title = "Solar power cuts bills"),
@@ -152,6 +235,8 @@ class ComparisonReaderTest {
             attach()
             awaitText("Solar power cuts bills")
             tap("Explore")
+            awaitText("Event map")
+            tap("Browse by topic")
             awaitText("Explore topics")
             awaitText("Stories · 4")
             capture("map")
@@ -276,6 +361,8 @@ class ComparisonReaderTest {
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             awaitText("What connects these stories")
             tap("Explore")
+            awaitText("Event map")
+            tap("Connections")
             awaitText(bridge.title)
             awaitText("Story 2")
             assertNull(find(ferry.title))

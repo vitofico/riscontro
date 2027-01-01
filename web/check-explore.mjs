@@ -28,7 +28,7 @@ export async function checkExplore(browser, home) {
   await page.route("**/auth/session", r => r.fulfill({ json: { enabled: false, user: null } }));
   await page.route("**/api/v1/**", r => {
     const path = new URL(r.request().url()).pathname;
-    if (path.endsWith("/ask")) errors.push("Explore made an AI request");
+    if (path.endsWith("/ask") || path.endsWith("/research") || path.endsWith("/search")) errors.push("Explore made an AI request");
     return r.fulfill({ json: path.endsWith("/edition") ? edition : edition.budget });
   });
   try {
@@ -65,6 +65,21 @@ export async function checkExplore(browser, home) {
     await page.locator("[data-section=all]").click();
     assert.equal(await cards.count(), 5);
     await page.locator("[data-section=explore]").click();
+    const tree = page.locator(".network");
+    await tree.waitFor();
+    assert.equal(await tree.locator(".network-news button").count(),1);
+    await page.getByRole("button",{name:"Next event"}).click();
+    const selected = await page.locator("#map-event").inputValue();
+    const step = tree.locator("#network-center");
+    const id = await step.getAttribute("data-story");
+    await tree.locator(".network-news button").click();
+    assert.equal(await tree.locator("#network-proof a").getAttribute("href"),"https://example.org/"+id);
+    await step.press("Enter");
+    await page.locator("#story-title:focus").waitFor();
+    await page.locator(".reading-bar .back").click();
+    await tree.locator("#network-center:focus").waitFor();
+    assert.equal(await page.locator("#map-event").inputValue(),selected);
+    await page.getByRole("button",{name:"Browse by topic"}).click();
     const nodes = page.locator(".map-node"), stories = page.locator(".map-story");
     await nodes.first().waitFor();
     assert.equal(await nodes.count(), 4);
@@ -108,7 +123,7 @@ export async function checkExplore(browser, home) {
         lead: id, members: [id],
         ...(i === 2 ? { related: { from: id, to: events[3].id, topic: "School transport", explanation: "Schools share <bus> routes." } } : {}),
       })),
-      connections: [{ from: events[0].id, to: events[1].id, topic: "City budget", explanation: "Two proposals for city spending." }],
+      connections: [{ from: events[0].id, to: events[1].id, topic: "City budget", from_source:"report-0", to_source:"report-1", explanation: "Two proposals for city spending." }],
     };
     // A second report belongs inside its event. Inspecting it must not
     // start a reading session or expand the separate topic connection.
@@ -209,6 +224,42 @@ export async function checkExplore(browser, home) {
     assert.equal(await page.locator(".coverage-preview").count(),0);
     await page.goto(home);
     await page.locator("[data-section=explore]").click();
+    const proof=tree.locator("#network-proof");
+    const relation=tree.locator(".network-edge");
+    await relation.waitFor();
+    assert.ok(await proof.isHidden());
+    const pin=await tree.locator("#network-center").boundingBox();
+    await page.mouse.move(pin.x+pin.width/2,pin.y+15);
+    await page.mouse.down();
+    await page.mouse.move(pin.x+pin.width/2+55,pin.y+15,{steps:5});
+    await page.mouse.up();
+    await tree.locator(".network-reset").click();
+    await tree.locator("#network-center:focus").waitFor();
+    await relation.press("Enter");
+    await proof.waitFor();
+    await page.keyboard.press("Escape");
+    assert.ok(await proof.isHidden());
+    assert.ok(await relation.evaluate(el=>document.activeElement===el));
+    await relation.click();
+    assert.deepEqual(await proof.locator("a").evaluateAll(all=>all.map(a=>a.href)),["https://example.org/report-0","https://example.org/report-1"]);
+    await tree.locator(".network-news button").last().press("Enter");
+    assert.equal(await proof.locator("a").getAttribute("href"),"https://example.org/other");
+    await tree.locator(".network-edge").click();
+    assert.match(await proof.innerText(),/Two proposals for city spending/);
+    await tree.locator(".network-event").press("Enter");
+    await tree.locator("#network-center:focus").waitFor();
+    assert.equal(await page.locator("#map-event").inputValue(),"s:report-1");
+    assert.deepEqual(await proof.locator("a").evaluateAll(all=>all.map(a=>a.href)),["https://example.org/report-1","https://example.org/report-0"]);
+    await tree.locator(".network-return").click();
+    assert.equal(await page.locator("#map-event").inputValue(),"s:report-0");
+    await page.locator("#map-event").selectOption("s:report-2");
+    await tree.locator(".network-edge").first().click();
+    assert.match(await proof.innerText(),/Schools share <bus> routes/);
+    assert.equal(await proof.locator("bus").count(),0);
+    await page.setViewportSize({width:320,height:780});
+    assert.ok(await tree.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await page.setViewportSize({width:360,height:800});
+    await page.getByRole("button",{name:"Connections",exact:true}).click();
     await page.locator(".map-pager").waitFor();
     assert.equal(await nodes.count(),0);
     assert.match(await page.locator("#map-results-title").innerText(),/City budget/);
@@ -249,6 +300,7 @@ export async function checkExplore(browser, home) {
     delete edition.editorial.items[2].related;
     await page.goto(home);
     await page.locator("[data-section=explore]").click();
+    await page.getByRole("button",{name:"Connections",exact:true}).click();
     await page.locator(".map-caption #map-topic").waitFor();
     assert.equal(await nodes.count(),0);
     assert.equal(await stories.count(),2);
@@ -262,11 +314,13 @@ export async function checkExplore(browser, home) {
     await page.locator(".folio-headline").first().waitFor();
     assert.equal(await page.locator(".folio-joint").count(),0);
     await page.locator("[data-section=explore]").click();
+    await page.getByRole("button",{name:"Connections",exact:true}).click();
     await page.locator(".map-unlinked").waitFor();
     assert.deepEqual(await stories.evaluateAll(items=>items.map(s=>s.dataset.story)),["report-0"]);
     edition.editorial.connections=[];
     await page.goto(home);
     await page.locator("[data-section=explore]").click();
+    await page.getByRole("button",{name:"Connections",exact:true}).click();
     await page.locator(".map-unlinked").waitFor();
     assert.equal(await page.locator(".map-node,.map-pager,.map-explanation").count(),0);
     assert.deepEqual(await stories.evaluateAll(items=>items.map(s=>s.dataset.story)),["report-0"]);
@@ -274,6 +328,7 @@ export async function checkExplore(browser, home) {
     const second = events[0].sources.pop();
     await page.goto(home);
     await page.locator("[data-section=explore]").click();
+    await page.getByRole("button",{name:"Connections",exact:true}).click();
     await page.locator(".map-unlinked").waitFor();
     assert.equal(await stories.count(),0);
     await page.getByRole("button",{name:"Browse by topic"}).press("Enter");
