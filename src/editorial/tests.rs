@@ -702,6 +702,73 @@ fn language_preference_and_side_paths_do_not_replace_the_five() {
 }
 
 #[test]
+fn import_rules_are_bound_to_the_actual_goods_and_action() {
+    let edge = |title| {
+        let duty = article("a", "Government sets 12 percent tariff on wood imports");
+        let other = article("b", title);
+        connections::between(
+            &duty,
+            &concepts(&duty),
+            &other,
+            &concepts(&other),
+            "Trade",
+            "en",
+        )
+    };
+    let link = edge("Ban on Canadian steel imports takes effect").unwrap();
+    assert!(link.explanation.contains("tariff on wood imports"));
+    assert!(link.explanation.contains("ban on Canadian steel imports"));
+    for title in [
+        "Government considers ban on steel imports",
+        "Cabinet lifts ban on steel imports",
+        "Ban on wood imports takes effect",
+        "Ban on steel exports, copper imports surge",
+        "Ban on steel and copper imports",
+        "Ban on steel imports?",
+        "Steel imports grow as the government debates a ban",
+    ] {
+        assert!(edge(title).is_none(), "{title}");
+    }
+}
+
+#[test]
+fn optional_story_can_lead_to_another_supported_pair_without_changing_today() {
+    let mut rows = vec![
+        article("a", "France raises tariffs on cars"),
+        article("b", "Storm warning triggers evacuation"),
+        article("c", "Parliament adopts new housing law"),
+        article("d", "Earthquake damages schools"),
+        article("e", "Government approves energy budget"),
+        article("f", "President announces tariff on steel imports"),
+        article("g", "Ban on oil imports takes effect"),
+    ];
+    for row in &mut rows[..5] {
+        for suffix in ["daily", "wire", "weekly"] {
+            let other = article(&format!("{}-{suffix}", row.id), &row.title);
+            row.sources.extend(other.sources);
+        }
+    }
+    let before = select(&rows[..6], "en", midnight());
+    let after = select(&rows, "en", midnight());
+    let ids = |ed: &Edition| ed.items.iter().map(|i| i.lead.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&before), ids(&after));
+    let item = after.items.iter().find(|i| i.lead == "a").unwrap();
+    let first = item.related.as_ref().unwrap();
+    let next = item.continuation.as_ref().unwrap();
+    assert_eq!((&first.from[..], &first.to[..]), ("a", "f"));
+    assert_eq!((&next.from[..], &next.to[..]), ("f", "g"));
+    assert!(after.connections.is_empty());
+    assert_eq!(first.topic, next.topic);
+    rows[6].timeline.push("f".into());
+    assert!(
+        select(&rows, "en", midnight())
+            .items
+            .iter()
+            .all(|i| i.continuation.is_none())
+    );
+}
+
+#[test]
 fn one_rate_decision_can_have_different_headline_formats() {
     let a = article(
         "a",

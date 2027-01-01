@@ -1,4 +1,4 @@
-import { calendarDay, developmentTime, type Article, type EditorialEdition, type Story } from "./data";
+import { calendarDay, developmentTime, type Article, type EditorialEdition, type TopicConnection, type Story } from "./data";
 
 const byKey = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
@@ -7,17 +7,16 @@ export const editionTopic = "@edition";
 
 // The daily map is an index of the exact paths available from the reader.
 // Check both endpoints after filtering. Never infer an edge from a shared desk.
-export function editionPaths(stories: Story[], plan?: EditorialEdition) {
+type Pair = {a:Story;b:Story;key:string;topic:string;explanation?:string};
+type Trail = Pair & {continuation?:Pair};
+function editionTrails(stories: Story[], plan?: EditorialEdition): Trail[] {
   if (!plan) return [];
   const byId = new Map(stories.map(s => [s.id, s]));
   const leads = new Set(plan.items.map(i => i.lead));
   const members = new Set(plan.items.flatMap(i=>i.members));
-  const paths = plan.connections.filter(e => leads.has(e.from) && leads.has(e.to));
-  for (const {lead, related} of plan.items) {
-    if (related?.from === lead && !leads.has(related.to) && !members.has(related.to)) paths.push(related);
-  }
   const seen = new Set<string>();
-  return paths.flatMap(({from,to,topic,explanation}) => {
+  const outside = (id:string) => !leads.has(id) && !members.has(id);
+  const resolve = ({from,to,topic,explanation}: TopicConnection) => {
     const a=byId.get(from), b=byId.get(to);
     if (!a || !b || a===b || !topic.trim() || a.timeline.includes(to) || b.timeline.includes(from)
       || (a.episode && a.episode.key===b.episode?.key)) return [];
@@ -26,7 +25,23 @@ export function editionPaths(stories: Story[], plan?: EditorialEdition) {
     if (seen.has(key)) return [];
     seen.add(key);
     return [{a,b,key,topic,explanation:explanation?.trim()}];
-  });
+  };
+  const paths: Trail[] = plan.connections.filter(e => leads.has(e.from) && leads.has(e.to)).flatMap(resolve);
+  for (const {lead, related, continuation} of plan.items) {
+    if (related?.from !== lead || !outside(related.to)) continue;
+    const [first] = resolve(related);
+    if (!first) continue;
+    // Only an explicit continuation can extend the line on screen.
+    const extra = continuation?.from === related.to && continuation.topic === related.topic &&
+      outside(continuation.to) && continuation.explanation?.trim() ? resolve(continuation)[0] : undefined;
+    paths.push({...first,continuation:extra});
+  }
+  return paths;
+}
+
+// Readers link only to immediate neighbors. Never skip the middle event.
+export function editionPaths(stories: Story[], plan?: EditorialEdition): Pair[] {
+  return editionTrails(stories,plan).flatMap(path=>path.continuation ? [path,path.continuation] : [path]);
 }
 
 // Keep the first lead and both completion groups stable. Move only a matching
@@ -107,7 +122,7 @@ export function topicIndex(stories: Story[], requestedDay?: string, plan?: Edito
   const start = [...linked.keys()].sort((a,b)=>linked.get(b)!.size-linked.get(a)!.size || byKey(a,b))[0] ?? "";
   // Prefer continuing from the last story while preserving the original
   // orientation of the explanation. A new component gets its own pair.
-  const remaining = editionPaths(entries.map(e=>e.story),plan);
+  const remaining = editionTrails(entries.map(e=>e.story),plan);
   const paths: typeof remaining = [];
   while (remaining.length) {
     const last = paths.at(-1);
@@ -128,9 +143,11 @@ export function topicIndex(stories: Story[], requestedDay?: string, plan?: Edito
 export function topicMap(index: ReturnType<typeof topicIndex>, selection: MapSelection) {
   const {entries, labels, paths, order} = index;
   if (order.length && (selection.topic == null || selection.topic === editionTopic)) {
-    const page = Math.max(0,paths.findIndex(path=>path.key===selection.edge));
+    const page = Math.max(0,paths.findIndex(path=>path.key===selection.edge ||
+      (path.continuation && path.continuation.key===selection.edge)));
     const path = paths[page];
     const rows = path ? [path.a,path.b] : order.filter(s=>index.comparisons.has(s.id));
+    if (path?.continuation) rows.push(path.continuation.b);
     return {topic:editionTopic, from:"", rows, total:rows.length, pages:paths.length, page, nodes:[], path};
   }
   const topic = selection.topic === "" || labels.has(selection.topic ?? "") ? selection.topic! : index.start;

@@ -118,6 +118,7 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
           const pair = daily && !path ? index.comparisons.get(story.id) : undefined;
           return <Fragment key={story.id}>
           {i===1 && path?.explanation && <p className="map-explanation">{path.explanation}</p>}
+          {i===2 && path?.continuation && <p className="map-explanation">{path.continuation.explanation}</p>}
           <button type="button"
           className="map-story" data-story={story.id} data-end={i===rows.length-1}
           id={"map-story-"+i} onClick={()=>open(story.id)}>

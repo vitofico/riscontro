@@ -7,6 +7,27 @@ class TopicMapTest {
     private fun row(id: String, topic: String, vararg tags: String) =
         Story(id, 1, id, "2026-12-30", topic, "IT", emptyList(), tags = tags.toList())
 
+    @Test fun additionalStoryRequiresAnIntactPathAllTheWayFromToday() {
+        val (a,b,c) = listOf("a","b","c").map { row(it,"News") }
+        val next = EditorialConnection("b","c","Trade","Different import rules")
+        val item = EditorialItem("a",listOf("a"),EditorialConnection("a","b","Trade"),next)
+        val plan = EditorialEdition(a.date,listOf(item))
+        val stories = listOf(c,b,a)
+        val index = TopicIndex(stories,"",plan)
+        assertEquals(mapOf("a" to 1),index.positions)
+        assertEquals(listOf(a,b,c),index.select(MapSelection()).rows)
+        assertEquals(1,index.select(MapSelection()).pages)
+        assertEquals(listOf(a,b,c),index.select(editionPaths(stories,plan).last().selection()).rows)
+        assertEquals(listOf(a,c),Edition(stories,Budget(0,0,0),editorial=plan).topicLinks(b).map { it.second })
+        assertTrue(editionPaths(listOf(b,c),plan).isEmpty())
+        assertTrue(editionPaths(listOf(a,c),plan).isEmpty())
+        assertEquals(1,editionPaths(listOf(a,b,c.copy(date="2026-12-29")),plan).size)
+        assertEquals(1,editionPaths(listOf(a,b,c.copy(timeline=listOf("b"))),plan).size)
+        for (invalid in listOf(next.copy(to="a"),next.copy(from="a"))) {
+            assertEquals(1,editionPaths(stories,plan.copy(items=listOf(item.copy(continuation=invalid)))).size)
+        }
+    }
+
     @Test fun editionOpensOneVisiblePathAndRetainsTheBroaderMap() {
         val (a,b,c,d) = listOf("a","b","c","d").map { row(it,"News") }
         val plan = EditorialEdition(a.date, listOf(EditorialItem("a",listOf("a")), EditorialItem("b",listOf("b")),

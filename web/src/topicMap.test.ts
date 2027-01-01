@@ -1,11 +1,32 @@
 import { expect, test } from "vitest";
 import type { Story } from "./data";
-import { archiveDay, editionTopic, pairLeads, topicIndex, topicMap } from "./topicMap";
+import { archiveDay, editionPaths, editionTopic, pairLeads, topicIndex, topicMap } from "./topicMap";
 
 function row(id:string, topic:string, tags:string[], event=id, date="2026-12-30"):Story {
   return {id,topic,tags,title:id,date,version:1,country:"IT",summary:"",sources:[],claims:[],timeline:[],
     episode:{key:event,step:id,rank:1}};
 }
+
+test("a second optional pair needs an intact first pair and never adds to Today",()=>{
+  const [a,b,c]=["a","b","c"].map(id=>row(id,"News",[]));
+  const continuation={from:"b",to:"c",topic:"Trade",explanation:"Different import rules"};
+  const plan={day:a.date, items:[{lead:"a",members:["a"],related:{from:"a",to:"b",topic:"Trade"},continuation}],connections:[]};
+  const graph=(stories:Story[])=>topicIndex(stories,undefined,plan);
+  const index=graph([c,b,a]);
+  expect(index.order).toEqual([a]);
+  const links=editionPaths([a,b,c],plan);
+  expect(links.map(p=>[p.a.id,p.b.id])).toEqual([["a","b"],["b","c"]]);
+  expect(index.paths).toHaveLength(1);
+  expect(topicMap(index,{edge:links[1].key}).rows).toEqual([a,b,c]);
+  expect(graph([b,c]).paths).toEqual([]);
+  expect(graph([a,c]).paths).toEqual([]);
+  expect(editionPaths([a,b,{...c,date:"2026-12-29"}],plan)).toHaveLength(1);
+  expect(editionPaths([a,b,{...c,timeline:["b"]}],plan)).toHaveLength(1);
+  continuation.to="a";
+  expect(editionPaths([a,b,c],plan)).toHaveLength(1);
+  continuation.from="a";continuation.to="c";
+  expect(editionPaths([a,b,c],plan)).toHaveLength(1);
+});
 
 test("the edition map opens a single path and drops filtered or duplicate steps",()=>{
   const [a,b,c,d]=["a","b","c","d"].map(id=>row(id,"News",[]));

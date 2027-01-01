@@ -653,7 +653,9 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
             else -> visibleStories.value
         }.map { it.id })
     }
-    val next = if (current == null || trail.isNotEmpty() || detour != null) null else
+    // On a mapped path the reader follows named neighbors. A generic Next
+    // would hide one of those links and bypass the reader's Back stack.
+    val next = if (current == null || graph?.path != null || trail.isNotEmpty() || detour != null) null else
         snapshot.nextStory(byId, order, current)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 820.dp && detour == null && !folioReader
@@ -747,6 +749,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     else MapStory(story, position, connected = graph.path != null,
                                         first = index == 0, last = index == group.lastIndex, open = openEvent)
                                     if (index == 0) graph.path?.let { MapExplanation(it) }
+                                    if (index == 1) graph.path?.continuation?.let { MapExplanation(it) }
                                 }
                             }
                             return@EditionList

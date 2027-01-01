@@ -123,7 +123,10 @@ internal val Story.editionHeadline get() = insight?.edition?.headline?.takeIf { 
 }
 @Serializable data class Selection(val outlets: List<String>, val muted: List<String>)
 @Serializable data class Usage(val cacheHits: Long)
-@Serializable data class EditorialItem(val lead: String, val members: List<String>, val related: EditorialConnection? = null)
+@Serializable data class EditorialItem(
+    val lead: String, val members: List<String>, val related: EditorialConnection? = null,
+    val continuation: EditorialConnection? = null
+)
 @Serializable data class EditorialConnection(val from: String, val to: String, val topic: String, val explanation: String = "")
 @Serializable data class EditorialEdition(
     val day: String?, val items: List<EditorialItem>, val connections: List<EditorialConnection> = emptyList()
@@ -335,8 +338,9 @@ internal fun Snapshot.withItalianCards(): Snapshot {
     val plan = old.editorial?.let { edition ->
         val ids = visible.mapTo(mutableSetOf()) { it.id }
         val items = edition.items.filter { it.lead in ids }.map { item ->
-            item.copy(members = item.members.filter { it in ids },
-                related = item.related?.takeIf { it.from in ids && it.to in ids })
+            val related = item.related?.takeIf { it.from == item.lead && it.to in ids }
+            item.copy(members = item.members.filter { it in ids }, related = related,
+                continuation = item.continuation?.takeIf { it.from == related?.to && it.to in ids })
         }
         val retained = items.map { it.lead }.toSet()
         edition.copy(items = items, connections = edition.connections.filter {

@@ -34,6 +34,24 @@ class ComparisonTest(unittest.TestCase):
         self.assertLess(page.index("&lt;b&gt;"), page.index("&lt;a&gt;"))
         self.assertIn("Trade → &lt;c&gt;", page)
 
+    def test_one_optional_path_can_include_two_distinct_pairs(self):
+        data = example()
+        data["events"].append({"id": "d", "title": "<d>"})
+        item = data["editorial"]["items"][0]
+        item["continuation"] = {"from": "c", "to": "d", "topic": "Trade", "explanation": "<different>"}
+        self.assertEqual(metrics(data)["Paths"], 1)
+        page = "".join(compare([("two", data)]))
+        self.assertIn("&lt;different&gt;", page)
+        self.assertIn("Trade → &lt;d&gt;", page)
+        for invalid in ({"from": "a"}, {"to": "c"}, {"to": "a"}, {"topic": "News"}, {"explanation": ""}):
+            broken = deepcopy(data)
+            broken["editorial"]["items"][0]["continuation"].update(invalid)
+            with self.assertRaises(ValueError):
+                metrics(broken)
+        del item["related"]
+        with self.assertRaises(ValueError):
+            metrics(data)
+
     def test_only_resolved_excerpts_count_and_never_raise_the_rating(self):
         data = example()
         data["events"][0]["check"] = {"excerpt": {"source": "other"}}

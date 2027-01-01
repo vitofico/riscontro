@@ -122,7 +122,7 @@ export type SourceSettings = { outlets: string[]; muted: string[] };
 export type TopicConnection = {from:string; to:string; topic:string; explanation?:string};
 export type EditorialEdition = {
   day: string | null;
-  items: {lead:string; members:string[]; related?:TopicConnection}[];
+  items: {lead:string; members:string[]; related?:TopicConnection; continuation?:TopicConnection}[];
   connections: TopicConnection[];
 };
 export type Edition = {

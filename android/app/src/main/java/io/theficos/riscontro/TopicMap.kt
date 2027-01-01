@@ -23,34 +23,46 @@ internal data class TopicMap(val topic: String, val from: String, val rows: List
 
 internal const val EDITION_TOPIC = "@edition"
 
-internal data class EditionPath(val a: Story, val b: Story, val topic: String, val explanation: String) {
+internal data class EditionPath(val a: Story, val b: Story, val topic: String, val explanation: String,
+    val continuation: EditionPath? = null) {
     // The cover can display the endpoints in reverse reading order.
     val key = json.encodeToString(listOf(minOf(a.id, b.id), maxOf(a.id, b.id), topic))
     fun contains(id: String) = a.id == id || b.id == id
     fun selection(day: String = "") = MapSelection(EDITION_TOPIC, day = day, edge = key)
 }
 
-internal fun editionPaths(stories: List<Story>, plan: EditorialEdition?): List<EditionPath> {
+private fun editionTrails(stories: List<Story>, plan: EditorialEdition?): List<EditionPath> {
     if (plan == null) return emptyList()
     val visible = stories.associateBy { it.id }
     val leads = plan.items.map { it.lead }.toSet()
     val members = plan.items.flatMap { it.members }.toSet()
     val direct = plan.connections.filter { it.from in leads && it.to in leads }
-    val optional = plan.items.mapNotNull { item ->
-        item.related?.takeIf { it.from == item.lead && it.to !in leads && it.to !in members }
-    }
-    return (direct + optional).mapNotNull { edge ->
-        val a = visible[edge.from] ?: return@mapNotNull null
-        val b = visible[edge.to] ?: return@mapNotNull null
-        if (!plan.day.isNullOrBlank() && (a.date != plan.day || b.date != plan.day)) return@mapNotNull null
+    fun outside(id: String) = id !in leads && id !in members
+    fun resolve(edge: EditorialConnection): EditionPath? {
+        val a = visible[edge.from] ?: return null
+        val b = visible[edge.to] ?: return null
+        if (!plan.day.isNullOrBlank() && (a.date != plan.day || b.date != plan.day)) return null
         if (a.id.isBlank() || b.id.isBlank() || a.id == b.id || edge.topic.isBlank() || b.id in a.timeline || a.id in b.timeline ||
-            a.episode != null && a.episode.key == b.episode?.key) return@mapNotNull null
-        EditionPath(a, b, edge.topic.trim(), edge.explanation.trim())
-    }.distinctBy { it.key }
+            a.episode != null && a.episode.key == b.episode?.key) return null
+        return EditionPath(a, b, edge.topic.trim(), edge.explanation.trim())
+    }
+    val paths = direct.mapNotNullTo(mutableListOf(), ::resolve)
+    for (item in plan.items) {
+        val first = item.related?.takeIf { it.from == item.lead && outside(it.to) }?.let(::resolve) ?: continue
+        // Only an explicit continuation can extend the line on screen.
+        val next = item.continuation?.takeIf {
+            it.from == first.b.id && it.topic == first.topic && outside(it.to) && it.explanation.isNotBlank()
+        }?.let(::resolve)
+        paths.add(first.copy(continuation = next))
+    }
+    return paths.distinctBy { it.key }
 }
 
-// Prefer a continuation when one exists. A page is always a single published
-// link, even when the next pair is disjoint or carries the same topic.
+// Readers link only to immediate neighbors. Never skip the middle event.
+internal fun editionPaths(stories: List<Story>, plan: EditorialEdition?) =
+    editionTrails(stories,plan).flatMap { listOfNotNull(it, it.continuation) }
+
+// Keep distinct paths separate even when their topics match.
 private fun orderedPaths(paths: List<EditionPath>): List<EditionPath> = buildList {
     val pending = paths.toMutableList()
     while (pending.isNotEmpty()) {
@@ -131,7 +143,7 @@ internal class TopicIndex(stories: List<Story>, requestedDay: String, plan: Edit
     }.sortedWith(compareByDescending<Entry> { it.time }.thenBy { it.story.id })
     val editionDay = plan?.day
     private val daily = day.isBlank() || day == editionDay
-    private val paths = if (daily) orderedPaths(editionPaths(entries.map { it.story }, plan)) else emptyList()
+    private val paths = if (daily) orderedPaths(editionTrails(entries.map { it.story }, plan)) else emptyList()
     val connected = paths.isNotEmpty()
     fun pathSelection(page: Int) = if (connected) paths[Math.floorMod(page, paths.size)].selection(day)
         else MapSelection(EDITION_TOPIC, day = day)
@@ -160,9 +172,11 @@ internal class TopicIndex(stories: List<Story>, requestedDay: String, plan: Edit
                 val rows = order.filter { it.id in comparisons }
                 return TopicMap(EDITION_TOPIC, "", rows, rows.size, emptyList(), 0, 1)
             }
-            val page = paths.indexOfFirst { it.key == selection.edge }.coerceAtLeast(0)
+            val page = paths.indexOfFirst { it.key == selection.edge ||
+                (it.continuation != null && it.continuation.key == selection.edge) }.coerceAtLeast(0)
             val path = paths[page]
-            return TopicMap(EDITION_TOPIC, "", listOf(path.a, path.b), 2, emptyList(), page, paths.size, path)
+            val rows = listOfNotNull(path.a,path.b,path.continuation?.b)
+            return TopicMap(EDITION_TOPIC, "", rows, rows.size, emptyList(), page, paths.size, path)
         }
         val topic = selection.topic?.takeIf { it.isEmpty() || it in labels } ?: start
         val all = mutableMapOf<String, Story>()

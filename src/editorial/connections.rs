@@ -16,8 +16,12 @@ fn headline(e: &Event) -> Option<&Source> {
 type Product = [&'static str; 5];
 
 fn product(s: &Source) -> Option<Product> {
+    goods_name(&s.title)
+}
+
+fn goods_name(text: &str) -> Option<Product> {
     // Preserve short goods such as oil, which the topic index can omit.
-    let words: Terms = live::normalized_title(&s.title)
+    let words: Terms = live::normalized_title(text)
         .split(|c: char| !c.is_alphabetic())
         .map(str::to_owned)
         .collect();
@@ -34,6 +38,52 @@ fn product(s: &Source) -> Option<Product> {
     .filter(|(_, names)| has(&words, names));
     let (product, _) = matches.next()?;
     matches.next().is_none().then_some(product)
+}
+
+// An import tariff and an import ban are different instruments. Bind
+// each one to its own goods in the original headline before comparing.
+fn import_measure(s: &Source) -> Option<(bool, String)> {
+    if s.lang != "en" {
+        return None;
+    }
+    let raw: Vec<_> = s.title.split_whitespace().collect();
+    let title = live::normalized_title(&s.title);
+    let words: Vec<_> = title
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphabetic()))
+        .collect();
+    let excluded = "not no may might could would plans proposes lifts ends delays suspends scraps considers lifted ended delayed suspended repealed exempt exemption";
+    if excluded.split_whitespace().any(|w| words.contains(&w)) {
+        return None;
+    }
+    let mut measures = words
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| matches!(**w, "tariff" | "tariffs" | "ban"));
+    let (i, instrument) = measures.next()?;
+    if measures.next().is_some() || words.get(i + 1) != Some(&"on") {
+        return None;
+    }
+    let rest = &words[i + 2..];
+    let end = rest.iter().position(|w| *w == "imports")?;
+    let noun = match &rest[..end] {
+        [one] => one,
+        [origin, one]
+            if raw[i + 2].starts_with(char::is_uppercase)
+                && origin.chars().all(char::is_alphabetic) =>
+        {
+            one
+        }
+        _ => return None,
+    };
+    if *noun != "gas" && goods_name(noun).is_none() {
+        return None;
+    }
+    let object = raw.get(i + 2..i + 2 + end)?.join(" ");
+    object
+        .chars()
+        .all(|c| c.is_alphabetic() || c == ' ')
+        .then_some((*instrument != "ban", object))
 }
 
 pub(super) fn same_walkout(a: &Event, b: &Event) -> bool {
@@ -120,6 +170,23 @@ pub(super) fn between(
     };
     let sale = |w: &Terms| has(w, "sales sale") && w.contains("vehicle");
     let lines = match topic {
+        // The topic index can omit short words like "ban". Read the
+        // actual instrument and goods from each headline below.
+        "Trade" if both("imports") && x.contains("tariffs") != y.contains("tariffs") => {
+            let (ta, a) = import_measure(left)?;
+            let (tb, b) = import_measure(right)?;
+            if ta == tb || a.eq_ignore_ascii_case(&b) {
+                return None;
+            }
+            let (duty, ban) = if ta { (a, b) } else { (b, a) };
+            return Some(link(match lang {
+                "it" => "Due regole per le importazioni. Un dazio aggiunge un costo, un divieto impedisce l’ingresso della merce.".into(),
+                "es" => "Dos reglas de importación. El arancel añade un coste y la prohibición impide la entrada del producto.".into(),
+                "fr" => "Deux règles pour les importations. Un droit de douane ajoute un coût, une interdiction empêche l’entrée du produit.".into(),
+                "de" => "Zwei Einfuhrregeln. Ein Zoll erhöht die Kosten, ein Verbot schließt die Einfuhr aus.".into(),
+                _ => format!("One report covers a tariff on {duty} imports, the other a ban on {ban} imports."),
+            }));
+        }
         "Trade" if both("tariffs") => {
             let (left, right) = goods()?;
             let (a, b) = (left[index], right[index]);

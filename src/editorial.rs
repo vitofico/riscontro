@@ -38,6 +38,9 @@ struct Item {
     topics: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     related: Option<Connection>,
+    // At most one more independently supported pair past the optional story.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    continuation: Option<Connection>,
     // A competing count belongs to the claim, never to the event graph.
     #[serde(skip)]
     comparison: Option<String>,
@@ -1032,6 +1035,7 @@ fn select_day(eligible: &[(&Event, NaiveDate)], lang: &str, day: NaiveDate) -> E
         }
         result.items.push(Item {
             related: None,
+            continuation: None,
             comparison: None,
             lead: c.lead.id.clone(),
             members: c.members,
@@ -1084,11 +1088,43 @@ fn select_day(eligible: &[(&Event, NaiveDate)], lang: &str, day: NaiveDate) -> E
             item.related = Some(link);
         }
     }
-    for link in result
-        .connections
-        .iter_mut()
-        .chain(result.items.iter_mut().filter_map(|i| i.related.as_mut()))
-    {
+    // Give each lead its first choice before extending any path. A second
+    // pair needs its own evidence. Never link back to a reprint of the lead.
+    for item in &mut result.items {
+        let Some(first) = &item.related else { continue };
+        let Some(middle) = pool.iter().find(|c| c.lead.id == first.to) else {
+            continue;
+        };
+        let topics: Vec<_> = middle.topics.iter().cloned().collect();
+        let next = pool
+            .iter()
+            .filter(|c| readable(c.lead, lang) && c.score >= 8 && !used.contains(&c.lead.id))
+            .filter_map(|c| {
+                let topic = shared_topic(&topics, &c.topics)?;
+                if topic != &first.topic {
+                    return None;
+                }
+                let edge =
+                    connections::between(middle.lead, middle.words, c.lead, c.words, topic, lang)?;
+                let original = rows.iter().find(|row| row.event.id == item.lead)?;
+                (edge.explanation != first.explanation
+                    && !too_similar(&original.words, c.words)
+                    && !original.event.timeline.contains(&c.lead.id)
+                    && !c.lead.timeline.contains(&item.lead))
+                .then_some((c, edge))
+            })
+            .max_by_key(|(c, _)| (c.score, c.time, std::cmp::Reverse(&c.lead.id)));
+        if let Some((c, edge)) = next {
+            used.insert(c.lead.id.clone());
+            item.continuation = Some(edge);
+        }
+    }
+    for link in result.connections.iter_mut().chain(
+        result
+            .items
+            .iter_mut()
+            .flat_map(|i| i.related.iter_mut().chain(&mut i.continuation)),
+    ) {
         link.topic = labels::localized(&link.topic, lang).to_owned();
     }
     result
