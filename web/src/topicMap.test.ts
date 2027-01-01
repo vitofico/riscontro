@@ -7,10 +7,23 @@ function row(id:string, topic:string, tags:string[], event=id, date="2026-12-30"
     episode:{key:event,step:id,rank:1}};
 }
 
+test("cached topic labels alone never create a path or move a headline",()=>{
+  const rows=["a","b","c","d","e"].map(id=>row(id,"Trade",[]));
+  const plan={day:rows[0].date,items:[
+    {lead:"a",members:["a"]},{lead:"b",members:["b"],related:{from:"b",to:"d",topic:"Trade",explanation:"  "},
+      continuation:{from:"d",to:"e",topic:"Trade",explanation:"Both measures cover imports."}},
+    {lead:"c",members:["c"]}],connections:[{from:"a",to:"c",topic:"Trade"}]};
+  expect(editionPaths(rows,plan)).toEqual([]);
+  expect(pairLeads(rows.slice(0,3),plan,()=>false).ordered).toEqual(rows.slice(0,3));
+  const index=topicIndex(rows,undefined,plan);
+  expect(index.order).toEqual(rows.slice(0,3));
+  expect(topicMap(index,{topic:""}).rows).toHaveLength(5);
+});
+
 test("a second optional pair needs an intact first pair and never adds to Today",()=>{
   const [a,b,c]=["a","b","c"].map(id=>row(id,"News",[]));
   const continuation={from:"b",to:"c",topic:"Trade",explanation:"Different import rules"};
-  const plan={day:a.date, items:[{lead:"a",members:["a"],related:{from:"a",to:"b",topic:"Trade"},continuation}],connections:[]};
+  const plan={day:a.date, items:[{lead:"a",members:["a"],related:{from:"a",to:"b",topic:"Trade",explanation:"Duties on two products"},continuation}],connections:[]};
   const graph=(stories:Story[])=>topicIndex(stories,undefined,plan);
   const index=graph([c,b,a]);
   expect(index.order).toEqual([a]);
@@ -31,8 +44,8 @@ test("a second optional pair needs an intact first pair and never adds to Today"
 test("the edition map opens a single path and drops filtered or duplicate steps",()=>{
   const [a,b,c,d]=["a","b","c","d"].map(id=>row(id,"News",[]));
   const plan={day:a.date, items:[{lead:"a",members:["a"]},{lead:"b",members:["b"]},
-    {lead:"c",members:["c"],related:{from:"c",to:"d",topic:"Trade"}}],
-    connections:[{from:"a",to:"b",topic:"Housing"}]};
+    {lead:"c",members:["c"],related:{from:"c",to:"d",topic:"Trade",explanation:"Duties on two products"}}],
+    connections:[{from:"a",to:"b",topic:"Housing",explanation:"Two rent limits"}]};
   const index=topicIndex([d,c,b,a],undefined,plan);
   const start=topicMap(index,{});
   expect(index.positions.get("b")).toBe(2);
@@ -42,7 +55,7 @@ test("the edition map opens a single path and drops filtered or duplicate steps"
   expect(start.topic).toBe(editionTopic);
   expect(start.rows).toEqual([a,b]);
   expect(index.paths.map(p=>p.topic)).toEqual(["Housing","Trade"]);
-  expect(start.path?.explanation).toBeUndefined();
+  expect(start.path?.explanation).toBe("Two rent limits");
   expect(topicMap(index,{topic:editionTopic,edge:index.paths[1].key}).rows).toEqual([c,d]);
   expect(topicMap(index,{topic:""}).rows).toHaveLength(4);
   expect(topicIndex([a,c,d],undefined,plan).paths.map(p=>p.topic)).toEqual(["Trade"]);
@@ -78,7 +91,7 @@ test("shared labels retain disjoint endpoints and keep each explanation with its
     {from:"a",to:"b",topic:"Trade",explanation:"First pair"},
     {from:"d",to:"c",topic:"Trade",explanation:"Second pair"},
     {from:"b",to:"e",topic:"Trade",explanation:"Neighbor"},
-    {from:"b",to:"a",topic:"Trade"},
+    {from:"b",to:"a",topic:"Trade",explanation:"Reverse duplicate"},
   ]};
   const index=topicIndex(rows,undefined,plan);
   expect(index.paths.map(p=>p.explanation)).toEqual(["First pair","Neighbor","Second pair"]);
@@ -96,8 +109,8 @@ test("shared labels retain disjoint endpoints and keep each explanation with its
 
 test("a related item cannot introduce a group member, another date or an absent lead",()=>{
   const [a,b,c]=["a","b","c"].map(id=>row(id,"Trade",[]));
-  const plan={day:a.date,items:[{lead:"a",members:["a","b"],related:{from:"a",to:"b",topic:"Trade"}}],
-    connections:[{from:"a",to:"c",topic:"Trade"}]};
+  const plan={day:a.date,items:[{lead:"a",members:["a","b"],related:{from:"a",to:"b",topic:"Trade",explanation:"Two import duties"}}],
+    connections:[{from:"a",to:"c",topic:"Trade",explanation:"Two import duties"}]};
   expect(topicMap(topicIndex([a,b,c],undefined,plan),{}).rows).toEqual([]);
   plan.items[0].related.to="c";
   expect(topicMap(topicIndex([a,b,{...c,date:"2026-12-29"}],undefined,plan),{}).rows).toEqual([]);

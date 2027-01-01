@@ -10,7 +10,7 @@ class TopicMapTest {
     @Test fun additionalStoryRequiresAnIntactPathAllTheWayFromToday() {
         val (a,b,c) = listOf("a","b","c").map { row(it,"News") }
         val next = EditorialConnection("b","c","Trade","Different import rules")
-        val item = EditorialItem("a",listOf("a"),EditorialConnection("a","b","Trade"),next)
+        val item = EditorialItem("a",listOf("a"),EditorialConnection("a","b","Trade","Duties on two products"),next)
         val plan = EditorialEdition(a.date,listOf(item))
         val stories = listOf(c,b,a)
         val index = TopicIndex(stories,"",plan)
@@ -31,8 +31,8 @@ class TopicMapTest {
     @Test fun editionOpensOneVisiblePathAndRetainsTheBroaderMap() {
         val (a,b,c,d) = listOf("a","b","c","d").map { row(it,"News") }
         val plan = EditorialEdition(a.date, listOf(EditorialItem("a",listOf("a")), EditorialItem("b",listOf("b")),
-            EditorialItem("c",listOf("c"),EditorialConnection("c","d","Trade"))),
-            listOf(EditorialConnection("a","b","Housing")))
+            EditorialItem("c",listOf("c"),EditorialConnection("c","d","Trade","Duties on two products"))),
+            listOf(EditorialConnection("a","b","Housing","Two rent limits")))
         val index = TopicIndex(listOf(d,c,b,a),"",plan)
         val start = index.select(MapSelection())
         assertEquals(EDITION_TOPIC, start.topic)
@@ -95,13 +95,28 @@ class TopicMapTest {
         assertTrue(stale.select(stale.pathSelection(1)).rows.isEmpty())
     }
 
+    @Test fun cachedLabelsAloneLeaveTheEditionAndArchiveIntact() {
+        val rows = listOf("a","b","c","d","e").map { row(it, "Trade") }
+        val legacy = json.decodeFromString<EditorialConnection>("""{"from":"a","to":"c","topic":"Trade"}""")
+        val plan = EditorialEdition(rows.first().date, listOf(
+            EditorialItem("a", listOf("a")),
+            EditorialItem("b", listOf("b"), EditorialConnection("b","d","Trade","  "),
+                EditorialConnection("d","e","Trade","Both measures cover imports.")),
+            EditorialItem("c", listOf("c"))
+        ), listOf(legacy))
+        assertTrue(editionPaths(rows, plan).isEmpty())
+        val index = TopicIndex(rows, "", plan)
+        assertEquals(mapOf("a" to 1, "b" to 2, "c" to 3), index.positions)
+        assertEquals(5, index.select(MapSelection("")).rows.size)
+    }
+
     @Test fun optionalPathsCannotPromoteMembersAndOldConnectionsDecodeWithoutExplanation() {
         val legacy = json.decodeFromString<EditorialConnection>("""{"from":"a","to":"b","topic":"Transit"}""")
         assertEquals("", legacy.explanation)
         val stories = listOf("a","b","c").map { row(it, "Transit") }
         val plan = EditorialEdition(stories.first().date, listOf(
-            EditorialItem("a", listOf("a","b"), legacy),
-            EditorialItem("c", listOf("c"), EditorialConnection("c", "missing", "Transit"))
+            EditorialItem("a", listOf("a","b"), legacy.copy(explanation = "Two tram routes")),
+            EditorialItem("c", listOf("c"), EditorialConnection("c", "missing", "Transit", "Two tram routes"))
         ))
         val map = TopicIndex(stories,"",plan).select(MapSelection())
         assertNull(map.path)

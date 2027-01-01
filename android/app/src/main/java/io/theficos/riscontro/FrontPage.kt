@@ -216,7 +216,7 @@ internal fun FeedControls(page: FrontPage, filters: Refinements, open: Boolean, 
             for (unread in listOf(false, true)) {
                 val label = tr(when {
                     unread -> R.string.refine_unread
-                    page.visible.size < page.total -> R.string.edition
+                    page.limited && page.visible.size < page.total -> R.string.edition
                     else -> R.string.feed_all
                 })
                 val count = if (unread) page.unread else if (page.limited) page.visible.size else page.total

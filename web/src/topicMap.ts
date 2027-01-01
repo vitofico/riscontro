@@ -17,6 +17,10 @@ function editionTrails(stories: Story[], plan?: EditorialEdition): Trail[] {
   const seen = new Set<string>();
   const outside = (id:string) => !leads.has(id) && !members.has(id);
   const resolve = ({from,to,topic,explanation}: TopicConnection) => {
+    // Older cached editions only supplied a shared topic. Their reports
+    // remain readable, but the topic alone cannot explain a connection.
+    const reason=explanation?.trim();
+    if (!reason) return [];
     const a=byId.get(from), b=byId.get(to);
     if (!a || !b || a===b || !topic.trim() || a.timeline.includes(to) || b.timeline.includes(from)
       || (a.episode && a.episode.key===b.episode?.key)) return [];
@@ -24,7 +28,7 @@ function editionTrails(stories: Story[], plan?: EditorialEdition): Trail[] {
     const key = JSON.stringify([[from,to].sort(),topic]);
     if (seen.has(key)) return [];
     seen.add(key);
-    return [{a,b,key,topic,explanation:explanation?.trim()}];
+    return [{a,b,key,topic,explanation:reason}];
   };
   const paths: Trail[] = plan.connections.filter(e => leads.has(e.from) && leads.has(e.to)).flatMap(resolve);
   for (const {lead, related, continuation} of plan.items) {
@@ -33,7 +37,7 @@ function editionTrails(stories: Story[], plan?: EditorialEdition): Trail[] {
     if (!first) continue;
     // Only an explicit continuation can extend the line on screen.
     const extra = continuation?.from === related.to && continuation.topic === related.topic &&
-      outside(continuation.to) && continuation.explanation?.trim() ? resolve(continuation)[0] : undefined;
+      outside(continuation.to) ? resolve(continuation)[0] : undefined;
     paths.push({...first,continuation:extra});
   }
   return paths;

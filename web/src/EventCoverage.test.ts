@@ -70,7 +70,8 @@ test("event reports include visible edition members, never topic peers or privat
 test("inline connections pair visible peers without promoting extras or moving completed rows up",()=>{
   const rows=["a","b","c","d","e"].map(id=>({...first,episode:undefined,id}));
   const index={day:date,items:rows.map(s=>({lead:s.id,members:[s.id]})),
-    connections:[{from:"a",to:"d",topic:"Trade"},{from:"d",to:"e",topic:"Policy"}]};
+    connections:[{from:"a",to:"d",topic:"Trade",explanation:"Duties on two products"},
+      {from:"d",to:"e",topic:"Policy",explanation:"Changes to import rules"}]};
   const paired=pairLeads(rows,index,()=>false);
   expect(paired.ordered.map(s=>s.id)).toEqual(["a","d","b","c","e"]);
   expect(paired.pairs.get("a")?.last.id).toBe("d");
@@ -174,7 +175,7 @@ test("the excerpt and its explanation depend on the same visible public report",
 });
 test("topic paths never show hidden sources or fill an extra slot",()=>{
   const other={...report("other","update","12"),episode:undefined};
-  const edition={day:date,items:[{lead:"a",members:["a"],related:{from:"a",to:"other",topic:"Housing"}}],connections:[]};
+  const edition={day:date,items:[{lead:"a",members:["a"],related:{from:"a",to:"other",topic:"Housing",explanation:"Two rent limits"}}],connections:[]};
   const render=(events:Story[],story=first)=>renderToStaticMarkup(
     createElement(TopicLinks,{edition,events,story,open:()=>{}}));
   expect(render([first,other])).toContain("Housing");

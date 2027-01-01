@@ -39,6 +39,9 @@ private fun editionTrails(stories: List<Story>, plan: EditorialEdition?): List<E
     val direct = plan.connections.filter { it.from in leads && it.to in leads }
     fun outside(id: String) = id !in leads && id !in members
     fun resolve(edge: EditorialConnection): EditionPath? {
+        // Old cached editions have labels but no evidence for a connection.
+        // Keep the reports available without turning a tag into a path.
+        if (edge.explanation.isBlank()) return null
         val a = visible[edge.from] ?: return null
         val b = visible[edge.to] ?: return null
         if (!plan.day.isNullOrBlank() && (a.date != plan.day || b.date != plan.day)) return null
@@ -51,7 +54,7 @@ private fun editionTrails(stories: List<Story>, plan: EditorialEdition?): List<E
         val first = item.related?.takeIf { it.from == item.lead && outside(it.to) }?.let(::resolve) ?: continue
         // Only an explicit continuation can extend the line on screen.
         val next = item.continuation?.takeIf {
-            it.from == first.b.id && it.topic == first.topic && outside(it.to) && it.explanation.isNotBlank()
+            it.from == first.b.id && it.topic == first.topic && outside(it.to)
         }?.let(::resolve)
         paths.add(first.copy(continuation = next))
     }

@@ -108,7 +108,7 @@ export async function checkExplore(browser, home) {
         lead: id, members: [id],
         ...(i === 2 ? { related: { from: id, to: events[3].id, topic: "School transport", explanation: "Schools share <bus> routes." } } : {}),
       })),
-      connections: [{ from: events[0].id, to: events[1].id, topic: "City budget" }],
+      connections: [{ from: events[0].id, to: events[1].id, topic: "City budget", explanation: "Two proposals for city spending." }],
     };
     // A second report belongs inside its event. Inspecting it must not
     // start a reading session or expand the separate topic connection.
@@ -202,7 +202,7 @@ export async function checkExplore(browser, home) {
     await page.locator(".map-pager").waitFor();
     assert.equal(await nodes.count(),0);
     assert.match(await page.locator("#map-results-title").innerText(),/City budget/);
-    assert.equal(await page.locator(".map-explanation").count(),0);
+    assert.equal(await page.locator(".map-explanation").textContent(),"Two proposals for city spending.");
     assert.equal(await page.locator(".map-pager span").textContent(),"1 / 2");
     assert.deepEqual(await stories.evaluateAll(items => items.map(s => s.dataset.story)), ["report-0", "report-1"]);
     assert.equal(await page.locator(".map-day").getAttribute("datetime"), today);
@@ -245,7 +245,15 @@ export async function checkExplore(browser, home) {
     assert.match(await page.locator("#map-results-title").innerText(),/City budget/);
     await page.locator("#map-topic").selectOption("");
     assert.equal(await stories.count(),events.length);
-    // With no link only events with comparable original titles remain.
+    // A cached connection without evidence must not displace the
+    // comparison of original headlines or add an orange link.
+    delete edition.editorial.connections[0].explanation;
+    await page.goto(home);
+    await page.locator(".folio-headline").first().waitFor();
+    assert.equal(await page.locator(".folio-joint").count(),0);
+    await page.locator("[data-section=explore]").click();
+    await page.locator(".map-unlinked").waitFor();
+    assert.deepEqual(await stories.evaluateAll(items=>items.map(s=>s.dataset.story)),["report-0"]);
     edition.editorial.connections=[];
     await page.goto(home);
     await page.locator("[data-section=explore]").click();
@@ -272,7 +280,7 @@ export async function checkExplore(browser, home) {
     edition.editorial.items[2].members.push("report-5");
     Object.assign(events[5].sources[0], {origin:"Another desk",outlet:"Town Post"});
     edition.editorial.connections=[
-      {from:"report-0",to:"report-1",topic:"City budget"},
+      {from:"report-0",to:"report-1",topic:"City budget",explanation:"Two proposals for city spending."},
       {from:"report-2",to:"report-3",topic:"City budget",explanation:"Bus funding for schools."},
     ];
     await page.evaluate(()=>localStorage.setItem("riscontro.profile.1",JSON.stringify({paused:true,initialized:true})));

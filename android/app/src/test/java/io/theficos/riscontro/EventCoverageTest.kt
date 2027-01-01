@@ -95,7 +95,8 @@ class EventCoverageTest {
     @Test fun onlyPairVisibleLeadsInTheSameCompletionGroup() {
         val rows = listOf("a","b","c","d","e").map { first.copy(id=it,episode=null) }
         val plan = EditorialEdition(date,rows.map { EditorialItem(it.id,listOf(it.id)) },
-            listOf(EditorialConnection("a","d","Trade"),EditorialConnection("d","e","Policy")))
+            listOf(EditorialConnection("a","d","Trade","Duties on two products"),
+                EditorialConnection("d","e","Policy","Changes to import rules")))
         val issue = Edition(rows,Budget(0,0,0),live=true,editorial=plan)
         val snap = Snapshot(edition=issue)
         val page = snap.frontPage(rows,Refinements(),emptySet())
@@ -170,7 +171,7 @@ class EventCoverageTest {
 
     @Test fun topicBranchesStayOutsideTheEditionAndRespectRemovedEvents() {
         val target = first.copy(id = "more", episode = null)
-        val path = EditorialConnection("a","more","Housing")
+        val path = EditorialConnection("a","more","Housing","Two rent limits")
         val plan = EditorialEdition(date,listOf(EditorialItem("a",listOf("a"),path)))
         val issue = Edition(listOf(first,target),Budget(0,0,0),live=true,editorial=plan)
         assertEquals(listOf("Housing" to target),issue.topicLinks(first))
