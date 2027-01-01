@@ -13,7 +13,6 @@ export function TopicLinks({edition,story,events,open,skip}:{
   skip?:string;
   edition?:EditorialEdition; story:Story; events:Story[]; open:(id:string)=>void
 }) {
-  if (!edition?.items.some(i=>i.lead===story.id)) return null;
   const paths=editionPaths(events,edition).flatMap(({a,b,topic})=>{
     const row=a.id===story.id ? b : b.id===story.id ? a : undefined;
     if (!row || row.id===skip || story.timeline.includes(row.id)) return [];

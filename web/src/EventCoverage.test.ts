@@ -150,6 +150,8 @@ test("topic paths never show hidden sources or fill an extra slot",()=>{
   const render=(events:Story[],story=first)=>renderToStaticMarkup(
     createElement(TopicLinks,{edition,events,story,open:()=>{}}));
   expect(render([first,other])).toContain("Housing");
+  expect(render([first,other],other)).toContain("Housing");
+  expect(render([other],other)).toBe("");
   expect(render([first])).toBe("");
   expect(render([first,other],{...first,timeline:["other"]})).toBe("");
   expect(editorialStories([other,first],new Map(),edition)).toEqual([first]);

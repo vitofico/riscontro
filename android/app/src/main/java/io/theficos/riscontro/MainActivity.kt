@@ -852,12 +852,14 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     graphIndex?.positions?.get(story.id)?.let { labels("mapLead") + " " + it }
                                         ?: labels("mapExtra")
                                 } else null
-                                MapStory(story, position, connected = position != null && graphIndex?.connected == true,
+                                MapStory(story, position, connected = graph?.path != null,
                                     first = index == 0, last = index == stories.lastIndex) {
+                                    graph?.path?.let { mapSelection = it.selection(mapSelection.day) }
                                     order = stories.map { it.id }
                                     trail = emptyList()
                                     selected = story.id
                                 }
+                                if (index == 0) graph?.path?.let { MapExplanation(it) }
                                 return@itemsIndexed
                             }
                             val group = page?.coverage?.get(story.episode?.key)
@@ -880,9 +882,8 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     order = page.readingOrder(story.id)
                                     trail = emptyList()
                                     selected = story.id
-                                }, explore = { topic ->
-                                    val topics = editionPaths(snapshot.edition.events,page.editorial).map { it.topic }.distinct()
-                                    mapSelection = MapSelection(from=topic,page=topics.indexOf(topic).coerceAtLeast(0)/4)
+                                }, explore = { pair ->
+                                    mapSelection = pair.selection()
                                     navigate(Section.EXPLORE)
                                     scope.launch { lists[Section.EXPLORE.ordinal].scrollToItem(0) }
                                 }) {

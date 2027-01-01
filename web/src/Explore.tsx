@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, Plus } from "lucide-react";
 import { editionHeadline, dateLabel, headlineTime, storyDate, type Language } from "./data";
 import { translate } from "./i18n";
@@ -15,9 +16,9 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
 }) {
   const t = translate(lang), ux = editionCopy(lang);
   const {labels, day, days, options} = index;
-  const {topic, from, rows, nodes, total, page, pages} = map;
+  const {topic, from, rows, nodes, total, page, pages, path} = map;
   const daily = topic === editionTopic;
-  const connected = index.paths.size > 0;
+  const connected = index.paths.length > 0;
   const editionLabel = ux(connected ? "connections" : "inEdition");
   const name = daily ? editionLabel : labels.get(topic) ?? t("mapAll");
   const existing = watch.find(item => words(item) === words(name));
@@ -32,11 +33,10 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
     return <div className={"map-branch" + (lower ? " lower" : "")}>
       {items.map(item => <button key={item.key} type="button" className="map-node"
         data-linked={item.key===from}
-        aria-pressed={daily ? item.key===from : undefined}
-        onClick={() => daily ? change({topic,from:item.key,day,page}) : pick(item.key, item.key === from ? undefined : topic)}>
-        {!daily && item.key === from && <><ArrowLeft size={17} aria-hidden="true"/><span className="visually-hidden">{t("mapBack")} </span></>}
+        onClick={() => pick(item.key, item.key === from ? undefined : topic)}>
+        {item.key === from && <><ArrowLeft size={17} aria-hidden="true"/><span className="visually-hidden">{t("mapBack")} </span></>}
         <span>{item.label}</span>
-        {!daily && item.key !== from && <span className="map-count"><span className="visually-hidden">{t(topic ? "mapBoth" : "mapStories")} </span>{item.count}</span>}
+        {item.key !== from && <span className="map-count"><span className="visually-hidden">{t(topic ? "mapBoth" : "mapStories")} </span>{item.count}</span>}
       </button>)}
       <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true">
         {items.map((item, i) => <path key={item.key} data-linked={item.key === from}
@@ -44,22 +44,24 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
       </svg>
     </div>;
   }
-  // A single topic is already selected. Skip the redundant button.
-  const single=daily && index.groups.size===1;
+  function step(delta: number) {
+    const next = index.paths[(page + delta + pages) % pages];
+    change({topic, day, edge:next.key});
+  }
   const picker=(
     <label className="map-hub">
       <span aria-hidden="true">{name}</span><ChevronDown size={18} aria-hidden="true"/>
       <select id="map-topic" aria-label={ux("topic")} value={topic}
         onChange={e=>pick(e.target.value)}>
-        {index.groups.size>0 && <option value={editionTopic}>{editionLabel}</option>}
+        {index.order.length>0 && <option value={editionTopic}>{editionLabel}</option>}
         <option value="">{t("mapAll")}</option>
         {options.map(key=><option key={key} value={key}>{labels.get(key)}</option>)}
       </select>
     </label>
   );
-  return <section className="topic-map" data-single={single} data-daily={daily} data-connected={daily && connected} aria-labelledby="collection-title">
+  return <section className="topic-map" data-single={daily && pages===1} data-daily={daily} data-connected={daily && connected} aria-labelledby="collection-title">
     <div className="map-header">
-      <h1 id="collection-title" tabIndex={-1}>{t("mapTitle")}</h1>
+      <h1 id="collection-title" tabIndex={-1}>{t(daily ? "explore" : "mapTitle")}</h1>
       {days.length>1 && <select aria-label={t("mapDates")} value={daily && index.editionDay ? index.editionDay : day}
         onChange={e=>change(daily ? {topic:"",day:e.target.value} : {topic,from,day:e.target.value})}>
         <option value="">{t("mapDates")}</option>
@@ -67,7 +69,7 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
       </select>}
     </div>
     <div className="map-columns">
-      {!single && <div className="map-side">
+      {!daily && <div className="map-side">
         {!from && <p id="map-hint">{t(hint)}</p>}
         <div className="map-field" role="group" aria-label={t("mapTitle")} aria-describedby={from ? undefined : "map-hint"}>
           {branches(nodes.slice(0,2))}
@@ -75,7 +77,7 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
           {branches(nodes.slice(2),true)}
         </div>
         <div className="map-controls">
-          {!daily && topic && watched([name]).length>0 && <button type="button" disabled={full}
+          {topic && watched([name]).length>0 && <button type="button" disabled={full}
             onClick={()=>update(existing ? watch.filter(item=>item!==existing) : watched([...watch,name]))}>
             {existing ? <Check size={17} aria-hidden="true"/> : <Plus size={17} aria-hidden="true"/>}
             {t(existing ? "mapUnwatch" : "mapWatch")}
@@ -84,18 +86,31 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
             {t("mapMore")} · {page+1}/{pages} <ArrowRight size={16} aria-hidden="true"/>
           </button>}
         </div>
-        {!daily && topic && (existing || full) && <small role="status">{full ? t("watchFull") : t("mapWatching")+" · "+existing}</small>}
+        {topic && (existing || full) && <small role="status">{full ? t("watchFull") : t("mapWatching")+" · "+existing}</small>}
       </div>}
       <section className="map-results" aria-labelledby="map-results-title">
         <div className="map-caption">
-          <h2 id="map-results-title" aria-live="polite">
-            <small>{t(from && !daily ? "mapBoth" : "mapStories")} · {rows.length}</small>
-            {daily ? from : from ? labels.get(from)+" + "+name : name}
+          <h2 id="map-results-title" aria-live="polite" aria-atomic="true">
+            {!path && <small>{t(from ? "mapBoth" : "mapStories")} · {rows.length}</small>}
+            {daily ? path?.topic : from ? labels.get(from)+" + "+name : name}
+            {path && pages>1 && <span className="visually-hidden"> {page+1} / {pages}</span>}
           </h2>
-          {single && picker}
+          {daily && picker}
           {from && total > rows.length && <button type="button" onClick={()=>pick(topic)}>{t("mapShow")} · {total}</button>}
         </div>
-        {rows.slice(0,limit).map((story,i)=><button type="button" key={story.id}
+        {daily && pages>1 && <div className="map-pager">
+          <button type="button" aria-label={ux("previousConnection")} onClick={()=>step(-1)}>
+            <ArrowLeft size={19} aria-hidden="true"/>
+          </button>
+          <span>{page+1} / {pages}</span>
+          <button type="button" aria-label={ux("nextConnection")} onClick={()=>step(1)}>
+            <ArrowRight size={19} aria-hidden="true"/>
+          </button>
+        </div>}
+        {daily && !path && <p className="map-unlinked">{ux("noConnections")}</p>}
+        {rows.slice(0,limit).map((story,i)=><Fragment key={story.id}>
+          {i===1 && path?.explanation && <p className="map-explanation">{path.explanation}</p>}
+          <button type="button"
           className="map-story" data-story={story.id} data-end={i===rows.length-1}
           id={"map-story-"+i} onClick={()=>open(story.id)}>
           <span>
@@ -104,7 +119,8 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
               : [story.sources[0]?.outlet,storyDate(story,lang)].filter(Boolean).join(" · ")}</small>
             <strong lang={story.display_lang || story.sources[0]?.lang}>{editionHeadline(story)}</strong>
           </span><ArrowRight size={18} aria-hidden="true"/>
-        </button>)}
+          </button>
+        </Fragment>)}
         {limit<rows.length && <button className="map-load" onClick={()=>{more();focusRegion("map-story-"+limit)}}>{ux("more")}</button>}
       </section>
     </div>

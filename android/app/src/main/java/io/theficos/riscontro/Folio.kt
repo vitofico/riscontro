@@ -246,7 +246,7 @@ internal fun connectionColor(): Color =
 
 @Composable
 internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state: ReadingState,
-    first: Boolean, open: () -> Unit, explore: (String) -> Unit, tools: @Composable () -> Unit) {
+    first: Boolean, open: () -> Unit, explore: (EditionPath) -> Unit, tools: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val copy = EditionLabels(snapshot.editionLanguage)
     val issue = requireNotNull(snapshot.edition)
@@ -309,6 +309,8 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                 Surface(color = colors.surfaceContainer,shape = RoundedCornerShape(12.dp),modifier = Modifier.padding(bottom=12.dp)) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {
                         Text(pair.topic, color = orange, style = MaterialTheme.typography.titleSmall)
+                        if (pair.explanation.isNotBlank()) Text(pair.explanation,
+                            Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium)
                         for (row in listOf(pair.a,pair.b)) {
                             val lang = row.readingLanguage(snapshot.editionLanguage,true)
                             val (text, outlet) = row.connectionText(lang)
@@ -318,7 +320,7 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                                 Text(passage(text,lang), style = MaterialTheme.typography.bodyMedium)
                             }
                         }
-                        TextButton({ explore(pair.topic) }) { Text(tr(R.string.topic_explore) + " →") }
+                        TextButton({ explore(pair) }) { Text(tr(R.string.topic_explore) + " →") }
                     }
                 }
             }

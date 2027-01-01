@@ -1,38 +1,63 @@
 package io.theficos.riscontro
 
 import androidx.compose.runtime.saveable.listSaver
+import kotlinx.serialization.encodeToString
 
-internal data class MapSelection(val topic: String? = null, val from: String = "", val day: String = "", val page: Int = 0) {
+internal data class MapSelection(
+    val topic: String? = null, val from: String = "", val day: String = "", val page: Int = 0, val edge: String = ""
+) {
     companion object {
         val saver = listSaver<MapSelection, Any>(
-            save = { listOf(it.topic.orEmpty(), it.from, it.day, it.page, it.topic == null) },
-            restore = { MapSelection(if (it[4] == true) null else it[0] as String, it[1] as String, it[2] as String, it[3] as Int) }
+            save = { listOf(it.topic.orEmpty(), it.from, it.day, it.page, it.topic == null, it.edge) },
+            restore = { MapSelection(if (it[4] == true) null else it[0] as String, it[1] as String, it[2] as String,
+                it[3] as Int, it.getOrNull(5) as? String ?: "") }
         )
     }
 }
 
 internal data class TopicNode(val key: String, val label: String, val count: Int)
 internal data class TopicMap(val topic: String, val from: String, val rows: List<Story>, val total: Int,
-    val nodes: List<TopicNode>, val page: Int, val pages: Int)
+    val nodes: List<TopicNode>, val page: Int, val pages: Int, val path: EditionPath? = null)
 
 internal const val EDITION_TOPIC = "@edition"
 
-internal data class EditionPath(val a: Story, val b: Story, val topic: String)
+internal data class EditionPath(val a: Story, val b: Story, val topic: String, val explanation: String) {
+    // The cover can display the endpoints in reverse reading order.
+    val key = json.encodeToString(listOf(minOf(a.id, b.id), maxOf(a.id, b.id), topic))
+    fun contains(id: String) = a.id == id || b.id == id
+    fun selection(day: String = "") = MapSelection(EDITION_TOPIC, day = day, edge = key)
+}
 
 internal fun editionPaths(stories: List<Story>, plan: EditorialEdition?): List<EditionPath> {
     if (plan == null) return emptyList()
     val visible = stories.associateBy { it.id }
     val leads = plan.items.map { it.lead }.toSet()
+    val members = plan.items.flatMap { it.members }.toSet()
     val direct = plan.connections.filter { it.from in leads && it.to in leads }
     val optional = plan.items.mapNotNull { item ->
-        item.related?.takeIf { it.from == item.lead && it.to !in leads }
+        item.related?.takeIf { it.from == item.lead && it.to !in leads && it.to !in members }
     }
     return (direct + optional).mapNotNull { edge ->
         val a = visible[edge.from] ?: return@mapNotNull null
         val b = visible[edge.to] ?: return@mapNotNull null
-        if (a.id == b.id || edge.topic.isBlank() || b.id in a.timeline || a.id in b.timeline ||
+        if (!plan.day.isNullOrBlank() && (a.date != plan.day || b.date != plan.day)) return@mapNotNull null
+        if (a.id.isBlank() || b.id.isBlank() || a.id == b.id || edge.topic.isBlank() || b.id in a.timeline || a.id in b.timeline ||
             a.episode != null && a.episode.key == b.episode?.key) return@mapNotNull null
-        EditionPath(a, b, edge.topic)
+        EditionPath(a, b, edge.topic.trim(), edge.explanation.trim())
+    }.distinctBy { it.key }
+}
+
+// Prefer a continuation when one exists. A page is always a single published
+// link, even when the next pair is disjoint or carries the same topic.
+private fun orderedPaths(paths: List<EditionPath>): List<EditionPath> = buildList {
+    val pending = paths.toMutableList()
+    while (pending.isNotEmpty()) {
+        val previous = lastOrNull()
+        val next = if (previous == null) null else
+            pending.firstOrNull { it.contains(previous.b.id) } ?: pending.firstOrNull { it.contains(previous.a.id) }
+        val path = next ?: pending.first()
+        add(path)
+        pending.remove(path)
     }
 }
 
@@ -53,7 +78,7 @@ internal class PairedLeads(selected: List<Story>, editorial: EditorialEdition?, 
             if (index < 0) continue
             val last = pending.removeAt(index)
             val link = links.first { (a,b,_) -> a == first && b == last || b == first && a == last }
-            val pair = EditionPath(first,last,link.topic)
+            val pair = link.copy(a = first, b = last)
             partners[first.id] = pair
             partners[last.id] = pair
             add(last)
@@ -81,24 +106,18 @@ internal class TopicIndex(stories: List<Story>, requestedDay: String, plan: Edit
         val event = story.episode?.key?.takeIf(String::isNotEmpty)?.let { "e:$it" } ?: "s:${story.id}"
         Entry(story, keys, story.developmentTime(), event)
     }.sortedWith(compareByDescending<Entry> { it.time }.thenBy { it.story.id })
-    private val paths = editionPaths(entries.map { it.story }, plan).groupBy { it.topic }.mapValues { (_, edges) ->
-        edges.flatMap { listOf(it.a, it.b) }.distinctBy { it.id }
-    }
+    val editionDay = plan?.day
+    private val daily = day.isBlank() || day == editionDay
+    private val paths = if (daily) orderedPaths(editionPaths(entries.map { it.story }, plan)) else emptyList()
     val connected = paths.isNotEmpty()
+    fun pathSelection(page: Int) = if (connected) paths[Math.floorMod(page, paths.size)].selection(day)
+        else MapSelection(EDITION_TOPIC, day = day)
     // Keep numbers tied to the published reading order as stories are read.
     private val order = plan?.let {
-        val visible = entries.associate { it.story.id to it.story }
+        val visible = entries.filter { it.story.date == editionDay }.associate { it.story.id to it.story }
         PairedLeads(it.items.mapNotNull { item -> visible[item.lead] }.distinctBy { story -> story.id }, it).visible
     }.orEmpty()
-    // Section filters keep an unconnected edition local to its visible
-    // leads. Never turn a shared section into an editorial path.
-    private val groups = if (connected || plan == null || (day.isNotBlank() && day != plan.day)) paths else {
-        order.filter { it.date == plan.day }
-            .groupBy { it.insight?.edition?.section.orEmpty().trim().ifEmpty { it.topic.trim() } }
-            .filterKeys { it.isNotBlank() }
-    }
-    val hasEdition = groups.isNotEmpty()
-    val editionDay = plan?.day
+    val hasEdition = daily && order.isNotEmpty()
     val positions = order.mapIndexed { i,story -> story.id to i+1 }.toMap()
     private val start = run {
         val linked = mutableMapOf<String, MutableSet<String>>()
@@ -110,12 +129,10 @@ internal class TopicIndex(stories: List<Story>, requestedDay: String, plan: Edit
     // Only the same report can establish an edge. Then count each event once.
     fun select(selection: MapSelection): TopicMap {
         if (hasEdition && (selection.topic == null || selection.topic == EDITION_TOPIC)) {
-            val pages = (groups.size + 3) / 4
-            val page = selection.page % pages
-            val nodes = groups.entries.drop(page * 4).take(4).map { (key, rows) -> TopicNode(key, key, rows.size) }
-            val from = nodes.find { it.key == selection.from }?.key ?: nodes.first().key
-            val rows = groups.getValue(from)
-            return TopicMap(EDITION_TOPIC, from, rows, rows.size, nodes, page, pages)
+            if (!connected) return TopicMap(EDITION_TOPIC, "", order, order.size, emptyList(), 0, 1)
+            val page = paths.indexOfFirst { it.key == selection.edge }.coerceAtLeast(0)
+            val path = paths[page]
+            return TopicMap(EDITION_TOPIC, "", listOf(path.a, path.b), 2, emptyList(), page, paths.size, path)
         }
         val topic = selection.topic?.takeIf { it.isEmpty() || it in labels } ?: start
         val all = mutableMapOf<String, Story>()

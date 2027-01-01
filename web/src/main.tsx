@@ -1172,7 +1172,7 @@ function App({ access }: { access: Access }) {
     </div>
   );
   const inEdition = !!(dailyIndex && frontPage);
-  const readingNavigation = detail && !readingFurther && <div className="story-footer">
+  const readingNavigation = detail && !readingFurther && !graph?.path && <div className="story-footer">
     <button className="back-top" aria-label={ux("top")} title={ux("top")}
       onClick={() => focusRegion("story-title")}><ArrowUp size={18}/></button>
     {position >= 0 && order.length > 1 && !inEdition && <>
@@ -2170,10 +2170,10 @@ function App({ access }: { access: Access }) {
                     open={()=>choose(e.id)} read={compactRead} change={update} secondary={followingPage}
                     status={state==="updated"?ux("updated"):state==="resume"?ux("resume"):undefined}
                     link={linkedRows?.pairs.get(e.id)}
-                    map={topic=>{
-                      const paths=topicIndex(visibleEvents,undefined,dailyIndex).paths;
-                      setMapSelection({from:topic,page:Math.max(0,Math.floor([...paths.keys()].indexOf(topic)/4))});
+                    map={edge=>{
+                      setMapSelection({edge});
                       switchScope("explore");
+                      focusRegion("collection-title");
                       window.scrollTo(0,0);
                     }}/>;
                   const showSummary = !update && (!live || !grouping || (index === 0 && state !== "read") || state === "updated");
@@ -2336,8 +2336,9 @@ function App({ access }: { access: Access }) {
                     ) : lead?.outlet} ·{" "}
                     {lead?.lang.toUpperCase()}{" "}
                     {lead?.primary && " · " + t("institution")}
-                    {singleReport ? <> · <Signal story={story} lang={lang}/></>
-                      : originCount(story) === 1 ? " · " + t("oneOrigin") : ""}
+                    {/* A lead-only signal can misdescribe a grouped event. Keep it in the source detail. */}
+                    {sourceCount === story.sources.length && (singleReport ? <> · <Signal story={story} lang={lang}/></>
+                      : originCount(story) === 1 ? " · " + t("oneOrigin") : "")}
                   </small>
                 )}
                 {live &&

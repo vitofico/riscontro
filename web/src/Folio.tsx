@@ -154,7 +154,7 @@ export function FolioStory({edition,story,index,lang,events,read,hidden,change,o
   secondary?:boolean;
   edition?:EditorialEdition; story:Story; index:number; lang:Language; events:Story[]; read:boolean; hidden:boolean;
   change?:string; open:()=>void; link?:LeadPair;
-  map:(topic:string)=>void;status?:string
+  map:(edge:string)=>void;status?:string
 }) {
   const [expanded,setExpanded]=useState(false);
   const ux=editionCopy(lang),t=translate(lang);
@@ -188,12 +188,13 @@ export function FolioStory({edition,story,index,lang,events,read,hidden,change,o
         }}>{expanded?"−":"+"}</button>
       {expanded && <div className="folio-bridge">
         <b>{link.topic}</b>
+        {link.explanation && <p className="bridge-explanation">{link.explanation}</p>}
         {[link.first,link.last].map(s=>{
           const {text,outlet}=connectionText(s);
           return <p key={s.id}>{outlet && <small>{outlet}</small>}
             <span lang={s.display_lang||s.sources[0]?.lang}>{text}</span></p>;
         })}
-        <button onClick={()=>map(link.topic)}>{t("explore")} <ArrowRight size={16}/></button>
+        <button onClick={()=>map(link.key)}>{t("explore")} <ArrowRight size={16}/></button>
       </div>}
     </>}
   </li>;

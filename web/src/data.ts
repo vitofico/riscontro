@@ -119,7 +119,7 @@ export function editionHeadline(story:Story) {
   return story.insight?.edition?.headline || story.title;
 }
 export type SourceSettings = { outlets: string[]; muted: string[] };
-export type TopicConnection = {from:string; to:string; topic:string};
+export type TopicConnection = {from:string; to:string; topic:string; explanation?:string};
 export type EditorialEdition = {
   day: string | null;
   items: {lead:string; members:string[]; related?:TopicConnection}[];

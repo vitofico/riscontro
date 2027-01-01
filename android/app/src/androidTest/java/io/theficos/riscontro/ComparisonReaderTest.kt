@@ -259,7 +259,7 @@ class ComparisonReaderTest {
         val ferry = park.copy(id = "ferry", title = "New ferry route opens")
         val plan = EditorialEdition(park.date, listOf(
             EditorialItem(park.id, listOf(park.id)), EditorialItem(bridge.id, listOf(bridge.id)),
-            EditorialItem(tram.id, listOf(tram.id), EditorialConnection(tram.id, ferry.id, "Transport"))
+            EditorialItem(tram.id, listOf(tram.id), EditorialConnection(tram.id, ferry.id, "Flooding", "The flood changed both routes."))
         ), listOf(EditorialConnection(park.id, bridge.id, "Flooding")))
         val sample = sample(park, bridge, tram, ferry)
         val screen = sample.copy(snapshot = sample.snapshot.copy(edition = sample.snapshot.edition!!.copy(editorial = plan)))
@@ -273,17 +273,33 @@ class ComparisonReaderTest {
             awaitText(bridge.title)
             awaitText("Story 2")
             assertNull(find(ferry.title))
-            tap("Transport")
+            awaitText("1 / 2")
+            await("next published connection") {
+                generateSequence(nodes().firstOrNull { it.contentDescription?.toString() == "Next connection" }) { it.parent }
+                    .firstOrNull { it.isClickable }
+                    ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            }
+            awaitText("2 / 2")
+            awaitText("The flood changed both routes.")
             awaitText(tram.title)
             awaitText("Related")
             tap(ferry.title)
-            awaitGone("Explore topics")
+            awaitGone("The flood changed both routes.")
             awaitText(ferry.title)
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            awaitText("Explore topics")
+            awaitText("The flood changed both routes.")
+            awaitText("2 / 2")
             awaitText(tram.title)
             awaitText(ferry.title)
             assertNull(find(bridge.title))
+            await("previous published connection") {
+                generateSequence(nodes().firstOrNull { it.contentDescription?.toString() == "Previous connection" }) { it.parent }
+                    .firstOrNull { it.isClickable }
+                    ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            }
+            awaitText("1 / 2")
+            awaitText(bridge.title)
+            awaitGone("The flood changed both routes.")
         }
     }
 

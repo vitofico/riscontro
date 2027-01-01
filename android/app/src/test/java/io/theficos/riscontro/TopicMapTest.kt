@@ -18,10 +18,12 @@ class TopicMapTest {
         assertEquals(listOf(a,b), start.rows)
         val reordered = TopicIndex(listOf(d,c,b,a),"",plan.copy(items = listOf(plan.items[0],plan.items[2],plan.items[1])))
         assertEquals(mapOf("a" to 1, "b" to 2, "c" to 3), reordered.positions)
-        assertEquals(listOf("Housing","Trade"), start.nodes.map { it.key })
-        assertEquals(listOf(c,d), index.select(MapSelection(EDITION_TOPIC,"Trade")).rows)
+        assertTrue(start.nodes.isEmpty())
+        assertEquals("Housing", start.path?.topic)
+        assertEquals(2, start.pages)
+        assertEquals(listOf(c,d), index.select(index.pathSelection(1)).rows)
         assertEquals(4, index.select(MapSelection("")).rows.size)
-        assertEquals("Trade", TopicIndex(listOf(a,c,d),"",plan).select(MapSelection()).from)
+        assertEquals("Trade", TopicIndex(listOf(a,c,d),"",plan).select(MapSelection()).path?.topic)
         assertFalse(TopicIndex(listOf(a,b.copy(timeline=listOf("a")),c),"",plan).connected)
         val ep = Episode("one","step",1)
         assertFalse(TopicIndex(listOf(a.copy(episode=ep),b.copy(episode=ep)),"",plan).connected)
@@ -29,7 +31,64 @@ class TopicMapTest {
         assertEquals(listOf("b"), old.select(MapSelection(EDITION_TOPIC,"Housing")).rows.map { it.id })
     }
 
-    @Test fun unconnectedEditionsStartWithVisibleSectionsInsteadOfArchiveVolume() {
+    @Test fun sameLabelsNeverJoinDisjointPairsAndBridgeEntrySurvivesReordering() {
+        val stories = listOf("a","b","c","d","e").map { row(it,"Energy") }
+        val edges = listOf(
+            EditorialConnection("a","b","Energy","Power generation"),
+            EditorialConnection("c","d","Energy","Grid projects"),
+            EditorialConnection("b","e","Energy","Household bills")
+        )
+        val plan = EditorialEdition(stories.first().date, stories.map { EditorialItem(it.id,listOf(it.id)) }, edges)
+        val index = TopicIndex(stories,"",plan)
+        assertEquals(listOf("a","b"), index.select(MapSelection()).rows.map { it.id })
+        val second = index.select(index.pathSelection(1))
+        assertEquals(listOf("b","e"), second.rows.map { it.id })
+        assertEquals("Household bills", second.path?.explanation)
+        assertEquals(3, second.pages)
+        assertEquals(1, second.page)
+        val bridge = PairedLeads(stories.reversed(),plan).partner(stories[3])!!
+        val selection = bridge.selection()
+        assertEquals(listOf("c","d"), index.select(selection).rows.map { it.id })
+        assertEquals("Grid projects", index.select(index.pathSelection(-1)).path?.explanation)
+        assertEquals(0, index.select(index.pathSelection(3)).page)
+        val refreshed = TopicIndex(stories,"",plan.copy(connections = edges.reversed()))
+        assertEquals("Grid projects", refreshed.select(selection).path?.explanation)
+        val missing = TopicIndex(stories.filterNot { it.id == "d" },"",plan)
+        assertEquals(listOf("a","b"), missing.select(selection).rows.map { it.id })
+        assertEquals(2, missing.select(selection).pages)
+    }
+
+    @Test fun repeatedEndpointsRetainDifferentTopicsButNotMirrorsOrStaleDates() {
+        val a = row("a","News")
+        val b = row("b","News")
+        val plan = EditorialEdition(a.date, listOf("a","b").map { EditorialItem(it,listOf(it)) }, listOf(
+            EditorialConnection("a","b","Transport","Bus routes"),
+            EditorialConnection("b","a","Transport","The same route"),
+            EditorialConnection("a","b","Weather","Winter storms")
+        ))
+        val index = TopicIndex(listOf(a,b),"",plan)
+        assertEquals(2, index.select(MapSelection()).pages)
+        assertEquals("Winter storms", index.select(index.pathSelection(1)).path?.explanation)
+        val stale = TopicIndex(listOf(a,b.copy(date = "2026-12-29")),"",plan)
+        assertFalse(stale.connected)
+        assertEquals(listOf(a), stale.select(stale.pathSelection(1)).rows)
+    }
+
+    @Test fun optionalPathsCannotPromoteMembersAndOldConnectionsDecodeWithoutExplanation() {
+        val legacy = json.decodeFromString<EditorialConnection>("""{"from":"a","to":"b","topic":"Transit"}""")
+        assertEquals("", legacy.explanation)
+        val stories = listOf("a","b","c").map { row(it, "Transit") }
+        val plan = EditorialEdition(stories.first().date, listOf(
+            EditorialItem("a", listOf("a","b"), legacy),
+            EditorialItem("c", listOf("c"), EditorialConnection("c", "missing", "Transit"))
+        ))
+        val map = TopicIndex(stories,"",plan).select(MapSelection())
+        assertNull(map.path)
+        assertEquals(listOf("a","c"), map.rows.map { it.id })
+        assertTrue(map.nodes.isEmpty())
+    }
+
+    @Test fun unconnectedEditionsShowOnlyVisibleLeadsWithoutSectionBranches() {
         val a = row("a","News").copy(insight = Insight("other", FactCheck("",""), edition = EditionReading(section = "Trade")))
         val b = row("b","World")
         val c = row("c","World")
@@ -39,9 +98,10 @@ class TopicMapTest {
         val start = index.select(MapSelection())
         assertFalse(index.connected)
         assertEquals(EDITION_TOPIC, start.topic)
-        assertEquals(listOf("Trade","World"), start.nodes.map { it.label })
-        assertEquals(listOf(a), start.rows)
-        assertEquals(listOf(b,c), index.select(MapSelection(EDITION_TOPIC,"World")).rows)
+        assertTrue(start.nodes.isEmpty())
+        assertNull(start.path)
+        assertEquals(listOf(a,b,c), start.rows)
+        assertEquals(listOf(a,b,c), index.select(MapSelection(EDITION_TOPIC,"World")).rows)
         assertEquals(listOf(old), index.select(MapSelection("Markets")).rows)
         assertEquals(listOf(old), TopicIndex(listOf(a,old),old.date,plan).select(MapSelection()).rows)
         assertEquals("Economy", TopicIndex(listOf(old),"",plan).select(MapSelection()).topic)

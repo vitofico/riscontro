@@ -364,8 +364,12 @@ fn repeated_headlines_collapse_but_quantities_do_not() {
     let ed = select(&rows, "en", midnight());
     assert_eq!(ed.items.len(), 2);
     assert_eq!(ed.items[0].members, ["a", "b"]);
-    assert_eq!(ed.connections.len(), 1);
-    assert_eq!(ed.connections[0].topic, "Aviation");
+    assert!(
+        ed.items
+            .iter()
+            .all(|i| i.topics.contains(&"Aviation".into()))
+    );
+    assert!(ed.connections.is_empty());
 }
 
 #[test]
@@ -395,18 +399,20 @@ fn no_invented_links_or_past_filler() {
 }
 
 #[test]
-fn related_is_not_the_same_event() {
+fn a_public_finance_label_alone_cannot_connect_budget_and_tax_reports() {
     let rows = [
         article("a", "Portugal changes its tax system"),
         article("b", "Germany approves a new budget"),
     ];
     let ed = select(&rows, "en", midnight());
     assert_eq!(ed.items.len(), 2);
-    assert_eq!(ed.connections[0].topic, "Public finances");
-    assert_eq!(
-        select(&rows, "it", midnight()).connections[0].topic,
-        "Finanza pubblica"
+    assert!(
+        ed.items
+            .iter()
+            .all(|i| i.topics.contains(&"Public finances".into()))
     );
+    assert!(ed.connections.is_empty());
+    assert!(select(&rows, "it", midnight()).connections.is_empty());
 }
 
 #[test]
@@ -447,7 +453,13 @@ fn prefer_precise_links_and_distinguish_talks_from_truces() {
     ];
     let ed = select(&rows, "en", midnight());
     let topics: Terms = ed.connections.into_iter().map(|e| e.topic).collect();
-    assert_eq!(topics, Terms::from(["Trade".into(), "Ceasefires".into()]));
+    assert_eq!(
+        topics,
+        Terms::from(["Trade".into()]),
+        "{:?}, {:?}",
+        concepts(&rows[0]),
+        concepts(&rows[1])
+    );
 }
 
 #[test]
@@ -459,12 +471,14 @@ fn figurative_hazards_need_physical_context() {
         article("d", "Earthquake damages village in the mountains"),
     ];
     let plan = select(&rows, "en", midnight());
-    assert_eq!(plan.connections.len(), 1);
-    let edge = &plan.connections[0];
-    assert_eq!(
-        Terms::from([edge.from.clone(), edge.to.clone()]),
-        Terms::from(["a".into(), "d".into()])
-    );
+    let marked: Terms = plan
+        .items
+        .iter()
+        .filter(|i| i.topics.contains(&"Natural hazards".into()))
+        .map(|i| i.lead.clone())
+        .collect();
+    assert_eq!(marked, Terms::from(["a".into(), "d".into()]));
+    assert!(plan.connections.is_empty());
 }
 
 #[test]
@@ -509,19 +523,24 @@ fn toll_comparison_requires_matching_names_and_a_bound_count() {
     }
     let plan = select(&rows, "en", midnight());
     assert!(
-        plan.items.iter().any(|i| i
-            .related
-            .as_ref()
-            .is_some_and(|r| r.topic == "Reported death tolls")),
+        plan.items
+            .iter()
+            .any(|i| i.comparison.as_deref() == Some("a")),
         "{plan:?}"
     );
-    assert!(plan.items.iter().all(|i| i.members.len() == 1));
+    assert!(
+        plan.items
+            .iter()
+            .all(|i| i.members.len() == 1 && i.related.is_none())
+    );
+    assert!(!serde_json::to_string(&plan).unwrap().contains("comparison"));
     rows[1].sources[0].published_at = "2025-05-06T01:00:00Z".into();
-    assert!(select(&rows, "en", midnight()).items.iter().all(|i| {
-        i.related
-            .as_ref()
-            .is_none_or(|r| r.topic != "Reported death tolls")
-    }));
+    assert!(
+        select(&rows, "en", midnight())
+            .items
+            .iter()
+            .all(|i| { i.comparison.is_none() })
+    );
 }
 
 #[test]
@@ -574,12 +593,12 @@ fn a_new_step_beats_older_more_widely_reported_steps() {
 #[test]
 fn language_preference_and_side_paths_do_not_replace_the_five() {
     let mut rows: Vec<_> = [
-        "Airport suspends flights",
-        "Farmers vote",
-        "New hospital",
-        "Schools reopen",
-        "Energy reform",
-        "Aviation guidelines",
+        "Parliament bans gold exports",
+        "Storm warning triggers evacuation",
+        "Parliament approves law",
+        "Government approves energy budget",
+        "Wildfire leaves villagers trapped",
+        "Senate bans steel imports",
         "Editorial: Will the budget change?",
         "Il parlamento approva la legge",
     ]
@@ -587,6 +606,15 @@ fn language_preference_and_side_paths_do_not_replace_the_five() {
     .enumerate()
     .map(|(i, title)| article(&i.to_string(), title))
     .collect();
+    // Give the four unrelated lead candidates independent reporting so
+    // the second trade decision is available outside the daily five.
+    for row in &mut rows[1..5] {
+        let mut extra = row.sources[0].clone();
+        extra.id.push_str("-extra");
+        extra.outlet = extra.id.clone();
+        extra.origin = extra.id.clone();
+        row.sources.push(extra);
+    }
     rows[7].display_lang.clear();
     rows[7].sources[0].lang = "it".into();
     for row in &mut rows {
@@ -596,8 +624,9 @@ fn language_preference_and_side_paths_do_not_replace_the_five() {
     assert_eq!(ed.items.len(), 5);
     assert!(ed.items.iter().all(|i| i.lead != "7" && i.lead != "6"));
     let links: Vec<_> = ed.items.iter().filter_map(|x| x.related.as_ref()).collect();
-    assert_eq!(links.len(), 1);
-    assert_eq!(links[0].topic, "Aviation");
+    assert_eq!(links.len(), 1, "{ed:?}");
+    assert_eq!(links[0].topic, "Trade");
+    assert!(links[0].explanation.contains("imports"));
     assert!(!ed.items.iter().any(|i| i.lead == links[0].to));
 }
 
@@ -982,4 +1011,88 @@ fn pump_price_rises_need_the_same_expiry_and_compatible_deltas() {
             .len(),
         2
     );
+}
+
+#[test]
+fn headlines_must_support_both_ends_of_a_link() {
+    let a = article(
+        "a",
+        "US raises tariffs on Canadian autos from 25 to 35 percent",
+    );
+    let mut b = article(
+        "b",
+        "Trump announces 15 percent tariff on copper imports to US",
+    );
+    for lang in ["en", "it", "de", "fr", "es"] {
+        let plan = select(&[a.clone(), b.clone()], lang, midnight());
+        assert_eq!(plan.connections.len(), 1);
+        assert!(!plan.connections[0].explanation.is_empty());
+    }
+    let plan = select(&[a.clone(), b.clone()], "it", midnight());
+    assert!(plan.connections[0].explanation.contains("veicoli e rame"));
+    for title in [
+        "US tariffs on copper and steel imports",
+        "Officials discuss duties of copper miners",
+        "Canada proposes auto tariffs",
+    ] {
+        let other = article("c", title);
+        assert!(
+            select(&[a.clone(), other], "en", midnight())
+                .connections
+                .is_empty()
+        );
+    }
+    b.timeline.push(a.id.clone());
+    assert!(
+        select(&[a.clone(), b.clone()], "en", midnight())
+            .connections
+            .is_empty()
+    );
+    b.timeline.clear();
+    b.sources[0].local_only = true;
+    assert!(
+        select(&[a.clone(), b], "en", midnight())
+            .connections
+            .is_empty()
+    );
+    let mut tag_only = article("c", "Copper wiring recovered during search");
+    tag_only.topic_key = "Trade".into();
+    assert!(
+        select(&[a, tag_only], "en", midnight())
+            .connections
+            .is_empty()
+    );
+}
+
+#[test]
+fn reports_of_the_same_walkout_do_not_become_a_connection() {
+    let report = |id: &str, title: &str| {
+        let mut row = article(id, title);
+        row.sources[0].lang = "es".into();
+        row.sources[0].text = "El coste de los repartidores, según la plataforma".into();
+        row
+    };
+    let a = report(
+        "a",
+        "Los repartidores vuelven a la huelga en Año Nuevo por mejores condiciones",
+    );
+    let b = report(
+        "b",
+        "Los 'riders' van a la huelga otra vez en Año Nuevo para reclamar un convenio",
+    );
+    let e = select(&[a.clone(), b.clone()], "en", midnight());
+    assert_eq!(e.items.len(), 1, "{e:?}");
+    assert_eq!(e.items[0].members.len(), 2);
+    for other in [
+        "Los repartidores vuelven a la huelga en Navidad",
+        "Los ferroviarios vuelven a la huelga en Año Nuevo",
+        "Los repartidores vuelven a la huelga en Año Nuevo en Madrid",
+        "Los repartidores de Sevilla vuelven a la huelga en Año Nuevo",
+        "Los repartidores no vuelven a la huelga en Año Nuevo",
+    ] {
+        assert!(!connections::same_walkout(&a, &report("other", other)));
+    }
+    let mut elsewhere = b;
+    elsewhere.places.push("PT".into());
+    assert!(!connections::same_walkout(&a, &elsewhere));
 }

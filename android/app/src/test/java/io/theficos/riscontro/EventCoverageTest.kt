@@ -146,6 +146,8 @@ class EventCoverageTest {
         val plan = EditorialEdition(date,listOf(EditorialItem("a",listOf("a"),path)))
         val issue = Edition(listOf(first,target),Budget(0,0,0),live=true,editorial=plan)
         assertEquals(listOf("Housing" to target),issue.topicLinks(first))
+        assertEquals(listOf("Housing" to first),issue.topicLinks(target))
+        assertTrue(issue.copy(events=listOf(target)).topicLinks(target).isEmpty())
         assertTrue(issue.copy(events=listOf(first)).topicLinks(first).isEmpty())
         assertTrue(issue.topicLinks(first.copy(timeline=listOf("more"))).isEmpty())
         assertEquals(listOf(first),Snapshot(edition=issue).frontPage(issue.events,Refinements(),emptySet()).visible)

@@ -124,7 +124,7 @@ internal val Story.editionHeadline get() = insight?.edition?.headline?.takeIf { 
 @Serializable data class Selection(val outlets: List<String>, val muted: List<String>)
 @Serializable data class Usage(val cacheHits: Long)
 @Serializable data class EditorialItem(val lead: String, val members: List<String>, val related: EditorialConnection? = null)
-@Serializable data class EditorialConnection(val from: String, val to: String, val topic: String)
+@Serializable data class EditorialConnection(val from: String, val to: String, val topic: String, val explanation: String = "")
 @Serializable data class EditorialEdition(
     val day: String?, val items: List<EditorialItem>, val connections: List<EditorialConnection> = emptyList()
 )

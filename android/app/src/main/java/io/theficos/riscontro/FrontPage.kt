@@ -92,7 +92,6 @@ private const val FRONT_PAGE_SIZE = 5
 
 internal fun Edition.topicLinks(story: Story): List<Pair<String,Story>> {
     val plan = editorial ?: return emptyList()
-    if (plan.items.none { it.lead == story.id }) return emptyList()
     return editionPaths(events, plan).mapNotNull { (a,b,topic) ->
         val target = when (story.id) {
             a.id -> b

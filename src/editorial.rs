@@ -8,6 +8,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod connections;
 mod labels;
 mod rates;
 use rates::{PumpRise, RateChange, rate_change};
@@ -37,6 +38,9 @@ struct Item {
     topics: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     related: Option<Connection>,
+    // A competing count belongs to the claim, never to the event graph.
+    #[serde(skip)]
+    comparison: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -44,6 +48,7 @@ struct Connection {
     from: String,
     to: String,
     topic: String,
+    explanation: String,
 }
 
 fn usable(s: &Source) -> bool {
@@ -529,6 +534,10 @@ fn duplicate(a: &Headline, b: &Headline, rare: &Terms) -> bool {
     }
     let (x, y) = (&a.words, &b.words);
     let common = x.intersection(y).count();
+    if x.contains("walkout") && y.contains("walkout") && connections::same_walkout(a.event, b.event)
+    {
+        return true;
+    }
     match (&a.rate, &b.rate) {
         (Some(left), Some(right)) => return left.matches(right),
         (Some(_), None) | (None, Some(_)) => return false,
@@ -736,9 +745,8 @@ pub(crate) fn prepare(events: &mut [Event], lang: &str, now: DateTime<Utc>) -> E
         // timestamp may be reporting a lower count.
         if check.status == "unknown"
             && check.gap == "partial"
-            && let Some(path) = &item.related
-            && path.topic == labels::localized("Reported death tolls", lang)
-            && let Some(other) = events.iter().find(|e| e.id == path.to)
+            && let Some(id) = &item.comparison
+            && let Some(other) = events.iter().find(|e| &e.id == id)
             && let Some(s) = other.sources.iter().find(|s| {
                 s.title == other.title
                     && s.lang == lang
@@ -933,17 +941,16 @@ fn select_day(eligible: &[(&Event, NaiveDate)], lang: &str, day: NaiveDate) -> E
         if let Some(s) = c.lead.sources.first() {
             publishers.insert(s.outlet.clone());
         }
-        for prior in &result.items {
-            if let Some(topic) = shared_topic(&prior.topics, &c.topics) {
-                result.connections.push(Connection {
-                    from: prior.lead.clone(),
-                    to: c.lead.id.clone(),
-                    topic: topic.clone(),
-                });
+        for (prior, &(other, words)) in result.items.iter().zip(&selected) {
+            if let Some(topic) = shared_topic(&prior.topics, &c.topics)
+                && let Some(edge) = connections::between(other, words, c.lead, c.words, topic, lang)
+            {
+                result.connections.push(edge);
             }
         }
         result.items.push(Item {
             related: None,
+            comparison: None,
             lead: c.lead.id.clone(),
             members: c.members,
             origins: c.origins,
@@ -963,36 +970,36 @@ fn select_day(eligible: &[(&Event, NaiveDate)], lang: &str, day: NaiveDate) -> E
             continue;
         }
         let toll = toll_report(lead, words);
-        let next = pool
-            .iter()
-            .filter(|c| readable(c.lead, lang) && c.score >= 8 && !used.contains(&c.lead.id))
-            .filter_map(|c| {
-                if let Some((count, names)) = &toll
-                    && HAZARDS
+        let eligible =
+            |c: &&Candidate| readable(c.lead, lang) && c.score >= 8 && !used.contains(&c.lead.id);
+        let rank = |c: &&Candidate| (c.score, c.time, std::cmp::Reverse(c.lead.id.clone()));
+        if let Some((count, names)) = toll {
+            item.comparison = pool
+                .iter()
+                .filter(eligible)
+                .filter(|c| {
+                    HAZARDS
                         .iter()
                         .any(|h| words.contains(*h) && c.words.contains(*h))
-                    && nearby_reports(lead, c.lead)
-                    && let Some((other, places)) = toll_report(c.lead, c.words)
-                    && count != &other
-                    && names == &places
-                {
-                    return Some((c, "Reported death tolls", true));
-                }
-                if too_similar(words, c.words) {
-                    return None;
-                }
-                Some((c, shared_topic(&item.topics, &c.topics)?.as_str(), false))
+                        && nearby_reports(lead, c.lead)
+                        && toll_report(c.lead, c.words)
+                            .is_some_and(|(other, places)| count != other && names == places)
+                })
+                .max_by_key(rank)
+                .map(|c| c.lead.id.clone());
+        }
+        let next = pool
+            .iter()
+            .filter(eligible)
+            .filter_map(|c| {
+                let topic = shared_topic(&item.topics, &c.topics)?;
+                let link = connections::between(lead, words, c.lead, c.words, topic, lang)?;
+                Some((c, link))
             })
-            .max_by_key(|(c, _, compare)| {
-                (*compare, c.score, c.time, std::cmp::Reverse(&c.lead.id))
-            });
-        if let Some((c, topic, _)) = next {
+            .max_by_key(|(c, _)| rank(c));
+        if let Some((c, link)) = next {
             used.insert(c.lead.id.clone());
-            item.related = Some(Connection {
-                from: item.lead.clone(),
-                to: c.lead.id.clone(),
-                topic: topic.to_owned(),
-            });
+            item.related = Some(link);
         }
     }
     for link in result

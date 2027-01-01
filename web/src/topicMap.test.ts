@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Story } from "./data";
-import { editionTopic, topicIndex, topicMap } from "./topicMap";
+import { editionTopic, pairLeads, topicIndex, topicMap } from "./topicMap";
 
 function row(id:string, topic:string, tags:string[], event=id, date="2026-12-30"):Story {
   return {id,topic,tags,title:id,date,version:1,country:"IT",summary:"",sources:[],claims:[],timeline:[],
@@ -20,17 +20,18 @@ test("the edition map opens a single path and drops filtered or duplicate steps"
   expect([...reordered.positions.keys()]).toEqual(["a","b","c"]);
   expect(start.topic).toBe(editionTopic);
   expect(start.rows).toEqual([a,b]);
-  expect(start.nodes.map(n=>n.key)).toEqual(["Housing","Trade"]);
-  expect(topicMap(index,{topic:editionTopic,from:"Trade"}).rows).toEqual([c,d]);
+  expect(index.paths.map(p=>p.topic)).toEqual(["Housing","Trade"]);
+  expect(start.path?.explanation).toBeUndefined();
+  expect(topicMap(index,{topic:editionTopic,edge:index.paths[1].key}).rows).toEqual([c,d]);
   expect(topicMap(index,{topic:""}).rows).toHaveLength(4);
-  expect(topicIndex([a,c,d],undefined,plan).paths.has("Housing")).toBe(false);
-  expect(topicIndex([a,{...b,timeline:["a"]},c],undefined,plan).paths.size).toBe(0);
-  expect(topicIndex([a,{...b,episode:a.episode}],undefined,plan).paths.size).toBe(0);
+  expect(topicIndex([a,c,d],undefined,plan).paths.map(p=>p.topic)).toEqual(["Trade"]);
+  expect(topicIndex([a,{...b,timeline:["a"]},c],undefined,plan).paths).toHaveLength(0);
+  expect(topicIndex([a,{...b,episode:a.episode}],undefined,plan).paths).toHaveLength(0);
   const old=topicIndex([a,{...b,date:"2026-12-29"}],"2026-12-29",plan);
-  expect(topicMap(old,{topic:editionTopic,from:"Housing"}).rows.map(s=>s.id)).toEqual(["b"]);
+  expect(topicMap(old,{topic:editionTopic,edge:index.paths[0].key}).rows.map(s=>s.id)).toEqual(["b"]);
 });
 
-test("unconnected editions start with visible sections, not archive volume",()=>{
+test("unconnected editions list only visible leads without section branches",()=>{
   const a = row("a","News",[]);
   a.insight = {impact:"other", check:{status:"",fact:"",checked_at:"",proofs:[]}, edition:{section:"Trade"}};
   const b = row("b","World",[]), c = row("c","World",[]);
@@ -38,14 +39,47 @@ test("unconnected editions start with visible sections, not archive volume",()=>
   const plan = {day:a.date, items:["a","b","hidden","c"].map(lead=>({lead,members:[lead]})), connections:[]};
   const index = topicIndex([old,c,b,a],undefined,plan);
   const start = topicMap(index,{});
-  expect(index.paths.size).toBe(0);
+  expect(index.paths).toHaveLength(0);
   expect(start.topic).toBe(editionTopic);
-  expect(start.nodes.map(n=>n.label)).toEqual(["Trade","World"]);
-  expect(start.rows).toEqual([a]);
-  expect(topicMap(index,{topic:editionTopic,from:"World"}).rows).toEqual([b,c]);
+  expect(start.nodes).toEqual([]);
+  expect(start.path).toBeUndefined();
+  expect(start.rows).toEqual([a,b,c]);
+  expect(topicMap(index,{topic:editionTopic,from:"World"}).rows).toEqual([a,b,c]);
   expect(topicMap(index,{topic:"Markets"}).rows).toEqual([old]);
   expect(topicMap(topicIndex([a,old],old.date,plan),{}).rows).toEqual([old]);
   expect(topicMap(topicIndex([old],undefined,plan),{}).topic).toBe("Economy");
+});
+
+test("shared labels retain disjoint endpoints and keep each explanation with its own pair",()=>{
+  const rows=["a","b","c","d","e"].map(id=>row(id,"News",[]));
+  const plan={day:rows[0].date,items:rows.map(s=>({lead:s.id,members:[s.id]})),connections:[
+    {from:"a",to:"b",topic:"Trade",explanation:"First pair"},
+    {from:"d",to:"c",topic:"Trade",explanation:"Second pair"},
+    {from:"b",to:"e",topic:"Trade",explanation:"Neighbor"},
+    {from:"b",to:"a",topic:"Trade"},
+  ]};
+  const index=topicIndex(rows,undefined,plan);
+  expect(index.paths.map(p=>p.explanation)).toEqual(["First pair","Neighbor","Second pair"]);
+  const bridge=pairLeads(rows,plan,()=>false).pairs.get("c")!;
+  expect(bridge.first.id).toBe("c");
+  const map=topicMap(index,{edge:bridge.key});
+  expect(map.path?.explanation).toBe("Second pair");
+  expect(map.rows.map(s=>s.id)).toEqual(["d","c"]);
+  expect(map.page).toBe(2);
+  expect(map.pages).toBe(3);
+  const filtered=topicIndex(rows.filter(s=>s.id!=="d"),undefined,plan);
+  expect(topicMap(filtered,{edge:bridge.key}).rows.map(s=>s.id)).toEqual(["a","b"]);
+  expect(filtered.paths.some(p=>p.key===bridge.key)).toBe(false);
+});
+
+test("a related item cannot introduce a group member, another date or an absent lead",()=>{
+  const [a,b,c]=["a","b","c"].map(id=>row(id,"Trade",[]));
+  const plan={day:a.date,items:[{lead:"a",members:["a","b"],related:{from:"a",to:"b",topic:"Trade"}}],
+    connections:[{from:"a",to:"c",topic:"Trade"}]};
+  expect(topicMap(topicIndex([a,b,c],undefined,plan),{}).rows).toEqual([a]);
+  plan.items[0].related.to="c";
+  expect(topicMap(topicIndex([a,b,{...c,date:"2026-12-29"}],undefined,plan),{}).rows).toEqual([a]);
+  expect(topicIndex([b,c],undefined,plan).paths).toHaveLength(0);
 });
 
 test("only co-tagged stories establish connections, one per event",()=>{
