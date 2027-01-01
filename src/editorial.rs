@@ -1151,7 +1151,13 @@ fn select_day(eligible: &[(&Event, NaiveDate)], lang: &str, day: NaiveDate) -> E
                 let edge =
                     connections::between(middle.lead, middle.words, c.lead, c.words, topic, lang)?;
                 let original = rows.iter().find(|row| row.event.id == item.lead)?;
+                let repeats_tariff = topic == "Trade"
+                    && original.words.contains("tariffs")
+                    && middle.words.contains("tariffs")
+                    && c.words.contains("tariffs")
+                    && connections::same_goods(original.event, c.lead);
                 (edge.explanation != first.explanation
+                    && !repeats_tariff
                     && !too_similar(&original.words, c.words)
                     && !original.event.timeline.contains(&c.lead.id)
                     && !c.lead.timeline.contains(&item.lead))

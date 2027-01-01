@@ -1,5 +1,5 @@
 //! Match explicitly stated rate changes for edition navigation only.
-use super::{Event, usable};
+use super::{Event, Reporting, Source, live, usable};
 
 // A rate decision can be reported in active or future form. Only group
 // explicit changes to the same rate by the same actor for the same market.
@@ -13,7 +13,84 @@ pub(super) struct RateChange {
 }
 
 pub(super) fn rate_change(event: &Event) -> Option<RateChange> {
-    let source = event.sources.iter().find(|s| usable(s))?;
+    let mut reports = event.sources.iter().filter(|s| usable(s));
+    let source = reports.next()?;
+    if let Some(rate) = explicit_change(source) {
+        return Some(rate);
+    }
+
+    // An announcement may replace the original wire as the headline.
+    // It names the market and target but need not name the jurisdiction
+    // or direction. Require two independent originals in this event to
+    // establish those facts. Never add these sources to a claim.
+    let (speaker, rest) = source.title.split_once(" announces ")?;
+    if source.lang != "en"
+        || speaker.is_empty()
+        || !speaker.chars().all(char::is_alphabetic)
+        || !eligible(source)
+    {
+        return None;
+    }
+    // A named country or acronym cannot silently change to another actor.
+    let jurisdiction = speaker.chars().all(char::is_uppercase)
+        || live::places::word(&speaker.to_lowercase()).is_some();
+    let rest = rest.to_lowercase();
+    let (amount, subject) = rest.split_once("% ")?;
+    let target: u32 = amount.parse().ok()?;
+    let subject = if let Some((main, reaction)) = subject.split_once(';') {
+        let (person, warning) = reaction.trim().split_once(" warns of ")?;
+        if !person.chars().all(char::is_alphabetic)
+            || !matches!(
+                warning,
+                "response" | "retaliation" | "reprisals" | "countermeasures"
+            )
+        {
+            return None;
+        }
+        main
+    } else {
+        subject
+    };
+    let market = market_words(&subject.replace(", auto parts", " and auto parts"))?;
+    let mut origins = Reporting::default();
+    let mut consensus: Option<RateChange> = None;
+    for report in reports.filter(|s| {
+        s.lang == "en"
+            && s.date == source.date
+            && eligible(s)
+            && !s.primary
+            && s.joint_agencies.is_empty()
+    }) {
+        let Some(mut rate) = explicit_change(report) else {
+            continue;
+        };
+        if rate.target != target
+            || rate.market != market
+            || (jurisdiction && !speaker.eq_ignore_ascii_case(&rate.actor))
+        {
+            return None;
+        }
+        if let Some(prior) = &consensus {
+            if !prior.matches(&rate) {
+                return None;
+            }
+            rate.previous = rate.previous.or(prior.previous);
+        }
+        origins.add(&report.outlet, &report.origin);
+        consensus = Some(rate);
+    }
+    consensus.filter(|_| origins.count() >= 2)
+}
+
+fn eligible(source: &Source) -> bool {
+    !source.local_only()
+        && !source.clipped_title
+        && !source.update_only
+        && !source.title.contains('?')
+        && !crate::verification::is_correction(source)
+}
+
+fn explicit_change(source: &Source) -> Option<RateChange> {
     let title = &source.title;
     if source.local_only() || title.contains('?') {
         return None;
@@ -83,6 +160,16 @@ pub(super) fn rate_change(event: &Event) -> Option<RateChange> {
     if previous.is_some_and(|from| from == target || (from < target) != increase) {
         return None;
     }
+    Some(RateChange {
+        actor: actor.to_owned(),
+        market: market_words(market)?,
+        increase: Some(increase),
+        target,
+        previous,
+    })
+}
+
+fn market_words(market: &str) -> Option<Vec<String>> {
     let mut market = market
         .split_whitespace()
         .map(|w| match w {
@@ -97,13 +184,7 @@ pub(super) fn rate_change(event: &Event) -> Option<RateChange> {
     if market.len() < 4 || !matches!(market[0], "tariffs" | "tax" | "duties") || market[1] != "on" {
         return None;
     }
-    Some(RateChange {
-        actor: actor.to_owned(),
-        market: market.into_iter().map(str::to_owned).collect(),
-        increase: Some(increase),
-        target,
-        previous,
-    })
+    Some(market.into_iter().map(str::to_owned).collect())
 }
 
 impl RateChange {

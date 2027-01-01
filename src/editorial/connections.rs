@@ -19,6 +19,14 @@ fn product(s: &Source) -> Option<Product> {
     goods_name(&s.title)
 }
 
+// The comparison describes the two goods, so reversing those goods
+// gives readers the same comparison even if the headlines differ.
+pub(super) fn same_goods(a: &Event, b: &Event) -> bool {
+    headline(a)
+        .and_then(product)
+        .is_some_and(|p| headline(b).and_then(product) == Some(p))
+}
+
 pub(super) fn names_goods(source: &Source) -> bool {
     product(source).is_some()
 }

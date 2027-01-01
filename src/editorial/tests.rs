@@ -784,6 +784,92 @@ fn optional_story_can_lead_to_another_supported_pair_without_changing_today() {
 }
 
 #[test]
+fn an_announcement_keeps_the_original_reports_on_one_rate_decision() {
+    let mut group = article(
+        "a",
+        "Minister announces 17% tariffs on imported cars, auto parts; industry warns of response",
+    );
+    for (id, title) in [
+        (
+            "b",
+            "Brazil raises tariffs on imported autos from 12 to 17 percent",
+        ),
+        (
+            "c",
+            "Brazil says tariffs on imported vehicles and auto parts to rise to 17%",
+        ),
+    ] {
+        group.sources.extend(article(id, title).sources);
+    }
+    let wire = article(
+        "d",
+        "Brazil raises tariff on imported autos to 17% from 12%, affecting trade",
+    );
+    let pair = |event: Event| select(&[event, wire.clone()], "en", midnight());
+    let plan = pair(group.clone());
+    assert_eq!(plan.items.len(), 1);
+    assert_eq!(plan.items[0].members.len(), 2);
+    assert_eq!(plan.items[0].origins, 4);
+
+    for headline in [
+        "Minister announces 18% tariffs on imported cars",
+        "Minister announces 17% tariffs on imported steel",
+        "Minister announces 17% tariffs on domestic cars",
+        "Minister considers 17% tariffs on imported cars",
+        "Minister announces 17% tariffs on imported cars; decision reversed",
+        "France announces 17% tariffs on imported cars",
+        "US announces 17% tariffs on imported cars",
+        "Minister announces 17% tariffs on imported cars; union warns of cancellation",
+    ] {
+        let mut other = group.clone();
+        other.sources[0].title = headline.into();
+        assert_eq!(pair(other).items.len(), 2, "{headline}");
+    }
+    for i in 0..10 {
+        let mut other = group.clone();
+        let s = &mut other.sources[2];
+        match i {
+            0 => s.local_only = true,
+            1 => s.context_only = true,
+            2 => s.origin = "b".into(),
+            3 => s.title = "France raises tariffs on imported vehicles to 17%".into(),
+            4 => {
+                s.title = "Brazil raises tariffs on imported vehicles from 11 to 17 percent".into()
+            }
+            5 => s.date = "2025-05-05".into(),
+            6 => s.retrospective = true,
+            7 => s.clipped_title = true,
+            8 => s.social = true,
+            _ => s.title = "Brazil cuts tariffs on imported vehicles to 17%".into(),
+        }
+        assert_eq!(pair(other).items.len(), 2, "{i}");
+    }
+}
+
+#[test]
+fn second_comparison_cannot_repeat_the_same_tariff_pair_in_reverse() {
+    let mut rows = vec![
+        article("a", "Minister announces 17% tariffs on imported cars"),
+        article("b", "Storm warning triggers evacuation"),
+        article("c", "Parliament adopts new housing law"),
+        article("d", "Earthquake damages schools"),
+        article("e", "Government approves energy budget"),
+        article("f", "President announces tariff on steel imports"),
+        article("g", "New duties as parliament raises tariffs on vehicles"),
+    ];
+    for row in &mut rows[..5] {
+        for suffix in ["daily", "wire", "weekly"] {
+            row.sources
+                .extend(article(&format!("{}-{suffix}", row.id), &row.title).sources);
+        }
+    }
+    let edition = select(&rows, "en", midnight());
+    let first = edition.items.iter().find(|i| i.lead == "a").unwrap();
+    assert_eq!(first.related.as_ref().unwrap().to, "f");
+    assert!(first.continuation.is_none());
+}
+
+#[test]
 fn one_rate_decision_can_have_different_headline_formats() {
     let a = article(
         "a",
