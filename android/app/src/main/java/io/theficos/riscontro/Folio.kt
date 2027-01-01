@@ -177,6 +177,16 @@ private fun ReportDisclosure(story: Story, reports: List<Source>, label: String)
     }
 }
 
+// Secondary or translated copy can carry its own attribution. Only add
+// an outlet for a verbatim match to a visible original.
+internal fun Story.connectionText(language: String): Pair<String, String?> {
+    val text = visibleSummary(language) ?: editionHeadline
+    val source = sources.firstOrNull {
+        !it.social && !it.local_only && !it.context_only && (it.text.trim() == text || it.title.trim() == text)
+    }
+    return text to source?.outlet
+}
+
 @Composable
 internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state: ReadingState,
     first: Boolean, open: () -> Unit, explore: (String) -> Unit, tools: @Composable () -> Unit) {
@@ -231,7 +241,7 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                     letterSpacing = if (large) (-.85).sp else (-.3).sp,
                     color = if (read) colors.onSurfaceVariant else colors.onSurface)
                 val deck = if (change != null) (change.first?.let { tr(it)+" · " } ?: "") + change.second
-                    else if (large) story.visibleSummary(language)?.takeUnless { it == story.title || it == story.editionHeadline } else null
+                    else if (large && !(start && expanded)) story.visibleSummary(language)?.takeUnless { it == story.title || it == story.editionHeadline } else null
                 if (!deck.isNullOrBlank()) Text(passage(deck,language),Modifier.padding(top = 8.dp),
                     color = if (change == null) colors.onSurfaceVariant else colors.primary,
                     fontSize = (size - 2).sp, lineHeight = (size + 4).sp,
@@ -244,10 +254,12 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                         Text(pair.topic, color = orange, style = MaterialTheme.typography.titleSmall)
                         for (row in listOf(pair.a,pair.b)) {
                             val lang = row.readingLanguage(snapshot.editionLanguage,true)
-                            Text(row.sources.firstOrNull()?.outlet.orEmpty(),Modifier.padding(top = 8.dp),
-                                color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-                            Text(passage(row.visibleSummary(lang) ?: row.editionHeadline,lang),
-                                style = MaterialTheme.typography.bodyMedium)
+                            val (text, outlet) = row.connectionText(lang)
+                            Column(Modifier.padding(top = 8.dp)) {
+                                if (!outlet.isNullOrBlank()) Text(outlet, color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelMedium)
+                                Text(passage(text,lang), style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                         TextButton({ explore(pair.topic) }) { Text(tr(R.string.topic_explore) + " →") }
                     }

@@ -576,6 +576,38 @@ fn one_rate_decision_can_have_different_headline_formats() {
 }
 
 #[test]
+fn trade_decisions_survive_compound_headlines() {
+    for title in [
+        "Le gouvernement augmente les droits de douane sur les voitures",
+        "Regierung kündigt 15-Prozent-Zoll auf Kupfer an",
+    ] {
+        let item = article("new", title);
+        let row = Headline::new(&item);
+        assert!(row.topics.contains("Trade"));
+        assert_eq!(relevance(&row).0, "policy");
+    }
+    for title in [
+        "La douane lutte pour les droits des salariés",
+        "Tablet mit 12 Zoll",
+    ] {
+        assert!(!concepts(&article("other", title)).contains("tariffs"));
+    }
+}
+
+#[test]
+fn local_holiday_roundups_compete_for_space_but_are_not_grouped() {
+    let a = article("a", "Feuerwerk an Silvester in Deutschland");
+    let b = article("b", "Deutschland feiert Silvester mit Musik und Tanz");
+    let c = article("c", "Silvester in Spanien");
+    assert!(same_occasion(&concepts(&a), &concepts(&b)));
+    assert!(!same_occasion(&concepts(&a), &concepts(&c)));
+    let issue = select(&[a, b, c], "en", midnight());
+    assert_eq!(issue.items.len(), 3);
+    assert_eq!(issue.items[1].lead, "c");
+    assert!(issue.connections.is_empty());
+}
+
+#[test]
 fn keep_one_readable_issue_when_the_date_rolls_over() {
     let foreign = article("new", "Overnight dispatch");
     let mut previous = article("old", "Bilancio approvato");
@@ -605,6 +637,9 @@ fn thin_overnight_coverage_does_not_replace_a_complete_issue_but_alerts_do() {
         .map(|title| {
             let mut item = article(title, title);
             item.date = "2025-05-05".into();
+            item.sources[0].date.clone_from(&item.date);
+            item.sources[0].published_at = "2025-05-05T13:00:00Z".into();
+            item.sources[0].text = format!("An account of {title} from the previous day.");
             item
         })
         .collect();
@@ -629,7 +664,43 @@ fn thin_overnight_coverage_does_not_replace_a_complete_issue_but_alerts_do() {
     rows[LIMIT].sources.pop();
     assert_eq!(select(&rows, "en", midnight()).day, day().pred_opt());
     let morning = midnight() + chrono::Duration::hours(4);
-    assert_eq!(select(&rows, "en", morning).day, Some(day()));
+    // The first ranking interval ending is not itself news.
+    assert_eq!(select(&rows, "en", morning).day, day().pred_opt());
+    let afternoon = midnight() + chrono::Duration::hours(14);
+    assert_eq!(select(&rows, "en", afternoon).day, Some(day()));
+
+    let mut mixed = rows.clone();
+    for row in &mut mixed[..LIMIT] {
+        let mut wire = row.sources[0].clone();
+        wire.text.clear();
+        wire.published_at = "2025-05-05T00:20:00Z".into();
+        row.sources.insert(0, wire);
+    }
+    assert_eq!(select(&mixed, "en", morning).day, day().pred_opt());
+    for row in &mut mixed[..LIMIT] {
+        row.sources[0].published_at = "2025-05-05T23:59:00Z".into();
+    }
+    assert_eq!(select(&mixed, "en", afternoon).day, Some(day()));
+
+    let mut fuller = rows.clone();
+    for row in &mut fuller[LIMIT + 1..LIMIT + 3] {
+        row.sources[0].text = "A local report with details of the event.".into();
+    }
+    assert_eq!(select(&fuller, "en", morning).day, Some(day()));
+    // A single episode with many reports still occupies only one slot.
+    for row in &mut fuller[LIMIT..] {
+        row.episode = Some(Episode {
+            key: "festival".into(),
+            step: "opening".into(),
+            rank: 2,
+        });
+    }
+    assert_eq!(select(&fuller, "en", morning).day, day().pred_opt());
+    let mut no_time = rows.clone();
+    for row in &mut no_time[..LIMIT] {
+        row.sources[0].published_at.clear();
+    }
+    assert_eq!(select(&no_time, "en", morning).day, Some(day()));
     rows.push(article("urgent", "Storm warning triggers evacuation"));
     let issue = select(&rows, "en", midnight());
     assert_eq!(issue.day, Some(day()));

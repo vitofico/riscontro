@@ -4,7 +4,7 @@ use crate::{
     editor, live,
     types::{Event, Reporting, Source},
 };
-use chrono::{DateTime, NaiveDate, Timelike, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -110,7 +110,22 @@ fn concepts(e: &Event) -> Terms {
         .iter()
         .find(|s| usable(s))
         .map_or(&e.title, |s| &s.title);
-    live::headline_terms(title)
+    let mut terms = live::headline_terms(title);
+    // Keep multi-word customs duties distinct from rights, customs
+    // offices and units of length. Use only the original source headline.
+    let folded = live::normalized_title(title);
+    if folded
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .windows(3)
+        .any(|w| matches!(w, ["droits" | "droit", "de", "douane"]))
+        || folded
+            .split_whitespace()
+            .any(|w| w.ends_with("-prozent-zoll"))
+    {
+        terms.insert("tariffs".into());
+    }
+    terms
         .into_iter()
         .filter_map(|t| {
             let word = match t.as_str() {
@@ -235,10 +250,12 @@ fn readable(e: &Event, lang: &str) -> bool {
         || (e.display_lang.is_empty() && e.sources.first().is_some_and(|s| s.lang == lang))
 }
 
+fn excerpt(s: &Source) -> bool {
+    usable(s) && !s.local_only() && !s.text.trim().is_empty() && s.text.trim() != s.title.trim()
+}
+
 fn has_excerpt(e: &Event) -> bool {
-    e.sources.iter().any(|s| {
-        usable(s) && !s.local_only() && !s.text.trim().is_empty() && s.text.trim() != s.title.trim()
-    })
+    e.sources.iter().any(excerpt)
 }
 
 // Keep explainers and political reactions available for context, but give
@@ -666,7 +683,7 @@ fn select(events: &[Event], lang: &str, now: DateTime<Utc>) -> Edition {
         .collect::<Vec<_>>();
     // Midnight can bring a handful of untranslated wires before any local
     // reporting. Keep a single dated edition rather than mixing two days.
-    let Some(mut day) = eligible
+    let Some(day) = eligible
         .iter()
         .filter(|(event, _)| readable(event, lang))
         .map(|(_, date)| *date)
@@ -675,40 +692,70 @@ fn select(events: &[Event], lang: &str, now: DateTime<Utc>) -> Edition {
     else {
         return Edition::default();
     };
-    // A burst of headlines is not yet a readable edition. During the first
-    // ranking interval, keep the previous issue until there is enough copy
-    // for a full one, or a decision, alert or corroborated report breaks.
-    if day == as_of && now.hour() < 4 {
-        let fresh: Vec<_> = eligible
-            .iter()
-            .filter(|(e, d)| *d == day && readable(e, lang))
-            .collect();
-        if !fresh.is_empty()
-            && fresh
-                .iter()
-                .filter(|(e, _)| has_excerpt(e))
-                .take(LIMIT)
-                .count()
-                < LIMIT
-            && fresh.iter().all(|(event, _)| {
-                let row = Headline::new(event);
-                relevance(&row).0 == "other"
-                    && (!has_excerpt(event) || event.reporting_origins() < 2)
-            })
-            && let Some(previous) = day.pred_opt()
-        {
-            let recent = eligible
-                .iter()
-                .filter(|(event, d)| *d == previous && readable(event, lang))
-                .map(|(event, _)| Headline::new(event))
-                .collect::<Vec<_>>();
-            if groups(&recent).len() >= LIMIT {
-                day = previous;
-            }
-        }
+    let current = select_day(&eligible, lang, day);
+    if day != as_of {
+        return current;
     }
+    // Judge what readers would actually see, after grouping, rather than
+    // counting incoming wires. A decision, alert or corroborated report
+    // can start even a one-story edition immediately.
+    let lead = |item: &Item| {
+        eligible
+            .iter()
+            .find(|(e, _)| e.id == item.lead)
+            .map(|(e, _)| *e)
+    };
+    let complete = |issue: &Edition, qualifies: &dyn Fn(&Event) -> bool| {
+        issue.items.len() == LIMIT
+            && issue
+                .items
+                .iter()
+                .filter_map(lead)
+                .filter(|e| qualifies(e))
+                .count()
+                > LIMIT / 2
+    };
+    if current.items.iter().any(|item| {
+        item.impact != "other"
+            || lead(item).is_some_and(|e| has_excerpt(e) && e.reporting_origins() >= 2)
+    }) || complete(&current, &has_excerpt)
+    {
+        return current;
+    }
+
+    // Keep the previous dated issue only while a majority of its five
+    // leads still have readable reporting published in the last 24 hours.
+    // A thin wire service cannot hold yesterday's edition indefinitely.
+    let Some(previous) = day.pred_opt() else {
+        return current;
+    };
+    // A title-only dispatch can predate the first readable report.
+    // Check the age of the excerpt itself without changing event ranking.
+    let window = now.timestamp() - 86_400..=now.timestamp();
+    let recent = |e: &Event| {
+        e.sources.iter().any(|s| {
+            excerpt(s)
+                && DateTime::parse_from_rfc3339(&s.published_at)
+                    .is_ok_and(|at| window.contains(&at.timestamp()))
+        })
+    };
+    if !eligible
+        .iter()
+        .any(|(e, d)| *d == previous && readable(e, lang) && recent(e))
+    {
+        return current;
+    }
+    let prior = select_day(&eligible, lang, previous);
+    if complete(&prior, &recent) {
+        prior
+    } else {
+        current
+    }
+}
+
+fn select_day(eligible: &[(&Event, NaiveDate)], lang: &str, day: NaiveDate) -> Edition {
     let mut rows: Vec<_> = eligible
-        .into_iter()
+        .iter()
         .filter(|(_, d)| *d == day)
         .map(|(e, _)| Headline::new(e))
         .collect();
@@ -748,7 +795,10 @@ fn select(events: &[Event], lang: &str, now: DateTime<Utc>) -> Edition {
                 .sources
                 .first()
                 .is_some_and(|s| publishers.contains(&s.outlet));
-            let overlap = selected.iter().any(|(_, prev)| too_similar(prev, c.words));
+            let overlap = selected.iter().any(|(_, prev)| {
+                too_similar(prev, c.words)
+                    || (c.impact == "other" && c.origins <= 1 && same_occasion(prev, c.words))
+            });
             let crowded =
                 if (c.impact == "safety" || c.topics.contains("Road safety")) && alerts >= 2 {
                     10
@@ -849,6 +899,30 @@ const HAZARDS: &[&str] = &[
     "tsunami",
     "eruption",
 ];
+
+// Two local roundups of the same holiday need not tell the same story.
+// Prefer a different subject on the cover, without merging their reports.
+fn same_occasion(a: &Terms, b: &Terms) -> bool {
+    a.intersection(b).any(|w| {
+        matches!(
+            w.as_str(),
+            "silvester"
+                | "capodanno"
+                | "nochevieja"
+                | "reveillon"
+                | "christmas"
+                | "weihnachten"
+                | "natale"
+                | "navidad"
+                | "noel"
+                | "easter"
+                | "pasqua"
+                | "pascua"
+                | "ostern"
+                | "paques"
+        )
+    }) && a.intersection(b).any(|w| live::places::word(w).is_some())
+}
 
 fn too_similar(a: &Terms, b: &Terms) -> bool {
     let shared = a.intersection(b).count();

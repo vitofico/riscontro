@@ -100,6 +100,15 @@ function context(story:Story) {
   return detail && detail!==story.title.trim() && detail!==editionHeadline(story) ? preview(detail) : "";
 }
 
+// A translated or secondary summary may already name a different outlet.
+// Only add a byline for text we can match to an original report.
+export function connectionText(story:Story) {
+  const text=context(story) || editionHeadline(story);
+  const source=story.sources.find(s=>!s.social && !s.local_only && !s.context_only &&
+    (s.text?.trim()===text || s.title.trim()===text));
+  return {text,outlet:source?.outlet};
+}
+
 export function FolioStory({edition,story,index,lang,members,events,read,hidden,change,open,link,map,status,secondary}:{
   secondary?:boolean;
   edition?:EditorialEdition; story:Story; index:number; lang:Language; members?:Story[]; events:Story[]; read:boolean; hidden:boolean;
@@ -110,12 +119,12 @@ export function FolioStory({edition,story,index,lang,members,events,read,hidden,
   const ux=editionCopy(lang),t=translate(lang);
   const check=story.insight?.check;
   const headline=hidden?t("clipWatch"):editionHeadline(story);
-  const deck=hidden || read ? "" : change || (!secondary && index===0 && context(story));
+  const start=link?.first===story;
+  const deck=hidden || read ? "" : change || (!secondary && index===0 && !(start && expanded) && context(story));
   const section=hidden ? "" : story.insight?.edition?.section || sectionLabel(story,lang);
   const shared=link && section.toLowerCase()!==link.topic.toLowerCase() ? link.topic+" · " : "";
   const reports=hidden ? [] : eventReports(story,events,edition);
   const outlets=[...new Set(reports.map(r=>r.outlet).filter(Boolean))];
-  const start=link?.first===story;
   const label=link && ux("connection")+" · "+link.topic;
   return <li className="folio-entry" data-linked={link ? start?"start":"end":undefined} data-lead={!read && !secondary && !index}>
     <div className="folio-row">
@@ -146,8 +155,11 @@ export function FolioStory({edition,story,index,lang,members,events,read,hidden,
         }}>{expanded?"−":"+"}</button>
       {expanded && <div className="folio-bridge">
         <b>{link.topic}</b>
-        {[link.first,link.last].map(s=><p key={s.id}><small>{s.sources[0]?.outlet}</small>
-          <span lang={s.display_lang||s.sources[0]?.lang}>{context(s) || editionHeadline(s)}</span></p>)}
+        {[link.first,link.last].map(s=>{
+          const {text,outlet}=connectionText(s);
+          return <p key={s.id}>{outlet && <small>{outlet}</small>}
+            <span lang={s.display_lang||s.sources[0]?.lang}>{text}</span></p>;
+        })}
         <button onClick={()=>map(link.topic)}>{t("explore")} <ArrowRight size={16}/></button>
       </div>}
     </>}

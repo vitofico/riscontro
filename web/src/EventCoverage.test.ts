@@ -1,4 +1,4 @@
-import { eventReports, pairLeads } from "./Folio";
+import { connectionText, eventReports, pairLeads } from "./Folio";
 import { graphNodes } from "./EventGraph";
 import { sectionLabel } from "./evidence";
 import { Verification } from "./Verification";
@@ -17,6 +17,14 @@ function report(id:string,step:string,hour:string,rank=1):Story {
       text:"",origin:id,outlet:id,published_at:date+"T"+hour+":00:00Z"}]};
 }
 const first=report("a","strike","09",2), repeat=report("b","strike","11",2);
+test("topic connections preserve inline attribution without adding the lead publisher",()=>{
+  const text="The line reopens on Friday.";
+  const story={...first,sources:[...first.sources,{...repeat.sources[0],text}]};
+  const summary="Another source · b — "+text;
+  expect(connectionText({...story,summary})).toEqual({text:summary,outlet:undefined});
+  expect(connectionText({...story,summary:text})).toEqual({text,outlet:"b"});
+  expect(connectionText(story)).toEqual({text:"a",outlet:"a"});
+});
 test("event reports include visible edition members, never topic peers or private evidence",()=>{
   const extra={...repeat,episode:undefined};
   const topic=report("c","vote","12");

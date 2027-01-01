@@ -13,6 +13,14 @@ class EventCoverageTest {
     private val first = report("a","strike","09",2)
     private val copy = report("b","strike","11",2)
     private val updated = report("c","response","12")
+    @Test fun connectionKeepsInlineAttributionWithoutAddingLeadPublisher() {
+        val text = "The line reopens on Friday."
+        val row = first.copy(sources = first.sources + copy.sources.first().copy(text = text))
+        val inline = "Another source · b — $text"
+        assertEquals(inline to null, row.copy(summary = inline).connectionText("en"))
+        assertEquals(text to "b", row.copy(summary = text).connectionText("en"))
+    }
+
     @Test fun eventReportsSeparateVisibleMembersFromTopicPeersAndPrivateSources() {
         val src = first.sources.first()
         val other = copy.copy(episode = null, sources = copy.sources + listOf(src,
