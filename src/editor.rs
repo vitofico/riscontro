@@ -75,9 +75,28 @@ pub(crate) fn impact(event: &Event) -> &'static str {
     let funding = has("funding funds fondi fondos financement finanzierung");
     let monetary = has("rates tassi tipos taux zinsen")
         && has("interest interesse interes interet central centrale ecb bce fed leitzinsen");
-    if has(
-        "law budget decree decreto referendum election sanctions tariffs walkout pensions leitzinsen",
-    ) || (public && decision)
+    // Matching treats "bill" as a synonym for law. In a headline it can
+    // also be a first name or a household expense. Require legislative
+    // context in that case, without changing how reports are clustered.
+    let literal = |term: &str| {
+        event
+            .title
+            .split(|c: char| !c.is_alphabetic())
+            .any(|w| w.eq_ignore_ascii_case(term))
+    };
+    let legislation = has("law")
+        && (!literal("bill")
+            || literal("law")
+            || public
+            || decision
+            || has(
+                "lawmakers legislation passed passes debate veto vetoes signed signs introduced act",
+            ));
+    if legislation
+        || has(
+            "budget decree decreto referendum election sanctions tariffs walkout pensions leitzinsen",
+        )
+        || (public && decision)
         || (housing
             && (public
                 || has("ceiling limit limite plafond grenze tetto")
@@ -485,6 +504,10 @@ mod tests {
         };
         assert_eq!(classify("Coach receives warning before final"), "other");
         assert_eq!(classify("Hotel rates fall in August"), "other");
+        assert_eq!(classify("Singer Bill Taylor returns to the stage"), "other");
+        assert_eq!(classify("How to read your electricity bill"), "other");
+        assert_eq!(classify("Senate passes new education bill"), "policy");
+        assert_eq!(classify("Housing bill becomes law"), "policy");
         assert_eq!(classify("Central bank cuts interest rates"), "policy");
         assert_eq!(classify("Allerta meteo, ordinata evacuazione"), "safety");
     }

@@ -42,6 +42,15 @@ class EventCoverageTest {
         assertEquals(listOf("a","b","old","new","foreign","analysis","reopen"),all.map { it.id })
     }
 
+    @Test fun longLeadKeepsTheOriginalExcerptInTheReader() {
+        val excerpt = "The change will affect households across the region. ".repeat(4).trim()
+        val lead = first.copy(title = "Regional transport ".repeat(6).trim(), summary = excerpt)
+        assertNull(lead.coverSummary("en"))
+        assertEquals(excerpt, lead.visibleSummary("en"))
+        assertEquals(excerpt, lead.copy(title = "Transport changes").coverSummary("en"))
+        assertEquals("Monday only.", lead.copy(summary = "Monday only.").coverSummary("en"))
+    }
+
     @Test fun optionalConnectionOpensOnlyFromItsVisibleLead() {
         val other = copy.copy(id="extra", episode=null)
         val link = EditorialConnection(first.id,other.id,"Transport","Two transport measures")

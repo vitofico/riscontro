@@ -234,6 +234,17 @@ private fun ReportDisclosure(story: Story, issue: Edition, reports: List<Source>
 internal fun connectionColor(): Color =
     if (MaterialTheme.colorScheme.surface.luminance() < .4f) Color(0xFFFF9869) else Color(0xFFA94019)
 
+// Match the cover on web. A long headline can stand alone, without
+// truncating a publisher excerpt or hiding a change in the reader.
+internal fun Story.coverSummary(language: String): String? {
+    val headline = editionHeadline
+    val text = visibleSummary(language)?.trim() ?: return null
+    if (text == title.trim() || text == headline) return null
+    if (insight?.edition?.detail.isNullOrBlank() && headline.length >= 100 &&
+        headline.length + text.length > 280) return null
+    return text
+}
+
 @Composable
 internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state: ReadingState,
     first: Boolean, open: () -> Unit, explore: (EditionPath) -> Unit, tools: @Composable () -> Unit) {
@@ -288,7 +299,7 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                     letterSpacing = if (large) (-.85).sp else (-.3).sp,
                     color = if (read) colors.onSurfaceVariant else colors.onSurface)
                 val deck = if (change != null) (change.first?.let { tr(it)+" · " } ?: "") + change.second
-                    else if (large) story.visibleSummary(language)?.takeUnless { it == story.title || it == story.editionHeadline } else null
+                    else if (large) story.coverSummary(language) else null
                 if (!deck.isNullOrBlank()) Text(passage(deck,language),Modifier.padding(top = 8.dp),
                     color = if (change == null) colors.onSurfaceVariant else colors.primary,
                     fontSize = (size - 2).sp, lineHeight = (size + 4).sp,

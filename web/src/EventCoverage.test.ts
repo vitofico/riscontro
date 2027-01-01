@@ -18,6 +18,18 @@ function report(id:string,step:string,hour:string,rank=1):Story {
       text:"",origin:id,outlet:id,published_at:date+"T"+hour+":00:00Z"}]};
 }
 const first=report("a","strike","09",2), repeat=report("b","strike","11",2);
+test("a long lead leaves a long publisher excerpt in the reader and keeps updates",()=>{
+  const summary="The change will affect households across the region. ".repeat(4).trim();
+  const title="Regional transport ".repeat(6).trim();
+  const show=(headline:string,text:string,change?:string)=>renderToStaticMarkup(createElement(FolioStory,{
+    story:{...first,title:headline,summary:text},events:[first],lang:"en",index:0,hidden:false,read:false,
+    change,open:()=>{},map:()=>{}
+  }));
+  expect(show(title,summary)).not.toContain(summary);
+  expect(show(title,summary,"Service resumed")).toContain("Service resumed");
+  expect(show(title,"Monday only.")).toContain("Monday only.");
+  expect(show("Transport changes",summary)).toContain(summary);
+});
 test("the cover keeps the credited summary next to one direct link and hides it on sensitive rows",()=>{
   const summary="Another source · b — The line reopens on Friday.";
   const show=(hidden:boolean)=>renderToStaticMarkup(createElement(FolioStory,{

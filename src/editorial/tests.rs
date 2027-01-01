@@ -271,6 +271,8 @@ fn a_concrete_outcome_outweighs_a_feature_without_becoming_a_warning() {
         "Se aplica la reforma de la edad de jubilación",
         "La cour rejette la demande",
         "Gericht stoppt Rodung",
+        "Gericht blockiert Verkauf",
+        "Zwei Tote bei Luftangriff",
         "Explosion leaves five injured",
         "Electricity prices rise in January",
         "Bolletta luce, prezzo in calo da gennaio",
@@ -323,6 +325,75 @@ fn questions_in_an_excerpt_do_not_hide_reports_or_alerts() {
     assert_eq!(score(feature, true, true), score(feature, false, true));
     let alert = "Storm warning triggers evacuation";
     assert_eq!(score(alert, true, false), score(alert, false, false));
+}
+
+#[test]
+fn effective_measures_need_a_subject_and_an_implementation_signal() {
+    for title in [
+        "New law comes into effect on Monday",
+        "Legge per le imprese in vigore da domani",
+        "Entra en vigor la reforma electoral",
+        "Interdiction des emballages en vigueur dès lundi",
+        "Freihandelsabkommen in Kraft getreten",
+    ] {
+        let row = article("report", title);
+        let lead = Headline::new(&row);
+        assert!(
+            takes_effect(&live::normalized_title(title), &lead.words),
+            "{title}"
+        );
+        let feature = article("guide", "A guide to the season");
+        assert!(
+            relevance(&lead).1 > relevance(&Headline::new(&feature)).1,
+            "{title}"
+        );
+    }
+    for title in [
+        "An interview about the law",
+        "Le temperature in vigoroso aumento",
+        "The medicine takes effect",
+        "Reform debated en vigoroso discurso",
+    ] {
+        let row = article("feature", title);
+        assert!(
+            !takes_effect(&live::normalized_title(title), &Headline::new(&row).words),
+            "{title}"
+        );
+    }
+}
+
+#[test]
+fn family_coverage_does_not_displace_public_changes_or_lose_attribution() {
+    let title = "Lutto per il sindaco, è morto il padre a 83 anni";
+    let mut notice = article("family", title);
+    notice.sources[0].text = "La famiglia ha annunciato la notizia.".into();
+    for outlet in ["local", "daily", "wire"] {
+        notice
+            .sources
+            .push(article(outlet, title).sources.remove(0));
+    }
+    let law = article("law", "Legge sulle imprese in vigore da lunedì");
+    let swap = article("exchange", "Scambio di prigionieri tra i due paesi");
+    let ed = select(&[notice, law, swap], "en", midnight());
+    assert_eq!(ed.items.len(), 3);
+    assert_eq!(ed.items[2].lead, "family");
+    assert_eq!(ed.items[2].origins, 4);
+    assert!(family_notice(&Headline::new(&article(
+        "notice",
+        "È morto il papà del sindaco, aveva 82 anni"
+    ))));
+    for title in [
+        "Mother and 3 children dead, 2 injured in explosion",
+        "Mother killed aged 31 in stabbing",
+        "President dies aged 80",
+        "Family mourns after earthquake",
+        "È morto il papa a 82 anni",
+    ] {
+        assert!(
+            !family_notice(&Headline::new(&article("incident", title))),
+            "{title}"
+        );
+    }
 }
 
 #[test]

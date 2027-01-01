@@ -286,19 +286,94 @@ fn has_consequence(lead: &Headline) -> bool {
     (utility && changed)
         || both(
             "court judge giudice cassazione supremo juge bundesgerichtshof",
-            "blocks overturns acquits convicts upholds sentences repeals assolve condanna rejects absuelve condena confirms acquitte condamne verurteilt stoppt bestatigt",
+            "blocks overturns acquits convicts upholds sentences repeals assolve condanna rejects absuelve condena confirms acquitte condamne verurteilt stoppt bestatigt blockiert kippt",
         )
         || both(
             "reform",
             "pensions retirement pensione jubilacion retraite rente",
         )
         || both(
-            "blast explosion attack airstrike missile crash shooting esplosione esplode explodes explota explose explodiert sparatoria tiroteo fusillade anschlag angriff",
+            "blast explosion attack airstrike missile crash shooting esplosione esplode explodes explota explose explodiert sparatoria tiroteo fusillade anschlag angriff angriffen luftangriff",
             "injured dead victims",
         )
         || both(
             "cyberattack cyberattacks ciberataque ciberataques cyberattaque cyberattaques cyberangriff cyberangriffe ransomware",
             "government services disruption shuts outage hospital traffic transport servizi ospedale traffico servicios trafico hospitales publics trafic hopital krankenhaus verkehr behorden",
+        )
+}
+
+// These are placement signals only. A measure taking effect matters even
+// when the headline quotes someone or the report has no preview.
+fn takes_effect(title: &str, words: &Terms) -> bool {
+    let measure = has(
+        words,
+        "law reform regulation rules decree decreto deal agreement freihandelsabkommen abkommen prohibition tariffs sanctions truce ceasefire",
+    ) || title
+        .split(|c: char| !c.is_alphabetic())
+        .any(|w| w == "ban");
+    measure
+        && title
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| !c.is_alphabetic()))
+            .collect::<Vec<_>>()
+            .windows(2)
+            .any(|pair| {
+                matches!(
+                    pair,
+                    ["takes" | "into", "effect"]
+                        | ["enters" | "into", "force"]
+                        | ["in", "vigore" | "kraft"]
+                        | ["en", "vigor" | "vigueur"]
+                )
+            })
+}
+
+// Several outlets can cover a family bereavement. That is different
+// from reporting an ongoing threat or casualties in a public incident.
+fn family_notice(lead: &Headline) -> bool {
+    let words = &lead.words;
+    // Use the original language here. Matching folds Italian papà (dad)
+    // into papa (pope) and treats "killed" and "died" as equivalent.
+    let Some(source) = lead.event.sources.iter().find(|s| usable(s)) else {
+        return false;
+    };
+    let title = source.title.to_lowercase();
+    let mut tokens = title.split(|c: char| !c.is_alphabetic());
+    tokens.clone().any(|w| {
+        matches!(
+            w,
+            "father"
+                | "mother"
+                | "padre"
+                | "madre"
+                | "papà"
+                | "maman"
+                | "père"
+                | "mère"
+                | "mutter"
+                | "vater"
+        )
+    }) && tokens.any(|w| {
+        matches!(
+            w,
+            "dies"
+                | "died"
+                | "morto"
+                | "morta"
+                | "muere"
+                | "fallece"
+                | "falleció"
+                | "décédé"
+                | "décédée"
+                | "gestorben"
+                | "stirbt"
+        )
+    }) && (has(words, "aged lutto mourning deuil trauer")
+        || (has(words, "years anni anos ans jahren")
+            && words.iter().any(|w| w.parse::<u8>().is_ok())))
+        && !has(
+            words,
+            "attack shooting strike bombing crash explosion injured victims war murder",
         )
 }
 
@@ -328,7 +403,9 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
         ]
         .iter()
         .any(|s| title.contains(s));
-    let consequence = has_consequence(lead);
+    // Give implementation the same weight as other concrete outcomes.
+    // Counting it again as a policy would crowd out other developments.
+    let consequence = has_consequence(lead) || takes_effect(&title, words);
     let event = consequence
         || has(
             words,
@@ -648,11 +725,16 @@ fn candidate<'a>(rows: &[&'a Headline<'a>], lang: &str, day: NaiveDate) -> Candi
     // The reliability index is claim-specific and never used as a popularity weight.
     let hour =
         (time - day.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp()).clamp(0, 86399) / 3600;
+    let coverage = if impact == "other" && family_notice(lead) {
+        origins.min(1)
+    } else {
+        origins.min(4)
+    };
     let score = match impact {
         "safety" => 12,
         "policy" => 7,
         _ => 0,
-    } + [0, 3, 10, 13, 14][origins.min(4)]
+    } + [0, 3, 10, 13, 14][coverage]
         + adjustment
         + i32::from(languages.len() > 1 && origins > 1) * 2
         + i32::from(readable(e, lang)) * 4

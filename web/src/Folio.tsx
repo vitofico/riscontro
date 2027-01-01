@@ -137,8 +137,14 @@ function ReportDisclosure({story,events,reports,lang,headline}:{
 }
 
 function context(story:Story) {
-  const detail=story.insight?.edition?.detail || (story.summary_kind!=="related" && story.summary_kind!=="metadata" && story.summary?.trim());
-  return detail && detail!==story.title.trim() && detail!==editionHeadline(story) ? preview(detail) : "";
+  const headline=editionHeadline(story);
+  const detail=story.insight?.edition?.detail;
+  const text=detail || (story.summary_kind!=="related" && story.summary_kind!=="metadata" && story.summary?.trim());
+  if (!text || text===story.title.trim() || text===headline) return "";
+  // Keep the full publisher excerpt in the reader when a long headline
+  // already tells the story. Always keep the editorial detail and updates.
+  if (!detail && headline.length>=100 && headline.length+text.length>280) return "";
+  return preview(text);
 }
 
 export function FolioStory({edition,story,index,lang,events,read,hidden,change,open,link,related,map,status,secondary}:{
