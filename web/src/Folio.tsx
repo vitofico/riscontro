@@ -117,14 +117,14 @@ export function FolioStory({edition,story,index,lang,members,events,read,hidden,
   const outlets=[...new Set(reports.map(r=>r.outlet).filter(Boolean))];
   const start=link?.first===story;
   const label=link && ux("connection")+" · "+link.topic;
-  return <li className="folio-entry" data-linked={link ? start?"start":"end":undefined} data-lead={!secondary && !index}>
+  return <li className="folio-entry" data-linked={link ? start?"start":"end":undefined} data-lead={!read && !secondary && !index}>
     <div className="folio-row">
       <button className="card folio-headline" id={"card-"+index} data-story={story.id} data-episode={story.episode?.key}
         data-finished={read} onClick={open}>
         <span className="folio-section">{read && <Check size={14} aria-label={ux("read")}/>}
           {shared}{section}{status && " · "+status}</span>
         <strong lang={hidden?lang:story.display_lang || story.sources[0]?.lang}>{headline}</strong>
-        {deck && <span className="folio-deck" lang={change?lang:story.display_lang || story.sources[0]?.lang}>{deck}</span>}
+        {deck && <span className="folio-deck" data-long={!change && deck.length>240} lang={change?lang:story.display_lang || story.sources[0]?.lang}>{deck}</span>}
       </button>
       {check && !hidden && <Verification shield check={check} sources={(members??[story]).flatMap(s=>s.sources)} events={events}
         lang={lang} headline={check.fact===story.title ? story.title : headline} scoped={!!story.insight?.edition?.detail}/>}
@@ -132,7 +132,7 @@ export function FolioStory({edition,story,index,lang,members,events,read,hidden,
     {reports.length>1 && <details className="folio-reports">
       <summary>
         <span>{ux("episodeReports")} · {reports.length}</span>
-        <span>{outlets.slice(0,2).join(" · ")}{outlets.length>2 && " +"+(outlets.length-2)}</span>
+        <span>{outlets.slice(0,2).join(" · ")}{outlets.length>2 && "\u00a0+"+(outlets.length-2)}</span>
         <ChevronDown size={18} aria-hidden="true"/>
       </summary>
       <div className="event-reports"><ReportLinks reports={reports} lang={lang} headline={headline}/></div>

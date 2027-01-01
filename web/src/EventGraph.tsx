@@ -97,7 +97,8 @@ export function EventGraph({story,events,lang,open,group,stepsOnly}:EventProps &
   return <>
     {updates.length > 0 && coverage}
     <details className="event-graph">
-    <summary>{t.graph} · {nodes.length>1 ? labels("developments")+" "+nodes.length : labels("episodeReports")+" "+last.reports}</summary>
+    <summary>{stepsOnly ? labels("developments")+" · "+nodes.length :
+      t.graph+" · "+(nodes.length>1 ? labels("developments")+" "+nodes.length : labels("episodeReports")+" "+last.reports)}</summary>
     <ol>{nodes.map(({lead,chains,at,precise,reports})=>{
       const current=story.id===lead.id;
       const newest=nodes.length>1 && lead.id===last.lead.id && at>nodes[nodes.length-2].at;

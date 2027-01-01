@@ -112,13 +112,16 @@ private fun EvidenceReport(
 @Composable
 internal fun ReadingSources(
     reports: List<Source>, actions: PassageActions? = null, extras: SourceExtras? = null,
-    claims: List<Claim> = emptyList(), focus: Claim? = null, clear: () -> Unit = {}
+    claims: List<Claim> = emptyList(), focus: Claim? = null, inline: Boolean = false, clear: () -> Unit = {}
 ) {
     val references = remember(reports) { reports.distinctBy { it.id }.associateBy { it.id } }
     val cited = remember(claims, references) { claims.citationOrder(references) }
     val order = remember(cited, references) { (cited + references.keys).distinct() }
     var open by remember { mutableStateOf(false) }
-    FilledTonalButton({ open = true }, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+    if (inline) TextButton({ open = true }, Modifier.heightIn(min = 48.dp)) {
+        Text(tr(R.string.sources) + " · " + order.size)
+        DisclosureMark(open)
+    } else FilledTonalButton({ open = true }, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
         Icon(painterResource(R.drawable.reports), null)
         Spacer(Modifier.width(8.dp))
         Text(tr(R.string.sources) + " · " + order.size)
@@ -146,7 +149,7 @@ internal fun ReadingSources(
             }
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (focus == null) {
-                    if (extras != null) item { extras(::dismiss) }
+                    if (extras != null && !inline) item { extras(::dismiss) }
                     if (news.size > 1) item { ReportTools(news, matches.size, filter) { filter = it } }
                 }
                 itemsIndexed(grouped, key = { _, source -> source.id }) { index, source ->
@@ -159,6 +162,7 @@ internal fun ReadingSources(
                     val excerpts = (focus?.let { listOf(it) } ?: claims).flatMap { it.excerptsFor(source) }.distinct()
                     EvidenceReport(source, number, excerpts, quotation)
                 }
+                if (inline && focus == null && extras != null) item { extras(::dismiss) }
                 if (focus != null) item {
                     TextButton({ open = true; clear() }) { Text(tr(R.string.all_results) + " · " + order.size) }
                 }

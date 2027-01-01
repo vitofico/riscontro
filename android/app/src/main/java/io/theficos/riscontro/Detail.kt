@@ -187,6 +187,16 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     val earlier = if (lookup || answers != null) null else remember(group, story) { group?.previousDevelopment(story) }
     val shortReading = answers == null && !lookup
     val focused = daily && !lookup && !archived
+    val sourcesInHeader = focused && story.insight != null && answers == null
+    // Keep distinct background and archive links. Avoid listing the same
+    // clickable development in the event timeline and again below it.
+    val timeline = remember(focused, story, related, edition.events) {
+        if (!focused || related.isEmpty()) related else {
+            val steps = graphNodes(story, edition.events)
+            if (steps.size < 2 || steps.none { it.chains.isNotEmpty() }) related
+            else related.filterNot { link -> steps.any { it.lead.id == link.id } }
+        }
+    }
     val eventReports = remember(edition, story, daily) {
         if (daily) edition.eventReports(story) else emptyList()
     }
@@ -306,11 +316,9 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             if (!lookup) {
                 if (focused && story.insight != null) {
                     HorizontalDivider()
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween) {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         FolioProof(story,group?.members ?: listOf(story),edition,labels)
-                        if (eventReports.size > 1) Text(labels("episodeReports") + " · " + eventReports.size,
-                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (sourcesInHeader) ReadingSources(sources + otherReports, actions, extras, inline = true)
                     }
                     HorizontalDivider()
                 } else InsightLine(story, profile, edition.events, true,
@@ -335,6 +343,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     openUpdate = if (screen.preview != null && screen.previewId == null) reader::openUpdate else null,
                     suggestion = suggested, consumed = { suggested = null }, canAsk = available, extras = extras, readingArea = area,
                     originals = if (focused) otherReports else emptyList(),
+                    sourcesInHeader = sourcesInHeader,
                     drafts = reader.drafts) { text, article, web ->
                     reader.ask(story, text, token, article, web)
                     token = ""
@@ -346,30 +355,34 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 Discovery(reader, screen, story = story, state = research, secondary = available, scope = scope,
                     extras = extras)
             }
-            if (!lookup && (edition.route == null || !available && answers == null)) ReadingSources(if (focused) sources + otherReports else sources, actions, extras)
+            if (!lookup && !sourcesInHeader && (edition.route == null || !available && answers == null)) ReadingSources(if (focused) sources + otherReports else sources, actions, extras)
         }
         if (focused) item(key = "advance:" + story.id) {
             Column(Modifier.fillMaxWidth()) {
                 for ((topic,target) in edition.topicLinks(story)) {
-                    if (next?.id == target.id) {
-                        Text(topic, Modifier.padding(top=10.dp), style=MaterialTheme.typography.labelLarge,
-                            color=MaterialTheme.colorScheme.primary)
-                    } else TextButton({ open(target.id) },Modifier.fillMaxWidth()) {
+                    if (next?.id != target.id) TextButton({ open(target.id) },Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth()) {
                             Text("$topic →",style=MaterialTheme.typography.labelLarge)
                             Text(target.editionHeadline,style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
+                EventGraph(story, edition.events, snapshot.editionLanguage, group?.updates.orEmpty(), open, stepsOnly = true)
+                if (group != null) EventCoverage(story, group, snapshot.editionLanguage, open)
                 ReadingStep(next, advance, finish, true)
-                storyActions()
+                var tools by rememberSaveable(story.id) { mutableStateOf(false) }
+                TextButton({ tools = !tools }, Modifier.expandedState(tools)) {
+                    Text(tr(R.string.studio_tools))
+                    DisclosureMark(tools)
+                }
+                if (tools) storyActions()
             }
         }
-        if (!archived && !lookup) item(key = "connections:" + story.id) {
+        if (!focused && !archived && !lookup) item(key = "connections:" + story.id) {
             Column {
-                EventGraph(story, edition.events, snapshot.editionLanguage, group?.updates.orEmpty(), open, stepsOnly = focused)
+                EventGraph(story, edition.events, snapshot.editionLanguage, group?.updates.orEmpty(), open)
                 if (group != null) EventCoverage(story,group,snapshot.editionLanguage,open)
-                if (!focused) for ((topic,target) in remember(edition,story) { edition.topicLinks(story) }) {
+                for ((topic,target) in remember(edition,story) { edition.topicLinks(story) }) {
                     TextButton({ open(target.id) }, Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth()) {
                             Text("$topic →", style = MaterialTheme.typography.labelLarge)
@@ -383,13 +396,13 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         if (story.history_gap || related.size < story.timeline.size) item(key="gap:"+story.id) {
             Text(tr(R.string.history_gap), style=MaterialTheme.typography.bodyMedium)
         }
-        if (related.isNotEmpty()) item(key = "timeline:" + story.id) {
+        if (timeline.isNotEmpty()) item(key = "timeline:" + story.id) {
             TextButton({ showTimeline = !showTimeline }, Modifier.expandedState(showTimeline)) {
-                Text(tr(R.string.timeline) + " · " + related.size)
+                Text(tr(R.string.timeline) + " · " + timeline.size)
                 DisclosureMark(showTimeline)
             }
         }
-        if (showTimeline) items(related, key = { "related:${it.id}" }, contentType = { "related" }) { other ->
+        if (showTimeline) items(timeline, key = { "related:${it.id}" }, contentType = { "related" }) { other ->
             val relation = when (story.links.find { it.id == other.id }?.kind) {
                 "background" -> R.string.background_story
                 "follow-up" -> R.string.follow_story

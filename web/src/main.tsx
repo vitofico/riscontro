@@ -284,6 +284,7 @@ function App({ access }: { access: Access }) {
   const conversations = useMemo(() => new Map<string, ReadingTurn[]>(), [sessionKey]);
   const drafts = useMemo(() => new Map<string, string>(), [sessionKey]);
   const [moreStory, setMoreStory] = useState("");
+  const [sourceHost, setSourceHost] = useState<HTMLDivElement | null>(null);
   const [tips, showTips] = useState(false);
   function setLang(next: Language) {
     if (next === lang) return;
@@ -1267,8 +1268,36 @@ function App({ access }: { access: Access }) {
   // Other reporting is available for inspection only. Keep the claim
   // references and the sources eligible for synthesis scoped to the lead.
   const reporting = focused && story ? eventReports(story,visibleEvents,dailyIndex) : [];
-  const reportCount = reporting.length;
   const sourceCount = new Set([...(story?.sources ?? []), ...reporting].map(s=>s.id)).size;
+  const readStatus = story && detail && (
+    <div className="read-state">
+      <span role="status"><CardStatus story={story} profile={profile} lang={lang} state={readingState(profile, story)} reader/></span>
+      {!profile.paused && readingState(profile,story)==="read" &&
+        <button className="undo-read" onClick={()=>{
+          readingSnapshot.current.undone=true;
+          focusRegion("story-title");
+          const ids=[story,...readingSnapshot.current.rows].flatMap(storyIds);
+          patch(p=>{
+            const read={...p.read};
+            for (const id of ids) if (read[id]?.at===profile.read[id]?.at) delete read[id];
+            return {read};
+          });
+        }}>{deskCopy[lang].unread}</button>}
+    </div>
+  );
+  const quietTools = story && detail && !(profile.soften && activeGroup?.members.some(sensitive)) && (
+    <div className="quiet-tools">
+      {!readingFurther && <button onClick={()=>startQuiet({key:quietKey,plan:readingPlan([story],allGroups,profile,true)})}>
+        <BookOpen size={18} aria-hidden="true"/>{ux("quiet")}
+      </button>}
+      <Questions key={story.id} {...questionProps} story={story}/>
+    </div>
+  );
+  const developmentGraph = story && (detail || (live && previewGroup)) && (
+    <EventGraph stepsOnly={focused} key={JSON.stringify([detail,story.id,profile.clearAt,profile.paused,profile.retention])}
+      group={profile.soften && activeGroup?.members.some(sensitive) ? undefined : activeGroup}
+      story={story} events={visibleEvents} lang={lang} open={choose}/>
+  );
   const readingAction = edition && story && !subduedPreview ? (
     <Discovery
       key={JSON.stringify([story.id, story.version, sessionKey])}
@@ -1280,6 +1309,9 @@ function App({ access }: { access: Access }) {
       onBudget={budget => setEdition(old => old && { ...old, budget })}
       fallback={live ? story.id : undefined} privateOnly={!!localOnly}
       primary={{ event: story, eventSourcesListed: focused, sources: refs, jump, conversations, drafts,
+        sourceSlot: focused && sourceHost && sourceCount ? {
+          host: sourceHost, label: t("sources")+" · "+sourceCount,
+        } : undefined,
         restore:detail&&account&&!profile.paused&&profile.retention!==0?(unfinished(profile,story)??true):undefined,
         learnKey: profile.paused ? undefined : styleKey(account?.id),
         onClearAnswer: () => {
@@ -2292,20 +2324,7 @@ function App({ access }: { access: Access }) {
                 >
                   {editionHeadline(story)}
                 </h1>
-                {detail && <div className="read-state">
-                  <span role="status"><CardStatus story={story} profile={profile} lang={lang} state={readingState(profile, story)} reader/></span>
-                  {!profile.paused && readingState(profile,story)==="read" &&
-                    <button className="undo-read" onClick={()=>{
-                      readingSnapshot.current.undone=true;
-                      focusRegion("story-title");
-                      const ids=[story,...readingSnapshot.current.rows].flatMap(storyIds);
-                      patch(p=>{
-                        const read={...p.read};
-                        for (const id of ids) if (read[id]?.at===profile.read[id]?.at) delete read[id];
-                        return {read};
-                      });
-                    }}>{deskCopy[lang].unread}</button>}
-                </div>}
+                {!focused && readStatus}
                 {live && (
                   <small className="byline">
                     {originalUrl ? (
@@ -2346,7 +2365,7 @@ function App({ access }: { access: Access }) {
                     sources={(activeGroup?.members??[story]).flatMap(row=>row.sources)}
                     lang={lang} headline={story.insight.check.fact===story.title ? story.title : editionHeadline(story)}
                     scoped={!!story.insight.edition?.detail}/>
-                  {reportCount > 1 && <span>{ux("episodeReports")} · {reportCount}</span>}
+                  <div className="folio-references" ref={setSourceHost}/>
                 </div> : (detail || showBrief) && <InsightLine events={visibleEvents} shownText={showBrief ? undefined : preview(summary || extract || "")} story={story} members={activeGroup?.members ?? previewMembers} lang={lang} profile={profile} detail/>}
                 {detail && !(profile.soften && activeGroup?.members.some(sensitive)) &&
                   <PreviousDevelopment story={story} group={activeGroup} events={visibleEvents} lang={lang} open={choose}/>}
@@ -2355,6 +2374,7 @@ function App({ access }: { access: Access }) {
                   onBudget:budget=>setEdition(old=>old&&{...old,budget})}:undefined} story={story} earlier={earlier} lang={lang} jump={jump}/>}
                 {!live && <Artwork id={story.id} />}
                 {focused && readingAction}
+                {focused && developmentGraph}
                 {focused && <TopicLinks edition={edition.editorial} story={story} events={visibleEvents} open={choose}
                   skip={frontPage ? followingStory?.id : undefined}/>}
                 {focused && frontPage && readingNavigation}
@@ -2389,11 +2409,13 @@ function App({ access }: { access: Access }) {
                   <button className="story-more" aria-label={ux("storyTools")} title={ux("storyTools")}
                     aria-expanded={moreStory === story.id} aria-controls="story-tools"
                     onClick={() => setMoreStory(moreStory === story.id ? "" : story.id)}>
-                    <Ellipsis size={19}/>
+                    <Ellipsis size={19}/>{focused && ux("storyTools")}
                   </button>
                 </div>
                 </div>
                 <div id="story-tools" hidden={moreStory !== story.id}>
+                  {focused && readStatus}
+                  {focused && quietTools}
                   <button
                     onClick={async () => {
                       const url =
@@ -2486,17 +2508,8 @@ function App({ access }: { access: Access }) {
                     </div>
                   )}
                 </div>
-                {detail && !(profile.soften && activeGroup?.members.some(sensitive)) &&
-                  <div className="quiet-tools">
-                    {!readingFurther && <button onClick={()=>startQuiet({key:quietKey,plan:readingPlan([story],allGroups,profile,true)})}>
-                      <BookOpen size={18} aria-hidden="true"/>{ux("quiet")}
-                    </button>}
-                    <Questions key={story.id} {...questionProps} story={story}/>
-                  </div>}
-                {(detail || (live && previewGroup)) &&
-                  <EventGraph stepsOnly={focused} key={JSON.stringify([detail,story.id,profile.clearAt,profile.paused,profile.retention])}
-                    group={profile.soften && activeGroup?.members.some(sensitive) ? undefined : activeGroup}
-                    story={story} events={visibleEvents} lang={lang} open={choose}/>}
+                {!focused && quietTools}
+                {!focused && developmentGraph}
                 {!focused && detail && <TopicLinks edition={edition.editorial} story={story} events={visibleEvents} open={choose}/>}
                 {!focused && frontPage && readingNavigation}
                 {!focused && readingAction}

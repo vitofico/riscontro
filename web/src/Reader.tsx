@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { editionCopy } from "./editionCopy";
 import { useEffect } from "react";
 import { quoteContext } from "./quoteContext";
@@ -470,7 +471,10 @@ export function SourceReading({items, sources, lang}: {
   </div>;
 }
 
-function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children, included, tools}: {
+type SourceSlot = { host: HTMLDivElement; label: string };
+
+function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children, included, tools, slot}: {
+  slot?: SourceSlot;
   lang: Language;
   sources: Article[];
   claims: Claim[];
@@ -525,10 +529,10 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
       <Evidence compact s={source} lang={lang} index={index} />
     </div>;
   };
-  return <details className="sources-drawer" open={fallback || undefined} onToggle={e=>{
+  const panel = <details className="sources-drawer" open={fallback || undefined} onToggle={e=>{
     if (!e.currentTarget.open) e.currentTarget.querySelector(".studio-tools")?.removeAttribute("open");
   }}>
-    <summary>{labels.sources}</summary>
+    <summary>{slot?.label ?? labels.sources}</summary>
     {tools && <div ref={tools}/>}
     {!!rows.length && <div className="context-links">
       {[true,false].map(used => {
@@ -541,6 +545,9 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
     </div>}
     {children}
   </details>;
+  // One disclosure and one set of report IDs. For the short edition the
+  // trigger sits next to the grade. Generated answers keep citations nearby.
+  return slot ? createPortal(panel, slot.host) : panel;
 }
 
 type AskProps = References & {
@@ -550,6 +557,7 @@ type AskProps = References & {
   preview?: React.ReactNode;
   openSources?: boolean;
   eventSourcesListed?: boolean;
+  sourceSlot?: SourceSlot;
   prefix?: string;
   api: Requester;
   event: Story;
@@ -571,7 +579,7 @@ type AskProps = References & {
   learnKey?: string;
 };
 export function Ask({
-  exhausted, managed, children, preview, openSources, eventSourcesListed, api,
+  exhausted, managed, children, preview, openSources, eventSourcesListed, sourceSlot, api,
   event,
   lang,
   token,
@@ -717,9 +725,10 @@ export function Ask({
       row?.focus();
     });
   }
+  const slot = answer ? undefined : sourceSlot;
   function closeSources() {
     showCitation(undefined);
-    const disclosure = drawer.current?.querySelector("details");
+    const disclosure = (slot?.host ?? drawer.current)?.querySelector<HTMLDetailsElement>("details.sources-drawer");
     if (disclosure) disclosure.open = false;
   }
   const passage = answer?.claims.at(-1)?.text;
@@ -1023,7 +1032,7 @@ export function Ask({
       </details>}
       {!besideArticle && failure?.notice}
       <div ref={drawer} className="reader-sources">
-        <SourcesDrawer lang={lang} sources={includeReports ? allSources : []} claims={allClaims} prefix={prefix}
+        <SourcesDrawer slot={slot} lang={lang} sources={includeReports ? allSources : []} claims={allClaims} prefix={prefix}
           included={included} tools={setToolSlot}
           fallback={openSources || (answer?.reading_fallback && !digest)} focus={citation}>
           {answer?.background?.length === 0 && !found && <small>{copy.noWeb}</small>}
@@ -1036,7 +1045,7 @@ export function Ask({
 
 import { discovery } from "./discovery";
 
-type PrimaryStory = Pick<AskProps, "event" | "eventSourcesListed" | "sources" | "jump" | "restore" | "learnKey" | "conversations" | "drafts" | "onClearAnswer">;
+type PrimaryStory = Pick<AskProps, "event" | "sourceSlot" | "eventSourcesListed" | "sources" | "jump" | "restore" | "learnKey" | "conversations" | "drafts" | "onClearAnswer">;
 
 export function Discovery({post, available, fallback, privateOnly, primary, children, ...props}: Omit<AskProps, keyof PrimaryStory> & {
   post?: Article;
@@ -1100,7 +1109,13 @@ export function Discovery({post, available, fallback, privateOnly, primary, chil
     {post?.keywords && terms!==post.keywords && <button className="prep" disabled={loading||busy} onClick={()=>change(post.keywords!,initial)}>{l.resetterms}</button>}
     </details>
   );
-  const status = <div role="status">{loading ? props.t("loading") : message}</div>;
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!fallback || !message || manual || !primary?.sourceSlot) return;
+    const details = notice.current?.closest("details");
+    if (details?.contains(document.activeElement)) notice.current?.scrollIntoView({block:"nearest"});
+  }, [message, manual, fallback, primary?.sourceSlot?.host]);
+  const status = <div ref={notice} role="status">{loading ? props.t("loading") : message}</div>;
   const sourceTools = <>{children}{manualSearch}</>;
   const cached = primary?.conversations?.has(JSON.stringify([primary.event.id, primary.event.version]));
   const direct = primary && available && !privateOnly && (!props.exhausted || cached);
@@ -1151,7 +1166,7 @@ export function Discovery({post, available, fallback, privateOnly, primary, chil
       <summary>{fallback ? readingCopy[lang].explore + " · " + ui.online : copy.open}</summary>
       {content}
     </details>
-    {fallback && <SourcesDrawer lang={lang} sources={[]} claims={[]} prefix={prefix} fallback={!!message || manual}>
+    {fallback && <SourcesDrawer slot={primary?.sourceSlot} lang={lang} sources={[]} claims={[]} prefix={prefix} fallback={manual || (!!message && !primary?.sourceSlot)}>
       {sourceTools}
     </SourcesDrawer>}
   </div>;

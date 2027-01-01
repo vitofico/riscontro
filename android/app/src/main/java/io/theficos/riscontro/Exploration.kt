@@ -98,7 +98,7 @@ internal fun Exploration(
     learned: ArticleRequest? = null, forget: () -> Unit = {},
     suggestion: String? = null, consumed: () -> Unit = {}, canAsk: Boolean = true,
     extras: SourceExtras? = null, originals: List<Source> = emptyList(), readingArea: ReadingArea? = null,
-    managed: Boolean = false, preview: Boolean = false, openUpdate: (() -> Unit)? = null,
+    managed: Boolean = false, sourcesInHeader: Boolean = false, preview: Boolean = false, openUpdate: (() -> Unit)? = null,
     drafts: MutableMap<String, String> = remember { mutableStateMapOf() },
     send: (String, ArticleRequest?, Boolean) -> Unit
 ) {
@@ -189,7 +189,15 @@ internal fun Exploration(
                 }
                 val selection = if (canAsk && story.canQuote && !busy)
                     PassageActions(LocalReaderResources.current.configuration.locales[0].language, ::suggest) else null
-                ReadingSources(story.sources + originals, selection, extras)
+                if (!sourcesInHeader) ReadingSources(story.sources + originals, selection, extras)
+                else TextButton({
+                    composing = !composing
+                    focusDraft = composing
+                    if (!composing) focus.clearFocus()
+                }, Modifier.expandedState(composing), enabled = !busy && canAsk) {
+                    Text(tr(R.string.one_ask))
+                    DisclosureMark(composing)
+                }
             }
             if (eligible.isEmpty()) Text(tr(R.string.studio_one))
             if (expanded) {
@@ -277,6 +285,7 @@ internal fun Exploration(
             if (preview || turn.insufficient || !canAsk) return@Column
             if (composing && !turn.fallback) Text(tr(R.string.deep_memory), style = MaterialTheme.typography.bodySmall)
         }
+        if (sourcesInHeader && !composing) return@Column
         if (answer != null && !composing && draft.isBlank()) return@Column
         OutlinedTextField(draft, { edit(it) }, Modifier.fillMaxWidth()
             .onFocusChanged { if (it.isFocused) composing = true }

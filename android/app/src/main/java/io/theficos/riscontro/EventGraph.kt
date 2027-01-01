@@ -83,7 +83,9 @@ internal fun EventGraph(story: Story, events: List<Story>, language: String, upd
                 if (nodes.size > 1) labels("developments") + " " + nodes.size else null,
                 labels("episodeReports") + " " + nodes.sumOf { node -> node.chains.sumOf { it.size } }
             ).joinToString(" · ")
-            Text(tr(R.string.desk_graph) + " · " + count, Modifier.weight(1f, fill = false))
+            val heading = if (stepsOnly) labels("developments") + " · " + nodes.size
+                else tr(R.string.desk_graph) + " · " + count
+            Text(heading, Modifier.weight(1f, fill = false))
             DisclosureMark(expanded)
         }
         if (!expanded) return@Column

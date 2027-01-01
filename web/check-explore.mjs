@@ -159,6 +159,25 @@ export async function checkExplore(browser, home) {
       assert.deepEqual(await ids(), leads);
       assert.equal(await page.evaluate(() => localStorage.getItem("riscontro.multiple.first")), chronological ? "off" : "on");
     }
+    await cards.first().click();
+    await page.locator("#story-title:focus").waitFor();
+    const sources = page.locator(".folio-info .sources-drawer > summary");
+    assert.equal(await page.locator(".sources-drawer").count(), 1);
+    assert.equal(await sources.innerText(), "Sources · 2");
+    await sources.press("Enter");
+    await page.locator("#story-panel").getByText("A second account", {exact:true}).first().waitFor();
+    assert.equal(await page.locator("#story-panel .compact-report").count(), 2);
+    await sources.press("Space");
+    assert.equal(await page.locator(".sources-drawer[open]").count(), 0);
+    assert.equal(await page.locator(".one-fallback > summary:visible").count(), 1);
+    assert.equal(await page.locator(".quiet-tools:visible").count(), 0);
+    await page.locator(".story-more").press("Enter");
+    await page.locator("#story-tools .quiet-tools").waitFor();
+    // An empty search must not expand the originals above its own result.
+    await page.route("**/api/v1/research", route => route.fulfill({ json: null }));
+    await page.locator(".one-fallback > summary").press("Enter");
+    await page.locator(".one-fallback [role=status]").filter({hasText:"No matching public coverage"}).waitFor();
+    assert.equal(await page.locator(".sources-drawer[open]").count(), 0);
     await page.goto(home);
     await page.locator("[data-section=explore]").click();
     await nodes.filter({ hasText: "City budget" }).waitFor();

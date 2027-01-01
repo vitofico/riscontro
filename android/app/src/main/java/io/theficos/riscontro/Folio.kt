@@ -153,7 +153,7 @@ private fun ReportDisclosure(story: Story, reports: List<Source>, label: String)
         .expandedState(open).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("$label · ${reports.size}", style = MaterialTheme.typography.labelLarge, color = colors.primary)
-        Text(outlets.take(2).joinToString(" · ") + if (outlets.size > 2) " +" + (outlets.size - 2) else "",
+        Text(outlets.take(2).joinToString(" · ") + if (outlets.size > 2) "\u00a0+" + (outlets.size - 2) else "",
             Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         CompositionLocalProvider(LocalContentColor provides colors.primary) { DisclosureMark(open) }
     }
@@ -235,7 +235,7 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                 if (!deck.isNullOrBlank()) Text(passage(deck,language),Modifier.padding(top = 8.dp),
                     color = if (change == null) colors.onSurfaceVariant else colors.primary,
                     fontSize = (size - 2).sp, lineHeight = (size + 4).sp,
-                    maxLines = if (change == null) 4 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    maxLines = if (change == null && deck.length > 240) 4 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             if (reports.size > 1) ReportDisclosure(story, reports, copy("episodeReports"))
             if (start && expanded) {

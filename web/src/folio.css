@@ -126,11 +126,12 @@ body:has(.folio-proof[open]) {overflow:hidden}
 .folio-detail .filter[hidden],.folio-cover .folio-stories[hidden] {display:none}
 .folio-detail .reading-bar .folio-follow {margin-left:auto;color:var(--green);font-weight:650}
 .folio-detail .folio-info {
-  border-block:1px solid var(--rule);display:flex;justify-content:space-between;align-items:center;
-  gap:.5rem;color:var(--fade);font-size:.87rem;flex-wrap:wrap;margin-block:1rem
+  border-block:1px solid var(--rule);display:flow-root;margin-top:1rem
 }
-.folio-info .folio-shield {min-height:44px;gap:.45rem;color:var(--green);font-weight:600}
-.folio-detail .story-footer:has(.folio-next) {border:0;margin:.5rem 0;padding:.6rem 0}
+.folio-info > .folio-shield {
+  float:left;margin-right:.65rem;min-height:48px;gap:.45rem;color:var(--green);font-weight:600
+}
+.folio-detail .layout.opened article .story-footer:has(.folio-next) {display:block;border:0;margin:0 0 .5rem;padding:.6rem 0}
 .folio-detail .story-footer:has(.folio-next) .back-top {display:none}
 .folio-detail .layout.opened article .story-footer .folio-next {
   display:flex;align-items:center;justify-content:center;gap:.5rem;
@@ -142,7 +143,7 @@ body:has(.folio-proof[open]) {overflow:hidden}
 .folio-detail .layout.opened article {min-height:0}
 .folio-detail .reading-bar {gap:.6rem}
 .folio-detail .reading-bar .folio-follow {font-size:.9rem}
-.folio-cover .folio-deck {-webkit-line-clamp:4;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
+.folio-cover .folio-deck[data-long=true] {-webkit-line-clamp:4;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
 .folio-cover .folio-entry .folio-headline strong {hyphens:manual}
 .folio-cover .folio-nav button[aria-current=page] {font-weight:700}
 .folio-proof .folio-sources b,.folio-bridge b {color:var(--green);border:0;background:none;padding:0}
@@ -160,7 +161,6 @@ body:has(.folio-proof[open]) {overflow:hidden}
   #reading.folio-detail .layout.opened article {max-width:none}
 }
 
-.folio-detail .layout.opened article .story-footer:has(.folio-next) {display:block}
 .folio-cover .folio-following-title {font:680 1.8rem var(--serif);margin:1rem 0;padding-bottom:.6rem;border-bottom:2px solid var(--ink)}
 .folio-cover .folio-nav button {line-height:1.18}
 .folio-cover .folio-row .folio-section {padding-block:.48rem}
@@ -209,4 +209,16 @@ dialog.folio-menu {color:var(--ink);background:var(--paper);border:0;border-radi
 .event-reports h3 {margin:.5rem 0;font-size:1rem;color:var(--green)}
 .event-reports>a,.event-reports>div {display:grid;gap:.26rem;border-top:1px solid var(--rule);padding:.65rem 0}
 .event-reports small {color:var(--fade)}
-.folio-detail .folio-info {margin-bottom:0}
+.folio-references .sources-drawer > summary {
+  width:fit-content;max-width:100%;margin-inline-start:auto;overflow:hidden;list-style-position:inside;
+  border:0;text-align:right;min-height:48px;font-size:.94rem;padding-block:.85rem
+}
+.folio-references .sources-drawer > summary::marker {font-size:.76em}
+.folio-references .sources-drawer > summary + * {clear:both}
+.folio-detail .reader-sources:empty {display:none}
+.folio-detail .story-actions .actions {display:flex;justify-content:space-between;width:100%;flex-wrap:wrap}
+.folio-detail .story-actions .actions button {min-height:46px;border:0;padding-inline:.35rem}
+.folio-detail .event-graph {border-bottom:0;margin-block:.6rem 0;padding:0}
+.folio-detail .event-graph > summary {color:var(--green);min-height:48px}
+.folio-detail .story-lookup {margin-block:.65rem}
+.folio-detail .folio-info .sources-drawer[open] {padding-bottom:.8rem}

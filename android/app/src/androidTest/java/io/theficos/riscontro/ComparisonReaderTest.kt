@@ -178,6 +178,30 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun dailyReaderKeepsTheOriginalsTogetherAndQuestionsOptional() {
+        val lead = park.copy(insight = Insight("policy", FactCheck("unknown", park.title, revision = 2)))
+        val extra = source.copy(id = "other", outlet = "Town Post", title = "The park opens its gates")
+        val second = park.copy(id = "second", title = extra.title, sources = listOf(extra))
+        val plan = EditorialEdition(park.date, listOf(EditorialItem(lead.id, listOf(lead.id, second.id))))
+        val sample = sample(lead, second)
+        val screen = sample.copy(snapshot = sample.snapshot.copy(edition = sample.snapshot.edition!!.copy(editorial = plan)))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) { Newspaper(app.reader, screen, 0) {} }
+            tap(lead.title)
+            awaitText("Explore further")
+            awaitText("Reading options")
+            assertNull(find("Quiet reading"))
+            tap("Sources · 2")
+            awaitText(extra.title)
+            awaitText("Close")
+            automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            awaitGone("Close")
+            awaitText("Explore further")
+            tap("Ask a question")
+            awaitText("Search the web")
+        }
+    }
+
     @Test fun dailyMapKeepsTheSelectedTopicOnReturnFromRelatedReading() {
         val bridge = park.copy(id = "bridge", title = "River bridge reopens")
         val tram = park.copy(id = "tram", title = "Tram service resumes")
