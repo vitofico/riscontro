@@ -60,7 +60,7 @@ export function Verification({check,sources,events,lang,meta,headline,shownText,
         {!shownText?.trim().startsWith(ref.passage.trim()) && <><br/><span lang={excerpt.lang}>{ref.passage}</span></>}
       </p>}
       {other && other.id!==excerpt?.id && original && <p className="check-comparison">
-        <small>{copy.compare} · <SourceLink href={original} lang={lang} source={other}/>{comparisonText && other.lang!==lang && " · "+other.lang.toUpperCase()}</small>
+        <small>{comparisonText ? copy.compare : copy.compareTitle} · <SourceLink href={original} lang={lang} source={other}/>{comparisonText && other.lang!==lang && " · "+other.lang.toUpperCase()}</small>
         <br/><span lang={other.lang}>{comparisonText || other.title}</span>
       </p>}
       {check.proofs.map(proof=>{

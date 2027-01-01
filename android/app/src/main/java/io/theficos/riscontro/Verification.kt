@@ -156,7 +156,7 @@ internal fun VerificationLine(check: FactCheck, references: Map<String, Source>,
             if (feed && check.status == "unknown" && (contrast != null || check.comparison.isNotEmpty() && check.comparison != excerpt?.id)) {
                 (contrast ?: references[check.comparison])?.takeIf { it.aiEligible && !it.context_only && !it.retrospective }?.let {
                     val passage = check.visibleComparison(it)
-                    val heading = if (passage == null) tr(R.string.desk_compare)
+                    val heading = if (passage == null) tr(R.string.desk_compare_title)
                         else tr(R.string.desk_compare) + " · " + it.lang.uppercase()
                     Text(heading, style = MaterialTheme.typography.labelMedium)
                     Text(passage ?: it.title, style = style)

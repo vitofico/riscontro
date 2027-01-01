@@ -662,35 +662,49 @@ fn without_rss_title(s: &Source) -> &str {
     if title.len() < 10 {
         return &s.text;
     }
-    for (pos, _) in s.text.match_indices(title) {
-        let before = &s.text[..pos];
-        let after = s.text[pos + title.len()..].trim_start();
-        let prefix = [
-            "L'articolo",
-            "L’articolo",
-            "The post",
-            "El artículo",
-            "La entrada",
-            "L’article",
-            "L'article",
-            "Der Beitrag",
-        ];
-        if let Some(start) = prefix
-            .iter()
-            .find_map(|tag| before.trim_end().strip_suffix(tag))
-        {
-            let suffix = [
-                "proviene da",
-                "appeared first",
-                "was first published",
-                "se publicó",
-                "apareció",
-                "est apparu",
-                "erschien",
-            ];
-            if suffix.iter().any(|tag| after.starts_with(tag)) || after.ends_with('…') {
-                return start.trim_end();
+    let prefixes = [
+        "L'articolo",
+        "L’articolo",
+        "The post",
+        "El artículo",
+        "La entrada",
+        "L’article",
+        "L'article",
+        "Der Beitrag",
+    ];
+    let suffixes = [
+        "proviene da",
+        "appeared first",
+        "was first published",
+        "se publicó",
+        "apareció",
+        "est apparu",
+        "erschien",
+    ];
+    for tag in prefixes {
+        let Some((before, tail)) = s.text.rsplit_once(tag) else {
+            continue;
+        };
+        if before.ends_with(char::is_alphanumeric) || !tail.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let tail = tail.trim_start();
+        if let Some(after) = tail.strip_prefix(title) {
+            let after = after.trim_start();
+            if suffixes.iter().any(|tag| after.starts_with(tag)) || after.ends_with('…') {
+                return before.trim_end();
             }
+        }
+        // The feed may stop at a sentence boundary inside a repeated
+        // headline. Only strip a substantial verbatim fragment at the end.
+        let fragment = tail.trim_end().trim_end_matches('…');
+        if tail.trim_end().ends_with(['.', '?', '!', '…'])
+            && fragment.split_whitespace().count() >= 4
+            && title.strip_prefix(fragment).is_some_and(|rest| {
+                rest.starts_with(char::is_whitespace) || (tail.ends_with('…') && !rest.is_empty())
+            })
+        {
+            return before.trim_end();
         }
     }
     &s.text
@@ -1366,6 +1380,27 @@ mod tests {
         s.editorial_end = Some("First sentence. ".len());
         assert_eq!(feed_prose(&s), "First sentence.");
         assert_eq!(feed_check(fact, &[&s]).level, None);
+    }
+
+    #[test]
+    fn clipped_footer_must_match_the_original_headline() {
+        let mut s = report(
+            "feed",
+            "Un passaggio. L'articolo Il consiglio approva il piano.",
+        );
+        s.title = "Il consiglio approva il piano. Domani il voto finale".into();
+        assert_eq!(feed_prose(&s), "Un passaggio.");
+        s.text = "Un passaggio. L’articolo Il consiglio approva il…".into();
+        assert_eq!(feed_prose(&s), "Un passaggio.");
+        for text in [
+            "Un passaggio. L’articolo Il consiglio approva il bilancio.",
+            "Un passaggio. L’articolo Il consiglio…",
+            "Un passaggio. Il consiglio approva il piano.",
+            "Un passaggio. L’articolo Il consiglio approva il piano. Ma restano dubbi.",
+        ] {
+            s.text = text.into();
+            assert_eq!(feed_prose(&s), text);
+        }
     }
 
     #[test]

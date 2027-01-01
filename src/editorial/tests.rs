@@ -272,6 +272,9 @@ fn a_concrete_outcome_outweighs_a_feature_without_becoming_a_warning() {
         "La cour rejette la demande",
         "Gericht stoppt Rodung",
         "Explosion leaves five injured",
+        "Electricity prices rise in January",
+        "Bolletta luce, prezzo in calo da gennaio",
+        "Spritpreise steigen zum Jahresstart",
         "Cyberattaques contre les services publics",
     ] {
         let row = article("report", title);
@@ -287,6 +290,8 @@ fn a_concrete_outcome_outweighs_a_feature_without_becoming_a_warning() {
     }
     for title in [
         "An interview with the judge",
+        "How to compare electricity prices",
+        "An increase in ticket prices",
         "Court rules for beginners in tennis",
         "An actor announces retirement",
     ] {
@@ -313,6 +318,7 @@ fn questions_in_an_excerpt_do_not_hide_reports_or_alerts() {
         relevance(&Headline::new(&row)).1
     };
     let feature = "New books for winter";
+    assert!(score("The best time to plant bulbs", false, false) < score(feature, false, false));
     assert!(score(feature, true, false) < score(feature, false, false));
     assert_eq!(score(feature, true, true), score(feature, false, true));
     let alert = "Storm warning triggers evacuation";

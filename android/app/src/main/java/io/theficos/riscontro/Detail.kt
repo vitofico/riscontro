@@ -322,7 +322,7 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 if (focused && story.insight != null) {
                     HorizontalDivider()
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        FolioProof(story,group?.members ?: listOf(story),edition,labels)
+                        FolioProof(story,edition,labels)
                         if (sourcesInHeader) ReadingSources(sources + otherReports, actions, extras, inline = true)
                     }
                     HorizontalDivider()

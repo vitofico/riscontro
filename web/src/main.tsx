@@ -2165,7 +2165,7 @@ function App({ access }: { access: Access }) {
                   const update = frontPage && !hideHeadline && state!=="resume" && !compactRead
                     ? catchUp(headline,visibleEvents,profile,lang) : undefined;
                   if(cover || followingPage) return <FolioStory edition={dailyIndex} key={e.id} story={e} index={index} lang={lang}
-                    members={group?.members} events={visibleEvents} hidden={!evidence}
+                    events={visibleEvents} hidden={!evidence}
                     open={()=>choose(e.id)} read={compactRead} change={update} secondary={followingPage}
                     status={state==="updated"?ux("updated"):state==="resume"?ux("resume"):undefined}
                     link={linkedRows?.pairs.get(e.id)}
@@ -2362,7 +2362,7 @@ function App({ access }: { access: Access }) {
                 )}
                 {focused && story.insight && !showBrief ? <div className="folio-info">
                   <Verification shield check={story.insight.check} events={visibleEvents}
-                    sources={(activeGroup?.members??[story]).flatMap(row=>row.sources)}
+                    sources={story.sources}
                     lang={lang} headline={story.insight.check.fact===story.title ? story.title : editionHeadline(story)}
                     scoped={!!story.insight.edition?.detail}/>
                   <div className="folio-references" ref={setSourceHost}/>

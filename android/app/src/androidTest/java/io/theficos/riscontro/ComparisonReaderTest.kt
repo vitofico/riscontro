@@ -179,9 +179,10 @@ class ComparisonReaderTest {
     }
 
     @Test fun dailyReaderKeepsTheOriginalsTogetherAndQuestionsOptional() {
-        val lead = park.copy(insight = Insight("policy", FactCheck("unknown", park.title, revision = 2)))
+        val lead = park.copy(episode = Episode("park", "open", 2), insight = Insight("policy", FactCheck("unknown", park.title, revision = 2)))
         val extra = source.copy(id = "other", outlet = "Town Post", title = "The park opens its gates")
-        val second = park.copy(id = "second", title = extra.title, sources = listOf(extra))
+        val second = park.copy(id = "second", title = extra.title, sources = listOf(extra),
+            episode = Episode("park", "plan", 1))
         val plan = EditorialEdition(park.date, listOf(EditorialItem(lead.id, listOf(lead.id, second.id))))
         val sample = sample(lead, second)
         val screen = sample.copy(snapshot = sample.snapshot.copy(edition = sample.snapshot.edition!!.copy(editorial = plan)))
@@ -189,7 +190,12 @@ class ComparisonReaderTest {
             show(scenario) { Newspaper(app.reader, screen, 0) {} }
             tap(lead.title)
             awaitText("Explore further")
-            awaitText("Reading options")
+            awaitText("Length and sources")
+            tap("Unrated")
+            awaitText("Source reports · 1")
+            assertNull(find("Source reports · 2"))
+            automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            awaitGone("Source reports · 1")
             assertNull(find("Quiet reading"))
             tap("Sources · 2")
             awaitText(extra.title)
@@ -1563,9 +1569,9 @@ class ComparisonReaderTest {
                 }
             }
             awaitGone("Cerca sul web")
-            tap("Opzioni di lettura")
+            tap("Formato e fonti")
             awaitText("Cerca sul web")
-            tap("Opzioni di lettura")
+            tap("Formato e fonti")
             awaitText("1 richiesta IA")
             awaitGone("Leggi con IA")
             awaitGone("Tecnico")
@@ -1597,7 +1603,7 @@ class ComparisonReaderTest {
             tap("Nuova conversazione")
             awaitText("Cancellare la conversazione")
             tap("Nuova conversazione")
-            tap("Opzioni di lettura")
+            tap("Formato e fonti")
             awaitText("Cerca sul web")
             awaitText("Cosa è successo, perché conta")
             awaitGone("Articolo news short")

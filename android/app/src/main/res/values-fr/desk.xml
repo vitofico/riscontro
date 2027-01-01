@@ -12,6 +12,7 @@
     <string name="desk_gap_added">Nouvelles sources</string>
     <string name="desk_gap_scope">La note concerne uniquement l’échange.</string>
     <string name="desk_excerpt">Extrait de la source</string>
+    <string name="desk_compare_title">Titre à comparer</string>
     <string name="desk_compare">Comparer les versions</string>
     <string name="desk_top">À la une</string>
     <string name="desk_latest">Derniers développements</string>

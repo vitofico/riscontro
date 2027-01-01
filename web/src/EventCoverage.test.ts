@@ -1,4 +1,4 @@
-import { connectionText, eventReports } from "./Folio";
+import { connectionText, eventReports, FolioStory } from "./Folio";
 import { pairLeads } from "./topicMap";
 import { graphNodes } from "./EventGraph";
 import { sectionLabel } from "./evidence";
@@ -87,6 +87,18 @@ test("a cross-report rating requires the same visible proof, including after a c
     expect(render(hidden)).not.toContain(source.text);
   }
 });
+test("the shield links to the claim originals while the event keeps its other reports",()=>{
+  const story:Story={...first,sources:[{...first.sources[0],url:"https://example.test/one"}],
+    insight:{impact:"other",check:{fact:first.title,status:"unknown",revision:2,proofs:[],checked_at:date}}};
+  const sibling={...repeat,sources:[{...repeat.sources[0],url:"https://example.test/two"}]};
+  const html=renderToStaticMarkup(createElement(FolioStory,{
+    story,events:[story,sibling],lang:"en",index:0,hidden:false,read:false,open:()=>{},map:()=>{}
+  }));
+  const proof=html.split("</dialog>")[0];
+  expect(proof).toContain("https://example.test/one");
+  expect(proof).not.toContain("https://example.test/two");
+  expect(html.split("</dialog>")[1]).toContain("https://example.test/two");
+});
 test("the section label shows a repeated country and topic once",()=>{
   expect(sectionLabel(first,"en")).toBe("World");
   expect(sectionLabel({...first,confidence:"low",topic:"Meteo"},"it")).toBe("Meteo");
@@ -97,9 +109,17 @@ test("an alternative headline is visible for comparison only while the report is
   const sources=[{...first.sources[0],url:"https://example.test/one",title:"A second headline"}];
   const check={revision:2,status:"unknown",fact:"A different title",proofs:[],comparison:sources[0].id,checked_at:date};
   const show=(rows:Story["sources"])=>renderToStaticMarkup(createElement(Verification,{check,sources:rows,lang:"en"}));
-  expect(show(sources)).toContain("Compare the wording");
+  expect(show(sources)).toContain("Headline for comparison");
+  const passage="The second outlet gives a different account.";
+  const compare=(text:string)=>renderToStaticMarkup(createElement(Verification,{
+    check:{...check,comparison_passage:passage},sources:[{...sources[0],text}],lang:"en"
+  }));
+  expect(compare(passage)).toContain("Compare the wording");
+  expect(compare(passage)).not.toContain("Headline for comparison");
+  expect(compare("Revised")).toContain("Headline for comparison");
+  expect(compare("Revised")).not.toContain(passage);
   expect(show(sources)).toContain("Unrated");
-  expect(show([])).not.toContain("Compare the wording");
+  expect(show([])).not.toContain("Headline for comparison");
   expect(show([{...sources[0],local_only:true}])).not.toContain("A second headline");
 });
 test("the excerpt and its explanation depend on the same visible public report",()=>{

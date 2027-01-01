@@ -251,7 +251,8 @@ fn readable(e: &Event, lang: &str) -> bool {
 }
 
 fn excerpt(s: &Source) -> bool {
-    usable(s) && !s.local_only() && !s.text.trim().is_empty() && s.text.trim() != s.title.trim()
+    let prose = crate::verification::feed_prose(s).trim();
+    usable(s) && !s.local_only() && !prose.is_empty() && prose != s.title.trim()
 }
 
 fn has_excerpt(e: &Event) -> bool {
@@ -264,19 +265,36 @@ fn has_excerpt(e: &Event) -> bool {
 fn has_consequence(lead: &Headline) -> bool {
     let words = &lead.words;
     let both = |subject, action| has(words, subject) && has(words, action);
-    both(
-        "court judge giudice cassazione supremo juge bundesgerichtshof",
-        "blocks overturns acquits convicts upholds sentences repeals assolve condanna rejects absuelve condena confirms acquitte condamne verurteilt stoppt bestatigt",
-    ) || both(
-        "reform",
-        "pensions retirement pensione jubilacion retraite rente",
-    ) || both(
-        "blast explosion attack airstrike missile crash shooting esplosione esplode explodes explota explose explodiert sparatoria tiroteo fusillade anschlag angriff",
-        "injured dead victims",
-    ) || both(
-        "cyberattack cyberattacks ciberataque ciberataques cyberattaque cyberattaques cyberangriff cyberangriffe ransomware",
-        "government services disruption shuts outage hospital traffic transport servizi ospedale traffico servicios trafico hospitales publics trafic hopital krankenhaus verkehr behorden",
-    )
+    // A concrete household cost change needs both a utility and a
+    // direction. A guide to comparing prices alone is not a development.
+    let utility = has(
+        words,
+        "electricity gas petrol fuel strom luz electricidad electricite carburant energie bolletta energia",
+    ) && has(
+        words,
+        "prices price rates costs bills prezzo costo precio factura tarif tarifs prix",
+    ) || has(words, "spritpreise strompreise gaspreise");
+    let changed = has(
+        words,
+        "fell rises rise rose drops drop increase increases steigen sinken hausse baisse rincaro aumento sube baja",
+    );
+    (utility && changed)
+        || both(
+            "court judge giudice cassazione supremo juge bundesgerichtshof",
+            "blocks overturns acquits convicts upholds sentences repeals assolve condanna rejects absuelve condena confirms acquitte condamne verurteilt stoppt bestatigt",
+        )
+        || both(
+            "reform",
+            "pensions retirement pensione jubilacion retraite rente",
+        )
+        || both(
+            "blast explosion attack airstrike missile crash shooting esplosione esplode explodes explota explose explodiert sparatoria tiroteo fusillade anschlag angriff",
+            "injured dead victims",
+        )
+        || both(
+            "cyberattack cyberattacks ciberataque ciberataques cyberattaque cyberattaques cyberangriff cyberangriffe ransomware",
+            "government services disruption shuts outage hospital traffic transport servizi ospedale traffico servicios trafico hospitales publics trafic hopital krankenhaus verkehr behorden",
+        )
 }
 
 // Keep explainers and political reactions available for context, but give
@@ -365,10 +383,25 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
     // A question opening the blurb often introduces a recommendation
     // or guide. Prefer reporting when neither an action nor an independent
     // account is available, without demoting decisions or safety alerts.
+    let advice = [
+        "right time to ",
+        "best time to ",
+        "right year to ",
+        "momento giusto per ",
+        "anno giusto per ",
+        "mejor momento para ",
+        "meilleur moment pour ",
+        "beste zeit fur ",
+    ]
+    .iter()
+    .any(|phrase| title.contains(phrase));
     let teaser = !event
         && impact == "other"
         && e.reporting_origins() < 2
-        && copy.is_some_and(|s| s.text.chars().find(|c| matches!(c, '.' | '!' | '?')) == Some('?'));
+        && (advice
+            || copy.is_some_and(|s| {
+                s.text.chars().find(|c| matches!(c, '.' | '!' | '?')) == Some('?')
+            }));
     let opinion = matches!(
         e.genre.as_str(),
         "Opinione" | "Opinión" | "Opinion" | "Meinung"

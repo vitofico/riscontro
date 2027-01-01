@@ -86,9 +86,9 @@ export function connectionText(story:Story) {
   return {text,outlet:source?.outlet};
 }
 
-export function FolioStory({edition,story,index,lang,members,events,read,hidden,change,open,link,map,status,secondary}:{
+export function FolioStory({edition,story,index,lang,events,read,hidden,change,open,link,map,status,secondary}:{
   secondary?:boolean;
-  edition?:EditorialEdition; story:Story; index:number; lang:Language; members?:Story[]; events:Story[]; read:boolean; hidden:boolean;
+  edition?:EditorialEdition; story:Story; index:number; lang:Language; events:Story[]; read:boolean; hidden:boolean;
   change?:string; open:()=>void; link?:LeadPair;
   map:(topic:string)=>void;status?:string
 }) {
@@ -112,7 +112,7 @@ export function FolioStory({edition,story,index,lang,members,events,read,hidden,
         <strong lang={hidden?lang:story.display_lang || story.sources[0]?.lang}>{headline}</strong>
         {deck && <span className="folio-deck" data-long={!change && deck.length>240} lang={change?lang:story.display_lang || story.sources[0]?.lang}>{deck}</span>}
       </button>
-      {check && !hidden && <Verification shield check={check} sources={(members??[story]).flatMap(s=>s.sources)} events={events}
+      {check && !hidden && <Verification shield check={check} sources={story.sources} events={events}
         lang={lang} headline={check.fact===story.title ? story.title : headline} scoped={!!story.insight?.edition?.detail}/>}
     </div>
     {reports.length>1 && <details className="folio-reports">

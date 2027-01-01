@@ -1,7 +1,7 @@
 //! Translate presentation text locally after source filtering and evidence
 //! validation. No reader identifiers, access tokens, questions or links cross
 //! this boundary. A cold or unavailable worker leaves the original intact.
-use crate::types::Event;
+use crate::{types::Event, verification::feed_prose};
 use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
@@ -164,7 +164,7 @@ async fn translations(
         let context = if s.local_only && s.text.is_empty() {
             &s.private_preview
         } else {
-            &s.text
+            feed_prose(s)
         };
         (s.lang.as_str(), lang, preview(context))
     });
@@ -772,7 +772,8 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
         e.title = title;
         e.display_lang = lang.into();
         let excerpt = e.sources.iter().enumerate().find_map(|(i, s)| {
-            if s.social || s.text.trim().is_empty() || s.text.trim() == s.title.trim() {
+            let prose = feed_prose(s);
+            if s.social || prose.trim().is_empty() || prose.trim() == s.title.trim() {
                 return None;
             }
             // The summary has to name the outlet of a borrowed title.
@@ -782,9 +783,9 @@ fn apply(events: &mut [Event], lang: &str, texts: &Texts) {
             let text = translated(
                 &s.lang,
                 if s.lang == lang {
-                    &s.text
+                    prose
                 } else {
-                    preview(&s.text)
+                    preview(prose)
                 },
             )?;
             Some(if i == 0 {
@@ -843,18 +844,19 @@ fn show_previews(events: &mut [Event]) {
             .sources
             .iter()
             .enumerate()
-            .find(|(_, s)| !s.social && !s.text.is_empty())
+            .find(|(_, s)| !s.social && !feed_prose(s).trim().is_empty())
         {
+            let prose = feed_prose(source);
             let translated_title =
                 !event.display_lang.is_empty() && event.display_lang != source.lang;
             event.summary = if index == 0 && !translated_title {
-                source.text.clone()
+                prose.to_owned()
             } else {
                 format!(
                     "{} · {} — {}",
                     source.outlet,
                     source.lang.to_uppercase(),
-                    source.text
+                    prose
                 )
             };
             event.summary_kind = "excerpt".into();
@@ -976,6 +978,32 @@ mod italian_edition {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn rss_footer_is_omitted_from_summaries_and_translation_but_kept_in_the_original() {
+        let title = "City council approves the budget. Work starts Monday";
+        let original = "A vote took place. The post City council approves the budget.";
+        let mut item = story(title, "en", "Daily");
+        item.sources[0].text = original.into();
+        let mut cards = vec![item.clone()];
+        originals(&mut cards, "en");
+        assert_eq!(cards[0].summary, "A vote took place.");
+        assert_eq!(cards[0].sources[0].text, original);
+        let texts = Texts::from([
+            (("en".into(), title.into()), "Il consiglio vota".into()),
+            (
+                ("en".into(), "A vote took place.".into()),
+                "Si è votato.".into(),
+            ),
+        ]);
+        finish_presentation(&mut cards, "it", &texts);
+        assert_eq!(cards[0].summary, "Si è votato.");
+        assert_eq!(cards[0].sources[0].text, original);
+        let mut fallback = vec![item];
+        let titles = Texts::from([(("en".into(), title.into()), "Le conseil vote".into())]);
+        finish_presentation(&mut fallback, "fr", &titles);
+        assert_eq!(fallback[0].summary, "Daily · EN — A vote took place.");
     }
 
     #[test]

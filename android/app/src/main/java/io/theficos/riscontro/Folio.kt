@@ -81,7 +81,7 @@ private fun Shield(color: Color) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FolioProof(story: Story, members: List<Story>, issue: Edition, copy: EditionLabels) {
+internal fun FolioProof(story: Story, issue: Edition, copy: EditionLabels) {
     val check = story.insight?.check ?: return
     val colors = MaterialTheme.colorScheme
     var show by remember(story.id,check) { mutableStateOf(false) }
@@ -109,7 +109,9 @@ internal fun FolioProof(story: Story, members: List<Story>, issue: Edition, copy
         Text(grade, Modifier.padding(start = 4.dp), color = color, style = MaterialTheme.typography.labelMedium)
     }
     if (!show) return
-    val sources = members.flatMap { it.sources }.associateBy { it.id }
+    // Coverage can span multiple developments. Keep the claim's source
+    // list local, resolving explicit external evidence separately.
+    val sources = story.sources.associateBy { it.id }
     ModalBottomSheet(onDismissRequest = { show = false }, containerColor = colors.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
@@ -233,7 +235,7 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                     Modifier.weight(1f).padding(end = 4.dp, top = 5.dp, bottom = 5.dp),
                     fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = .65.sp, fontWeight = FontWeight.Bold,
                     color = if (pair == null) colors.primary else orange)
-                FolioProof(story,page?.coverage?.get(story.episode?.key)?.members ?: listOf(story),issue,copy)
+                FolioProof(story,issue,copy)
                 tools()
             }
             Column(Modifier.fillMaxWidth().clickable(role = Role.Button,onClick = open)

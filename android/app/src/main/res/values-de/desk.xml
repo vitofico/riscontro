@@ -12,6 +12,7 @@
     <string name="desk_gap_added">Neue Berichte</string>
     <string name="desk_gap_scope">Die Bewertung betrifft nur den Austausch.</string>
     <string name="desk_excerpt">Quellenauszug</string>
+    <string name="desk_compare_title">Schlagzeile zum Vergleich</string>
     <string name="desk_compare">Berichte vergleichen</string>
     <string name="desk_top">Topmeldungen</string>
     <string name="desk_latest">Neueste Entwicklungen</string>
