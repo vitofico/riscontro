@@ -11,6 +11,8 @@ apksigner verify --print-certs app-release.apk
 
 Debug builds have a different signature. Preserve any local data before uninstalling a debug build.
 
+For F-Droid preparation, see the [build recipe, verification steps and listing assets](../distribution/fdroid/README.md).
+
 ## Publishing
 
 Android source changes on main trigger testing and publication. Workflow-only changes test both variants without releasing a duplicate APK. Manual runs on main can still publish. Release names use `YYYY.MM.DD.N`. The first release for each UTC commit date starts at 1. Later releases use the highest suffix for that date plus one, and retries reuse the existing tag. The first-parent commit count remains the Android version code. Keep main history append-only to keep updates increasing.

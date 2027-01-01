@@ -1,0 +1,13 @@
+How many newspapers reported the story independently? Riscontro groups coverage by event and counts shared wire reports once. Check what each outlet adds, open the original reports and follow corrections over time.
+
+You need an account on a Riscontro server you trust. You can host the open source server yourself. Enter its HTTPS address and sign in with a password or Authentik.
+
+• Choose publications independently of your reading language.
+• Find events with at least two reporting sources and explore related topics.
+• Follow a story or watch a phrase. Set quiet hours for alerts.
+• Search your downloaded edition offline or export saved stories with their sources as HTML.
+• Listen to a 5, 10 or 20 minute briefing with an installed offline voice.
+
+Reading, search and follows work without AI. Optional AI features can send reporting and questions to external providers through your server. Opening an original article takes you to the publisher.
+
+The screenshots show fictional stories.

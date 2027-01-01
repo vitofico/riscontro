@@ -1,0 +1,43 @@
+AntiFeatures:
+  NonFreeNet:
+    en-US: Optional AI features can send reporting and questions to proprietary model
+      services through the selected server.
+Categories:
+  - News
+  - Reading
+License: AGPL-3.0-only
+AuthorName: vitofico
+SourceCode: https://github.com/vitofico/riscontro
+IssueTracker: https://github.com/vitofico/riscontro/issues
+Changelog: https://github.com/vitofico/riscontro/releases
+
+AutoName: Riscontro
+
+RepoType: git
+Repo: https://github.com/vitofico/riscontro.git
+Binaries: https://github.com/vitofico/riscontro/releases/download/v%v/app-release.apk
+
+Builds:
+  - versionName: 2027.01.01.1
+    versionCode: 83
+    commit: d300a056d3cb31a9d75d84ae68e5cd8585af842d
+    subdir: android/app
+    gradle:
+      - yes
+    prebuild:
+      - sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+      - echo 'org.gradle.caching=false' >> ../gradle.properties
+      - echo 'releaseCode=$$VERCODE$$' >> ../gradle.properties
+      - echo 'releaseName=$$VERSION$$' >> ../gradle.properties
+
+AllowedAPKSigningKeys: a9b32251a0380ccaf5e2a8eb27f8acee2a4ea0f0a477837842243be997ac2d77
+
+MaintainerNotes: |-
+  Upstream sets versionName from the release tag without v and versionCode from
+  git rev-list --first-parent --count on the tagged commit. Neither value is
+  stored in the source tree. Verify both against the signed APK for each update.
+
+AutoUpdateMode: None
+UpdateCheckMode: None
+CurrentVersion: 2027.01.01.1
+CurrentVersionCode: 83

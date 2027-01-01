@@ -1,0 +1,13 @@
+Quanti giornali hanno verificato la notizia in modo indipendente? Riscontro raggruppa gli articoli per evento e conta una sola volta i lanci di agenzia ripresi da più testate. Scopri cosa aggiunge ciascuna fonte, apri gli originali e segui le rettifiche nel tempo.
+
+Serve un account su un server Riscontro di fiducia. Puoi ospitare tu stesso il server open source. Inserisci il suo indirizzo HTTPS e accedi con la password o con Authentik.
+
+• Scegli le testate indipendentemente dalla lingua di lettura.
+• Trova gli eventi coperti da almeno due fonti e scopri gli argomenti collegati.
+• Segui una vicenda o una frase e imposta le ore di silenzio per le notifiche.
+• Cerca nell’edizione scaricata anche senza rete ed esporta le storie salvate con le fonti in HTML.
+• Ascolta una rassegna di 5, 10 o 20 minuti con una voce offline installata sul dispositivo.
+
+Puoi leggere, cercare e seguire le storie senza IA. Le funzioni facoltative di IA possono inviare notizie e domande a fornitori esterni tramite il server. Aprendo un originale visiti il sito della testata.
+
+Le schermate mostrano notizie di fantasia.
