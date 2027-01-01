@@ -1,7 +1,7 @@
 import type { Language } from "./data";
 
 const labels = {
-  deeper:["Read further","Approfondisci","Profundizar","Approfondir","Weiterlesen"],
+  eventExtras:["More reporting on this event","Altri articoli su questo evento","Otros artículos sobre este hecho","Autres articles sur cet événement","Weitere Berichte zu diesem Ereignis"],
   connections:["Connections","Legami","Conexiones","Liens","Verbindungen"],
   morning: ["Morning edition","Edizione del mattino","Edición matinal","Édition du matin","Morgenausgabe"],
   afternoon: ["Afternoon edition","Edizione del pomeriggio","Edición de tarde","Édition de l’après-midi","Nachmittagsausgabe"],

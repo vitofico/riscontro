@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { ArrowRight, BookOpen, Check, Ellipsis, Network, Bookmark } from "lucide-react";
-import { editionHeadline, preview, type EditorialEdition, type Language, type Story } from "./data";
+import { useState, useLayoutEffect, useRef, type ReactNode } from "react";
+import { ArrowRight, BookOpen, Check, Ellipsis, Network, Bookmark, X } from "lucide-react";
+import { editionHeadline, originLink, preview, type EditorialEdition, type Language, type Story } from "./data";
 import { editionPaths } from "./topicMap";
 import { translate } from "./i18n";
 import { editionCopy } from "./editionCopy";
@@ -47,18 +47,64 @@ export function FolioNav({lang,go,tools,more,active}:{lang:Language;active:strin
     <button data-section="all" aria-current={active==="all"?"page":undefined} onClick={()=>go("all")}><BookOpen/>{t("today")}</button>
     <button data-section="explore" aria-current={active==="explore"?"page":undefined} onClick={()=>go("explore")}><Network/>{t("explore")}</button>
     <button data-section="following" aria-current={active==="following"?"page":undefined} onClick={()=>go("following")}><Bookmark/>{t("following")}</button>
-    <button aria-expanded={tools} onClick={more}><Ellipsis/>{editionCopy(lang)("sections")}</button>
+    <button aria-haspopup="dialog" aria-expanded={tools} onClick={more}><Ellipsis/>{editionCopy(lang)("sections")}</button>
   </nav>;
 }
 
+export function FolioMenu({lang,close,children}:{lang:Language;close:()=>void;children:ReactNode}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return <dialog className="folio-menu" ref={ref} aria-labelledby="more-title"
+    onCancel={close} onClick={e=>{ if(e.target===e.currentTarget) close(); }}>
+    <div>
+      <div className="menu-head"><h2 id="more-title">{editionCopy(lang)("sections")}</h2>
+        <button aria-label={translate(lang)("close")} onClick={close}><X size={21}/></button>
+      </div>
+      {children}
+    </div>
+  </dialog>;
+}
+
+// A reading group describes coverage. It never supplies extra evidence for the lead's grade.
+export function eventReports(story:Story, events:Story[], index?:EditorialEdition) {
+  const key = story.episode?.key;
+  const ids = new Set(index?.items.find(i=>i.lead===story.id || i.members.includes(story.id))?.members);
+  const related = events.filter(s=>ids.has(s.id) || key && s.episode?.key===key);
+  const reports = new Map<string,Story["sources"][number]>();
+  for (const row of [story,...related]) for (const source of row.sources) {
+    if (!source.social && !source.context_only && !source.local_only && !reports.has(source.id))
+      reports.set(source.id,source);
+  }
+  return [...reports.values()];
+}
+
+export function EventReports({story,events,index,lang}:{story:Story;events:Story[];index?:EditorialEdition;lang:Language}) {
+  const reports = eventReports(story, events, index);
+  const current = new Set(story.sources.map(s=>s.id));
+  const others = reports.filter(s=>!current.has(s.id));
+  if (!others.length) return null;
+  return <section className="event-reports">
+    <h3>{editionCopy(lang)("eventExtras")}</h3>
+    {others.map(s=>{
+      const href = originLink(s.url);
+      const label = <><small>{s.outlet} · {s.lang.toUpperCase()}</small><span lang={s.lang}>{s.title}</span></>;
+      return href ? <a key={s.id} href={href} target="_blank" rel="noopener noreferrer">{label}</a> : <div key={s.id}>{label}</div>;
+    })}
+  </section>;
+}
+
 function context(story:Story) {
-  const detail=story.insight?.edition?.detail || (story.summary_kind!=="related" && story.summary?.trim());
+  const detail=story.insight?.edition?.detail || (story.summary_kind!=="related" && story.summary_kind!=="metadata" && story.summary?.trim());
   return detail && detail!==story.title.trim() && detail!==editionHeadline(story) ? preview(detail) : "";
 }
 
-export function FolioStory({story,index,lang,members,events,read,hidden,change,open,link,map,status,secondary}:{
+export function FolioStory({edition,story,index,lang,members,events,read,hidden,change,open,link,map,status,secondary}:{
   secondary?:boolean;
-  story:Story; index:number; lang:Language; members?:Story[]; events:Story[]; read:boolean; hidden:boolean;
+  edition?:EditorialEdition; story:Story; index:number; lang:Language; members?:Story[]; events:Story[]; read:boolean; hidden:boolean;
   change?:string; open:()=>void; link?:Pair;
   map:(topic:string)=>void;status?:string
 }) {
@@ -69,6 +115,8 @@ export function FolioStory({story,index,lang,members,events,read,hidden,change,o
   const deck=hidden || read ? "" : change || (!secondary && index===0 && context(story));
   const section=hidden ? "" : story.insight?.edition?.section || sectionLabel(story,lang);
   const shared=link && section.toLowerCase()!==link.topic.toLowerCase() ? link.topic+" · " : "";
+  const reports=hidden ? [] : eventReports(story,events,edition);
+  const outlets=[...new Set(reports.map(r=>r.outlet).filter(Boolean))];
   const start=link?.first===story;
   const label=link && ux("connection")+" · "+link.topic;
   return <li className="folio-entry" data-linked={link ? start?"start":"end":undefined} data-lead={!secondary && !index}>
@@ -79,6 +127,7 @@ export function FolioStory({story,index,lang,members,events,read,hidden,change,o
           {shared}{section}{status && " · "+status}</span>
         <strong lang={hidden?lang:story.display_lang || story.sources[0]?.lang}>{headline}</strong>
         {deck && <span className="folio-deck" lang={change?lang:story.display_lang || story.sources[0]?.lang}>{deck}</span>}
+        {reports.length>1 && <span className="event-count">{ux("episodeReports")} {reports.length} · {outlets.slice(0,2).join(" · ")}{outlets.length>2 && " +"+(outlets.length-2)}</span>}
       </button>
       {check && !hidden && <Verification shield check={check} sources={(members??[story]).flatMap(s=>s.sources)} events={events}
         lang={lang} headline={check.fact===story.title ? story.title : headline} scoped={!!story.insight?.edition?.detail}/>}

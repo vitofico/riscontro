@@ -114,6 +114,15 @@ export async function checkExplore(browser, home) {
       const ids = () => cards.evaluateAll(rows => rows.map(row => row.dataset.story));
       const leads = edition.editorial.items.map(item => item.lead);
       assert.deepEqual(await ids(), leads);
+      const menuTrigger = page.locator(".folio-nav button[aria-haspopup=dialog]");
+      const scroll = await page.evaluate(()=>window.scrollY);
+      await menuTrigger.click();
+      const menu = page.getByRole("dialog",{name:"More"});
+      await menu.getByRole("button",{name:"Settings"}).waitFor();
+      assert.equal(await menu.locator(".destinations,.scope-picker,.folio-nav").count(),0);
+      await page.keyboard.press("Escape");
+      await page.locator(".folio-nav button:focus").waitFor();
+      assert.equal(await page.evaluate(()=>window.scrollY),scroll);
       assert.equal(await page.locator(".folio-shield").count(), 3);
       await page.locator(".folio-shield").first().click();
       const sheet=page.getByRole("dialog",{name:/Reliability · Unrated/});

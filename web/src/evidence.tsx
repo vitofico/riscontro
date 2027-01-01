@@ -27,12 +27,10 @@ export function CardFacts({ story, lang, inlineEvidence }: { story: Story; lang:
 }
 
 export function sectionLabel(story: Story, lang: Language) {
-  const country = translate(lang)(
-    story.country === "WORLD" && !international(story)
-      ? "missingArea"
-      : story.country,
-  );
   const topic = story.topic.trim();
+  const unknown = story.country === "WORLD" && !international(story);
+  if (unknown && topic) return topic;
+  const country = translate(lang)(unknown ? "missingArea" : story.country);
   return !topic || country.localeCompare(topic, lang, { sensitivity: "accent" }) === 0
     ? country : `${country} · ${topic}`;
 }

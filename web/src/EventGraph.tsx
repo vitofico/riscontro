@@ -81,7 +81,7 @@ export function PreviousDevelopment({story,events,lang,open,group}:EventProps) {
   </div>;
 }
 
-export function EventGraph({story,events,lang,open,group}:EventProps){
+export function EventGraph({story,events,lang,open,group,stepsOnly}:EventProps & {stepsOnly?:boolean}){
   const nodes=useMemo(()=>graphNodes(story,events),[story,events]);
   // Preserve the opening recap across automatic completion. Only show reports
   // still in this edition, even if a source changes while reading.
@@ -92,7 +92,7 @@ export function EventGraph({story,events,lang,open,group}:EventProps){
   const updates = recap.filter(s => s.id !== story.id);
   const coverage = group && <EventCoverage group={group} lang={lang} current={story} open={open} updates={updates}/>;
   const t=deskCopy[lang], v=verificationCopy[lang], labels=editionCopy(lang);
-  if (!nodes.some(node=>node.reports)) return coverage ?? null;
+  if (!nodes.some(node=>node.reports) || (stepsOnly && nodes.length < 2)) return coverage ?? null;
   const last=nodes.at(-1)!;
   return <>
     {updates.length > 0 && coverage}

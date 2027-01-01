@@ -135,18 +135,29 @@ internal fun FolioProof(story: Story, members: List<Story>, issue: Edition, copy
     }
 }
 
+// Navigation may group reports across stories. Reliability still belongs to the lead.
+internal fun Edition.eventReports(story: Story): List<Source> {
+    val episode = story.episode?.key
+    val ids = editorial?.items?.firstOrNull { it.lead == story.id || story.id in it.members }?.members.orEmpty().toSet()
+    val members = events.filter { it.id in ids || episode != null && it.episode?.key == episode }
+    return (listOf(story) + members).flatMap { it.sources }
+        .filterNot { it.social || it.local_only || it.context_only }.distinctBy { it.id }
+}
+
 @Composable
 internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state: ReadingState,
     first: Boolean, open: () -> Unit, explore: (String) -> Unit, tools: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val copy = EditionLabels(snapshot.editionLanguage)
     val issue = requireNotNull(snapshot.edition)
+    val reports = remember(issue, story) { issue.eventReports(story) }
     val pair = page?.partner(story)
     val start = pair?.a == story
     var expanded by rememberSaveable(story.id,pair?.b?.id,pair?.topic) { mutableStateOf(false) }
     val orange = if (colors.surface.luminance() < .4f) Color(0xFFFF9869) else Color(0xFFA94019)
     val read = page != null && state == ReadingState.READ && !snapshot.profile.paused
     val label = story.insight?.edition?.section?.takeIf { it.isNotBlank() }
+        ?: story.topic.takeIf { it.isNotBlank() && story.country == "WORLD" && !story.knownWorld }
         ?: listOf(localCountry(story.country),story.topic).filter(String::isNotBlank).distinct().joinToString(" · ")
     val language = story.readingLanguage(snapshot.editionLanguage,true)
     val change = if (!read && state != ReadingState.IN_PROGRESS) story.catchUp(issue.events,snapshot.profile) else null
@@ -192,6 +203,13 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                     color = if (change == null) colors.onSurfaceVariant else colors.primary,
                     fontSize = (size - 2).sp, lineHeight = (size + 4).sp,
                     maxLines = if (change == null) 4 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (reports.size > 1) {
+                    val outlets = reports.map { it.outlet }.filter { it.isNotBlank() }.distinct()
+                    val labelText = listOf(copy("episodeReports") + " " + reports.size) + outlets.take(2)
+                    Text(labelText.joinToString(" · ") + if (outlets.size > 2) " +" + (outlets.size - 2) else "",
+                        Modifier.padding(top = 5.dp), style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant)
+                }
             }
             if (start && expanded) {
                 Surface(color = colors.surfaceContainer,shape = RoundedCornerShape(12.dp),modifier = Modifier.padding(bottom=12.dp)) {
@@ -265,5 +283,45 @@ internal fun FolioNav(language: String, current: Section, navigate: (Section)->U
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun FolioMenu(dismiss: () -> Unit, navigate: (Section)->Unit, settings: ()->Unit,
+    refresh: ()->Unit, busy: Boolean, leads: (() -> Unit)?, tools: (() -> Unit)?, quiet: (() -> Unit)?, language: String) {
+    ModalBottomSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(tr(R.string.more_sections), Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.headlineMedium)
+                IconButton(dismiss) {
+                    val close = tr(R.string.close)
+                    Text("×", Modifier.clearAndSetSemantics { contentDescription = close }, fontSize = 26.sp)
+                }
+            }
+            HorizontalDivider()
+            for (section in listOf(Section.SEARCH, Section.SAVED, Section.BRIEFING, Section.UPDATES,
+                    Section.RECENT, Section.WEEK, Section.ASK)) {
+                MenuRow(tr(section.label)) { navigate(section) }
+            }
+            if (leads != null) MenuRow(tr(R.string.signal_leads), action = leads)
+            HorizontalDivider()
+            if (quiet != null) MenuRow(EditionLabels(language)("readEdition"), action = quiet)
+            if (tools != null) MenuRow(tr(R.string.studio_tools), action = tools)
+            MenuRow(tr(R.string.settings), action = settings)
+            MenuRow(tr(R.string.refresh), !busy, refresh)
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(label: String, enabled: Boolean = true, action: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = action)
+        .heightIn(min = 48.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Text("›", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.primary, fontSize = 22.sp)
     }
 }

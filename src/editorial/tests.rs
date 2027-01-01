@@ -4,6 +4,9 @@ use crate::episodes::Episode;
 fn day() -> NaiveDate {
     NaiveDate::from_ymd_opt(2025, 5, 6).unwrap()
 }
+fn midnight() -> DateTime<Utc> {
+    day().and_hms_opt(0, 0, 0).unwrap().and_utc()
+}
 fn article(id: &str, title: &str) -> Event {
     let date = day().to_string();
     Event {
@@ -69,8 +72,8 @@ fn inspectable_context_is_never_an_extra_vote() {
         assert_eq!(preview(&e).unwrap().source, "lead", "{i}");
     }
     let mut rows = vec![lead, other];
-    let index = select(&rows, "en", day());
-    let prepared = prepare(&mut rows, "en", day());
+    let index = select(&rows, "en", midnight());
+    let prepared = prepare(&mut rows, "en", midnight());
     assert_eq!(
         serde_json::to_value(index).unwrap(),
         serde_json::to_value(prepared).unwrap()
@@ -96,13 +99,13 @@ fn finite_stable_and_unchanged() {
     .map(|(i, t)| article(&i.to_string(), t))
     .collect();
     let original = serde_json::to_string(&rows).unwrap();
-    let a = select(&rows, "en", day());
+    let a = select(&rows, "en", midnight());
     assert_eq!(a.items.len(), 5);
     assert_eq!(original, serde_json::to_string(&rows).unwrap());
     rows.reverse();
     assert_eq!(
         serde_json::to_string(&a).unwrap(),
-        serde_json::to_string(&select(&rows, "en", day())).unwrap()
+        serde_json::to_string(&select(&rows, "en", midnight())).unwrap()
     );
 }
 
@@ -281,7 +284,7 @@ fn one_slot_per_episode_no_wire_bonus() {
             rank: i as u8 + 1,
         });
     }
-    let ed = select(&rows, "en", day());
+    let ed = select(&rows, "en", midnight());
     assert_eq!(ed.items.len(), 1);
     assert_eq!(ed.items[0].lead, "two");
     assert_eq!(ed.items[0].members, ["one", "two"]);
@@ -295,7 +298,7 @@ fn repeated_headlines_collapse_but_quantities_do_not() {
         article("b", "Airport workers announce 12 closures today"),
         article("c", "Airport workers announce 18 closures"),
     ];
-    let ed = select(&rows, "en", day());
+    let ed = select(&rows, "en", midnight());
     assert_eq!(ed.items.len(), 2);
     assert_eq!(ed.items[0].members, ["a", "b"]);
     assert_eq!(ed.connections.len(), 1);
@@ -317,15 +320,15 @@ fn no_invented_links_or_past_filler() {
     rows[2].date = "2025-05-05".into();
     rows[3].date = "2025-05-07".into();
     rows[4].sources[0].social = true;
-    let ed = select(&rows, "en", day());
+    let ed = select(&rows, "en", midnight());
     assert_eq!(ed.items.len(), 2);
     assert!(ed.connections.is_empty());
     assert!(
-        select(&rows, "en", day() + chrono::Duration::days(4))
+        select(&rows, "en", midnight() + chrono::Duration::days(4))
             .items
             .is_empty()
     );
-    assert!(select(&[], "en", day()).items.is_empty());
+    assert!(select(&[], "en", midnight()).items.is_empty());
 }
 
 #[test]
@@ -334,11 +337,11 @@ fn related_is_not_the_same_event() {
         article("a", "Portugal changes its tax system"),
         article("b", "Germany approves a new budget"),
     ];
-    let ed = select(&rows, "en", day());
+    let ed = select(&rows, "en", midnight());
     assert_eq!(ed.items.len(), 2);
     assert_eq!(ed.connections[0].topic, "Public finances");
     assert_eq!(
-        select(&rows, "it", day()).connections[0].topic,
+        select(&rows, "it", midnight()).connections[0].topic,
         "Finanza pubblica"
     );
 }
@@ -349,7 +352,7 @@ fn theme_names_do_not_connect_unrelated_phrases() {
         article("a", "Parties agree on a ceasefire"),
         article("b", "Local leaders urge civil peace"),
     ];
-    assert!(select(&rows, "en", day()).connections.is_empty());
+    assert!(select(&rows, "en", midnight()).connections.is_empty());
 }
 
 #[test]
@@ -360,12 +363,12 @@ fn match_measures_and_objects_without_using_a_shared_actor() {
         article("c", "Council bans smoking in parks"),
         article("d", "Council reviews new payments system"),
     ];
-    let ed = select(&rows, "en", day());
+    let ed = select(&rows, "en", midnight());
     assert_eq!(ed.connections.len(), 1);
     assert_eq!(ed.connections[0].topic, "Economic restrictions");
     assert!(ed.items.iter().all(|i| i.related.is_none()));
     assert_eq!(
-        select(&rows, "it", day()).connections[0].topic,
+        select(&rows, "it", midnight()).connections[0].topic,
         "Restrizioni economiche"
     );
 }
@@ -379,7 +382,7 @@ fn prefer_precise_links_and_distinguish_talks_from_truces() {
         article("d", "La tregua entra in vigore"),
         article("e", "Negotiations on pensions begin"),
     ];
-    let ed = select(&rows, "en", day());
+    let ed = select(&rows, "en", midnight());
     let topics: Terms = ed.connections.into_iter().map(|e| e.topic).collect();
     assert_eq!(topics, Terms::from(["Trade".into(), "Ceasefires".into()]));
 }
@@ -392,7 +395,7 @@ fn figurative_hazards_need_physical_context() {
         article("c", "Election sparks political earthquake"),
         article("d", "Earthquake damages village in the mountains"),
     ];
-    let plan = select(&rows, "en", day());
+    let plan = select(&rows, "en", midnight());
     assert_eq!(plan.connections.len(), 1);
     let edge = &plan.connections[0];
     assert_eq!(
@@ -441,7 +444,7 @@ fn toll_comparison_requires_matching_names_and_a_bound_count() {
     ] {
         rows.push(article(id, title));
     }
-    let plan = select(&rows, "en", day());
+    let plan = select(&rows, "en", midnight());
     assert!(
         plan.items.iter().any(|i| i
             .related
@@ -451,7 +454,7 @@ fn toll_comparison_requires_matching_names_and_a_bound_count() {
     );
     assert!(plan.items.iter().all(|i| i.members.len() == 1));
     rows[1].sources[0].published_at = "2025-05-06T01:00:00Z".into();
-    assert!(select(&rows, "en", day()).items.iter().all(|i| {
+    assert!(select(&rows, "en", midnight()).items.iter().all(|i| {
         i.related
             .as_ref()
             .is_none_or(|r| r.topic != "Reported death tolls")
@@ -477,7 +480,7 @@ fn weather_bulletins_share_a_slot_without_combining_claims() {
         article("b", "La borrasca Juniper afecta a 4 provincias"),
         article("c", "Storm Hazel closes roads in Portugal"),
     ];
-    let ed = select(&rows, "en", day());
+    let ed = select(&rows, "en", midnight());
     assert_eq!(ed.items.len(), 2);
     assert_eq!(ed.items[0].members, ["a", "b"]);
     assert_eq!(ed.items[0].lead, "a");
@@ -500,7 +503,7 @@ fn a_new_step_beats_older_more_widely_reported_steps() {
     }
     rows[2].sources[0].published_at = "2025-05-06T16:00:00Z".into();
     rows[1].sources[0].published_at = "2025-05-06T20:00:00Z".into();
-    let ed = select(&rows, "en", day());
+    let ed = select(&rows, "en", midnight());
     assert_eq!(ed.items[0].lead, "c");
     assert_eq!(ed.items[0].origins, 1);
 }
@@ -526,11 +529,90 @@ fn language_preference_and_side_paths_do_not_replace_the_five() {
     for row in &mut rows {
         row.sources[0].text = "An extended account from the news desk.".into();
     }
-    let ed = select(&rows, "en", day());
+    let ed = select(&rows, "en", midnight());
     assert_eq!(ed.items.len(), 5);
     assert!(ed.items.iter().all(|i| i.lead != "7" && i.lead != "6"));
     let links: Vec<_> = ed.items.iter().filter_map(|x| x.related.as_ref()).collect();
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].topic, "Aviation");
     assert!(!ed.items.iter().any(|i| i.lead == links[0].to));
+}
+
+#[test]
+fn one_rate_decision_can_have_different_headline_formats() {
+    let a = article(
+        "a",
+        "Brazil raises tariff on imported autos to 17% from 12%, affecting trade",
+    );
+    let b = article(
+        "b",
+        "Brazil says tariffs on imported vehicles and auto parts to rise to 17%",
+    );
+    let plan = select(&[a.clone(), b.clone()], "en", midnight());
+    assert_eq!(plan.items.len(), 1);
+    assert_eq!(plan.items[0].members.len(), 2);
+    for title in [
+        "France says tariffs on imported vehicles to rise to 17%",
+        "Brazil says tariffs on imported vehicles to fall to 17%",
+        "Brazil raises tariff on imported autos to 17% from 10%",
+        "Brazil says tariffs on imported vehicles to rise to 32%",
+        "Brazil says tariffs on imported steel to rise to 17%",
+        "Brazil proposes tariffs on imported vehicles at 17%",
+    ] {
+        let other = article("other", title);
+        assert_eq!(
+            select(&[a.clone(), other], "en", midnight()).items.len(),
+            2,
+            "{title}"
+        );
+    }
+}
+
+#[test]
+fn keep_one_readable_issue_when_the_date_rolls_over() {
+    let foreign = article("new", "Overnight dispatch");
+    let mut previous = article("old", "Bilancio approvato");
+    previous.date = "2025-05-05".into();
+    previous.display_lang = "it".into();
+    previous.sources[0].lang = "it".into();
+    let mut rows = vec![foreign, previous];
+    let earlier = select(&rows, "it", midnight());
+    assert_eq!(earlier.day, day().pred_opt());
+    assert_eq!(earlier.items[0].lead, "old");
+    let mut local = article("local", "Riapre la ferrovia");
+    local.display_lang = "it".into();
+    rows.push(local);
+    let morning = select(&rows, "it", midnight());
+    assert_eq!(morning.day, Some(day()));
+    assert_eq!(morning.items.len(), 1);
+    assert_eq!(morning.items[0].lead, "local");
+    rows[0].display_lang = "it".into();
+    assert_eq!(select(&rows, "it", midnight()).items.len(), 2);
+    assert_eq!(select(&rows, "fr", midnight()).items.len(), 2);
+}
+
+#[test]
+fn thin_overnight_coverage_does_not_replace_a_complete_issue_but_alerts_do() {
+    let mut rows: Vec<_> = ["Concert", "Budget", "Transport", "Factory", "Election"]
+        .into_iter()
+        .map(|title| {
+            let mut item = article(title, title);
+            item.date = "2025-05-05".into();
+            item
+        })
+        .collect();
+    rows.push(article("midnight", "Fireworks illuminate the harbour"));
+    assert_eq!(select(&rows, "en", midnight()).day, day().pred_opt());
+    rows.push(article("festival", "Local theatre marks its centenary"));
+    rows.push(article("exhibition", "Artists gather at the gallery"));
+    for row in &mut rows[LIMIT..] {
+        row.summary_kind = "metadata".into();
+    }
+    assert_eq!(select(&rows, "en", midnight()).day, day().pred_opt());
+    let morning = midnight() + chrono::Duration::hours(4);
+    assert_eq!(select(&rows, "en", morning).day, Some(day()));
+    rows.push(article("urgent", "Storm warning triggers evacuation"));
+    let issue = select(&rows, "en", midnight());
+    assert_eq!(issue.day, Some(day()));
+    assert_eq!(issue.items[0].lead, "urgent");
 }

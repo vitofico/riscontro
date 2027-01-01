@@ -434,10 +434,12 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
         !snapshot.edition?.editorial?.items.isNullOrEmpty()
     val folioNav = cover || (current == null && (tab == Section.EXPLORE || tab == Section.WATCH) &&
         !snapshot.edition?.editorial?.items.isNullOrEmpty())
-    var coverMenu by rememberSaveable(folioNav) { mutableStateOf(false) }
+    var menuOpen by rememberSaveable(folioNav) { mutableStateOf(false) }
+    var editionTools by rememberSaveable(folioNav) { mutableStateOf(false) }
     var finishedEdition by rememberSaveable(snapshot.edition?.editorial?.day) { mutableStateOf(false) }
     fun navigate(section: Section) {
-        coverMenu = false
+        menuOpen = false
+        editionTools = false
         finishedEdition = false
         reader.interacted()
         if (latest.held != null && section != tab) reader.showUpdates()
@@ -504,15 +506,15 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
             }
         }
     }
-    BackHandler(folioNav && !account && !leads && (coverMenu || finishedEdition)) {
-        coverMenu = false
+    BackHandler(folioNav && !account && !leads && (editionTools || finishedEdition)) {
+        editionTools = false
         finishedEdition = false
     }
     var removing by remember(current?.id, current?.version) { mutableStateOf(false) }
     var navigation by remember(current?.id, current?.version) { mutableStateOf(true) }
     // Hide a revision for this session. The story returns when its evidence changes.
     var dismissed by rememberSaveable { mutableStateOf(emptySet<String>()) }
-    androidx.compose.animation.AnimatedVisibility(visible = navigation && (!folioNav || coverMenu || latest.held != null && cover)) {
+    androidx.compose.animation.AnimatedVisibility(visible = navigation && (!folioNav || latest.held != null && cover)) {
         Row(Modifier.fillMaxWidth().padding(start = if (current == null) 20.dp else 8.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 if (current == null && latest.held != null && tab == Section.TODAY) {
@@ -662,11 +664,31 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                 val stories = visibleStories.value
                 fun rowKey(story: Story) = if (page != null) story.episode?.key ?: story.id else story.id
                 Column(Modifier.weight(1f).wrapContentWidth().widthIn(max = 760.dp)) {
-                    if (!folioNav || coverMenu) {
+                    if (!folioNav) {
                         SectionBar(tab, ::navigate, screen.busy,
                             leads = { leads = true }.takeIf { social.isNotEmpty() }) { reader.refresh() }
                         HorizontalDivider()
                     }
+                    if (folioNav && editionTools) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(tr(R.string.studio_tools), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            TextButton({ editionTools = false }) { Text(tr(R.string.close)) }
+                        }
+                    }
+                    if (folioNav && menuOpen) FolioMenu(
+                        dismiss = { menuOpen = false }, navigate = ::navigate,
+                        settings = { menuOpen = false; account = true },
+                        refresh = { menuOpen = false; reader.refresh() }, busy = screen.busy,
+                        leads = if (social.isEmpty()) null else ({ menuOpen = false; leads = true }),
+                        tools = if (!cover && tab != Section.WATCH) null else ({
+                            menuOpen = false
+                            editionTools = true
+                            scope.launch { list.scrollToItem(0) }
+                        }),
+                        quiet = if (!cover || page == null || stories.isEmpty()) null else ({
+                            menuOpen = false
+                            beginQuiet(quietPlan(stories, page.coverage, snapshot.profile))
+                        }), language = snapshot.editionLanguage)
                     val acrossSources = remember(screen.across) {
                         screen.across?.events.orEmpty().flatMap { it.sources }.distinctBy { it.id }.associateBy { it.id }
                     }
@@ -679,10 +701,10 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                         page.finishedCount == stories.size
                     EditionList(list, sectionTitle, screen.busy, reader::refresh, tracking, modifier = Modifier.weight(1f),
                         stories = remember(stories) { stories.associate { rowKey(it) to it.id } }) {
-                        if (cover && page != null && !coverMenu) item(key = "folio-heading") {
+                        if (cover && page != null && !editionTools) item(key = "folio-heading") {
                             FolioHeading(page, snapshot.editionLanguage, snapshot.profile.paused)
                         }
-                        if (done && finishedEdition && !coverMenu) {
+                        if (done && finishedEdition && !editionTools) {
                             item {
                                 val labels = EditionLabels(snapshot.editionLanguage)
                                 Column(Modifier.fillMaxWidth().padding(20.dp)) {
@@ -720,7 +742,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 Modifier.padding(horizontal = 19.dp,vertical = 14.dp).semantics { heading() },
                                 style = MaterialTheme.typography.headlineMedium)
                         }
-                        if (tab == Section.WATCH && (!folioNav || coverMenu || stories.isEmpty())) item { WatchControls(reader, screen) }
+                        if (tab == Section.WATCH && (!folioNav || editionTools || stories.isEmpty())) item { WatchControls(reader, screen) }
                         if (tab == Section.ASK) {
                             item { AcrossSearch(reader, screen, reader.drafts["across"].orEmpty()) {
                                 if (screen.across != null) reader.clearAcross()
@@ -762,7 +784,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelMedium)
                             }
                         }
-                        if (tab == Section.TODAY && (!cover || coverMenu)) item {
+                        if (tab == Section.TODAY && (!cover || editionTools)) item {
                             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp)) {
                                 if (base.any { it.revision in dismissed }) TextButton({ dismissed = emptySet() }) { Text(tr(R.string.show_dismissed)) }
                                 EditionFilters(base, requireNotNull(page), refinements, status = { expanded ->
@@ -778,12 +800,14 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 }
                             }
                         }
-                        if (tab == Section.TODAY && page != null && (!cover || coverMenu)) item(key = "quiet-entry") {
+                        if (tab == Section.TODAY && page != null && (!cover || editionTools)) item(key = "quiet-entry") {
                             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                                val plan = remember(stories, page.coverage, snapshot.profile) {
-                                    quietPlan(stories, page.coverage, snapshot.profile)
+                                if (!cover) {
+                                    val plan = remember(stories, page.coverage, snapshot.profile) {
+                                        quietPlan(stories, page.coverage, snapshot.profile)
+                                    }
+                                    QuietEntry(plan, snapshot.editionLanguage, page.limited && page.editorial != null) { beginQuiet(plan) }
                                 }
-                                QuietEntry(plan, snapshot.editionLanguage, page.limited && page.editorial != null) { beginQuiet(plan) }
                                 Questions(reader, snapshot) { id ->
                                     order = stories.map { it.id }
                                     trail = emptyList()
@@ -791,7 +815,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 }
                             }
                         }
-                        if (tab == Section.TODAY && page?.resume != null && (!cover || coverMenu)) item {
+                        if (tab == Section.TODAY && page?.resume != null && (!cover || editionTools)) item {
                             ContinueStory(page.resume) {
                                 order = stories.map { it.id }
                                 trail = emptyList()
@@ -861,7 +885,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     navigate(Section.EXPLORE)
                                     scope.launch { lists[Section.EXPLORE.ordinal].scrollToItem(0) }
                                 }) {
-                                    if (coverMenu) FeedMenu(reader, story, snapshot, screen.foreground) {
+                                    if (editionTools) FeedMenu(reader, story, snapshot, screen.foreground) {
                                         exposures.reset()
                                         dismissed = dismissed + story.revision
                                     }
@@ -948,7 +972,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                         if (done) item(key = "finish-edition") {
                             Button({
                                 finishedEdition = true
-                                coverMenu = false
+                                editionTools = false
                                 scope.launch { list.scrollToItem(0) }
                             },Modifier.fillMaxWidth().padding(horizontal = 19.dp,vertical = 8.dp)) {
                                 Text(EditionLabels(snapshot.editionLanguage)("finishEdition") + " ✓")
@@ -970,10 +994,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                         if (section == Section.TODAY && tab != section)
                             scope.launch { lists[section.ordinal].scrollToItem(0) }
                         navigate(section)
-                    }, coverMenu) {
-                        coverMenu = !coverMenu
-                        scope.launch { list.scrollToItem(0) }
-                    }
+                    }, menuOpen) { menuOpen = true }
                 }
             }
             if (current != null) Box(Modifier.weight(if (wide) 1.35f else 1f), contentAlignment = Alignment.TopCenter) {
@@ -985,7 +1006,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                             ({
                                 selected = null
                                 finishedEdition = !snapshot.profile.paused
-                                coverMenu = false
+                                editionTools = false
                                 scope.launch { list.scrollToItem(0) }
                             }) else null,
                         open = { id ->

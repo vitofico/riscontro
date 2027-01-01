@@ -67,9 +67,10 @@ private val EventNode.precise: Boolean get() = runCatching {
 }.getOrNull() == time
 
 @Composable
-internal fun EventGraph(story: Story, events: List<Story>, language: String, updates: List<Story>, open: (String) -> Unit) {
+internal fun EventGraph(story: Story, events: List<Story>, language: String, updates: List<Story>, open: (String) -> Unit,
+    stepsOnly: Boolean = false) {
     val nodes = remember(story, events) { graphNodes(story, events) }
-    if (nodes.none { it.chains.isNotEmpty() }) return
+    if (nodes.none { it.chains.isNotEmpty() } || stepsOnly && nodes.size < 2) return
     val labels = EditionLabels(language)
     val locale = LocalReaderResources.current.configuration.locales[0]
     val newest = nodes.last().takeIf { nodes.size > 1 && it.time > nodes[nodes.lastIndex-1].time }

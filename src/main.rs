@@ -261,7 +261,7 @@ impl App {
             editorial: self
                 .db
                 .live
-                .then(|| editorial::prepare(&mut events, lang, chrono::Utc::now().date_naive())),
+                .then(|| editorial::prepare(&mut events, lang, chrono::Utc::now())),
             coverage: briefing::coverage(&events),
             sources,
             usage: usage?,

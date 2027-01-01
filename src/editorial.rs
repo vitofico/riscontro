@@ -4,7 +4,7 @@ use crate::{
     editor, live,
     types::{Event, Reporting, Source},
 };
-use chrono::{DateTime, NaiveDate};
+use chrono::{DateTime, NaiveDate, Timelike, Utc};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -404,6 +404,96 @@ impl<'a> Headline<'a> {
     }
 }
 
+// A rate decision can be reported in active or future form. Only group
+// explicit changes to the same rate by the same actor for the same market.
+// This is a navigation hint, never a new evidence or citation relationship.
+#[derive(PartialEq)]
+struct RateChange {
+    actor: String,
+    market: Vec<String>,
+    increase: bool,
+    target: String,
+    previous: Option<String>,
+}
+
+fn rate_change(event: &Event) -> Option<RateChange> {
+    let source = event.sources.iter().find(|s| usable(s))?;
+    let title = &source.title;
+    if source.lang != "en" || !title.contains('%') || title.contains('?') {
+        return None;
+    }
+    let lower = title.to_lowercase();
+    let (main, tail) = lower.split_once(',').unwrap_or((&lower, ""));
+    // Only trim an explanatory clause, never a second figure or a reversal.
+    if !tail.is_empty()
+        && (!tail.split_whitespace().next()?.ends_with("ing")
+            || tail.chars().any(|c| c.is_ascii_digit())
+            || tail.split_whitespace().any(|w| {
+                matches!(
+                    w,
+                    "not" | "denying" | "but" | "instead" | "canceling" | "reversing"
+                )
+            }))
+    {
+        return None;
+    }
+    let (body, previous) = main
+        .rsplit_once(" from ")
+        .map_or((main, None), |(s, n)| (s, Some(n)));
+    let (body, target) = body.rsplit_once(" to ")?;
+    let value = |s: &str| s.strip_suffix('%').and_then(|n| n.parse::<u32>().ok());
+    let amount = value(target)?;
+    let (actor, rest) = body.split_once(' ')?;
+    let (market, increase) = if let Some(subject) = rest.strip_prefix("says ") {
+        let (subject, verb) = subject.rsplit_once(" to ")?;
+        (
+            subject,
+            match verb {
+                "rise" | "increase" => true,
+                "fall" | "decrease" => false,
+                _ => return None,
+            },
+        )
+    } else {
+        let (verb, subject) = rest.split_once(' ')?;
+        (
+            subject,
+            match verb {
+                "raises" | "increases" | "hikes" => true,
+                "cuts" | "reduces" | "lowers" => false,
+                _ => return None,
+            },
+        )
+    };
+    if let Some(before) = previous {
+        let from = value(before)?;
+        if from == amount || (from < amount) != increase {
+            return None;
+        }
+    }
+    let mut market = market
+        .split_whitespace()
+        .map(|w| match w {
+            "tariff" => "tariffs",
+            "auto" | "autos" | "vehicles" | "cars" => "vehicle",
+            _ => w,
+        })
+        .collect::<Vec<_>>();
+    if market.ends_with(&["vehicle", "and", "vehicle", "parts"]) {
+        market.truncate(market.len() - 3);
+    }
+    if market.len() < 4 || !matches!(market[0], "tariffs" | "tax" | "duties") || market[1] != "on" {
+        return None;
+    }
+    Some(RateChange {
+        actor: actor.to_owned(),
+        market: market.into_iter().map(str::to_owned).collect(),
+        increase,
+        target: target.to_owned(),
+        previous: previous.map(str::to_owned),
+    })
+}
+
 // Only collapse near-duplicates across ungrouped records. Existing episode
 // boundaries, quantities, place and contradictory stages take precedence.
 fn duplicate(a: &Headline, b: &Headline, rare: &Terms) -> bool {
@@ -412,6 +502,10 @@ fn duplicate(a: &Headline, b: &Headline, rare: &Terms) -> bool {
     }
     let (x, y) = (&a.words, &b.words);
     let common = x.intersection(y).count();
+    if let (Some(mut left), Some(mut right)) = (rate_change(a.event), rate_change(b.event)) {
+        let from = (left.previous.take(), right.previous.take());
+        return left == right && !matches!(from, (Some(x), Some(y)) if x != y);
+    }
     if common < 3 || common * 3 < 2 * x.len().max(y.len()) {
         return false;
     }
@@ -579,8 +673,8 @@ fn groups<'a>(rows: &'a [Headline<'a>]) -> Vec<Vec<&'a Headline<'a>>> {
 
 // Add reading aids only after ranking. The publisher's title, reading
 // identity, membership, source counts and topic links stay intact.
-pub(crate) fn prepare(events: &mut [Event], lang: &str, as_of: NaiveDate) -> Edition {
-    let edition = select(events, lang, as_of);
+pub(crate) fn prepare(events: &mut [Event], lang: &str, now: DateTime<Utc>) -> Edition {
+    let edition = select(events, lang, now);
     for item in &edition.items {
         let Some(i) = events.iter().position(|e| e.id == item.lead) else {
             continue;
@@ -628,16 +722,51 @@ pub(crate) fn prepare(events: &mut [Event], lang: &str, as_of: NaiveDate) -> Edi
     edition
 }
 
-pub(super) fn select(events: &[Event], lang: &str, as_of: NaiveDate) -> Edition {
+fn select(events: &[Event], lang: &str, now: DateTime<Utc>) -> Edition {
+    let as_of = now.date_naive();
     let eligible = events
         .iter()
         .filter(|e| !e.title.trim().is_empty() && e.sources.iter().any(usable))
         .filter_map(|e| Some((e, e.date.parse::<NaiveDate>().ok()?)))
         .filter(|(_, d)| *d <= as_of && (as_of - *d).num_days() <= 1)
         .collect::<Vec<_>>();
-    let Some(day) = eligible.iter().map(|(_, d)| *d).max() else {
+    // Midnight can bring a handful of untranslated wires before any local
+    // reporting. Keep a single dated edition rather than mixing two days.
+    let Some(mut day) = eligible
+        .iter()
+        .filter(|(event, _)| readable(event, lang))
+        .map(|(_, date)| *date)
+        .max()
+        .or_else(|| eligible.iter().map(|(_, date)| *date).max())
+    else {
         return Edition::default();
     };
+    // Give overnight reporting one ranking interval to develop before
+    // replacing a complete edition with a few headlines. Alerts, policy
+    // changes and corroborated reports can start an issue immediately.
+    if day == as_of && now.hour() < 4 {
+        let fresh: Vec<_> = eligible
+            .iter()
+            .filter(|(e, d)| *d == day && readable(e, lang))
+            .collect();
+        if !fresh.is_empty()
+            && (fresh.len() < 3 || fresh.iter().all(|(e, _)| e.summary_kind == "metadata"))
+            && fresh.iter().all(|(event, _)| {
+                let row = Headline::new(event);
+                relevance(&row).0 == "other" && event.reporting_origins() < 2
+            })
+            && let Some(previous) = day.pred_opt()
+        {
+            let recent = eligible
+                .iter()
+                .filter(|(event, d)| *d == previous && readable(event, lang))
+                .map(|(event, _)| Headline::new(event))
+                .collect::<Vec<_>>();
+            if groups(&recent).len() >= LIMIT {
+                day = previous;
+            }
+        }
+    }
     let mut rows: Vec<_> = eligible
         .into_iter()
         .filter(|(_, d)| *d == day)
@@ -656,9 +785,9 @@ pub(super) fn select(events: &[Event], lang: &str, as_of: NaiveDate) -> Edition 
     let mut desks = BTreeMap::new();
     let mut publishers = BTreeSet::new();
     let mut selected: Vec<(&Event, &Terms)> = vec![];
-    // Keep originals available in the full feed. Avoid switching languages
-    // mid-edition when a full page is readable in the requested language.
-    if pool.iter().filter(|c| readable(c.lead, lang)).count() >= LIMIT {
+    // A short edition in the chosen language is preferable to padding it
+    // with untranslated articles. The full feed retains every original.
+    if pool.iter().any(|c| readable(c.lead, lang)) {
         pool.retain(|c| readable(c.lead, lang));
     }
     while result.items.len() < LIMIT {

@@ -1,4 +1,4 @@
-import { pairLeads } from "./Folio";
+import { eventReports, pairLeads } from "./Folio";
 import { graphNodes } from "./EventGraph";
 import { sectionLabel } from "./evidence";
 import { Verification } from "./Verification";
@@ -17,6 +17,19 @@ function report(id:string,step:string,hour:string,rank=1):Story {
       text:"",origin:id,outlet:id,published_at:date+"T"+hour+":00:00Z"}]};
 }
 const first=report("a","strike","09",2), repeat=report("b","strike","11",2);
+test("event reports include visible edition members, never topic peers or private evidence",()=>{
+  const extra={...repeat,episode:undefined};
+  const topic=report("c","vote","12");
+  topic.episode=undefined;
+  const index={day:date,items:[{lead:"a",members:["a","b","absent"]},{lead:"c",members:["c"]}],
+    connections:[{from:"a",to:"c",topic:"Trade"}]};
+  extra.sources=[...extra.sources,first.sources[0],{...first.sources[0],id:"internal",local_only:true},
+    {...first.sources[0],id:"external",context_only:true},{...first.sources[0],id:"post",social:true}];
+  expect(eventReports(first,[first,extra,topic],index).map(r=>r.id)).toEqual(["a","b"]);
+  expect(eventReports(first,[first,topic],index).map(r=>r.id)).toEqual(["a"]);
+  expect(first.sources).toHaveLength(1);
+});
+
 test("inline connections pair visible peers without promoting extras or moving completed rows up",()=>{
   const rows=["a","b","c","d","e"].map(id=>({...first,episode:undefined,id}));
   const index={day:date,items:rows.map(s=>({lead:s.id,members:[s.id]})),
@@ -67,6 +80,7 @@ test("a cross-report rating requires the same visible proof, including after a c
 });
 test("the section label shows a repeated country and topic once",()=>{
   expect(sectionLabel(first,"en")).toBe("World");
+  expect(sectionLabel({...first,confidence:"low",topic:"Meteo"},"it")).toBe("Meteo");
   expect(sectionLabel({...first,topic:" world "},"en")).toBe("World");
   expect(sectionLabel({...first,topic:"Trade"},"en")).toBe("World · Trade");
 });

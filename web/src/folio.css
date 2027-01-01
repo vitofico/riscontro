@@ -18,7 +18,7 @@
 .folio-mast .edition-progress i {width:.8rem;background:var(--rule);height:.24rem}
 .folio-mast .edition-progress i[data-read=true] {background:var(--green)}
 .folio-mast .tools {width:100%;margin:.65rem 0 0; flex-wrap:wrap;justify-content:flex-end}
-.folio-mast[data-menu=false] .bar .tools, .folio-cover[data-menu=false] .filter {display:none}
+.folio-mast .bar .tools, .folio-cover:not([data-panel]) .filter {display:none}
 .folio-cover .filter {flex-wrap:wrap}
 .folio-cover .destinations {display:none}
 .folio-cover .scope-picker {margin-right:auto}
@@ -123,14 +123,13 @@ body:has(.folio-proof[open]) {overflow:hidden}
   .folio-mast .edition-progress i {width:.65rem;min-width:0}
 }
 
-.folio-secondary:not([hidden]) {display:contents}
-.folio-detail .filter[hidden],.folio-secondary[hidden],.folio-cover .folio-stories[hidden] {display:none}
+.folio-detail .filter[hidden],.folio-cover .folio-stories[hidden] {display:none}
 .folio-detail .reading-bar .folio-follow {margin-left:auto;color:var(--green);font-weight:650}
 .folio-detail .folio-info {
   border-block:1px solid var(--rule);display:flex;justify-content:space-between;align-items:center;
   gap:.5rem;color:var(--fade);font-size:.87rem;flex-wrap:wrap;margin-block:1rem
 }
-.folio-info .folio-shield,.folio-deeper {min-height:44px;gap:.45rem;color:var(--green);font-weight:600}
+.folio-info .folio-shield {min-height:44px;gap:.45rem;color:var(--green);font-weight:600}
 .folio-detail .story-footer:has(.folio-next) {border:0;margin:.5rem 0;padding:.6rem 0}
 .folio-detail .story-footer:has(.folio-next) .back-top {display:none}
 .folio-detail .layout.opened article .story-footer .folio-next {
@@ -140,7 +139,6 @@ body:has(.folio-proof[open]) {overflow:hidden}
 }
 .folio-detail .story-footer:only-child,.folio-detail .story-footer:has(>.back-top:only-child){display:none}
 .folio-detail .kicker {text-transform:uppercase;letter-spacing:.04em}
-.folio-detail .folio-deeper {font-size:.9rem}
 .folio-detail .layout.opened article {min-height:0}
 .folio-detail .reading-bar {gap:.6rem}
 .folio-detail .reading-bar .folio-follow {font-size:.9rem}
@@ -169,3 +167,31 @@ body:has(.folio-proof[open]) {overflow:hidden}
 .folio-cover .folio-row .folio-shield {font-size:.77rem}
 .folio-cover .folio-stories .card.folio-headline strong {font-weight:470}
 .folio-cover .folio-stories .folio-entry[data-lead=true] .card.folio-headline strong {font-weight:680}
+
+.folio-cover .filter :is(.scope-picker,.open-search,.open-more,button[aria-controls="filter-panel"]),
+.folio-cover:not([data-panel="search"]) .filter .find {display:none}
+.folio-cover .filter .close-edition-panel {margin-left:auto;order:5;min-width:44px;min-height:44px}
+body:has(.folio-menu[open]) {overflow:hidden}
+dialog.folio-menu {color:var(--ink);background:var(--paper);border:0;border-radius:1.45rem 1.45rem 0 0;
+  width:min(100%,30rem);max-width:100%;margin:auto auto 0;padding:0;max-height:88dvh;overscroll-behavior:contain}
+.folio-menu::backdrop {background:rgb(0 10 8 / .55)}
+.folio-menu>div {padding:.6rem 1.3rem calc(1rem + env(safe-area-inset-bottom))}
+.folio-menu .menu-head {display:flex;align-items:center;justify-content:space-between}
+.folio-menu h2 {margin:0;font:650 1.8rem var(--serif)}
+.folio-menu .menu-head button {justify-content:center;min-height:46px;width:46px}
+.folio-menu .menu-list {border-top:1px solid var(--rule);padding:.38rem 0}
+.folio-menu .menu-list :is(button,label) {width:100%;display:flex;align-items:center;gap:.92rem;justify-content:flex-start;
+  min-height:46px;padding:.42rem .25rem;font-size:1rem;text-align:start;overflow-wrap:anywhere}
+.folio-menu .menu-list svg {width:1.18rem;height:1.18rem;flex:none;color:var(--green)}
+.folio-menu select,.folio-menu small {margin-left:auto;max-width:50%}
+.folio-menu button:hover {background:var(--mint);border-radius:.5rem}
+@media(min-width:801px){dialog.folio-menu{margin:auto;border-radius:1.25rem}}
+.folio-row:has(.event-count) .card.folio-headline {grid-row:1/4}
+.folio-row:has(.event-count):has(.folio-deck) .card.folio-headline {grid-row:1/5}
+.folio-row .folio-headline .event-count {grid-area:-2/1/-1/-1;display:block;font:500 .8rem/1.35 "DM Sans Variable",sans-serif;
+  color:var(--fade);margin:-.56rem 0 .85rem;overflow-wrap:anywhere}
+.event-reports {margin:.3rem 0 .85rem}
+.event-reports h3 {margin:.5rem 0;font-size:1rem;color:var(--green)}
+.event-reports>a,.event-reports>div {display:grid;gap:.26rem;border-top:1px solid var(--rule);padding:.65rem 0}
+.event-reports small {color:var(--fade)}
+.folio-detail .folio-info {margin-bottom:0}

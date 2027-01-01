@@ -13,6 +13,20 @@ class EventCoverageTest {
     private val first = report("a","strike","09",2)
     private val copy = report("b","strike","11",2)
     private val updated = report("c","response","12")
+    @Test fun eventReportsSeparateVisibleMembersFromTopicPeersAndPrivateSources() {
+        val src = first.sources.first()
+        val other = copy.copy(episode = null, sources = copy.sources + listOf(src,
+            src.copy(id = "private", local_only = true), src.copy(id = "context", context_only = true),
+            src.copy(id = "post", social = true)))
+        val rows = listOf(first, other, updated.copy(episode = null))
+        val plan = EditorialEdition(date, listOf(EditorialItem("a", listOf("a","b","absent")),
+            EditorialItem("c", listOf("c"))), listOf(EditorialConnection("a","c","Trade")))
+        val issue = Edition(rows, Budget(0,0,0), live = true, editorial = plan)
+        assertEquals(listOf("a","b"), issue.eventReports(first).map { it.id })
+        assertEquals(listOf("a"), issue.copy(events = listOf(first)).eventReports(first).map { it.id })
+        assertEquals(1, first.sources.size)
+    }
+
     @Test fun onlyPairVisibleLeadsInTheSameCompletionGroup() {
         val rows = listOf("a","b","c","d","e").map { first.copy(id=it,episode=null) }
         val plan = EditorialEdition(date,rows.map { EditorialItem(it.id,listOf(it.id)) },
