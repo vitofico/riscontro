@@ -1,6 +1,7 @@
 import type { Language } from "./data";
 
 const labels = {
+  inEdition: ["This edition","Questa edizione","Esta edición","Cette édition","Diese Ausgabe"],
   connections:["Connections","Legami","Conexiones","Liens","Verbindungen"],
   morning: ["Morning edition","Edizione del mattino","Edición matinal","Édition du matin","Morgenausgabe"],
   afternoon: ["Afternoon edition","Edizione del pomeriggio","Edición de tarde","Édition de l’après-midi","Nachmittagsausgabe"],

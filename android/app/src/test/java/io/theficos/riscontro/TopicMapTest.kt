@@ -16,15 +16,35 @@ class TopicMapTest {
         val start = index.select(MapSelection())
         assertEquals(EDITION_TOPIC, start.topic)
         assertEquals(listOf(a,b), start.rows)
+        val reordered = TopicIndex(listOf(d,c,b,a),"",plan.copy(items = listOf(plan.items[0],plan.items[2],plan.items[1])))
+        assertEquals(mapOf("a" to 1, "b" to 2, "c" to 3), reordered.positions)
         assertEquals(listOf("Housing","Trade"), start.nodes.map { it.key })
         assertEquals(listOf(c,d), index.select(MapSelection(EDITION_TOPIC,"Trade")).rows)
         assertEquals(4, index.select(MapSelection("")).rows.size)
         assertEquals("Trade", TopicIndex(listOf(a,c,d),"",plan).select(MapSelection()).from)
-        assertFalse(TopicIndex(listOf(a,b.copy(timeline=listOf("a")),c),"",plan).hasEdition)
+        assertFalse(TopicIndex(listOf(a,b.copy(timeline=listOf("a")),c),"",plan).connected)
         val ep = Episode("one","step",1)
-        assertFalse(TopicIndex(listOf(a.copy(episode=ep),b.copy(episode=ep)),"",plan).hasEdition)
+        assertFalse(TopicIndex(listOf(a.copy(episode=ep),b.copy(episode=ep)),"",plan).connected)
         val old = TopicIndex(listOf(a,b.copy(date="2026-12-29")),"2026-12-29",plan)
         assertEquals(listOf("b"), old.select(MapSelection(EDITION_TOPIC,"Housing")).rows.map { it.id })
+    }
+
+    @Test fun unconnectedEditionsStartWithVisibleSectionsInsteadOfArchiveVolume() {
+        val a = row("a","News").copy(insight = Insight("other", FactCheck("",""), edition = EditionReading(section = "Trade")))
+        val b = row("b","World")
+        val c = row("c","World")
+        val old = row("old","Economy","Markets").copy(date = "2026-12-29")
+        val plan = EditorialEdition(a.date, listOf("a","b","hidden","c").map { EditorialItem(it,listOf(it)) })
+        val index = TopicIndex(listOf(old,c,b,a),"",plan)
+        val start = index.select(MapSelection())
+        assertFalse(index.connected)
+        assertEquals(EDITION_TOPIC, start.topic)
+        assertEquals(listOf("Trade","World"), start.nodes.map { it.label })
+        assertEquals(listOf(a), start.rows)
+        assertEquals(listOf(b,c), index.select(MapSelection(EDITION_TOPIC,"World")).rows)
+        assertEquals(listOf(old), index.select(MapSelection("Markets")).rows)
+        assertEquals(listOf(old), TopicIndex(listOf(a,old),old.date,plan).select(MapSelection()).rows)
+        assertEquals("Economy", TopicIndex(listOf(old),"",plan).select(MapSelection()).topic)
     }
 
     @Test fun onlyCoTaggedStoriesEstablishConnectionsOncePerEvent() {

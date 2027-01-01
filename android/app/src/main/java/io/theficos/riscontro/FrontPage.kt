@@ -125,30 +125,9 @@ internal data class FrontPage(
             .sortedBy { remainingIds != null && it.id !in remainingIds }
     }
 
-    // Pair only visible leads in the same completion group. A related
-    // article outside Today can be opened from the story, never promoted.
-    private val links = editionPaths(selected, editorial)
-    private val partners = mutableMapOf<String, EditionPath>()
-    val visible = buildList<Story> {
-        val pending = selected.toMutableList()
-        while (pending.isNotEmpty()) {
-            val first = pending.removeAt(0)
-            add(first)
-            val index = pending.indexOfFirst { other ->
-                (remainingIds?.contains(first.id) == remainingIds?.contains(other.id)) &&
-                    links.any { (a,b,_) -> a == first && b == other || b == first && a == other }
-            }
-            if (index < 0) continue
-            val last = pending.removeAt(index)
-            val link = links.first { (a,b,_) -> a == first && b == last || b == first && a == last }
-            val pair = EditionPath(first,last,link.topic)
-            partners[first.id] = pair
-            partners[last.id] = pair
-            add(last)
-        }
-    }
-
-    fun partner(story: Story) = partners[story.id]
+    private val paired = PairedLeads(selected, editorial, remainingIds)
+    val visible get() = paired.visible
+    fun partner(story: Story) = paired.partner(story)
 
     val finishedCount get() = if (remainingIds == null) 0 else visible.count { it.id !in remainingIds }
 

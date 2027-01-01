@@ -17,7 +17,9 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
   const {labels, day, days, options} = index;
   const {topic, from, rows, nodes, total, page, pages} = map;
   const daily = topic === editionTopic;
-  const name = daily ? ux("connections") : labels.get(topic) ?? t("mapAll");
+  const connected = index.paths.size > 0;
+  const editionLabel = ux(connected ? "connections" : "inEdition");
+  const name = daily ? editionLabel : labels.get(topic) ?? t("mapAll");
   const existing = watch.find(item => words(item) === words(name));
   const full = !existing && watch.length >= watchLimit;
   const hint = !topic ? "mapStart" : nodes.length ? "mapHint" : "mapNone";
@@ -42,21 +44,20 @@ export function Explore({index, map, lang, change, watch, update, open, limit, m
       </svg>
     </div>;
   }
-  // With only one connection the topic is already selected. Connect
-  // the stories themselves instead of drawing a button back to itself.
-  const single=daily && index.paths.size===1;
+  // A single topic is already selected. Skip the redundant button.
+  const single=daily && index.groups.size===1;
   const picker=(
     <label className="map-hub">
       <span aria-hidden="true">{name}</span><ChevronDown size={18} aria-hidden="true"/>
       <select id="map-topic" aria-label={ux("topic")} value={topic}
         onChange={e=>pick(e.target.value)}>
-        {index.paths.size>0 && <option value={editionTopic}>{ux("connections")}</option>}
+        {index.groups.size>0 && <option value={editionTopic}>{editionLabel}</option>}
         <option value="">{t("mapAll")}</option>
         {options.map(key=><option key={key} value={key}>{labels.get(key)}</option>)}
       </select>
     </label>
   );
-  return <section className="topic-map" data-single={single} data-daily={daily} aria-labelledby="collection-title">
+  return <section className="topic-map" data-single={single} data-daily={daily} data-connected={daily && connected} aria-labelledby="collection-title">
     <div className="map-header">
       <h1 id="collection-title" tabIndex={-1}>{t("mapTitle")}</h1>
       {days.length>1 && <select aria-label={t("mapDates")} value={daily && index.editionDay ? index.editionDay : day}

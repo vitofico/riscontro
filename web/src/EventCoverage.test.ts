@@ -1,4 +1,5 @@
-import { connectionText, eventReports, pairLeads } from "./Folio";
+import { connectionText, eventReports } from "./Folio";
+import { pairLeads } from "./topicMap";
 import { graphNodes } from "./EventGraph";
 import { sectionLabel } from "./evidence";
 import { Verification } from "./Verification";

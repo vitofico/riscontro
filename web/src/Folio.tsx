@@ -1,35 +1,12 @@
 import { useState, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ArrowRight, BookOpen, Check, ChevronDown, Ellipsis, Network, Bookmark, X } from "lucide-react";
 import { editionHeadline, originLink, preview, type EditorialEdition, type Language, type Story } from "./data";
-import { editionPaths } from "./topicMap";
+import type { LeadPair } from "./topicMap";
 import { translate } from "./i18n";
 import { editionCopy } from "./editionCopy";
 import { sectionLabel } from "./evidence";
 import { Verification } from "./Verification";
 import "./folio.css";
-
-// Keep the first lead and both completion groups stable. Move only a matching
-// partner, and never turn a related report from outside the five into a lead.
-type Pair = {first:Story;last:Story;topic:string};
-export function pairLeads(rows: Story[], index: EditorialEdition, read: (s:Story)=>boolean) {
-  const paths = editionPaths(rows,index);
-  const rest = rows.slice(), ordered: Story[]=[];
-  const pairs = new Map<string,Pair>();
-  while (rest.length) {
-    const first = rest.shift()!;
-    ordered.push(first);
-    const i=rest.findIndex(s=>read(s)===read(first) && paths.some(p=>
-      p.a===first && p.b===s || p.b===first && p.a===s));
-    if(i<0) continue;
-    const [last]=rest.splice(i,1);
-    const edge=paths.find(p=>p.a===first && p.b===last || p.b===first && p.a===last)!;
-    const pair = {first,last,topic:edge.topic};
-    pairs.set(first.id,pair);
-    pairs.set(last.id,pair);
-    ordered.push(last);
-  }
-  return {ordered,pairs};
-}
 
 export function FolioDate({lang,day}:{lang:Language;day:string}) {
   const d = new Date(day+"T12:00:00");
@@ -112,7 +89,7 @@ export function connectionText(story:Story) {
 export function FolioStory({edition,story,index,lang,members,events,read,hidden,change,open,link,map,status,secondary}:{
   secondary?:boolean;
   edition?:EditorialEdition; story:Story; index:number; lang:Language; members?:Story[]; events:Story[]; read:boolean; hidden:boolean;
-  change?:string; open:()=>void; link?:Pair;
+  change?:string; open:()=>void; link?:LeadPair;
   map:(topic:string)=>void;status?:string
 }) {
   const [expanded,setExpanded]=useState(false);

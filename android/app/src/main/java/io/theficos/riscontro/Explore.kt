@@ -100,8 +100,8 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
     val all = tr(R.string.topic_map_all)
     val daily = map.topic == EDITION_TOPIC
     val single = daily && map.nodes.size == 1 && map.pages == 1
-    val connections = EditionLabels(screen.snapshot.editionLanguage)("connections")
-    val name = if (daily) connections else index.labels[map.topic] ?: all
+    val editionLabel = EditionLabels(screen.snapshot.editionLanguage)(if (index.connected) "connections" else "inEdition")
+    val name = if (daily) editionLabel else index.labels[map.topic] ?: all
     val watches = screen.snapshot.profile.watch
     val existing = watches.firstOrNull { words(it) == words(name) }
     val full = existing == null && watches.size >= 30
@@ -114,7 +114,7 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
     }
     val picker: @Composable () -> Unit = {
         TopicPicker(tr(R.string.refine_topic), map.topic, options,
-            { if (it == EDITION_TOPIC) connections else index.labels[it] ?: all }, !single) {
+            { if (it == EDITION_TOPIC) editionLabel else index.labels[it] ?: all }, !single) {
             change(MapSelection(it, day = index.day))
         }
     }
@@ -164,7 +164,7 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
                 Text(tr(if (daily || map.from.isEmpty()) R.string.topic_map_stories else R.string.topic_map_both) + " · " + map.rows.size,
                     style = MaterialTheme.typography.labelMedium, color = colors.primary)
                 Text(if (daily) map.from else if (map.from.isEmpty()) name else index.labels.getValue(map.from) + " + " + name,
-                    style = MaterialTheme.typography.titleLarge, color = if (daily) connectionColor() else colors.onSurface)
+                    style = MaterialTheme.typography.titleLarge, color = if (daily && index.connected) connectionColor() else colors.onSurface)
             }
             if (single) picker()
         }
@@ -175,11 +175,11 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
 }
 
 @Composable
-internal fun MapStory(story: Story, position: String?, first: Boolean, last: Boolean, open: () -> Unit) {
+internal fun MapStory(story: Story, position: String?, connected: Boolean, first: Boolean, last: Boolean, open: () -> Unit) {
     val rail = connectionColor()
     val paper = MaterialTheme.colorScheme.surface
-    if (position == null) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-    val link = if (position == null) Modifier else Modifier.drawBehind {
+    if (!connected) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+    val link = if (!connected) Modifier else Modifier.drawBehind {
         val x = 25.dp.toPx()
         val y = 27.dp.toPx()
         drawLine(rail, Offset(x, if (first) y else 0f), Offset(x, if (last) y else size.height), 2.dp.toPx())

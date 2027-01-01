@@ -271,7 +271,7 @@ fn has_consequence(lead: &Headline) -> bool {
         "reform",
         "pensions retirement pensione jubilacion retraite rente",
     ) || both(
-        "blast explosion attack airstrike missile crash shooting esplosione sparatoria tiroteo fusillade anschlag angriff",
+        "blast explosion attack airstrike missile crash shooting esplosione esplode explodes explota explose explodiert sparatoria tiroteo fusillade anschlag angriff",
         "injured dead victims",
     ) || both(
         "cyberattack cyberattacks ciberataque ciberataques cyberattaque cyberattaques cyberangriff cyberangriffe ransomware",
@@ -336,12 +336,30 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
     );
     let humanitarian = lead.topics.contains("Prisoner exchanges")
         && has(words, "freed releases exchange released");
+    // A routine payment timetable can mention pensions without announcing
+    // a change in policy. Keep actual reforms, decisions and alerts urgent.
+    let schedule = !event
+        && !has(
+            words,
+            "reform law decree budget delays postponed suspended cancelled",
+        )
+        && has(
+            words,
+            "payment payments pagamenti pagos versements zahlungen",
+        )
+        && has(
+            words,
+            "dates date schedule calendar calendario fechas calendrier termine",
+        );
     let impact = if urgent {
         "safety"
     } else if decision || humanitarian {
         "policy"
     } else {
-        editor::impact(e)
+        match editor::impact(e) {
+            "policy" if schedule => "other",
+            other => other,
+        }
     };
     let copy = e.sources.iter().find(|s| excerpt(s));
     // A question opening the blurb often introduces a recommendation
@@ -351,7 +369,11 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
         && impact == "other"
         && e.reporting_origins() < 2
         && copy.is_some_and(|s| s.text.chars().find(|c| matches!(c, '.' | '!' | '?')) == Some('?'));
-    let adjustment = if recap || teaser {
+    let opinion = matches!(
+        e.genre.as_str(),
+        "Opinione" | "Opinión" | "Opinion" | "Meinung"
+    );
+    let adjustment = if recap || teaser || (impact == "other" && (schedule || opinion)) {
         -18
     } else if reaction {
         -9
@@ -748,10 +770,24 @@ fn select(events: &[Event], lang: &str, now: DateTime<Utc>) -> Edition {
                 .count()
                 > LIMIT / 2
     };
+    // A burst of columns from one publisher is not enough on its own
+    // to start a new day. Keep the existing expiry for the earlier issue.
+    let varied = || {
+        current
+            .items
+            .iter()
+            .filter_map(lead)
+            .flat_map(|e| &e.sources)
+            .filter(|s| excerpt(s) && !s.outlet.trim().is_empty())
+            .map(|s| s.outlet.trim())
+            .collect::<BTreeSet<_>>()
+            .len()
+            >= 2
+    };
     if current.items.iter().any(|item| {
         item.impact != "other"
             || lead(item).is_some_and(|e| has_excerpt(e) && e.reporting_origins() >= 2)
-    }) || complete(&current, &has_excerpt)
+    }) || (complete(&current, &has_excerpt) && varied())
     {
         return current;
     }

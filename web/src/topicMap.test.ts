@@ -16,6 +16,8 @@ test("the edition map opens a single path and drops filtered or duplicate steps"
   const start=topicMap(index,{});
   expect(index.positions.get("b")).toBe(2);
   expect(index.positions.has("d")).toBe(false);
+  const reordered = topicIndex([d,c,b,a],undefined,{...plan, items:[plan.items[0],plan.items[2],plan.items[1]]});
+  expect([...reordered.positions.keys()]).toEqual(["a","b","c"]);
   expect(start.topic).toBe(editionTopic);
   expect(start.rows).toEqual([a,b]);
   expect(start.nodes.map(n=>n.key)).toEqual(["Housing","Trade"]);
@@ -26,6 +28,24 @@ test("the edition map opens a single path and drops filtered or duplicate steps"
   expect(topicIndex([a,{...b,episode:a.episode}],undefined,plan).paths.size).toBe(0);
   const old=topicIndex([a,{...b,date:"2026-12-29"}],"2026-12-29",plan);
   expect(topicMap(old,{topic:editionTopic,from:"Housing"}).rows.map(s=>s.id)).toEqual(["b"]);
+});
+
+test("unconnected editions start with visible sections, not archive volume",()=>{
+  const a = row("a","News",[]);
+  a.insight = {impact:"other", check:{status:"",fact:"",checked_at:"",proofs:[]}, edition:{section:"Trade"}};
+  const b = row("b","World",[]), c = row("c","World",[]);
+  const old = row("old","Economy",["Markets"],"old","2026-12-29");
+  const plan = {day:a.date, items:["a","b","hidden","c"].map(lead=>({lead,members:[lead]})), connections:[]};
+  const index = topicIndex([old,c,b,a],undefined,plan);
+  const start = topicMap(index,{});
+  expect(index.paths.size).toBe(0);
+  expect(start.topic).toBe(editionTopic);
+  expect(start.nodes.map(n=>n.label)).toEqual(["Trade","World"]);
+  expect(start.rows).toEqual([a]);
+  expect(topicMap(index,{topic:editionTopic,from:"World"}).rows).toEqual([b,c]);
+  expect(topicMap(index,{topic:"Markets"}).rows).toEqual([old]);
+  expect(topicMap(topicIndex([a,old],old.date,plan),{}).rows).toEqual([old]);
+  expect(topicMap(topicIndex([old],undefined,plan),{}).topic).toBe("Economy");
 });
 
 test("only co-tagged stories establish connections, one per event",()=>{

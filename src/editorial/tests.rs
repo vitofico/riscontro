@@ -744,6 +744,18 @@ fn thin_overnight_coverage_does_not_replace_a_complete_issue_but_alerts_do() {
         row.sources[0].text = "A local report with details of the event.".into();
     }
     assert_eq!(select(&fuller, "en", morning).day, Some(day()));
+    let mut columns = fuller.clone();
+    for row in &mut columns[LIMIT..] {
+        row.sources[0].outlet = "Morning".into();
+    }
+    assert_eq!(select(&columns, "en", morning).day, day().pred_opt());
+    columns.push(article("calendar", "Pensions payment dates for May"));
+    assert_eq!(select(&columns, "en", morning).day, day().pred_opt());
+    columns.push(article(
+        "decision",
+        "Parliament approves law changing pension payment dates",
+    ));
+    assert_eq!(select(&columns, "en", morning).day, Some(day()));
     // A single episode with many reports still occupies only one slot.
     for row in &mut fuller[LIMIT..] {
         row.episode = Some(Episode {
@@ -762,6 +774,18 @@ fn thin_overnight_coverage_does_not_replace_a_complete_issue_but_alerts_do() {
     let issue = select(&rows, "en", midnight());
     assert_eq!(issue.day, Some(day()));
     assert_eq!(issue.items[0].lead, "urgent");
+}
+
+#[test]
+fn payment_calendars_and_opinions_do_not_outrank_reported_incidents() {
+    let mut column = article("column", "Scenes from the city");
+    column.genre = "Opinione".into();
+    column.sources[0].text = "A personal reflection.".into();
+    let calendar = article("dates", "Pagamenti di maggio: le date delle pensioni");
+    let incident = article("fire", "Esplode una cisterna, tre feriti");
+    let issue = select(&[calendar, column, incident], "en", midnight());
+    assert_eq!(issue.items[0].lead, "fire");
+    assert!(issue.items.iter().all(|i| i.impact == "other"));
 }
 
 #[test]

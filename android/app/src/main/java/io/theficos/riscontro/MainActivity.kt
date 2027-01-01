@@ -852,7 +852,8 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     graphIndex?.positions?.get(story.id)?.let { labels("mapLead") + " " + it }
                                         ?: labels("mapExtra")
                                 } else null
-                                MapStory(story, position, first = index == 0, last = index == stories.lastIndex) {
+                                MapStory(story, position, connected = position != null && graphIndex?.connected == true,
+                                    first = index == 0, last = index == stories.lastIndex) {
                                     order = stories.map { it.id }
                                     trail = emptyList()
                                     selected = story.id

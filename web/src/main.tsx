@@ -1,9 +1,9 @@
 import { Verification } from "./Verification";
-import { eventReports, FolioMenu, FolioDate, FolioNav, FolioStory, pairLeads } from "./Folio";
+import { eventReports, FolioMenu, FolioDate, FolioNav, FolioStory } from "./Folio";
 import { QuietReader, QuietEntry, Questions } from "./QuietReader";
 import { readingPlan, finishPart, type ReadingPlan } from "./quiet";
 import { Explore } from "./Explore";
-import { topicIndex, topicMap, type MapSelection } from "./topicMap";
+import { pairLeads, topicIndex, topicMap, type MapSelection } from "./topicMap";
 import { EventGraph, PreviousDevelopment } from "./EventGraph";
 import { editionHeadline } from "./data";
 import { catchUp, briefSource, editorialStories, InsightLine, todayRows, TopicLinks } from "./Today";
