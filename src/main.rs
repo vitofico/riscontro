@@ -1113,7 +1113,7 @@ fn build_info() -> serde_json::Value {
     serde_json::json!({
         "revision": option_env!("RISCONTRO_REVISION").unwrap_or("development"),
         "catalogue_sha256": Sha256::digest(include_bytes!("../sources.json")).iter().map(|b| format!("{b:02x}")).collect::<String>(),
-        "schema": 2,
+        "schema": 3,
         "package": env!("CARGO_PKG_VERSION")
     })
 }
