@@ -79,3 +79,15 @@ it("names every source link by its report and announces the new tab", () => {
     for (const name of names) expect(name).toContain(translate(lang)("newWindow"));
   }
 });
+
+it("lists event reporting once while preserving timeline citations and their scope", () => {
+  const other = {...original, id:"second-outlet"};
+  const related = [original, refs[4], other, other];
+  const view = reportRows(refs, 2, "", initialReports, ["original"], related);
+  expect(view.rows.map(s=>s.id)).toEqual(["unknown","original","timeline","second-outlet"]);
+  expect(view.index.get("timeline")).toBe(4);
+  expect(view.index.get("original")).toBe(1);
+  const cited = reportRows(refs, 2, "", {...initialReports,cited:true}, ["original"], related);
+  expect(cited.rows).toEqual([original]);
+  expect(refs).toHaveLength(5);
+});

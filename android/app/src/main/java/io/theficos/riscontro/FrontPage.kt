@@ -163,7 +163,9 @@ internal data class FrontPage(
 internal fun Snapshot.frontPage(base: List<Story>, filters: Refinements, dismissed: Set<String>,
     expanded: Boolean = false): FrontPage {
     val matches = refineEdition(base, profile, filters.copy(unread = false))
-    val coverage = coverageIndex(matches, profile)
+    val dailyView = edition?.live != false && !expanded && filters.count == 0
+    val plan = edition?.editorial?.takeIf { dailyView && it.items.isNotEmpty() }
+    val coverage = coverageIndex(matches, profile, plan?.day)
     val all = groupStories(matches, coverage, preferLatest = edition?.live == true) { unfinished(it) != null }.filterNot { it.revision in dismissed || coverage[it.episode?.key]?.members?.any { row -> row.revision in dismissed } == true }
     var recent: Story? = null
     var latest = Long.MIN_VALUE
@@ -179,9 +181,9 @@ internal fun Snapshot.frontPage(base: List<Story>, filters: Refinements, dismiss
     val (ordered, featured) = if (filters.sort == EditionSort.DEFAULT && !profile.chronological)
         if (edition?.live == false) shown to minOf(3, shown.size)
         else todayRows(shown, coverage) else shown to 0
-    val limited = edition?.live != false && !expanded && filters.count == 0 && ordered.isNotEmpty()
+    val limited = dailyView && ordered.isNotEmpty()
     // Saved sort preferences belong to the full feed, including on an upgrade.
-    val daily = edition?.editorial?.takeIf { limited && it.items.isNotEmpty() }
+    val daily = plan?.takeIf { limited }
     return FrontPage(ordered, all.size, remaining.size, recent?.takeUnless { it.id == ordered.firstOrNull()?.id },
         coverage, featured, limited = limited, editorial = daily,
         remainingIds = if (daily == null || profile.paused) null else remaining.mapTo(hashSetOf()) { it.id })

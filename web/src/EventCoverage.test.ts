@@ -134,6 +134,15 @@ test("the finite edition uses server order with local episode representatives an
   expect(editorialStories([repeat,single],groups,{...selection,items:selection.items.slice(0,1)})).toEqual([single]);
   expect(editorialStories([repeat,single],groups)).toEqual([repeat,single]);
 });
+test("overnight updates stay in the archive and do not reopen a dated edition",()=>{
+  const next={...report("next","response","15"),date:"2026-03-02"};
+  const rows=[next,first];
+  const index=coverageIndex(rows,empty,date);
+  expect(groupStories(rows,index,empty,false,true)).toEqual([first]);
+  expect(index.get("incident")?.members).toContain(next);
+  expect(coverageIndex(rows,profile,date).get("incident")?.caughtUp).toBe(true);
+  expect(groupStories(rows,coverageIndex(rows,profile),profile,false,true)).toEqual([next]);
+});
 const profile={...empty,read:{a:{at:Date.parse(date+"T10:00:00Z"),date,version:1,ids:["a"]}}};
 test("a repeat never marks its source read and stays out of Unread",()=>{
   const rows=[repeat,first];

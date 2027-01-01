@@ -616,10 +616,77 @@ fn thin_overnight_coverage_does_not_replace_a_complete_issue_but_alerts_do() {
         row.summary_kind = "metadata".into();
     }
     assert_eq!(select(&rows, "en", midnight()).day, day().pred_opt());
+    // A second headline may be an alternative title rather than an excerpt.
+    rows.push(article("another", "Other headlines from the coast"));
+    rows.push(article("market", "A market opens on Saturday"));
+    rows[LIMIT].summary_kind = "headline".into();
+    rows[LIMIT]
+        .sources
+        .push(article("more", "Fireworks downtown").sources.remove(0));
+    assert_eq!(select(&rows, "en", midnight()).day, day().pred_opt());
+    rows[LIMIT].sources[0].text = "The event lasted two hours.".into();
+    assert_eq!(select(&rows, "en", midnight()).day, Some(day()));
+    rows[LIMIT].sources.pop();
+    assert_eq!(select(&rows, "en", midnight()).day, day().pred_opt());
     let morning = midnight() + chrono::Duration::hours(4);
     assert_eq!(select(&rows, "en", morning).day, Some(day()));
     rows.push(article("urgent", "Storm warning triggers evacuation"));
     let issue = select(&rows, "en", midnight());
     assert_eq!(issue.day, Some(day()));
     assert_eq!(issue.items[0].lead, "urgent");
+}
+
+#[test]
+fn tariff_in_an_opening_sentence_must_match_the_announced_market_and_rate() {
+    let report = |id: &str, title: &str| {
+        let mut row = article(id, title);
+        row.display_lang = "de".into();
+        row.sources[0].lang = "de".into();
+        row
+    };
+    let mut lead = report("a", "USA erhöhen Zölle auf japanische Autos");
+    lead.sources[0].text =
+        "Von 5 auf 15 Prozent: Die USA erhöhen die Zölle auf Autos und Autoteile aus Japan.".into();
+    for title in [
+        "USA erhöhen Zölle auf kanadische Autos",
+        "USA erhöhen Zölle auf japanische Lastautos",
+        "Falschmeldung – USA erhöhen Zölle auf japanische Autos",
+    ] {
+        let mut mismatch = report("mismatch", title);
+        mismatch.sources[0].text.clone_from(&lead.sources[0].text);
+        assert!(super::rate_change(&mismatch).is_none());
+    }
+    let mut busy = vec![
+        lead.clone(),
+        report(
+            "announcement",
+            "USA kündigen 15-Prozent-Zoll auf Autos aus Japan an",
+        ),
+    ];
+    busy.extend(
+        ["Mietwagen", "Reparatur", "Verkauf", "Messe"]
+            .into_iter()
+            .map(|word| report(word, &format!("{word} von Autos in Berlin"))),
+    );
+    let edition = select(&busy, "de", midnight());
+    assert!(
+        edition
+            .items
+            .iter()
+            .any(|item| item.members.contains(&"a".into())
+                && item.members.contains(&"announcement".into()))
+    );
+    for (title, slots) in [
+        ("USA kündigen 15-Prozent-Zoll auf Autos aus Japan an", 1),
+        ("USA kündigen 16-Prozent-Zoll auf Autos aus Japan an", 2),
+        ("USA kündigen 15-Prozent-Zoll auf Autos aus Kanada an", 2),
+        ("USA kündigen 15-Prozent-Zoll auf Stahl aus Japan an", 2),
+        (
+            "USA kündigen keinen 15-Prozent-Zoll auf Autos aus Japan an",
+            2,
+        ),
+    ] {
+        let issue = select(&[lead.clone(), report("b", title)], "de", midnight());
+        assert_eq!(issue.items.len(), slots, "{title}");
+    }
 }

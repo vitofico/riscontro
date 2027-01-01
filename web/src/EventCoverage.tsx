@@ -37,14 +37,18 @@ function mainReport(reports: Story[]) {
   });
 }
 
-export function coverageIndex(rows: Story[], profile: Profile) {
+export function coverageIndex(rows: Story[], profile: Profile, editionDay?: string | null) {
   const result = new Map<string, Coverage>();
   for (const [key, members] of buckets(rows, "key")) {
     if (members.length < 2) continue;
     const stamp = new Map(members.map(s => [s, published(s)]));
     members.sort((a,b) => stamp.get(b)! - stamp.get(a)!);
-    const cursor = Math.max(...members.map(s => lastRead(profile,s)?.at ?? -Infinity));
-    const steps = buckets(members, "step");
+    // Keep overnight coverage accessible without replacing yesterday's
+    // selected story or making its completed slot unread again.
+    const dated = editionDay ? members.filter(s => s.date <= editionDay) : members;
+    const active = dated.length ? dated : members;
+    const cursor = Math.max(...active.map(s => lastRead(profile,s)?.at ?? -Infinity));
+    const steps = buckets(active, "step");
     // The lead supplies the step. An unrelated later source on its card
     // must not change when readers first encountered that development.
     const firstSeen = (reports: Story[]) => Math.min(...reports.map(developmentTime));
@@ -69,7 +73,7 @@ export function coverageIndex(rows: Story[], profile: Profile) {
           !reports.some(s => lastRead(profile,s)?.version === (s.read_version ?? s.version))))
         updates.push(representative);
     }
-    const lead = developments.find(s => s.episode!.rank === 2) ?? developments[0] ?? members[0];
+    const lead = developments.find(s => s.episode!.rank === 2) ?? developments[0] ?? active[0];
     const sources = [...new Map(members.flatMap(s => s.sources)
       .filter(s => !s.social && !s.context_only).map(s => [s.id,s])).values()];
     const highlight = (Number.isFinite(cursor) ? updates : developments).find(s =>

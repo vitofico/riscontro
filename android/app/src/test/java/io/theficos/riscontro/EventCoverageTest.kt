@@ -130,6 +130,18 @@ class EventCoverageTest {
             assertFalse(snap.frontPage(rows,Refinements(unread=true),emptySet()).limited)
         }
     }
+    @Test fun overnightUpdatesStayAvailableWithoutReopeningADatedEdition() {
+        val next = updated.copy(date = "2026-03-02")
+        val rows = listOf(next, first)
+        val plan = EditorialEdition(date, listOf(EditorialItem(first.id, listOf(first.id))))
+        val snap = Snapshot(edition = Edition(rows, Budget(0,0,0), live = true, editorial = plan))
+        val page = snap.frontPage(rows, Refinements(), emptySet())
+        assertEquals(listOf(first), page.visible)
+        assertTrue(next in page.coverage.getValue("incident").members)
+        val returning = snap.copy(profile = read)
+        assertEquals(1, returning.frontPage(rows, Refinements(), emptySet()).finishedCount)
+        assertEquals(listOf(next), returning.frontPage(rows, Refinements(), emptySet(), true).visible)
+    }
     @Test fun serverSelectionKeepsLocalEpisodeAndLeavesFullListAvailable() {
         val one = first.copy(id = "one", episode = null)
         val other = first.copy(id = "other", episode = null)

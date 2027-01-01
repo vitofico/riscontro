@@ -329,13 +329,32 @@ internal fun FolioMenu(dismiss: () -> Unit, navigate: (Section)->Unit, settings:
                 }
             }
             HorizontalDivider()
-            for (section in listOf(Section.SEARCH, Section.SAVED, Section.BRIEFING, Section.UPDATES,
-                    Section.RECENT, Section.WEEK, Section.ASK)) {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                val columns = if (maxWidth < 300.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f) 1 else 2
+                val shortcuts = listOf(Section.SEARCH, Section.SAVED, Section.UPDATES, Section.RECENT)
+                Column {
+                    for (line in shortcuts.chunked(columns)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            for (section in line) {
+                                Row(Modifier.weight(1f).clickable(role = Role.Button) { navigate(section) }
+                                    .heightIn(min = 48.dp).padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    MenuIcon(section)
+                                    Text(tr(section.label), Modifier.padding(start = 9.dp),
+                                        style = MaterialTheme.typography.titleMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider()
+            if (quiet != null) MenuRow(EditionLabels(language)("readEdition"), action = quiet)
+            for (section in listOf(Section.BRIEFING, Section.WEEK, Section.ASK)) {
                 MenuRow(tr(section.label)) { navigate(section) }
             }
             if (leads != null) MenuRow(tr(R.string.signal_leads), action = leads)
             HorizontalDivider()
-            if (quiet != null) MenuRow(EditionLabels(language)("readEdition"), action = quiet)
             if (tools != null) MenuRow(tr(R.string.studio_tools), action = tools)
             MenuRow(tr(R.string.settings), action = settings)
             MenuRow(tr(R.string.refresh), !busy, refresh)
@@ -350,5 +369,42 @@ private fun MenuRow(label: String, enabled: Boolean = true, action: () -> Unit) 
         .heightIn(min = 48.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         Text("›", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.primary, fontSize = 22.sp)
+    }
+}
+
+@Composable
+private fun MenuIcon(section: Section) {
+    val ink = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.size(20.dp)) {
+        val unit = size.width / 24
+        val stroke = Stroke(width = 1.9f * unit, cap = StrokeCap.Round)
+        fun point(x: Int, y: Int) = Offset(x * unit, y * unit)
+        fun line(x: Int, y: Int, u: Int, v: Int) =
+            drawLine(ink, point(x,y), point(u,v), stroke.width, StrokeCap.Round)
+        when (section) {
+            Section.SEARCH -> {
+                drawCircle(ink, 7.5f * unit, point(10,10), style = stroke)
+                line(16,16,22,22)
+            }
+            Section.SAVED -> {
+                line(5,3,19,3); line(5,3,5,21); line(19,3,19,21)
+                line(5,21,12,16); line(12,16,19,21)
+            }
+            Section.UPDATES -> {
+                drawPath(Path().apply {
+                    moveTo(3*unit,17*unit)
+                    quadraticTo(6*unit,14*unit,6*unit,9*unit)
+                    cubicTo(6*unit,unit,18*unit,unit,18*unit,9*unit)
+                    quadraticTo(18*unit,14*unit,21*unit,17*unit)
+                    close()
+                }, ink, style = stroke)
+                line(10,21,14,21)
+            }
+            Section.RECENT -> {
+                drawCircle(ink, 9.5f * unit, center, style = stroke)
+                line(12,6,12,12); line(12,12,16,14)
+            }
+            else -> Unit
+        }
     }
 }

@@ -9,6 +9,8 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod labels;
+mod rates;
+use rates::{RateChange, rate_change};
 mod writing;
 pub(crate) use writing::Reading;
 mod replay;
@@ -233,6 +235,12 @@ fn readable(e: &Event, lang: &str) -> bool {
         || (e.display_lang.is_empty() && e.sources.first().is_some_and(|s| s.lang == lang))
 }
 
+fn has_excerpt(e: &Event) -> bool {
+    e.sources.iter().any(|s| {
+        usable(s) && !s.local_only() && !s.text.trim().is_empty() && s.text.trim() != s.title.trim()
+    })
+}
+
 // Keep explainers and political reactions available for context, but give
 // precedence to actual changes. Do not rank by the headline's reliability.
 fn relevance(lead: &Headline) -> (&'static str, i32) {
@@ -295,9 +303,7 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
     } else {
         editor::impact(e)
     };
-    let excerpt = e.sources.iter().any(|s| {
-        usable(s) && !s.local_only() && !s.text.trim().is_empty() && s.text.trim() != s.title.trim()
-    });
+    let excerpt = has_excerpt(e);
     let adjustment = if recap {
         -18
     } else if reaction {
@@ -408,105 +414,6 @@ impl<'a> Headline<'a> {
     }
 }
 
-// A rate decision can be reported in active or future form. Only group
-// explicit changes to the same rate by the same actor for the same market.
-// This is a navigation hint, never a new evidence or citation relationship.
-struct RateChange {
-    actor: String,
-    market: Vec<String>,
-    increase: bool,
-    target: u32,
-    previous: Option<u32>,
-}
-
-fn rate_change(event: &Event) -> Option<RateChange> {
-    let source = event.sources.iter().find(|s| usable(s))?;
-    let title = &source.title;
-    if source.lang != "en" || title.contains('?') {
-        return None;
-    }
-    let lower = title.to_lowercase();
-    if !lower.contains('%') && !lower.contains(" percent") {
-        return None;
-    }
-    let (main, tail) = lower.split_once(',').unwrap_or((&lower, ""));
-    // Only trim an explanatory clause, never a second figure or a reversal.
-    if !tail.is_empty()
-        && (!tail.split_whitespace().next()?.ends_with("ing")
-            || tail.chars().any(|c| c.is_ascii_digit())
-            || tail.split_whitespace().any(|w| {
-                matches!(
-                    w,
-                    "not" | "denying" | "but" | "instead" | "canceling" | "reversing"
-                )
-            }))
-    {
-        return None;
-    }
-    // Percentages may share a unit in “from A to B percent”. Never
-    // assume a unit when the target is missing one or accept a delta.
-    let percent = |s: &str| {
-        s.strip_suffix('%')
-            .or_else(|| s.strip_suffix(" percent"))
-            .and_then(|n| n.parse::<u32>().ok())
-    };
-    let (left, right) = main.rsplit_once(" to ")?;
-    let (body, target, previous) = if let Some((target, before)) = right.split_once(" from ") {
-        (left, percent(target)?, Some(percent(before)?))
-    } else if let Some((body, before)) = left.rsplit_once(" from ") {
-        let before = percent(before).or_else(|| before.parse::<u32>().ok())?;
-        (body, percent(right)?, Some(before))
-    } else {
-        (left, percent(right)?, None)
-    };
-    let (actor, rest) = body.split_once(' ')?;
-    let (market, increase) = if let Some(subject) = rest.strip_prefix("says ") {
-        let (subject, verb) = subject.rsplit_once(" to ")?;
-        (
-            subject,
-            match verb {
-                "rise" | "increase" => true,
-                "fall" | "decrease" => false,
-                _ => return None,
-            },
-        )
-    } else {
-        let (verb, subject) = rest.split_once(' ')?;
-        (
-            subject,
-            match verb {
-                "raises" | "increases" | "hikes" => true,
-                "cuts" | "reduces" | "lowers" => false,
-                _ => return None,
-            },
-        )
-    };
-    if previous.is_some_and(|from| from == target || (from < target) != increase) {
-        return None;
-    }
-    let mut market = market
-        .split_whitespace()
-        .map(|w| match w {
-            "tariff" => "tariffs",
-            "auto" | "autos" | "vehicles" | "cars" => "vehicle",
-            _ => w,
-        })
-        .collect::<Vec<_>>();
-    if market.ends_with(&["vehicle", "and", "vehicle", "parts"]) {
-        market.truncate(market.len() - 3);
-    }
-    if market.len() < 4 || !matches!(market[0], "tariffs" | "tax" | "duties") || market[1] != "on" {
-        return None;
-    }
-    Some(RateChange {
-        actor: actor.to_owned(),
-        market: market.into_iter().map(str::to_owned).collect(),
-        increase,
-        target,
-        previous,
-    })
-}
-
 // Only collapse near-duplicates across ungrouped records. Existing episode
 // boundaries, quantities, place and contradictory stages take precedence.
 fn duplicate(a: &Headline, b: &Headline, rare: &Terms) -> bool {
@@ -515,12 +422,10 @@ fn duplicate(a: &Headline, b: &Headline, rare: &Terms) -> bool {
     }
     let (x, y) = (&a.words, &b.words);
     let common = x.intersection(y).count();
-    if let (Some(left), Some(right)) = (&a.rate, &b.rate) {
-        return left.actor == right.actor
-            && left.market == right.market
-            && left.increase == right.increase
-            && left.target == right.target
-            && !matches!((left.previous,right.previous), (Some(x), Some(y)) if x != y);
+    match (&a.rate, &b.rate) {
+        (Some(left), Some(right)) => return left.matches(right),
+        (Some(_), None) | (None, Some(_)) => return false,
+        (None, None) => {}
     }
     if common < 3 || common * 3 < 2 * x.len().max(y.len()) {
         return false;
@@ -656,6 +561,7 @@ fn groups<'a>(rows: &'a [Headline<'a>]) -> Vec<Vec<&'a Headline<'a>>> {
     let mut grouped: Vec<Vec<&Headline>> = vec![];
     let mut episodes = BTreeMap::new();
     let mut storms = BTreeMap::new();
+    let mut rates = BTreeMap::new();
     let mut index: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
     for row in rows {
         let id = if let Some(p) = &row.event.episode {
@@ -663,17 +569,29 @@ fn groups<'a>(rows: &'a [Headline<'a>]) -> Vec<Vec<&'a Headline<'a>>> {
         } else if let Some(name) = &row.storm {
             *storms.entry(name).or_insert(grouped.len())
         } else {
-            let possible: BTreeSet<_> = row
+            let mut possible: BTreeSet<_> = row
                 .words
                 .intersection(&rare)
                 .filter_map(|w| index.get(w.as_str()))
                 .flatten()
                 .copied()
                 .collect();
+            // The product may be too common to count as a rare term.
+            // Consider exact rate keys as well, then check every member.
+            let matches = row
+                .rate
+                .as_ref()
+                .map(|rate| rates.entry(rate.key()).or_insert_with(BTreeSet::new));
+            if let Some(ids) = &matches {
+                possible.extend(ids.iter().copied());
+            }
             let id = possible
                 .into_iter()
                 .find(|&i| grouped[i].iter().all(|other| duplicate(row, other, &rare)))
                 .unwrap_or(grouped.len());
+            if let Some(ids) = matches {
+                ids.insert(id);
+            }
             for w in row.words.intersection(&rare) {
                 index.entry(w).or_default().insert(id);
             }
@@ -757,19 +675,25 @@ fn select(events: &[Event], lang: &str, now: DateTime<Utc>) -> Edition {
     else {
         return Edition::default();
     };
-    // Give overnight reporting one ranking interval to develop before
-    // replacing a complete edition with a few headlines. Alerts, policy
-    // changes and corroborated reports can start an issue immediately.
+    // A burst of headlines is not yet a readable edition. During the first
+    // ranking interval, keep the previous issue until there is enough copy
+    // for a full one, or a decision, alert or corroborated report breaks.
     if day == as_of && now.hour() < 4 {
         let fresh: Vec<_> = eligible
             .iter()
             .filter(|(e, d)| *d == day && readable(e, lang))
             .collect();
         if !fresh.is_empty()
-            && (fresh.len() < 3 || fresh.iter().all(|(e, _)| e.summary_kind == "metadata"))
+            && fresh
+                .iter()
+                .filter(|(e, _)| has_excerpt(e))
+                .take(LIMIT)
+                .count()
+                < LIMIT
             && fresh.iter().all(|(event, _)| {
                 let row = Headline::new(event);
-                relevance(&row).0 == "other" && event.reporting_origins() < 2
+                relevance(&row).0 == "other"
+                    && (!has_excerpt(event) || event.reporting_origins() < 2)
             })
             && let Some(previous) = day.pred_opt()
         {

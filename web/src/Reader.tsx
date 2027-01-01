@@ -65,6 +65,7 @@ export function Evidence({
   s,
   lang,
   index,
+  numbered = true,
   compact,
   active,
   onVisit,
@@ -76,6 +77,7 @@ export function Evidence({
   s: Article;
   lang: Language;
   index: number;
+  numbered?: boolean;
   compact?: boolean;
   active?: boolean;
   onVisit?: () => void;
@@ -106,7 +108,7 @@ export function Evidence({
     ].filter(Boolean).join(" · ");
     return (
       <div className="compact-report">
-        <small className="report-credit"><b className="report-number">{index + 1}</b> {credit}</small>
+        <small className="report-credit">{numbered && <b className="report-number">{index + 1}</b>} {credit}</small>
         <strong data-passage={passage} lang={s.lang}>{s.title}</strong>
         {lookup}
       {s.byline && <small>{s.byline}</small>}
@@ -151,7 +153,7 @@ export function Evidence({
       )}
       <h2 className="source-heading" id={titleId}>
         <span>
-          <b className="report-number">{index + 1}</b> {s.outlet}{" "}
+          {numbered && <b className="report-number">{index + 1}</b>} {s.outlet}{" "}
           <b>{s.lang.toUpperCase()}</b> {opened && <b>{r("opened")}</b>}
         </span>
         <span data-passage={passage} lang={s.lang}>{s.title}</span>
@@ -547,6 +549,7 @@ type AskProps = References & {
   children?: React.ReactNode;
   preview?: React.ReactNode;
   openSources?: boolean;
+  eventSourcesListed?: boolean;
   prefix?: string;
   api: Requester;
   event: Story;
@@ -568,7 +571,7 @@ type AskProps = References & {
   learnKey?: string;
 };
 export function Ask({
-  exhausted, managed, children, preview, openSources, api,
+  exhausted, managed, children, preview, openSources, eventSourcesListed, api,
   event,
   lang,
   token,
@@ -808,7 +811,10 @@ export function Ask({
   // Preserve citation numbers from the whole thread without presenting
   // unrelated timeline items as reporting for this article.
   const includeReports = generated || found || answer?.background?.length || allClaims.some(c => c.passages?.length);
-  const included = new Set([...event.sources, ...(answer?.background ?? [])].map(s => s.id));
+  // The edition already lists every original below the cited passages.
+  // Search results still need their own list, even when opened from an event.
+  const originals = eventSourcesListed ? [] : event.sources;
+  const included = new Set([...originals, ...(answer?.background ?? [])].map(s => s.id));
   return (
     <div className={answer ? "ask" : "ask start-reading"}>
       {!early && conversations && canAsk && !busy &&
@@ -1030,7 +1036,7 @@ export function Ask({
 
 import { discovery } from "./discovery";
 
-type PrimaryStory = Pick<AskProps, "event" | "sources" | "jump" | "restore" | "learnKey" | "conversations" | "drafts" | "onClearAnswer">;
+type PrimaryStory = Pick<AskProps, "event" | "eventSourcesListed" | "sources" | "jump" | "restore" | "learnKey" | "conversations" | "drafts" | "onClearAnswer">;
 
 export function Discovery({post, available, fallback, privateOnly, primary, children, ...props}: Omit<AskProps, keyof PrimaryStory> & {
   post?: Article;

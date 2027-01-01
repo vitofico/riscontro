@@ -1,5 +1,5 @@
 import { Verification } from "./Verification";
-import { eventReports, EventReports, FolioMenu, FolioDate, FolioNav, FolioStory, pairLeads } from "./Folio";
+import { eventReports, FolioMenu, FolioDate, FolioNav, FolioStory, pairLeads } from "./Folio";
 import { QuietReader, QuietEntry, Questions } from "./QuietReader";
 import { readingPlan, finishPart, type ReadingPlan } from "./quiet";
 import { Explore } from "./Explore";
@@ -185,7 +185,7 @@ function App({ access }: { access: Access }) {
   const [manage, setManage] = useState(false);
   const detail = !!selected;
   const returnAnchor = useRef<{ question?: string; id: string; episode?: string; order: string[] }>(undefined);
-  const [tab, setTab] = useState<keyof typeof tabs>("compare");
+  const [selectedTab, setTab] = useState<keyof typeof tabs>();
   const [citation, cite] = useState("");
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [selectedClaim, setSelectedClaim] = useState<{
@@ -444,7 +444,12 @@ function App({ access }: { access: Access }) {
   const eventList = grouping || scope === "updates" || scope === "following" || (scope === "all" && !!query.trim());
   const matchingReports = daily ? daily.stories : scope === "all" ? refineEdition(filtered, profile,
     grouping ? {...refinements,unread:false} : refinements) : filtered;
-  const grouped = useMemo(() => coverageIndex(eventList ? matchingReports : [],profile),[eventList,matchingReports,profile]);
+  const dailyIndex = edition?.editorial?.items.length ? edition.editorial : undefined;
+  const dailyView = !!edition?.live && grouping && !allStories && country === "all" &&
+    !multiOnly && !refinementCount(refinements);
+  const editionDay = dailyView ? dailyIndex?.day : undefined;
+  const grouped = useMemo(() => coverageIndex(eventList ? matchingReports : [],profile,editionDay),
+    [eventList,matchingReports,profile,editionDay]);
   const allGroups = useMemo(() => coverageIndex(detail ? events : [],profile),[detail,events,profile]);
   const baseFeed = eventList ? groupStories(matchingReports,grouped,profile,
     scope === "updates" || scope === "all" && refinements.unread, edition?.live === true) : matchingReports;
@@ -468,9 +473,7 @@ function App({ access }: { access: Access }) {
   }
   // Saved feed ordering applies to All stories. A returning reader still
   // gets the server's edition on Today, even with newest-first enabled.
-  const dailyIndex = edition?.editorial?.items.length ? edition.editorial : undefined;
-  const frontPage = !!edition?.live && grouping && (!!dailyIndex || !!editionRows) && !allStories && country === "all" &&
-    !multiOnly && !refinementCount(refinements) && feed.length > 0;
+  const frontPage = dailyView && (!!dailyIndex || !!editionRows) && feed.length > 0;
   const followingPage = !!dailyIndex && scope==="following" && !detail;
   const story = detail
     ? linkedStory(events,selected)
@@ -531,6 +534,8 @@ function App({ access }: { access: Access }) {
   const live = !!edition?.live;
   const needsToken = !!edition?.route && !edition.managed;
   const noAI = live && !edition?.route;
+  const focused = !!(dailyIndex && detail && (frontPage || scope==="explore" || scope==="following") && !readingFurther);
+  const tab = selectedTab ?? (focused ? "sources" : "compare");
   const thread = story ? timeline(events, story) : [];
   const refs = story
     ? [
@@ -685,7 +690,7 @@ function App({ access }: { access: Access }) {
     readingSnapshot.current = {key:visit, rows:activeGroup?.members ??
       (!live && story ? events.filter(s=>story.timeline.includes(s.id)) : [])};
   useProgress(detail && !missing && !profile.paused ? story : undefined,
-    !!(quiet || readingSnapshot.current.undone || busy || panel || settings || manage || citation || tab!=="compare" || moreStory), (item,pos)=>{
+    !!(quiet || readingSnapshot.current.undone || busy || panel || settings || manage || citation || (selectedTab && selectedTab!=="compare") || moreStory), (item,pos)=>{
       const turns = conversations.get(JSON.stringify([item.id,item.version]));
       const turn = turns?.at(-1);
       if (pos?.article && turn) remembered.current.set(turn,pos.at);
@@ -710,7 +715,7 @@ function App({ access }: { access: Access }) {
     setMoreStory("");
     setSequence([]);
     select("");
-    setTab("compare");
+    setTab(undefined);
     cite("");
     markCopied("");
   }
@@ -804,7 +809,7 @@ function App({ access }: { access: Access }) {
       select(linkId());
       const state = history.state;
       const view = state?.view;
-      setTab(view === "history" || view === "sources" ? view : "compare");
+      setTab(view === "history" || view === "sources" || view === "compare" ? view : undefined);
       cite(state?.citation ?? "");
       setAnchor(state?.anchor ?? "");
       markCopied("");
@@ -1012,7 +1017,7 @@ function App({ access }: { access: Access }) {
       );
     }
     select(id);
-    setTab("compare");
+    setTab(undefined);
     cite("");
     if (!busy) setError(undefined);
     setPrepared(undefined);
@@ -1197,7 +1202,6 @@ function App({ access }: { access: Access }) {
   const done = cover && !profile.paused && cards.length===finishedCount;
   const bookNav = !!(cover || dailyIndex && !detail && (scope==="explore" || scope==="following"));
   const showMenu = bookNav && panel === "more";
-  const focused = !!(dailyIndex && detail && (frontPage || scope==="explore" || scope==="following") && !readingFurther);
   function openPanel(value: keyof typeof panels) {
     setCoverTools(false);
     setPanel(value);
@@ -1260,7 +1264,11 @@ function App({ access }: { access: Access }) {
       allowed={allowed} busy={busy} run={action => void run(action)} token={needsToken ? token : ""}
       onBudget={budget=>setEdition(old=>old && {...old,budget})}/>;
   // Keep the original reading action, source selection, price and consent together.
-  const reportCount = focused && story ? eventReports(story,visibleEvents,dailyIndex).length : 0;
+  // Other reporting is available for inspection only. Keep the claim
+  // references and the sources eligible for synthesis scoped to the lead.
+  const reporting = focused && story ? eventReports(story,visibleEvents,dailyIndex) : [];
+  const reportCount = reporting.length;
+  const sourceCount = new Set([...(story?.sources ?? []), ...reporting].map(s=>s.id)).size;
   const readingAction = edition && story && !subduedPreview ? (
     <Discovery
       key={JSON.stringify([story.id, story.version, sessionKey])}
@@ -1271,7 +1279,7 @@ function App({ access }: { access: Access }) {
       failure={failedAt && { at: failedAt, notice: failure }}
       onBudget={budget => setEdition(old => old && { ...old, budget })}
       fallback={live ? story.id : undefined} privateOnly={!!localOnly}
-      primary={{ event: story, sources: refs, jump, conversations, drafts,
+      primary={{ event: story, eventSourcesListed: focused, sources: refs, jump, conversations, drafts,
         restore:detail&&account&&!profile.paused&&profile.retention!==0?(unfinished(profile,story)??true):undefined,
         learnKey: profile.paused ? undefined : styleKey(account?.id),
         onClearAnswer: () => {
@@ -1282,7 +1290,6 @@ function App({ access }: { access: Access }) {
         }
       }}
     >
-      {focused && <EventReports story={story} events={visibleEvents} index={dailyIndex} lang={lang}/>}
       {prior.has(story.id) && (
         <EvidenceChange
           story={story}
@@ -1300,7 +1307,7 @@ function App({ access }: { access: Access }) {
             aria-controls="story-panel"
             onClick={() => {
               if (id === tab) {
-                if (singleReport && !citation) setTab("compare");
+                if (!focused && singleReport && !citation) setTab("compare");
                 return;
               }
               engage(story, 0.2);
@@ -1310,7 +1317,7 @@ function App({ access }: { access: Access }) {
           >
             <Icon size={17} />
             {t(id as typeof tab)}
-            {id === "sources" && <b>{story.sources.length}</b>}
+            {id === "sources" && <b>{sourceCount}</b>}
           </button>
         ))}
       </div>
@@ -1441,13 +1448,14 @@ function App({ access }: { access: Access }) {
           <ReferenceDirectory story={story} lang={lang} />
         )}
         {tab === "sources" && (
-          <ReportList key={story.id} used={story.claims.flatMap(c=>c.sources)} refs={refs} count={story.sources.length} citation={citation} lang={lang}>
+          <ReportList key={story.id} reporting={reporting} used={story.claims.flatMap(c=>c.sources)} refs={refs} count={story.sources.length} citation={citation} lang={lang}>
             {(s, i) => (
               <Evidence
                 key={s.id}
                 s={s}
                 lang={lang}
                 index={i}
+                numbered={!focused || citedBy.has(s.id) || s.id === citation}
                 compact={s.id !== citation && !s.social}
                 active={s.id === citation}
                 opened={opened.has(s.id)}
@@ -1636,10 +1644,10 @@ function App({ access }: { access: Access }) {
       </header>
       <main id="reading" className={bookNav?"wrap folio-cover":focused?"wrap folio-detail":"wrap"} data-panel={panel || undefined} tabIndex={-1}>
         {bookNav && coverTools && <FolioMenu lang={lang} close={()=>setCoverTools(false)}>
-          <div className="menu-list">
+          <div className="menu-list menu-shortcuts">
             <button onClick={()=>openPanel("search")}><Search/>{t("search")}</button>
-            {areas.filter(s=>s!=="all" && s!=="explore" && s!=="following").map(s=>{
-              const Icon = s==="saved"?Bookmark:s==="recent"?History:s==="updates"?Bell:s==="briefing"?Newspaper:Sparkles;
+            {areas.filter(s=>s==="saved" || s==="updates" || s==="recent").map(s=>{
+              const Icon = s==="saved"?Bookmark:s==="recent"?History:Bell;
               return <button key={s} onClick={()=>{switchScope(s); window.scrollTo(0,0);}}>
                 <Icon/>{t(s)}{s==="updates" && updates>0 && <small>{updates}</small>}
               </button>;
@@ -1650,6 +1658,12 @@ function App({ access }: { access: Access }) {
               setCoverTools(false);
               startQuiet({key:quietKey,plan,cover:true});
             }}><BookOpen/>{ux("readEdition")}</button>}
+            {areas.filter(s=>s==="briefing" || s==="discover").map(s=>
+              <button key={s} onClick={()=>{switchScope(s); window.scrollTo(0,0);}}>
+                {s==="briefing"?<Newspaper/>:<Sparkles/>}{t(s)}
+              </button>)}
+          </div>
+          <div className="menu-list">
             <button onClick={()=>openPanel("filters")}><ListFilter/>{ux("refine")}</button>
             <button onClick={()=>openPanel("more")}><SlidersHorizontal/>{ux("tools")}</button>
             <button disabled={busy || !budget} onClick={()=>{setCoverTools(false);showSettings(true);}}>

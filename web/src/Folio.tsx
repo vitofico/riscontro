@@ -82,17 +82,6 @@ export function eventReports(story:Story, events:Story[], index?:EditorialEditio
   return [...reports.values()];
 }
 
-export function EventReports({story,events,index,lang}:{story:Story;events:Story[];index?:EditorialEdition;lang:Language}) {
-  const reports = eventReports(story, events, index);
-  const current = new Set(story.sources.map(s=>s.id));
-  const others = reports.filter(s=>!current.has(s.id));
-  if (!others.length) return null;
-  return <section className="event-reports">
-    <h3>{editionCopy(lang)("eventExtras")}</h3>
-    <ReportLinks reports={others} lang={lang}/>
-  </section>;
-}
-
 function ReportLinks({reports,lang,headline}:{reports:Story["sources"];lang:Language;headline?:string}) {
   const format = new Intl.DateTimeFormat(lang, {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
   return reports.map(s=>{
