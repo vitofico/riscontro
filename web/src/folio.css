@@ -70,14 +70,12 @@
   border:3px solid var(--rail);background:var(--paper);border-radius:50%}
 .folio-entry[data-linked=end]:after {top:auto;bottom:16px}
 .folio-entry .folio-joint {
-  position:absolute;bottom:-22px;left:-12px;width:44px;height:44px;z-index:2;
-  justify-content:center;color:var(--rail);background:var(--paper);font:600 1.4rem/1 sans-serif
+  min-height:44px;max-width:100%;gap:.45rem;justify-content:flex-start;text-align:start;
+  font:650 .95rem/1.35 var(--body-face);color:var(--rail);padding:.45rem 0
 }
-.folio-bridge {background:var(--raised);border:1px solid var(--rule);padding:1rem 1rem .25rem;border-radius:.75rem;margin-bottom:.75rem}
-.folio-bridge b,.folio-bridge button {color:var(--rail)}
-.folio-bridge p {font-size:.96rem;line-height:1.38;margin:.65rem 0}
-.folio-bridge small {display:block;color:var(--fade);font-weight:600}
-.folio-bridge button,.folio-proof-top button,.folio-sources a {min-height:44px;gap:.4rem;display:flex;align-items:center}
+.folio-entry .folio-joint svg {flex:none}
+.folio-entry .folio-joint:hover {text-decoration:underline;text-underline-offset:.2em}
+.folio-proof-top button,.folio-sources a {min-height:44px;gap:.4rem;display:flex;align-items:center}
 .folio-proof {
   max-width:min(100%,36rem);width:100%;max-height:min(86dvh,48rem);border:0;padding:0; color:var(--ink);
   background:var(--paper);margin:auto auto 0;border-radius:1.5rem 1.5rem 0 0;overscroll-behavior:contain
@@ -150,14 +148,12 @@ body:has(.folio-proof[open]) {overflow:hidden}
 .folio-cover .folio-deck[data-long=true] {-webkit-line-clamp:4;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
 .folio-cover .folio-entry .folio-headline strong {hyphens:manual}
 .folio-cover .folio-nav button[aria-current=page] {font-weight:700}
-.folio-proof .folio-sources b,.folio-bridge b {color:var(--green);border:0;background:none;padding:0}
+.folio-proof .folio-sources b {color:var(--green);border:0;background:none;padding:0}
 .folio-proof .verification :is(p,small){margin:.68rem 0;display:block}
 .folio-proof .verification small {font-size:.85rem}
 .folio-proof .verification small:has(+ br) + br {display:none}
 .folio-proof .verification p:first-of-type {margin-top:0}
 .folio-proof .verification a {color:var(--green)}
-.folio-bridge b {color:var(--rail)}
-.folio-cover .folio-bridge {scroll-margin-block:6rem}
 .folio-cover :is(.map-story,button,select,input) {scroll-margin-bottom:6rem}
 @media(min-width:801px) {
   #reading.folio-detail {max-width:48rem}

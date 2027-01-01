@@ -152,10 +152,12 @@ export async function checkExplore(browser, home) {
       await page.keyboard.press("Escape");
       await page.locator(".folio-shield:focus").waitFor();
       const joint=page.getByRole("button",{name:/What connects these stories · City budget/});
-      await joint.click();
-      await page.locator(".folio-bridge").waitFor();
-      assert.equal(await page.locator(".folio-bridge p").count(), 2);
-      await joint.click();
+      await joint.press("Enter");
+      await page.locator("#collection-title:focus").waitFor();
+      assert.deepEqual(await stories.evaluateAll(items=>items.map(s=>s.dataset.story)),leads.slice(0,2));
+      await page.goBack();
+      await page.locator(".folio-joint:focus").waitFor();
+      assert.equal(await page.locator(".edition-progress").first().innerText(),progress);
       assert.deepEqual(await ids(), leads);
       await page.getByRole("button", {name: /All stories/}).click();
       await page.locator("#card-0:focus").waitFor();
@@ -224,6 +226,15 @@ export async function checkExplore(browser, home) {
     assert.equal(await page.locator(".map-pager span").textContent(),"1 / 2");
     await page.locator("#map-topic").selectOption("");
     assert.equal(await stories.count(), events.length);
+    // A linked item outside the edition has the same one-step entry.
+    await page.locator("[data-section=all]").click();
+    const extra = page.getByRole("button",{name:"Related · School transport"});
+    await extra.press("Enter");
+    await page.locator("#collection-title:focus").waitFor();
+    assert.deepEqual(await stories.evaluateAll(items=>items.map(s=>s.dataset.story)),["report-2","report-3"]);
+    await page.goBack();
+    await page.locator(".folio-joint:focus").waitFor();
+    assert.ok(await extra.evaluate(button=>document.activeElement===button));
     // A single topic leads directly to its stories with no inert node.
     delete edition.editorial.items[2].related;
     await page.goto(home);
@@ -268,7 +279,7 @@ export async function checkExplore(browser, home) {
     await page.goto(home);
     await page.locator(".folio-entry").filter({has:page.locator('[data-story="report-2"]')})
       .locator(".folio-joint").press("Enter");
-    await page.locator(".folio-bridge button").press("Enter");
+    assert.equal(await page.locator(".folio-bridge button").count(),0);
     await page.locator("#collection-title:focus").waitFor();
     assert.equal(await page.locator(".map-pager span").textContent(),"2 / 2");
     assert.equal(await page.locator(".map-explanation").textContent(),"Bus funding for schools.");

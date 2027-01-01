@@ -141,31 +141,22 @@ function context(story:Story) {
   return detail && detail!==story.title.trim() && detail!==editionHeadline(story) ? preview(detail) : "";
 }
 
-// A translated or secondary summary may already name a different outlet.
-// Only add a byline for text we can match to an original report.
-export function connectionText(story:Story) {
-  const text=context(story) || editionHeadline(story);
-  const source=story.sources.find(s=>!s.social && !s.local_only && !s.context_only &&
-    (s.text?.trim()===text || s.title.trim()===text));
-  return {text,outlet:source?.outlet};
-}
-
-export function FolioStory({edition,story,index,lang,events,read,hidden,change,open,link,map,status,secondary}:{
+export function FolioStory({edition,story,index,lang,events,read,hidden,change,open,link,related,map,status,secondary}:{
   secondary?:boolean;
   edition?:EditorialEdition; story:Story; index:number; lang:Language; events:Story[]; read:boolean; hidden:boolean;
-  change?:string; open:()=>void; link?:LeadPair;
+  change?:string; open:()=>void; link?:LeadPair; related?:{key:string;topic:string};
   map:(edge:string)=>void;status?:string
 }) {
-  const [expanded,setExpanded]=useState(false);
   const ux=editionCopy(lang),t=translate(lang);
   const check=story.insight?.check;
   const headline=hidden?t("clipWatch"):editionHeadline(story);
   const start=link?.first===story;
-  const deck=hidden || read ? "" : change || (!secondary && index===0 && !(start && expanded) && context(story));
+  const deck=hidden || read ? "" : change || (!secondary && index===0 && context(story));
   const section=hidden ? "" : story.insight?.edition?.section || sectionLabel(story,lang);
   const shared=link && section.toLowerCase()!==link.topic.toLowerCase() ? link.topic+" · " : "";
   const reports=hidden ? [] : eventReports(story,events,edition);
-  const label=link && ux("connection")+" · "+link.topic;
+  const path = start ? link : related;
+  const label = path && (start ? ux("connection") : ux("mapExtra")+" · "+path.topic);
   return <li className="folio-entry" data-linked={link ? start?"start":"end":undefined} data-lead={!read && !secondary && !index}>
     <div className="folio-row">
       <button className="card folio-headline" id={"card-"+index} data-story={story.id} data-episode={story.episode?.key}
@@ -179,23 +170,9 @@ export function FolioStory({edition,story,index,lang,events,read,hidden,change,o
         lang={lang} headline={check.fact===story.title ? story.title : headline} scoped={!!story.insight?.edition?.detail}/>}
     </div>
     {reports.length>1 && <ReportDisclosure story={story} events={events} reports={reports} lang={lang} headline={headline}/>}
-    {link && start && <>
-      <button className="folio-joint" aria-expanded={expanded} aria-label={label}
-        onClick={e=>{
-          const row = e.currentTarget.parentElement;
-          setExpanded(!expanded);
-          if(!expanded) requestAnimationFrame(()=>row?.querySelector(".folio-bridge")?.scrollIntoView({block:"nearest"}));
-        }}>{expanded?"−":"+"}</button>
-      {expanded && <div className="folio-bridge">
-        <b>{link.topic}</b>
-        {link.explanation && <p className="bridge-explanation">{link.explanation}</p>}
-        {[link.first,link.last].map(s=>{
-          const {text,outlet}=connectionText(s);
-          return <p key={s.id}>{outlet && <small>{outlet}</small>}
-            <span lang={s.display_lang||s.sources[0]?.lang}>{text}</span></p>;
-        })}
-        <button onClick={()=>map(link.key)}>{t("explore")} <ArrowRight size={16}/></button>
-      </div>}
-    </>}
+    {!hidden && path && <button type="button" className="folio-joint"
+      aria-label={start ? label+" · "+path.topic : label} onClick={()=>map(path.key)}>
+      {label} <ArrowRight size={17} aria-hidden="true"/>
+    </button>}
   </li>;
 }

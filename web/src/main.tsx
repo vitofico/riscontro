@@ -3,7 +3,7 @@ import { eventReports, FolioMenu, FolioDate, FolioNav, FolioStory } from "./Foli
 import { QuietReader, QuietEntry, Questions } from "./QuietReader";
 import { readingPlan, finishPart, type ReadingPlan } from "./quiet";
 import { Explore } from "./Explore";
-import { editionTopic, pairLeads, topicIndex, topicMap, type MapSelection } from "./topicMap";
+import { editionPaths, editionTopic, pairLeads, topicIndex, topicMap, type MapSelection } from "./topicMap";
 import { EventGraph, PreviousDevelopment } from "./EventGraph";
 import { editionHeadline } from "./data";
 import { catchUp, briefSource, editorialStories, InsightLine, todayRows, TopicLinks } from "./Today";
@@ -259,6 +259,7 @@ function App({ access }: { access: Access }) {
   const topics = useMemo(() => topicLabels(events), [events]);
   const [scope, setScope] = useState<Scope>("all");
   const [mapSelection, setMapSelection] = useState<MapSelection>({});
+  const coverLink = useRef<{id:string; edge:string; top:number; key:number} | undefined>(undefined);
   const [query, setQuery] = useState("");
   const issues=diagnostics(query);
   const [relevance,setRelevance]=useState(false);
@@ -647,8 +648,19 @@ function App({ access }: { access: Access }) {
       s.episode && grouped.get(s.episode.key)?.members.some(sensitive));
     const links=dailyIndex.connections.filter(edge=>[edge.from,edge.to].every(id=>
       selectedRows.some(s=>s.id===id && eligible(s))));
-    return pairLeads(selectedRows,{...dailyIndex,connections:links},s=>!profile.paused && cardState(s)==="read");
-  },[selectedRows,frontPage,dailyIndex,profile,grouped]);
+    const paired = pairLeads(selectedRows,{...dailyIndex,connections:links},s=>!profile.paused && cardState(s)==="read");
+    // Related reading may sit outside the five. Require both endpoints to be
+    // visible in Explore and never add the extra story to edition progress.
+    const extraIds = new Set(dailyIndex.items.flatMap(item=>item.related ? [item.related.to] : []));
+    const related = new Map<string,{key:string;topic:string}>();
+    if (extraIds.size) {
+      const visible = filtered.filter(s=>extraIds.has(s.id) || selectedRows.includes(s)).filter(eligible);
+      for (const path of editionPaths(visible,dailyIndex)) {
+        if (extraIds.has(path.b.id) && !paired.pairs.has(path.a.id)) related.set(path.a.id,path);
+      }
+    }
+    return {...paired,related};
+  },[selectedRows,frontPage,dailyIndex,profile,grouped,filtered]);
   const cards = linkedRows?.ordered ?? selectedRows;
   const finishedCount = frontPage ? cards.filter(item => cardState(item) === "read").length : 0;
   const visibleEvents = useMemo(()=> profile.soften ? events.filter(s=>!sensitive(s)) : events, [profile.soften,events]);
@@ -830,6 +842,21 @@ function App({ access }: { access: Access }) {
           const drawer = pane.current?.querySelector<HTMLDetailsElement>(".sources-drawer");
           if (drawer) drawer.open = true;
         });
+      } else if (scope==="explore" && coverLink.current && state?.editionOrigin===coverLink.current.key) {
+        const {id,top} = coverLink.current;
+        switchScope("all");
+        requestAnimationFrame(()=>{
+          const lead = document.querySelector<HTMLElement>('.folio-headline[data-story="'+CSS.escape(id)+'"]');
+          const origin = lead?.closest(".folio-entry")?.querySelector<HTMLElement>(".folio-joint") ?? lead;
+          window.scrollTo({top,behavior:"instant"});
+          origin?.focus({preventScroll:true});
+          if (origin && (origin.getBoundingClientRect().top<0 || origin.getBoundingClientRect().bottom>innerHeight-72))
+            origin.scrollIntoView({block:"center"});
+        });
+      } else if (coverLink.current && state?.editionPath===coverLink.current.key && scope!=="explore") {
+        setMapSelection({edge:coverLink.current.edge});
+        switchScope("explore");
+        focusRegion("collection-title");
       } else if (!readingFurther) {
         rerank();
         focusCard();
@@ -837,7 +864,7 @@ function App({ access }: { access: Access }) {
     }
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
-  }, [profile.read, events, readingFurther]);
+  }, [profile.read, events, readingFurther, scope]);
   const loadSequence = useRef(0);
   // "current" turns false once a newer edition was asked for. A late result
   // belongs to the old one, which can be in another language.
@@ -1714,6 +1741,11 @@ function App({ access }: { access: Access }) {
         {bookNav && <FolioNav active={scope} lang={lang} tools={coverTools}
           more={()=>setCoverTools(true)}
           go={where=>{
+            if (where==="all" && scope==="explore" && coverLink.current &&
+                history.state?.editionPath===coverLink.current.key) {
+              history.back();
+              return;
+            }
             if(where==="explore") setMapSelection({});
             switchScope(where);
             window.scrollTo(0,0);
@@ -2169,8 +2201,12 @@ function App({ access }: { access: Access }) {
                     events={visibleEvents} hidden={!evidence}
                     open={()=>choose(e.id)} read={compactRead} change={update} secondary={followingPage}
                     status={state==="updated"?ux("updated"):state==="resume"?ux("resume"):undefined}
-                    link={linkedRows?.pairs.get(e.id)}
+                    link={linkedRows?.pairs.get(e.id)} related={linkedRows?.related.get(e.id)}
                     map={edge=>{
+                      const key = Date.now();
+                      coverLink.current = {key,edge,id:e.id,top:window.scrollY};
+                      history.replaceState({...history.state,editionOrigin:key},"");
+                      history.pushState({editionPath:key},"");
                       setMapSelection({edge});
                       switchScope("explore");
                       focusRegion("collection-title");

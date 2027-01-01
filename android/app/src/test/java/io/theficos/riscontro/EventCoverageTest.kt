@@ -42,12 +42,18 @@ class EventCoverageTest {
         assertEquals(listOf("a","b","old","new","foreign","analysis","reopen"),all.map { it.id })
     }
 
-    @Test fun connectionKeepsInlineAttributionWithoutAddingLeadPublisher() {
-        val text = "The line reopens on Friday."
-        val row = first.copy(sources = first.sources + copy.sources.first().copy(text = text))
-        val inline = "Another source · b — $text"
-        assertEquals(inline to null, row.copy(summary = inline).connectionText("en"))
-        assertEquals(text to "b", row.copy(summary = text).connectionText("en"))
+    @Test fun optionalConnectionOpensOnlyFromItsVisibleLead() {
+        val other = copy.copy(id="extra", episode=null)
+        val link = EditorialConnection(first.id,other.id,"Transport","Two transport measures")
+        val plan = EditorialEdition(first.date,listOf(EditorialItem(first.id,listOf(first.id),link)))
+        val issue = Edition(listOf(first,other),Budget(0,0,0),live=true,editorial=plan)
+        val snapshot = Snapshot(edition=issue)
+        val page = snapshot.frontPage(issue.events,Refinements(),emptySet())
+        assertEquals(listOf(first),page.visible)
+        assertEquals(other,page.related(first)?.b)
+        assertNull(page.related(other))
+        assertNull(snapshot.frontPage(issue.events,Refinements(),setOf(other.revision)).related(first))
+        assertNull(snapshot.frontPage(listOf(first),Refinements(),emptySet()).related(first))
     }
 
     @Test fun eventReportsSeparateVisibleMembersFromTopicPeersAndPrivateSources() {

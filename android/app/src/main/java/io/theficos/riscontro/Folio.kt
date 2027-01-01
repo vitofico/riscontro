@@ -230,16 +230,6 @@ private fun ReportDisclosure(story: Story, issue: Edition, reports: List<Source>
     }
 }
 
-// Secondary or translated copy can carry its own attribution. Only add
-// an outlet for a verbatim match to a visible original.
-internal fun Story.connectionText(language: String): Pair<String, String?> {
-    val text = visibleSummary(language) ?: editionHeadline
-    val source = sources.firstOrNull {
-        !it.social && !it.local_only && !it.context_only && (it.text.trim() == text || it.title.trim() == text)
-    }
-    return text to source?.outlet
-}
-
 @Composable
 internal fun connectionColor(): Color =
     if (MaterialTheme.colorScheme.surface.luminance() < .4f) Color(0xFFFF9869) else Color(0xFFA94019)
@@ -253,7 +243,7 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
     val reports = remember(issue, story) { issue.eventReports(story) }
     val pair = page?.partner(story)
     val start = pair?.a == story
-    var expanded by rememberSaveable(story.id,pair?.b?.id,pair?.topic) { mutableStateOf(false) }
+    val path = if (start) pair else page?.related(story)
     val orange = connectionColor()
     val read = page != null && state == ReadingState.READ && !snapshot.profile.paused
     val label = story.insight?.edition?.section?.takeIf { it.isNotBlank() }
@@ -298,40 +288,22 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                     letterSpacing = if (large) (-.85).sp else (-.3).sp,
                     color = if (read) colors.onSurfaceVariant else colors.onSurface)
                 val deck = if (change != null) (change.first?.let { tr(it)+" · " } ?: "") + change.second
-                    else if (large && !(start && expanded)) story.visibleSummary(language)?.takeUnless { it == story.title || it == story.editionHeadline } else null
+                    else if (large) story.visibleSummary(language)?.takeUnless { it == story.title || it == story.editionHeadline } else null
                 if (!deck.isNullOrBlank()) Text(passage(deck,language),Modifier.padding(top = 8.dp),
                     color = if (change == null) colors.onSurfaceVariant else colors.primary,
                     fontSize = (size - 2).sp, lineHeight = (size + 4).sp,
                     maxLines = if (change == null && deck.length > 240) 4 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             if (reports.size > 1) ReportDisclosure(story, issue, reports, snapshot.editionLanguage)
-            if (start && expanded) {
-                Surface(color = colors.surfaceContainer,shape = RoundedCornerShape(12.dp),modifier = Modifier.padding(bottom=12.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {
-                        Text(pair.topic, color = orange, style = MaterialTheme.typography.titleSmall)
-                        if (pair.explanation.isNotBlank()) Text(pair.explanation,
-                            Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium)
-                        for (row in listOf(pair.a,pair.b)) {
-                            val lang = row.readingLanguage(snapshot.editionLanguage,true)
-                            val (text, outlet) = row.connectionText(lang)
-                            Column(Modifier.padding(top = 8.dp)) {
-                                if (!outlet.isNullOrBlank()) Text(outlet, color = colors.onSurfaceVariant,
-                                    style = MaterialTheme.typography.labelMedium)
-                                Text(passage(text,lang), style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                        TextButton({ explore(pair) }) { Text(tr(R.string.topic_explore) + " →") }
-                    }
+            if (path != null) {
+                val text = if (start) copy("connection") else copy("mapExtra") + " · " + path.topic
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clickable(role = Role.Button) { explore(path) },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(text, Modifier.weight(1f, fill = false), color = orange,
+                        style = MaterialTheme.typography.labelLarge)
+                    Text(" →", Modifier.clearAndSetSemantics {}, color = orange, style = MaterialTheme.typography.titleMedium)
                 }
-            }
-        }
-        if (start) {
-            val description = copy("connection") + " · " + pair.topic
-            Box(Modifier.align(Alignment.BottomStart).offset(x = (-15).dp).size(width=46.dp,height=48.dp)
-                .clickable(role=Role.Button) { expanded = !expanded }.expandedState(expanded)
-                .semantics { contentDescription = description },contentAlignment = Alignment.Center) {
-                Text(if (expanded) "−" else "+",Modifier.background(colors.surface).padding(vertical=2.dp),
-                    fontSize=20.sp,fontWeight=FontWeight.Bold,color=orange)
             }
         }
         if (!start) HorizontalDivider(Modifier.align(Alignment.BottomCenter))

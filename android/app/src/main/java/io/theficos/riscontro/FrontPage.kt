@@ -128,6 +128,14 @@ internal data class FrontPage(
     val visible get() = paired.visible
     fun partner(story: Story) = paired.partner(story)
 
+    // An optional endpoint must still be visible after filtering and dismissal.
+    // It never becomes a slot in Today's reading order.
+    private val extras = if (editorial?.items?.any { it.related != null } == true) {
+        val leads = editorial.items.map { it.lead }.toSet()
+        editionPaths(stories, editorial).filter { it.b.id !in leads }.associateBy { it.a.id }
+    } else emptyMap()
+    fun related(story: Story) = extras[story.id]?.takeIf { partner(story) == null && story in visible }
+
     val finishedCount get() = if (remainingIds == null) 0 else visible.count { it.id !in remainingIds }
 
     fun readingOrder(opened: String): List<String> {

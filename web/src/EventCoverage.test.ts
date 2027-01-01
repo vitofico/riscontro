@@ -1,4 +1,4 @@
-import { connectionText, eventReports, FolioStory, reportSections } from "./Folio";
+import { eventReports, FolioStory, reportSections } from "./Folio";
 import { pairLeads } from "./topicMap";
 import { graphNodes } from "./EventGraph";
 import { sectionLabel } from "./evidence";
@@ -18,13 +18,17 @@ function report(id:string,step:string,hour:string,rank=1):Story {
       text:"",origin:id,outlet:id,published_at:date+"T"+hour+":00:00Z"}]};
 }
 const first=report("a","strike","09",2), repeat=report("b","strike","11",2);
-test("topic connections preserve inline attribution without adding the lead publisher",()=>{
-  const text="The line reopens on Friday.";
-  const story={...first,sources:[...first.sources,{...repeat.sources[0],text}]};
-  const summary="Another source · b — "+text;
-  expect(connectionText({...story,summary})).toEqual({text:summary,outlet:undefined});
-  expect(connectionText({...story,summary:text})).toEqual({text,outlet:"b"});
-  expect(connectionText(story)).toEqual({text:"a",outlet:"a"});
+test("the cover keeps the credited summary next to one direct link and hides it on sensitive rows",()=>{
+  const summary="Another source · b — The line reopens on Friday.";
+  const show=(hidden:boolean)=>renderToStaticMarkup(createElement(FolioStory,{
+    story:{...first,summary},events:[first],lang:"en",index:0,hidden,read:false,
+    related:{key:"edge",topic:"Transport"},open:()=>{},map:()=>{}
+  }));
+  expect(show(false)).toContain(summary);
+  expect(show(false)).toContain("Related · Transport");
+  expect(show(false)).not.toContain("folio-bridge");
+  expect(show(true)).not.toContain("Transport");
+  expect(show(true)).not.toContain(summary);
 });
 test("event reports include visible edition members, never topic peers or private evidence",()=>{
   const extra={...repeat,episode:undefined};

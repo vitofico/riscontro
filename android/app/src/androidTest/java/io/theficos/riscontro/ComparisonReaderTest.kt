@@ -242,7 +242,7 @@ class ComparisonReaderTest {
         val screen = sample.copy(snapshot = sample.snapshot.copy(edition = sample.snapshot.edition!!.copy(editorial = plan)))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             show(scenario) { Newspaper(app.reader, screen, 0) {} }
-            tap("Explore")
+            tap("What connects these stories")
             awaitText("Story 2")
             awaitText("Flooding")
             assertEquals(1, nodes().count { it.text?.contains("Flooding") == true })
@@ -269,6 +269,11 @@ class ComparisonReaderTest {
             awaitText("Read the edition")
             automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
             awaitGone("Read the edition")
+            tap("Related · Flooding")
+            awaitText("The flood changed both routes.")
+            assertNull(find(bridge.title))
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitText("What connects these stories")
             tap("Explore")
             awaitText(bridge.title)
             awaitText("Story 2")
