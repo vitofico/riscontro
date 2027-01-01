@@ -76,49 +76,51 @@ internal fun Claim.excerptsFor(source: Source): List<EvidencePassage> =
     }
 
 @Composable
-private fun EvidenceReport(
-    source: Source, number: Int, excerpts: List<EvidencePassage>, actions: PassageActions?
+internal fun CitedPassages(
+    source: Source, excerpts: List<EvidencePassage>, actions: PassageActions?,
+    translated: Boolean, original: Boolean, toggle: () -> Unit
 ) {
-    val translated = excerpts.any { !it.translation_withheld && !it.translation.isNullOrBlank() }
-    var original by remember(source, excerpts) { mutableStateOf(false) }
     // A cited headline is already shown by the report. Quote it once there.
     val passages = if (translated) excerpts else excerpts.filterNot { !it.translation_withheld && it.text == source.title }
     if (passages.isNotEmpty()) {
         val label = tr(if (translated) R.string.translated_item else R.string.read_excerpt)
-        Text("[" + number + "] " + source.outlet + " · " + label,
+        Text(label,
             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
         for (excerpt in passages) {
             if (excerpt.translation_withheld) Text(tr(R.string.withheld_translation))
             val translation = excerpt.translation?.takeIf { !excerpt.translation_withheld && it.isNotBlank() }
-            Text("«" + (translation ?: excerpt.text) + "»", Modifier.padding(vertical = 6.dp),
-                style = MaterialTheme.typography.bodyLarge)
+            val text = "«" + (translation ?: excerpt.text) + "»"
+            if (translation != null) Text(text, Modifier.padding(vertical = 6.dp))
+            else ReadingText(passage(text, source.lang), actions, Modifier.padding(vertical = 6.dp), original = true)
         }
         if (translated) {
-            TextButton({ original = !original }, Modifier.expandedState(original)) {
+            TextButton(toggle, Modifier.expandedState(original)) {
                 Text(tr(R.string.original_lang, source.lang.uppercase()))
                 DisclosureMark(original)
             }
-            if (original) excerpts.filter { !it.translation.isNullOrBlank() && it.text != source.title }.forEach {
-                Text(passage("«" + it.text + "»", source.lang), style = MaterialTheme.typography.bodyLarge)
+            if (original) excerpts.filter {
+                !it.translation_withheld && !it.translation.isNullOrBlank() && it.text != source.title
+            }.forEach {
+                ReadingText(passage("«" + it.text + "»", source.lang), actions, original = true)
             }
         }
     }
-    if (!translated || original) Report(source, compact = true, number = number, actions = actions,
-        quotedHeadline = excerpts.any { it.text == source.title })
-    else OriginalLink(source, compact = true)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ReadingSources(
     reports: List<Source>, actions: PassageActions? = null, extras: SourceExtras? = null,
-    claims: List<Claim> = emptyList(), focus: Claim? = null, clear: () -> Unit = {}
+    claims: List<Claim> = emptyList(), focus: Claim? = null, inline: Boolean = false, clear: () -> Unit = {}
 ) {
     val references = remember(reports) { reports.distinctBy { it.id }.associateBy { it.id } }
     val cited = remember(claims, references) { claims.citationOrder(references) }
     val order = remember(cited, references) { (cited + references.keys).distinct() }
     var open by remember { mutableStateOf(false) }
-    FilledTonalButton({ open = true }, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+    if (inline) TextButton({ open = true }, Modifier.heightIn(min = 48.dp)) {
+        Text(tr(R.string.sources) + " · " + order.size)
+        DisclosureMark(open)
+    } else FilledTonalButton({ open = true }, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
         Icon(painterResource(R.drawable.reports), null)
         Spacer(Modifier.width(8.dp))
         Text(tr(R.string.sources) + " · " + order.size)
@@ -146,7 +148,7 @@ internal fun ReadingSources(
             }
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (focus == null) {
-                    if (extras != null) item { extras(::dismiss) }
+                    if (extras != null && !inline) item { extras(::dismiss) }
                     if (news.size > 1) item { ReportTools(news, matches.size, filter) { filter = it } }
                 }
                 itemsIndexed(grouped, key = { _, source -> source.id }) { index, source ->
@@ -157,9 +159,10 @@ internal fun ReadingSources(
                             Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                     }
                     val excerpts = (focus?.let { listOf(it) } ?: claims).flatMap { it.excerptsFor(source) }.distinct()
-                    EvidenceReport(source, number, excerpts, quotation)
+                    Report(source, compact = true, number = number, actions = quotation, excerpts = excerpts)
                 }
-                if (focus != null) item {
+                if (inline && focus == null && extras != null) item { extras(::dismiss) }
+                if (focus != null && grouped.size < order.size) item {
                     TextButton({ open = true; clear() }) { Text(tr(R.string.all_results) + " · " + order.size) }
                 }
             }

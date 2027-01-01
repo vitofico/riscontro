@@ -12,6 +12,7 @@
     <string name="desk_gap_added">Nuove fonti</string>
     <string name="desk_gap_scope">Il punteggio riguarda solo lo scambio.</string>
     <string name="desk_excerpt">Estratto dalla fonte</string>
+    <string name="desk_compare_title">Titolo a confronto</string>
     <string name="desk_compare">Confronta le versioni</string>
     <string name="desk_top">In primo piano</string>
     <string name="desk_latest">Ultimi sviluppi</string>

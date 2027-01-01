@@ -132,9 +132,13 @@ def render(data):
             yield source_link(source)
         yield '</section></details>'
         if line := item.get("related"):
-            other = events[line["to"]]
             yield f'<details class="branch"><summary>Explore · {escape(line["topic"])}</summary><section>'
-            yield from map(source_link, other["sources"])
+            for edge in (line, item.get("continuation")):
+                if not edge:
+                    continue
+                if edge.get("explanation"):
+                    yield f'<p>{escape(edge["explanation"])}</p>'
+                yield from map(source_link, events[edge["to"]]["sources"])
             yield '</section></details>'
         yield '</article>'
     paths = sum(bool(i.get("related")) for i in index["items"])

@@ -674,6 +674,18 @@ try {
       await page.locator("#context-web-1 .report-number").last().innerText());
     assert.equal(await page.locator("#context-web-1 a").getAttribute("href"),"https://it.wikipedia.org/?curid=12");
     await page.locator("#context-web-1:focus").waitFor();
+    const sheet = page.locator("dialog.citation-sheet[open]");
+    assert.equal(await sheet.count(),1);
+    assert.equal(await sheet.locator(".studio-tools, .report-tools, .tabs").count(),0);
+    await page.keyboard.press("Escape");
+    const trigger = articleBody.locator("> section .ref").last();
+    await sheet.waitFor({state:"detached"});
+    assert.equal(await trigger.evaluate(el=>el === document.activeElement),true);
+    await page.goForward();
+    await page.locator("#context-web-1:focus").waitFor();
+    await page.goBack();
+    await sheet.waitFor({state:"detached"});
+    assert.equal(await trigger.evaluate(el=>el === document.activeElement),true);
     await page.locator(".ask-question > summary").click();
     await page.locator(".research-switch input").uncheck();
     await page.locator(".question-shortcuts button").first().click();

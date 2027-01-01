@@ -13,10 +13,102 @@ class EventCoverageTest {
     private val first = report("a","strike","09",2)
     private val copy = report("b","strike","11",2)
     private val updated = report("c","response","12")
+    @Test fun onlyExplicitVisibleBackgroundCanReplaceATwoStoryTimeline() {
+        val prior = first.copy(episode=null)
+        val link = StoryLink("a","background","coverage")
+        val story = copy.copy(episode=null, timeline=listOf("a"), links=listOf(link))
+        assertEquals(prior,story.singleBackground(listOf(prior)))
+        assertNull(story.singleBackground(emptyList()))
+        assertNull(story.singleBackground(listOf(first)))
+        assertNull(story.copy(history_gap=true).singleBackground(listOf(prior)))
+        assertNull(story.copy(timeline=listOf("a","c")).singleBackground(listOf(prior)))
+        assertNull(story.copy(links=listOf(link.copy(kind="related"))).singleBackground(listOf(prior)))
+        assertNull(story.singleBackground(listOf(prior.copy(sources=listOf(prior.sources.first().copy(local_only=true))))))
+    }
+
+    @Test fun sameStepFromAnotherOutletKeepsEditionLanguage() {
+        val local = first.copy(sources = listOf(first.sources.first().copy(lang = "es")))
+        val wire = copy.copy(sources = listOf(copy.sources.first().copy(lang = "de")))
+        val rows = listOf(wire,local)
+        val index = coverageIndex(rows,Profile())
+        assertEquals(listOf(wire),groupStories(rows,index,preferLatest = true))
+        assertEquals(listOf(local),groupStories(rows,index,preferLatest = true, leads = setOf(local.id)))
+        assertEquals(2,index.getValue("incident").articles)
+        val next = listOf(updated) + rows
+        assertEquals(listOf(updated),groupStories(next,coverageIndex(next,Profile()),preferLatest = true, leads = setOf(local.id)))
+    }
+
+    @Test fun keepFreshEditionLeadWithoutChangingArchiveOrResume() {
+        val lead = copy.copy(date = "2026-03-02")
+        val rows = listOf(updated, first, lead)
+        val index = coverageIndex(rows,Profile())
+        assertEquals(listOf(updated),groupStories(rows,index,preferLatest = true))
+        assertEquals(listOf(lead),groupStories(rows,index,preferLatest = true, leads = setOf(lead.id)))
+        assertEquals(listOf(updated),groupStories(rows,index,preferLatest = true, leads = setOf(lead.id)) { it == updated })
+    }
+
+    @Test fun broadCoverageKeepsOneVisibleReportPerOtherDevelopmentAndAllOriginals() {
+        fun row(id: String, step: String, hour: String, rank: Int = 1): Story {
+            val item = report(id,step,hour,rank)
+            return item.copy(sources = listOf(item.sources.first().copy(title = id)))
+        }
+        val foreign = row("foreign","response","14")
+        val hidden = row("hidden","evacuation","16")
+        val rows = listOf(first,copy,row("old","response","12"),row("new","response","13"),
+            foreign.copy(sources = listOf(foreign.sources.first().copy(lang = "fr"))),
+            hidden.copy(sources = listOf(hidden.sources.first().copy(local_only = true))),
+            row("analysis","coverage","15",0),row("reopen","reopened","11"))
+        val issue = Edition(rows,Budget(0,0,0),live=true)
+        val all = issue.eventReports(first)
+        val parts = issue.reportSections(first,all,"en")
+        assertEquals(listOf("a"),parts.lead.map { it.id })
+        assertEquals(listOf("new","reopen"),parts.changes.map { it.id })
+        assertEquals(listOf("b","old","foreign","analysis"),parts.rest.map { it.id })
+        assertEquals(listOf("a","b","old","new","foreign","analysis","reopen"),all.map { it.id })
+    }
+
+    @Test fun longLeadKeepsTheOriginalExcerptInTheReader() {
+        val excerpt = "The change will affect households across the region. ".repeat(4).trim()
+        val lead = first.copy(title = "Regional transport ".repeat(6).trim(), summary = excerpt)
+        assertNull(lead.coverSummary("en"))
+        assertEquals(excerpt, lead.visibleSummary("en"))
+        assertEquals(excerpt, lead.copy(title = "Transport changes").coverSummary("en"))
+        assertEquals("Monday only.", lead.copy(summary = "Monday only.").coverSummary("en"))
+    }
+
+    @Test fun optionalConnectionOpensOnlyFromItsVisibleLead() {
+        val other = copy.copy(id="extra", episode=null)
+        val link = EditorialConnection(first.id,other.id,"Transport","Two transport measures")
+        val plan = EditorialEdition(first.date,listOf(EditorialItem(first.id,listOf(first.id),link)))
+        val issue = Edition(listOf(first,other),Budget(0,0,0),live=true,editorial=plan)
+        val snapshot = Snapshot(edition=issue)
+        val page = snapshot.frontPage(issue.events,Refinements(),emptySet())
+        assertEquals(listOf(first),page.visible)
+        assertEquals(other,page.related(first)?.b)
+        assertNull(page.related(other))
+        assertNull(snapshot.frontPage(issue.events,Refinements(),setOf(other.revision)).related(first))
+        assertNull(snapshot.frontPage(listOf(first),Refinements(),emptySet()).related(first))
+    }
+
+    @Test fun eventReportsSeparateVisibleMembersFromTopicPeersAndPrivateSources() {
+        val src = first.sources.first()
+        val other = copy.copy(episode = null, sources = copy.sources + listOf(src,
+            src.copy(id = "private", local_only = true), src.copy(id = "context", context_only = true),
+            src.copy(id = "post", social = true)))
+        val rows = listOf(first, other, updated.copy(episode = null))
+        val plan = EditorialEdition(date, listOf(EditorialItem("a", listOf("a","b","absent")),
+            EditorialItem("c", listOf("c"))), listOf(EditorialConnection("a","c","Trade")))
+        val issue = Edition(rows, Budget(0,0,0), live = true, editorial = plan)
+        assertEquals(listOf("a","b"), issue.eventReports(first).map { it.id })
+        assertEquals(listOf("a"), issue.copy(events = listOf(first)).eventReports(first).map { it.id })
+        assertEquals(1, first.sources.size)
+    }
+
     @Test fun onlyPairVisibleLeadsInTheSameCompletionGroup() {
         val rows = listOf("a","b","c","d","e").map { first.copy(id=it,episode=null) }
         val plan = EditorialEdition(date,rows.map { EditorialItem(it.id,listOf(it.id)) },
-            listOf(EditorialConnection("a","d","Trade"),EditorialConnection("d","e","Policy")))
+            listOf(EditorialConnection("a","d","Trade","Duties on two products"),
+                EditorialConnection("d","e","Policy","Changes to import rules")))
         val issue = Edition(rows,Budget(0,0,0),live=true,editorial=plan)
         val snap = Snapshot(edition=issue)
         val page = snap.frontPage(rows,Refinements(),emptySet())
@@ -91,10 +183,12 @@ class EventCoverageTest {
 
     @Test fun topicBranchesStayOutsideTheEditionAndRespectRemovedEvents() {
         val target = first.copy(id = "more", episode = null)
-        val path = EditorialConnection("a","more","Housing")
+        val path = EditorialConnection("a","more","Housing","Two rent limits")
         val plan = EditorialEdition(date,listOf(EditorialItem("a",listOf("a"),path)))
         val issue = Edition(listOf(first,target),Budget(0,0,0),live=true,editorial=plan)
         assertEquals(listOf("Housing" to target),issue.topicLinks(first))
+        assertEquals(listOf("Housing" to first),issue.topicLinks(target))
+        assertTrue(issue.copy(events=listOf(target)).topicLinks(target).isEmpty())
         assertTrue(issue.copy(events=listOf(first)).topicLinks(first).isEmpty())
         assertTrue(issue.topicLinks(first.copy(timeline=listOf("more"))).isEmpty())
         assertEquals(listOf(first),Snapshot(edition=issue).frontPage(issue.events,Refinements(),emptySet()).visible)
@@ -115,6 +209,18 @@ class EventCoverageTest {
             if (chronological) assertEquals(rows,full.visible)
             assertFalse(snap.frontPage(rows,Refinements(unread=true),emptySet()).limited)
         }
+    }
+    @Test fun overnightUpdatesStayAvailableWithoutReopeningADatedEdition() {
+        val next = updated.copy(date = "2026-03-02")
+        val rows = listOf(next, first)
+        val plan = EditorialEdition(date, listOf(EditorialItem(first.id, listOf(first.id))))
+        val snap = Snapshot(edition = Edition(rows, Budget(0,0,0), live = true, editorial = plan))
+        val page = snap.frontPage(rows, Refinements(), emptySet())
+        assertEquals(listOf(first), page.visible)
+        assertTrue(next in page.coverage.getValue("incident").members)
+        val returning = snap.copy(profile = read)
+        assertEquals(1, returning.frontPage(rows, Refinements(), emptySet()).finishedCount)
+        assertEquals(listOf(next), returning.frontPage(rows, Refinements(), emptySet(), true).visible)
     }
     @Test fun serverSelectionKeepsLocalEpisodeAndLeavesFullListAvailable() {
         val one = first.copy(id = "one", episode = null)

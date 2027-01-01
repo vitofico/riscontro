@@ -45,11 +45,15 @@ pub(crate) fn replay(args: &[String]) -> Result<(), Box<dyn std::error::Error>> 
     translation::originals(&mut events, lang);
     translation::retain_readable(&mut events, lang);
     editor::assess(&mut events, lang, &Default::default(), None, &originals);
-    let edition = super::prepare(&mut events, lang, captured.date_naive());
+    let edition = super::prepare(&mut events, lang, captured);
     let included: BTreeSet<_> = edition
         .items
         .iter()
-        .flat_map(|i| i.members.iter().chain(i.related.iter().map(|r| &r.to)))
+        .flat_map(|i| {
+            i.members
+                .iter()
+                .chain(i.related.iter().chain(&i.continuation).map(|r| &r.to))
+        })
         .collect();
     let records=events.iter().filter(|e|included.contains(&e.id)).map(|e|{
         let sources=e.sources.iter().filter(|s| super::usable(s)).map(|s|{

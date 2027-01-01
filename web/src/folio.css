@@ -18,7 +18,7 @@
 .folio-mast .edition-progress i {width:.8rem;background:var(--rule);height:.24rem}
 .folio-mast .edition-progress i[data-read=true] {background:var(--green)}
 .folio-mast .tools {width:100%;margin:.65rem 0 0; flex-wrap:wrap;justify-content:flex-end}
-.folio-mast[data-menu=false] .bar .tools, .folio-cover[data-menu=false] .filter {display:none}
+.folio-mast .bar .tools, .folio-cover:not([data-panel]) .filter {display:none}
 .folio-cover .filter {flex-wrap:wrap}
 .folio-cover .destinations {display:none}
 .folio-cover .scope-picker {margin-right:auto}
@@ -70,14 +70,12 @@
   border:3px solid var(--rail);background:var(--paper);border-radius:50%}
 .folio-entry[data-linked=end]:after {top:auto;bottom:16px}
 .folio-entry .folio-joint {
-  position:absolute;bottom:-22px;left:-12px;width:44px;height:44px;z-index:2;
-  justify-content:center;color:var(--rail);background:var(--paper);font:600 1.4rem/1 sans-serif
+  min-height:44px;max-width:100%;gap:.45rem;justify-content:flex-start;text-align:start;
+  font:650 .95rem/1.35 var(--body-face);color:var(--rail);padding:.45rem 0
 }
-.folio-bridge {background:var(--raised);border:1px solid var(--rule);padding:1rem 1rem .25rem;border-radius:.75rem;margin-bottom:.75rem}
-.folio-bridge b,.folio-bridge button {color:var(--rail)}
-.folio-bridge p {font-size:.96rem;line-height:1.38;margin:.65rem 0}
-.folio-bridge small {display:block;color:var(--fade);font-weight:600}
-.folio-bridge button,.folio-proof-top button,.folio-sources a {min-height:44px;gap:.4rem;display:flex;align-items:center}
+.folio-entry .folio-joint svg {flex:none}
+.folio-entry .folio-joint:hover {text-decoration:underline;text-underline-offset:.2em}
+.folio-proof-top button,.folio-sources a {min-height:44px;gap:.4rem;display:flex;align-items:center}
 .folio-proof {
   max-width:min(100%,36rem);width:100%;max-height:min(86dvh,48rem);border:0;padding:0; color:var(--ink);
   background:var(--paper);margin:auto auto 0;border-radius:1.5rem 1.5rem 0 0;overscroll-behavior:contain
@@ -123,38 +121,39 @@ body:has(.folio-proof[open]) {overflow:hidden}
   .folio-mast .edition-progress i {width:.65rem;min-width:0}
 }
 
-.folio-secondary:not([hidden]) {display:contents}
-.folio-detail .filter[hidden],.folio-secondary[hidden],.folio-cover .folio-stories[hidden] {display:none}
+.folio-detail .filter[hidden],.folio-cover .folio-stories[hidden] {display:none}
 .folio-detail .reading-bar .folio-follow {margin-left:auto;color:var(--green);font-weight:650}
 .folio-detail .folio-info {
-  border-block:1px solid var(--rule);display:flex;justify-content:space-between;align-items:center;
-  gap:.5rem;color:var(--fade);font-size:.87rem;flex-wrap:wrap;margin-block:1rem
+  border-block:1px solid var(--rule);display:flow-root;margin-top:1rem
 }
-.folio-info .folio-shield,.folio-deeper {min-height:44px;gap:.45rem;color:var(--green);font-weight:600}
-.folio-detail .story-footer:has(.folio-next) {border:0;margin:.5rem 0;padding:.6rem 0}
+.folio-info > .folio-shield {
+  float:left;margin-right:.65rem;min-height:48px;gap:.45rem;color:var(--green);font-weight:600
+}
+.folio-detail .layout.opened article .story-footer:has(.folio-next) {display:block;border:0;margin:0 0 .5rem;padding:.6rem 0}
 .folio-detail .story-footer:has(.folio-next) .back-top {display:none}
 .folio-detail .layout.opened article .story-footer .folio-next {
   display:flex;align-items:center;justify-content:center;gap:.5rem;
-  width:100%;border-radius:1.75rem;background:var(--green);color:var(--paper);min-height:48px;
-  padding:.75rem 1rem;font-weight:650;line-height:1.35
+  width:100%;border-radius:0;background:transparent;color:var(--green);min-height:52px;
+  border:0;border-block:1px solid var(--rule);padding:.75rem 0;font:650 1rem/1.35 var(--body-face)
+}
+.folio-detail .layout.opened article .story-footer .folio-next:hover {background:var(--mint)}
+.folio-detail .layout.opened :is(.ask .read-article:enabled,.discovery.one-fallback>summary) {
+  background:var(--green);color:var(--on-accent);border-color:transparent;text-align:center
 }
 .folio-detail .story-footer:only-child,.folio-detail .story-footer:has(>.back-top:only-child){display:none}
 .folio-detail .kicker {text-transform:uppercase;letter-spacing:.04em}
-.folio-detail .folio-deeper {font-size:.9rem}
 .folio-detail .layout.opened article {min-height:0}
 .folio-detail .reading-bar {gap:.6rem}
 .folio-detail .reading-bar .folio-follow {font-size:.9rem}
-.folio-cover .folio-deck {-webkit-line-clamp:4;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
+.folio-cover .folio-deck[data-long=true] {-webkit-line-clamp:4;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
 .folio-cover .folio-entry .folio-headline strong {hyphens:manual}
 .folio-cover .folio-nav button[aria-current=page] {font-weight:700}
-.folio-proof .folio-sources b,.folio-bridge b {color:var(--green);border:0;background:none;padding:0}
+.folio-proof .folio-sources b {color:var(--green);border:0;background:none;padding:0}
 .folio-proof .verification :is(p,small){margin:.68rem 0;display:block}
 .folio-proof .verification small {font-size:.85rem}
 .folio-proof .verification small:has(+ br) + br {display:none}
 .folio-proof .verification p:first-of-type {margin-top:0}
 .folio-proof .verification a {color:var(--green)}
-.folio-bridge b {color:var(--rail)}
-.folio-cover .folio-bridge {scroll-margin-block:6rem}
 .folio-cover :is(.map-story,button,select,input) {scroll-margin-bottom:6rem}
 @media(min-width:801px) {
   #reading.folio-detail {max-width:48rem}
@@ -162,10 +161,67 @@ body:has(.folio-proof[open]) {overflow:hidden}
   #reading.folio-detail .layout.opened article {max-width:none}
 }
 
-.folio-detail .layout.opened article .story-footer:has(.folio-next) {display:block}
 .folio-cover .folio-following-title {font:680 1.8rem var(--serif);margin:1rem 0;padding-bottom:.6rem;border-bottom:2px solid var(--ink)}
 .folio-cover .folio-nav button {line-height:1.18}
 .folio-cover .folio-row .folio-section {padding-block:.48rem}
 .folio-cover .folio-row .folio-shield {font-size:.77rem}
 .folio-cover .folio-stories .card.folio-headline strong {font-weight:470}
 .folio-cover .folio-stories .folio-entry[data-lead=true] .card.folio-headline strong {font-weight:680}
+
+.folio-cover .filter :is(.scope-picker,.open-search,.open-more,button[aria-controls="filter-panel"]),
+.folio-cover:not([data-panel="search"]) .filter .find {display:none}
+.folio-cover .filter .close-edition-panel {margin-left:auto;order:5;min-width:44px;min-height:44px}
+body:has(.folio-menu[open]) {overflow:hidden}
+dialog.folio-menu {color:var(--ink);background:var(--paper);border:0;border-radius:1.45rem 1.45rem 0 0;
+  width:min(100%,30rem);max-width:100%;margin:auto auto 0;padding:0;max-height:88dvh;overscroll-behavior:contain}
+.folio-menu::backdrop {background:rgb(0 10 8 / .55)}
+.folio-menu>div {padding:.6rem 1.3rem calc(1rem + env(safe-area-inset-bottom))}
+.folio-menu .menu-head {display:flex;align-items:center;justify-content:space-between}
+.folio-menu h2 {margin:0;font:650 1.8rem var(--serif)}
+.folio-menu .menu-head button {justify-content:center;min-height:46px;width:46px}
+.folio-menu .menu-list {border-top:1px solid var(--rule);padding:.38rem 0}
+.folio-menu .menu-list :is(button,label) {width:100%;display:flex;align-items:center;gap:.92rem;justify-content:flex-start;
+  min-height:46px;padding:.42rem .25rem;font-size:1rem;text-align:start;overflow-wrap:anywhere}
+.folio-menu .menu-shortcuts {display:grid;gap:.25rem .7rem;padding-block:.7rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+.folio-menu .menu-shortcuts button {gap:.6rem;line-height:1.28;min-height:48px}
+@media (max-width:22rem) {.folio-menu .menu-shortcuts {grid-template-columns:1fr}}
+.folio-menu .menu-list svg {width:1.18rem;height:1.18rem;flex:none;color:var(--green)}
+.folio-menu select,.folio-menu small {margin-left:auto;max-width:50%}
+.folio-menu button:hover {background:var(--mint);border-radius:.5rem}
+@media(min-width:801px){dialog.folio-menu{margin:auto;border-radius:1.25rem}}
+/* Keep the reports disclosure separate from opening or marking the event read. */
+.folio-entry:has(.folio-reports) .folio-headline :is(strong,.folio-deck):last-child {padding-bottom:0;margin-bottom:0}
+.folio-entry .folio-reports {padding:0}
+.folio-reports summary:focus-visible {outline-offset:-2px}
+.folio-reports summary {display:flex;align-items:center;gap:.65rem;min-height:48px;cursor:pointer;
+  list-style:none;color:var(--green);font:600 .85rem/1.35 "DM Sans Variable",sans-serif}
+.folio-reports summary::-webkit-details-marker {display:none}
+.folio-reports summary span:first-child {flex:none}
+.folio-reports summary span+span {flex:1;min-width:0;color:var(--fade);font-weight:450;overflow-wrap:anywhere}
+.folio-reports summary svg {flex:none}
+.folio-reports[open] summary svg {transform:rotate(180deg)}
+.folio-reports .event-reports {margin-top:.4rem;padding-inline-start:.85rem;border-inline-start:2px solid var(--rule)}
+.folio-reports .event-reports a {min-height:44px;align-content:center;text-decoration:none;color:var(--ink)}
+.folio-reports .event-reports a:hover span {text-decoration:underline}
+.folio-reports .event-reports>:first-child {border-top:0;padding-top:0}
+.folio-reports .event-reports span {font:500 1.08rem/1.3 var(--serif);overflow-wrap:anywhere}
+.event-reports {margin:.3rem 0 .85rem}
+.event-reports h3 {margin:.5rem 0;font-size:1rem;color:var(--green)}
+.event-reports>a,.event-reports>div {display:grid;gap:.26rem;border-top:1px solid var(--rule);padding:.65rem 0}
+.event-reports small {color:var(--fade)}
+.folio-reports .more-reports {gap:.4rem;min-height:48px;color:var(--green);font-weight:600}
+.folio-reports .event-reports h3 {margin-top:1rem;font:600 .85rem/1.35 var(--body-face);letter-spacing:.045em;text-transform:uppercase}
+.folio-references .sources-drawer > summary {
+  width:fit-content;max-width:100%;margin-inline-start:auto;overflow:hidden;list-style-position:inside;
+  border:0;text-align:right;min-height:48px;font-size:.94rem;padding-block:.85rem
+}
+.folio-references .sources-drawer > summary::marker {font-size:.76em}
+.folio-references .sources-drawer > summary + * {clear:both}
+.folio-detail .reader-sources:empty {display:none}
+.folio-detail .story-actions .actions {display:flex;justify-content:space-between;width:100%;flex-wrap:wrap}
+.folio-detail .story-actions .actions button {min-height:46px;border:0;padding-inline:.35rem}
+.folio-detail .event-graph {border-bottom:0;margin-block:.6rem 0;padding:0}
+.folio-detail .event-graph > summary {color:var(--green);min-height:48px}
+.folio-detail .story-lookup {margin-block:.65rem}
+.folio-detail .back-research {min-height:44px;font-size:.95rem;scroll-margin-block:5rem}
+.folio-detail .folio-info .sources-drawer[open] {padding-bottom:.8rem}

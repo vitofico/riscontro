@@ -1,6 +1,7 @@
 // Keyboard, recovery and consent checks on synthetic reports and credentials.
 import { chromium, webkit } from "playwright";
 import { preview } from "vite";
+import { checkExplore } from "./check-explore.mjs";
 import assert from "node:assert/strict";
 
 const server = await preview({
@@ -12,6 +13,12 @@ try {
   browser = process.env.RISCONTRO_WEBKIT === '1' ? await webkit.launch() : await chromium.launch({
     channel: process.env.CHROME_CHANNEL || "chrome",
   });
+  // Chromium runs this journey in smoke-live. WebKit handles pointer
+  // focus differently when the menu or reliability sheet is dismissed.
+  if (process.env.RISCONTRO_WEBKIT === "1") {
+    await checkExplore(browser, server.resolvedUrls.local[0]);
+    console.log("passed WebKit edition and Explore navigation");
+  }
   for (const [width, lang, notice] of [
     [320, "it", "frasi monitorate"],
     [390, "es", "frases seguidas"],

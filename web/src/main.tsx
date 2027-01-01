@@ -1,10 +1,10 @@
 import { Verification } from "./Verification";
-import { FolioDate, FolioNav, FolioStory, pairLeads } from "./Folio";
+import { eventReports, FolioMenu, FolioDate, FolioNav, FolioStory } from "./Folio";
 import { QuietReader, QuietEntry, Questions } from "./QuietReader";
 import { readingPlan, finishPart, type ReadingPlan } from "./quiet";
 import { Explore } from "./Explore";
-import { topicIndex, topicMap, type MapSelection } from "./topicMap";
-import { EventGraph, PreviousDevelopment } from "./EventGraph";
+import { editionPaths, editionTopic, pairLeads, topicIndex, topicMap, type MapSelection } from "./topicMap";
+import { EventGraph, PreviousDevelopment, singleBackground } from "./EventGraph";
 import { editionHeadline } from "./data";
 import { catchUp, briefSource, editorialStories, InsightLine, todayRows, TopicLinks } from "./Today";
 import { deskCopy } from "./deskCopy";
@@ -47,6 +47,7 @@ import {
   Newspaper,
   Scale,
   SlidersHorizontal,
+  Settings as SettingsIcon,
   Sparkles,
 } from "lucide-react";
 import "@fontsource-variable/newsreader";
@@ -64,7 +65,7 @@ import { ReferenceDirectory } from "./ReferenceDirectory";
 import { ReportList } from "./ReportList";
 import { AbsentStories } from "./AbsentStories";
 import { studio } from "./studioCopy";
-import { Claims, Discovery, Evidence } from "./Reader";
+import { Claims, Discovery, Evidence, restoreCitation } from "./Reader";
 import { AppearanceControl } from "./AppearanceControl";
 import { EvidenceLens, Evolution, FrontPage } from "./FrontPage";
 import {
@@ -184,7 +185,7 @@ function App({ access }: { access: Access }) {
   const [manage, setManage] = useState(false);
   const detail = !!selected;
   const returnAnchor = useRef<{ question?: string; id: string; episode?: string; order: string[] }>(undefined);
-  const [tab, setTab] = useState<keyof typeof tabs>("compare");
+  const [selectedTab, setTab] = useState<keyof typeof tabs>();
   const [citation, cite] = useState("");
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [selectedClaim, setSelectedClaim] = useState<{
@@ -258,6 +259,7 @@ function App({ access }: { access: Access }) {
   const topics = useMemo(() => topicLabels(events), [events]);
   const [scope, setScope] = useState<Scope>("all");
   const [mapSelection, setMapSelection] = useState<MapSelection>({});
+  const coverLink = useRef<{id:string; edge:string; top:number; key:number} | undefined>(undefined);
   const [query, setQuery] = useState("");
   const issues=diagnostics(query);
   const [relevance,setRelevance]=useState(false);
@@ -283,6 +285,7 @@ function App({ access }: { access: Access }) {
   const conversations = useMemo(() => new Map<string, ReadingTurn[]>(), [sessionKey]);
   const drafts = useMemo(() => new Map<string, string>(), [sessionKey]);
   const [moreStory, setMoreStory] = useState("");
+  const [sourceHost, setSourceHost] = useState<HTMLDivElement | null>(null);
   const [tips, showTips] = useState(false);
   function setLang(next: Language) {
     if (next === lang) return;
@@ -431,8 +434,8 @@ function App({ access }: { access: Access }) {
   const graphIndex = useMemo(() => {
     if (scope !== "explore") return;
     const visible = profile.soften ? filtered.filter(s => !sensitive(s)) : filtered;
-    return topicIndex(visible, mapSelection.day, edition?.editorial);
-  }, [scope, filtered, profile.soften, mapSelection.day, edition?.editorial]);
+    return topicIndex(visible, undefined, edition?.editorial);
+  }, [scope, filtered, profile.soften, edition?.editorial]);
   const graph = useMemo(() => graphIndex && topicMap(graphIndex, mapSelection), [graphIndex, mapSelection]);
   const daily = useMemo(() =>
     scope === "briefing" ? timedBriefing(filtered, snapshot, minutes) : null,
@@ -443,10 +446,16 @@ function App({ access }: { access: Access }) {
   const eventList = grouping || scope === "updates" || scope === "following" || (scope === "all" && !!query.trim());
   const matchingReports = daily ? daily.stories : scope === "all" ? refineEdition(filtered, profile,
     grouping ? {...refinements,unread:false} : refinements) : filtered;
-  const grouped = useMemo(() => coverageIndex(eventList ? matchingReports : [],profile),[eventList,matchingReports,profile]);
+  const dailyIndex = edition?.editorial?.items.length ? edition.editorial : undefined;
+  const dailyView = !!edition?.live && grouping && !allStories && country === "all" &&
+    !multiOnly && !refinementCount(refinements);
+  const editionDay = dailyView ? dailyIndex?.day : undefined;
+  const grouped = useMemo(() => coverageIndex(eventList ? matchingReports : [],profile,editionDay),
+    [eventList,matchingReports,profile,editionDay]);
   const allGroups = useMemo(() => coverageIndex(detail ? events : [],profile),[detail,events,profile]);
   const baseFeed = eventList ? groupStories(matchingReports,grouped,profile,
-    scope === "updates" || scope === "all" && refinements.unread, edition?.live === true) : matchingReports;
+    scope === "updates" || scope === "all" && refinements.unread, edition?.live === true,
+    dailyView && dailyIndex ? new Set(dailyIndex.items.map(item=>item.lead)) : undefined) : matchingReports;
   const editionRows = grouping && !sorted && !profile.chronological && baseFeed.some(s=>s.insight)
     ? !edition?.live ? {rows:baseFeed, count:Math.min(3,baseFeed.length)} : todayRows(baseFeed,grouped,true) : undefined;
   const feed=useMemo(()=>{
@@ -467,9 +476,7 @@ function App({ access }: { access: Access }) {
   }
   // Saved feed ordering applies to All stories. A returning reader still
   // gets the server's edition on Today, even with newest-first enabled.
-  const dailyIndex = edition?.editorial?.items.length ? edition.editorial : undefined;
-  const frontPage = !!edition?.live && grouping && (!!dailyIndex || !!editionRows) && !allStories && country === "all" &&
-    !multiOnly && !refinementCount(refinements) && feed.length > 0;
+  const frontPage = dailyView && (!!dailyIndex || !!editionRows) && feed.length > 0;
   const followingPage = !!dailyIndex && scope==="following" && !detail;
   const story = detail
     ? linkedStory(events,selected)
@@ -530,6 +537,8 @@ function App({ access }: { access: Access }) {
   const live = !!edition?.live;
   const needsToken = !!edition?.route && !edition.managed;
   const noAI = live && !edition?.route;
+  const focused = !!(dailyIndex && detail && (frontPage || scope==="explore" || scope==="following") && !readingFurther);
+  const tab = selectedTab ?? (focused ? "sources" : "compare");
   const thread = story ? timeline(events, story) : [];
   const refs = story
     ? [
@@ -583,7 +592,7 @@ function App({ access }: { access: Access }) {
   const lead = story && leadSource(story);
   const activeGroup = story?.episode ? allGroups.get(story.episode.key) : undefined;
   const previewGroup = !detail && story?.episode ? grouped.get(story.episode.key) : undefined;
-  const summary = story?.insight?.edition?.detail || (story && story.summary_kind !== "related" && story.summary?.trim() !== story.title.trim() ? story.summary?.trim() : "");
+  const summary = story?.insight?.edition?.detail || (story && story.summary_kind !== "related" && story.summary_kind !== "metadata" && story.summary?.trim() !== story.title.trim() ? story.summary?.trim() : "");
   const extract = live && lead && (lang !== "it" || lead.lang === lang) && !lead.social && lead.text?.trim() !== lead.title.trim() ? lead.text?.trim() : "";
   const singleReport = live && story?.sources.length === 1 && !story.claims.length;
   function storyPassage(text: string) {
@@ -639,8 +648,19 @@ function App({ access }: { access: Access }) {
       s.episode && grouped.get(s.episode.key)?.members.some(sensitive));
     const links=dailyIndex.connections.filter(edge=>[edge.from,edge.to].every(id=>
       selectedRows.some(s=>s.id===id && eligible(s))));
-    return pairLeads(selectedRows,{...dailyIndex,connections:links},s=>!profile.paused && cardState(s)==="read");
-  },[selectedRows,frontPage,dailyIndex,profile,grouped]);
+    const paired = pairLeads(selectedRows,{...dailyIndex,connections:links},s=>!profile.paused && cardState(s)==="read");
+    // Related reading may sit outside the five. Require both endpoints to be
+    // visible in Explore and never add the extra story to edition progress.
+    const extraIds = new Set(dailyIndex.items.flatMap(item=>item.related ? [item.related.to] : []));
+    const related = new Map<string,{key:string;topic:string}>();
+    if (extraIds.size) {
+      const visible = filtered.filter(s=>extraIds.has(s.id) || selectedRows.includes(s)).filter(eligible);
+      for (const path of editionPaths(visible,dailyIndex)) {
+        if (extraIds.has(path.b.id) && !paired.pairs.has(path.a.id)) related.set(path.a.id,path);
+      }
+    }
+    return {...paired,related};
+  },[selectedRows,frontPage,dailyIndex,profile,grouped,filtered]);
   const cards = linkedRows?.ordered ?? selectedRows;
   const finishedCount = frontPage ? cards.filter(item => cardState(item) === "read").length : 0;
   const visibleEvents = useMemo(()=> profile.soften ? events.filter(s=>!sensitive(s)) : events, [profile.soften,events]);
@@ -684,7 +704,7 @@ function App({ access }: { access: Access }) {
     readingSnapshot.current = {key:visit, rows:activeGroup?.members ??
       (!live && story ? events.filter(s=>story.timeline.includes(s.id)) : [])};
   useProgress(detail && !missing && !profile.paused ? story : undefined,
-    !!(quiet || readingSnapshot.current.undone || busy || panel || settings || manage || citation || tab!=="compare" || moreStory), (item,pos)=>{
+    !!(quiet || readingSnapshot.current.undone || busy || panel || settings || manage || citation || (selectedTab && selectedTab!=="compare") || moreStory), (item,pos)=>{
       const turns = conversations.get(JSON.stringify([item.id,item.version]));
       const turn = turns?.at(-1);
       if (pos?.article && turn) remembered.current.set(turn,pos.at);
@@ -709,7 +729,7 @@ function App({ access }: { access: Access }) {
     setMoreStory("");
     setSequence([]);
     select("");
-    setTab("compare");
+    setTab(undefined);
     cite("");
     markCopied("");
   }
@@ -797,13 +817,14 @@ function App({ access }: { access: Access }) {
   }
   useEffect(() => {
     function back() {
+      if (restoreCitation()) return;
       startQuiet(current => current?.cover ? current : undefined);
       setSelectedClaim(undefined);
       setMoreStory("");
       select(linkId());
       const state = history.state;
       const view = state?.view;
-      setTab(view === "history" || view === "sources" ? view : "compare");
+      setTab(view === "history" || view === "sources" || view === "compare" ? view : undefined);
       cite(state?.citation ?? "");
       setAnchor(state?.anchor ?? "");
       markCopied("");
@@ -811,17 +832,36 @@ function App({ access }: { access: Access }) {
       setPrevious(restored ? lastRead(profile, restored) : undefined);
       setPanel(state?.tools ? "more" : null);
       if (linkId()) {
-        focusArticle();
+        if (!state?.fromBackground) focusArticle();
         if(Number.isFinite(state?.scrollY)) requestAnimationFrame(()=>requestAnimationFrame(()=>{
           if(history.state?.scrollY!==state.scrollY)return;
           if(pane.current) pane.current.scrollTop=state.scrollPane??0;
           window.scrollTo({top:state.scrollY,behavior:"instant"});
+          if (state.fromBackground) {
+            const origin = document.getElementById("background-story") ?? document.getElementById("story-title");
+            origin?.focus({preventScroll:true});
+          }
         }));
         if (state?.citation) requestAnimationFrame(showEvidence);
-        else if (view === "history" || view === "sources") requestAnimationFrame(() => {
+        else if (state?.sourcesOpen && (view === "history" || view === "sources")) requestAnimationFrame(() => {
           const drawer = pane.current?.querySelector<HTMLDetailsElement>(".sources-drawer");
           if (drawer) drawer.open = true;
         });
+      } else if (scope==="explore" && coverLink.current && state?.editionOrigin===coverLink.current.key) {
+        const {id,top} = coverLink.current;
+        switchScope("all");
+        requestAnimationFrame(()=>{
+          const lead = document.querySelector<HTMLElement>('.folio-headline[data-story="'+CSS.escape(id)+'"]');
+          const origin = lead?.closest(".folio-entry")?.querySelector<HTMLElement>(".folio-joint") ?? lead;
+          window.scrollTo({top,behavior:"instant"});
+          origin?.focus({preventScroll:true});
+          if (origin && (origin.getBoundingClientRect().top<0 || origin.getBoundingClientRect().bottom>innerHeight-72))
+            origin.scrollIntoView({block:"center"});
+        });
+      } else if (coverLink.current && state?.editionPath===coverLink.current.key && scope!=="explore") {
+        setMapSelection({edge:coverLink.current.edge});
+        switchScope("explore");
+        focusRegion("collection-title");
       } else if (!readingFurther) {
         rerank();
         focusCard();
@@ -829,7 +869,7 @@ function App({ access }: { access: Access }) {
     }
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
-  }, [profile.read, events, readingFurther]);
+  }, [profile.read, events, readingFurther, scope]);
   const loadSequence = useRef(0);
   // "current" turns false once a newer edition was asked for. A late result
   // belongs to the old one, which can be in another language.
@@ -955,7 +995,7 @@ function App({ access }: { access: Access }) {
     if (document.hidden || busy || edition && Date.now() - loadStarted.current < 5000) return;
     overdue.current = edition ? !!checked && Date.now() - checked.getTime() > staleAfter
       : !!error && event?.type === "online";
-    if (!overdue.current || detail || panel || settings || manage ||
+    if (!overdue.current || detail || coverTools || panel || settings || manage ||
         document.querySelector("dialog[open], [aria-modal=true]") ||
         // New stories would cut off the briefing that is being read aloud.
         window.speechSynthesis?.speaking) return;
@@ -976,8 +1016,8 @@ function App({ access }: { access: Access }) {
   // The reader came back with something open. Refresh once that is closed.
   useEffect(() => {
     if (overdue.current) revisit.current();
-  }, [detail, panel, settings, manage, busy, quiet]);
-  function choose(id: string, question?: string) {
+  }, [detail, coverTools, panel, settings, manage, busy, quiet]);
+  function choose(id: string, question?: string, fromBackground = false) {
     const item = events.find((e) => e.id === id);
     if (!item) return;
     if (detail && item.id === story?.id) {
@@ -992,7 +1032,7 @@ function App({ access }: { access: Access }) {
         ? [id,...cards.filter(row=>row.id!==id && cardState(row)!=="read").map(row=>row.id)] : order);
     }
     setPanel(null);
-    setDeeper("");
+    setCoverTools(false);
     setCompleted(false);
     setMoreStory("");
     setPrevious(lastRead(profile, item));
@@ -1001,17 +1041,19 @@ function App({ access }: { access: Access }) {
     if (linkId() !== id) {
       const depth = detail ? history.state?.listDepth : 0;
       history.replaceState(
-        { ...history.state, scrollY:window.scrollY, scrollPane:pane.current?.scrollTop, tools: !detail && panel === "more", view: tab, citation, anchor: anchor.startsWith("claim-ref-") ? anchor : "" },
+        { ...history.state, scrollY:window.scrollY, scrollPane:pane.current?.scrollTop,
+          fromBackground, sourcesOpen:!!pane.current?.querySelector(".sources-drawer[open]"),
+          tools: !detail && panel === "more", view: tab, citation, anchor: anchor.startsWith("claim-ref-") ? anchor : "" },
         "",
       );
       history.pushState(
-        { listDepth: depth == null ? undefined : depth + 1 },
+        { listDepth: depth == null ? undefined : depth + 1, returnToReading: fromBackground },
         "",
         "/?story=" + encodeURIComponent(id),
       );
     }
     select(id);
-    setTab("compare");
+    setTab(undefined);
     cite("");
     if (!busy) setError(undefined);
     setPrepared(undefined);
@@ -1164,7 +1206,7 @@ function App({ access }: { access: Access }) {
     </div>
   );
   const inEdition = !!(dailyIndex && frontPage);
-  const readingNavigation = detail && !readingFurther && <div className="story-footer">
+  const readingNavigation = detail && !readingFurther && !graph?.path && <div className="story-footer">
     <button className="back-top" aria-label={ux("top")} title={ux("top")}
       onClick={() => focusRegion("story-title")}><ArrowUp size={18}/></button>
     {position >= 0 && order.length > 1 && !inEdition && <>
@@ -1195,10 +1237,16 @@ function App({ access }: { access: Access }) {
   </div>;
   const done = cover && !profile.paused && cards.length===finishedCount;
   const bookNav = !!(cover || dailyIndex && !detail && (scope==="explore" || scope==="following"));
-  const showMenu = bookNav && !!(coverTools || panel);
-  const focused = !!(dailyIndex && detail && (frontPage || scope==="explore" || scope==="following") && !readingFurther);
-  const [deeper, setDeeper] = useState("");
-  const shortStory = focused && story && deeper!==story.id && !story.claims.length && !busy;
+  const showMenu = bookNav && panel === "more";
+  function openPanel(value: keyof typeof panels) {
+    setCoverTools(false);
+    setPanel(value);
+    requestAnimationFrame(()=>{
+      if (value==="search") queryInput.current?.focus();
+      else document.getElementById(panels[value])?.querySelector<HTMLElement>("button:not([disabled])")?.focus();
+      window.scrollTo(0,0);
+    });
+  }
   const CollectionHeading = detail ? "h2" : "h1";
   const alert = prepared ? (
     <div className="notice" role="status">
@@ -1251,6 +1299,333 @@ function App({ access }: { access: Access }) {
       post={post} lang={lang} api={api} t={t} available={!!edition?.route} exhausted={!!budget && budget.spent>=budget.limit}
       allowed={allowed} busy={busy} run={action => void run(action)} token={needsToken ? token : ""}
       onBudget={budget=>setEdition(old=>old && {...old,budget})}/>;
+  // Keep the original reading action, source selection, price and consent together.
+  // Other reporting is available for inspection only. Keep the claim
+  // references and the sources eligible for synthesis scoped to the lead.
+  const background = focused && story ? singleBackground(story, visibleEvents) : undefined;
+  const reporting = focused && story ? eventReports(story,visibleEvents,dailyIndex) : [];
+  const sourceCount = new Set([...(story?.sources ?? []), ...reporting].map(s=>s.id)).size;
+  const readStatus = story && detail && (
+    <div className="read-state">
+      <span role="status"><CardStatus story={story} profile={profile} lang={lang} state={readingState(profile, story)} reader/></span>
+      {!profile.paused && readingState(profile,story)==="read" &&
+        <button className="undo-read" onClick={()=>{
+          readingSnapshot.current.undone=true;
+          focusRegion("story-title");
+          const ids=[story,...readingSnapshot.current.rows].flatMap(storyIds);
+          patch(p=>{
+            const read={...p.read};
+            for (const id of ids) if (read[id]?.at===profile.read[id]?.at) delete read[id];
+            return {read};
+          });
+        }}>{deskCopy[lang].unread}</button>}
+    </div>
+  );
+  const quietTools = story && detail && !(profile.soften && activeGroup?.members.some(sensitive)) && (
+    <div className="quiet-tools">
+      {!readingFurther && <button onClick={()=>startQuiet({key:quietKey,plan:readingPlan([story],allGroups,profile,true)})}>
+        <BookOpen size={18} aria-hidden="true"/>{ux("quiet")}
+      </button>}
+      <Questions key={story.id} {...questionProps} story={story}/>
+    </div>
+  );
+  const developmentGraph = background ? (
+    <div className="previous-development">
+      <div>
+        <span>{t("backstory")}</span>
+        <time>{reportingDate(background, lang)}</time>
+        {background.sources[0].outlet}
+      </div>
+      <button id="background-story" lang={background.display_lang || background.sources[0].lang}
+        onClick={() => choose(background.id, undefined, true)}>{background.title}</button>
+    </div>
+  ) : story && (detail || (live && previewGroup)) && (
+    <EventGraph stepsOnly={focused} key={JSON.stringify([detail,story.id,profile.clearAt,profile.paused,profile.retention])}
+      group={profile.soften && activeGroup?.members.some(sensitive) ? undefined : activeGroup}
+      story={story} events={visibleEvents} lang={lang} open={choose}/>
+  );
+  const readingAction = edition && story && !subduedPreview ? (
+    <Discovery
+      key={JSON.stringify([story.id, story.version, sessionKey])}
+      api={api} lang={lang} t={t} token={needsToken ? token : ""}
+      managed={live && edition.managed} available={!!edition.route} exhausted={live && !!budget && budget.spent>=budget.limit}
+      allowed={allowed} busy={busy} run={(action, at) => void run(action, { story, at })}
+      pending={!!running?.at && running.id === story.id}
+      failure={failedAt && { at: failedAt, notice: failure }}
+      onBudget={budget => setEdition(old => old && { ...old, budget })}
+      fallback={live ? story.id : undefined} privateOnly={!!localOnly}
+      primary={{ event: story, eventSourcesListed: focused, sources: refs, jump, conversations, drafts,
+        sourceSlot: focused && sourceHost && sourceCount ? {
+          host: sourceHost, label: t("sources")+" · "+sourceCount,
+        } : undefined,
+        restore:detail&&account&&!profile.paused&&profile.retention!==0?(unfinished(profile,story)??true):undefined,
+        learnKey: profile.paused ? undefined : styleKey(account?.id),
+        onClearAnswer: () => {
+          if (anchor.startsWith("answer-ref-")) {
+            setSelectedClaim(undefined);
+            setAnchor("");
+          }
+        }
+      }}
+    >
+      {prior.has(story.id) && (
+        <EvidenceChange
+          story={story}
+          old={prior.get(story.id)!}
+          lang={lang}
+        />
+      )}
+      <div className="tabs" onKeyDown={moveFocus} role="group" aria-label={t("readerView")}>
+        {Object.entries(tabs).filter(([id]) =>
+          (id !== "compare" || !singleReport) &&
+          (id !== "history" || story.history_gap || (!background && thread.length > 1) || tab === "history")).map(([id, Icon]) => (
+          <button
+            key={id}
+            aria-pressed={id === tab}
+            aria-controls="story-panel"
+            onClick={() => {
+              if (id === tab) {
+                if (!focused && singleReport && !citation) setTab("compare");
+                return;
+              }
+              engage(story, 0.2);
+              setTab(id as typeof tab);
+              cite("");
+            }}
+          >
+            <Icon size={17} />
+            {t(id as typeof tab)}
+            {id === "sources" && <b>{sourceCount}</b>}
+          </button>
+        ))}
+      </div>
+      <div
+        id="story-panel"
+        hidden={singleReport && tab === "compare"}
+        role="region"
+        aria-labelledby="panel-title"
+      >
+        <h2 className="visually-hidden" id="panel-title">
+          {t(tab)}
+        </h2>
+        {singleReport && tab === "sources" && <Signal story={story} lang={lang} detail/>}
+        {tab === "compare" && !singleReport && (
+          <>
+            {live && <Signal story={story} lang={lang} detail/>}
+
+
+            {live &&
+              textSource &&
+              story.sources[0].format === "video" && (
+                <button
+                  className="prep"
+                  onClick={() => jump(textSource.id)}
+                >
+                  {t("textFirst")} →
+                </button>
+              )}
+            {story.claims.length > 0 && originCount(story) > 1 && (
+              <EvidenceMap
+                story={story}
+                lang={lang}
+                sources={refs}
+                jump={jump}
+              />
+            )}
+            <Headlines
+              key={story.id}
+              story={story}
+              jump={jump}
+              t={t}
+            />
+            <EvidenceLens
+              key={"figures-" + story.id}
+              story={story}
+              lang={lang}
+              jump={jump}
+            />
+          </>
+        )}
+        {tab === "compare" &&
+          !localOnly && (!live || story.claims.length>0 || originCount({sources:modelSources(story)})>=2) &&
+          (story.claims.length ? (
+            <>
+              <div className="meta">
+                <span>{edition.route ?? t("trial")}</span>
+                <span>
+                  {originCount(story) === 0
+                    ? t("institutionsOnly")
+                    : originCount(story) === 1
+                      ? t("oneOrigin")
+                      : originCount(story) + " " + t("origins")}{" "}
+                  <i />{" "}
+                  {[...new Set(story.sources.map((s) => s.lang))]
+                    .join(" · ")
+                    .toUpperCase()}
+                </span>
+              </div>
+              {live && <small>{t("aiNote")}</small>}
+              <Claims
+                group="claim-ref"
+                lang={lang}
+                claims={story.claims}
+                sources={refs}
+                t={t}
+                jump={jump}
+              />
+            </>
+          ) : (
+            <section>
+              <p>
+                {t(
+                  unsupported === JSON.stringify([story.id,story.version])
+                    ? "unsupported"
+                    : noAI
+                      ? "noAi"
+                      : live && !story.sources.some((s) => s.text)
+                        ? "headlineOnly"
+                        : "unavailable",
+                )}
+              </p>
+              {!noAI && (
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => generate(story)}
+                >
+                  <Sparkles size={16} />
+                  {busy ? t("loading") : t("generate")}
+                </button>
+              )}
+            </section>
+          ))}
+
+        {tab==="sources" && citation && lastReport.current?.story===story.id &&
+          <button className="prep citation-return" onClick={()=>{
+            const saved=lastReport.current;
+            if(!saved)return;
+            cite("");
+            lastReport.current=undefined;
+            requestAnimationFrame(()=>{
+              if(pane.current)pane.current.scrollTop=saved.pane;
+              window.scrollTo({top:saved.scroll,behavior:"instant"});
+              (saved.target?.isConnected?saved.target:document.querySelector<HTMLElement>(".report-tools summary"))?.focus({preventScroll:true});
+            });
+          }}>← {({en:"Back to reports",it:"Torna alle fonti",fr:"Retour aux sources",es:"Volver a las fuentes",de:"Zurück zu den Quellen"})[lang]}</button>}
+        {tab === "sources" && citation && anchor && (
+          <button
+            className="prep citation-return"
+            onClick={() => returnToClaim(anchor)}
+          >
+            ← {t("returnClaim")}
+          </button>
+        )}
+        {tab === "sources" && story.sources.some(s=>s.local_only) &&
+          <small>{readerCopy(lang)("privatePapers")}</small>}
+        {tab === "sources" && live && (
+          <ReferenceDirectory story={story} lang={lang} />
+        )}
+        {tab === "sources" && (
+          <ReportList key={story.id} reporting={reporting} used={story.claims.flatMap(c=>c.sources)} refs={refs} count={story.sources.length} citation={citation} lang={lang}>
+            {(s, i) => (
+              <Evidence
+                key={s.id}
+                s={s}
+                lang={lang}
+                index={i}
+                numbered={!focused || citedBy.has(s.id) || s.id === citation}
+                compact={s.id !== citation && !s.social}
+                active={s.id === citation}
+                opened={opened.has(s.id)}
+                selected={
+                  s.id === citation &&
+                  selectedClaim?.story === story &&
+                  selectedClaim.anchor === anchor
+                    ? selectedClaim.claim
+                    : undefined
+                }
+                cited={citedBy.get(s.id)}
+                returnTo={returnToClaim}
+                onVisit={() => original(story)}
+              />
+            )}
+          </ReportList>
+        )}
+        {tab === "sources" && live && (
+          <Newspapers
+            key={story.id + lang + story.title}
+            lang={lang}
+            title={story.title}
+          />
+        )}
+        {tab==="history"&&story.series_id&&<details>
+          <summary>{{it:"Stessa serie statistica",es:"Misma serie estadística",fr:"Même série statistique",en:"Same statistical series",de:"Gleiche statistische Reihe"}[lang]}</summary>
+          {events.filter(s=>s.id!==story.id&&s.series_id===story.series_id).sort((a,b)=>published(b)-published(a)).map(e=>
+            <button className="event" key={e.id} onClick={()=>choose(e.id)}>{reportingDate(e, lang)} · {e.title}</button>)}
+        </details>}
+        {tab==="history" && (story.history_gap || thread.length<story.timeline.length+1) && <p role="status">{{
+          en:"History is incomplete. Some linked reports are unavailable.",
+          it:"Cronologia incompleta. Alcune notizie collegate non sono disponibili.",
+          es:"Historial incompleto. Faltan algunas noticias vinculadas.",
+          fr:"Historique incomplet. Certains articles liés sont indisponibles.",
+          de:"Unvollständiger Verlauf. Einige verknüpfte Meldungen fehlen."
+        }[lang]}</p>}
+        {tab==="history" && !!story.more_history?.length &&
+          <details><summary>{({en:"More related stories",it:"Altre notizie correlate",es:"Más noticias relacionadas",de:"Weitere Meldungen",fr:"Autres articles liés"})[lang]}</summary>
+            {events.filter(e=>story.more_history?.includes(e.id)).map(e=>
+              <button key={e.id} className="event" onClick={()=>choose(e.id)}>{e.title}</button>)}
+          </details>}
+        {tab === "history" &&
+          (thread.length > 1 ? (
+            <ol className="reader-list" role="list">
+              {thread.map((e) => (
+                <li key={e.id}>
+                  <button
+                    className="event"
+                    key={e.id}
+                    aria-current={
+                      e.id === story.id ? "step" : undefined
+                    }
+                    disabled={e.id === story.id}
+                    onClick={() => choose(e.id)}
+                  >
+                    <time>
+                      <b>
+                        {t(
+                          e.id === story.id
+                            ? "here"
+                            : e.date === story.date
+                              ? "sameDay"
+                              : e.date < story.date
+                                ? "previousStory"
+                                : "nextStory",
+                        )}
+                      </b>
+                      {reportingDate(e, lang)}
+                      {elapsedUpdates(story,e,lang) && <> · Δ {elapsedUpdates(story,e,lang)}</>}
+                    </time>
+                    <strong>
+                      {linkLabel(story, e.id, lang) && (
+                        <small>
+                          {linkLabel(story, e.id, lang)} ·{" "}
+                        </small>
+                      )}
+                      <span lang={live ? e.sources[0]?.lang : lang}>
+                        {e.title}
+                      </span>
+                      {coveredBy(profile,story)===e.id&&<small>{{en:"Reading this update covered the earlier story",it:"Questa lettura copre la notizia precedente",es:"Esta lectura cubre la noticia anterior",fr:"Cette lecture couvre le sujet précédent",de:"Diese Meldung deckt den früheren Bericht ab"}[lang]}</small>}
+                      <Evolution story={e} lang={lang} />
+                    </strong>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <section>{t("empty")}</section>
+          ))}
+      </div>
+    </Discovery>
+  ) : null;
   return (
     <>
       {session && <QuietReader events={visibleEvents} plan={session.plan} lang={lang} suspended={readingFurther}
@@ -1285,7 +1660,7 @@ function App({ access }: { access: Access }) {
         )}
         {copied === "search" && <span key={copySequence}>{studio[lang].copied}</span>}
       </div>
-      <header hidden={focused} className={bookNav?"folio-mast":undefined} data-menu={!!showMenu}>
+      <header hidden={focused} className={bookNav?"folio-mast":undefined}>
         <div className="bar wrap">
           <a className="brand" href="/" onClick={(event) => {
             if (!edition || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -1345,14 +1720,50 @@ function App({ access }: { access: Access }) {
           </div>
         </div>
       </header>
-      <main id="reading" className={bookNav?"wrap folio-cover":focused?"wrap folio-detail":"wrap"} data-menu={!!showMenu} tabIndex={-1}>
-        {bookNav && <FolioNav active={scope} lang={lang} tools={!!showMenu}
-          more={()=>{
-            setPanel(null);
-            setCoverTools(!showMenu);
-            window.scrollTo(0,0);
-          }}
+      <main id="reading" className={bookNav?"wrap folio-cover":focused?"wrap folio-detail":"wrap"} data-panel={panel || undefined} tabIndex={-1}>
+        {bookNav && coverTools && <FolioMenu lang={lang} close={()=>setCoverTools(false)}>
+          <div className="menu-list menu-shortcuts">
+            <button onClick={()=>openPanel("search")}><Search/>{t("search")}</button>
+            {areas.filter(s=>s==="saved" || s==="updates" || s==="recent").map(s=>{
+              const Icon = s==="saved"?Bookmark:s==="recent"?History:Bell;
+              return <button key={s} onClick={()=>{switchScope(s); window.scrollTo(0,0);}}>
+                <Icon/>{t(s)}{s==="updates" && updates>0 && <small>{updates}</small>}
+              </button>;
+            })}
+          </div>
+          <div className="menu-list">
+            {cover && plan && <button onClick={()=>{
+              setCoverTools(false);
+              startQuiet({key:quietKey,plan,cover:true});
+            }}><BookOpen/>{ux("readEdition")}</button>}
+            {areas.filter(s=>s==="briefing" || s==="discover").map(s=>
+              <button key={s} onClick={()=>{switchScope(s); window.scrollTo(0,0);}}>
+                {s==="briefing"?<Newspaper/>:<Sparkles/>}{t(s)}
+              </button>)}
+          </div>
+          <div className="menu-list">
+            <button onClick={()=>openPanel("filters")}><ListFilter/>{ux("refine")}</button>
+            <button onClick={()=>openPanel("more")}><SlidersHorizontal/>{ux("tools")}</button>
+            <button disabled={busy || !budget} onClick={()=>{setCoverTools(false);showSettings(true);}}>
+              <SettingsIcon/>{settingsText(lang)("title")}</button>
+            <label><Globe2/>{t("language")}
+              <select value={lang} disabled={busy} onChange={e=>{
+                setCoverTools(false);
+                setLang(e.target.value as Language);
+              }}>
+                {Object.entries(languages).map(([id,name])=><option key={id} value={id}>{name}</option>)}
+              </select>
+            </label>
+          </div>
+        </FolioMenu>}
+        {bookNav && <FolioNav active={scope} lang={lang} tools={coverTools}
+          more={()=>setCoverTools(true)}
           go={where=>{
+            if (where==="all" && scope==="explore" && coverLink.current &&
+                history.state?.editionPath===coverLink.current.key) {
+              history.back();
+              return;
+            }
             if(where==="explore") setMapSelection({});
             switchScope(where);
             window.scrollTo(0,0);
@@ -1392,6 +1803,10 @@ function App({ access }: { access: Access }) {
         )}
         {edition && (
           <div className="filter" hidden={focused && !panel}>
+            {bookNav && panel && <button className="close-edition-panel" aria-label={t("close")} onClick={()=>{
+              setPanel(null);
+              document.querySelector<HTMLElement>(".folio-nav [aria-haspopup]")?.focus();
+            }}><X size={19}/></button>}
             <nav className="destinations" aria-label={t("collections")} onKeyDown={moveFocus}>
               {primaryScopes.filter(s => areas.includes(s)).map(s =>
                 <button key={s} data-section={bookNav ? undefined : s} aria-current={s === scope ? "page" : undefined}
@@ -1688,7 +2103,7 @@ function App({ access }: { access: Access }) {
               change={next => { setLimit(40); setMapSelection(next); }}
               watch={profile.watch} update={watch=>patch({watch,watchRules:cleanWatches(watch,profile.watchRules)})}
               open={choose} limit={limit} more={()=>setLimit(n=>n+40)}/>
-            {emptyResults}
+            {graph.topic!==editionTopic && emptyResults}
           </>
         ) : daily && !detail ? (
           <>
@@ -1739,8 +2154,6 @@ function App({ access }: { access: Access }) {
                 </div>}
               </div>}
               {plan && (!cover || showMenu) && <Questions {...questionProps} openStory={choose}/>}
-              {cover && showMenu && plan && <QuietEntry cover lang={lang} plan={plan}
-                start={()=>startQuiet({key:quietKey,plan,cover:true})}/>}
               {scope === "updates" && feed.length > 0 && (
                 <div className="brief-note">
                   <small>
@@ -1802,15 +2215,19 @@ function App({ access }: { access: Access }) {
                   const compactRead = frontPage && !profile.paused && state==="read";
                   const update = frontPage && !hideHeadline && state!=="resume" && !compactRead
                     ? catchUp(headline,visibleEvents,profile,lang) : undefined;
-                  if(cover || followingPage) return <FolioStory key={e.id} story={e} index={index} lang={lang}
-                    members={group?.members} events={visibleEvents} hidden={!evidence}
+                  if(cover || followingPage) return <FolioStory edition={dailyIndex} key={e.id} story={e} index={index} lang={lang}
+                    events={visibleEvents} hidden={!evidence}
                     open={()=>choose(e.id)} read={compactRead} change={update} secondary={followingPage}
                     status={state==="updated"?ux("updated"):state==="resume"?ux("resume"):undefined}
-                    link={linkedRows?.pairs.get(e.id)}
-                    map={topic=>{
-                      const paths=topicIndex(visibleEvents,undefined,dailyIndex).paths;
-                      setMapSelection({from:topic,page:Math.max(0,Math.floor([...paths.keys()].indexOf(topic)/4))});
+                    link={linkedRows?.pairs.get(e.id)} related={linkedRows?.related.get(e.id)}
+                    map={edge=>{
+                      const key = Date.now();
+                      coverLink.current = {key,edge,id:e.id,top:window.scrollY};
+                      history.replaceState({...history.state,editionOrigin:key},"");
+                      history.pushState({editionPath:key},"");
+                      setMapSelection({edge});
                       switchScope("explore");
+                      focusRegion("collection-title");
                       window.scrollTo(0,0);
                     }}/>;
                   const showSummary = !update && (!live || !grouping || (index === 0 && state !== "read") || state === "updated");
@@ -1930,10 +2347,10 @@ function App({ access }: { access: Access }) {
             )}
             {story && !subduedPreview && (
               <article ref={pane} aria-labelledby="story-title">
-                {detail && <ReadingBar lang={lang} key={story.id} label={readingFurther ? ux("quietBack") : focused && position>=0 ? t(scope==="all"?"today":scope) : t("back")} position={readingFurther ? -1 : position} total={order.length}
+                {detail && <ReadingBar lang={lang} key={story.id} label={readingFurther || history.state?.returnToReading ? ux("quietBack") : focused && position>=0 ? t(scope==="all"?"today":scope) : t("back")} position={readingFurther ? -1 : position} total={order.length}
                   back={() => {
                     const depth = history.state?.listDepth;
-                    if (focused && position<0 && depth>1) history.back();
+                    if (history.state?.returnToReading || (focused && position<0 && depth>1)) history.back();
                     else if (depth && returnAnchor.current) history.go(-depth);
                     else {
                       clear();
@@ -1962,20 +2379,7 @@ function App({ access }: { access: Access }) {
                 >
                   {editionHeadline(story)}
                 </h1>
-                {detail && !shortStory && <div className="read-state">
-                  <span role="status"><CardStatus story={story} profile={profile} lang={lang} state={readingState(profile, story)} reader/></span>
-                  {!profile.paused && readingState(profile,story)==="read" &&
-                    <button className="undo-read" onClick={()=>{
-                      readingSnapshot.current.undone=true;
-                      focusRegion("story-title");
-                      const ids=[story,...readingSnapshot.current.rows].flatMap(storyIds);
-                      patch(p=>{
-                        const read={...p.read};
-                        for (const id of ids) if (read[id]?.at===profile.read[id]?.at) delete read[id];
-                        return {read};
-                      });
-                    }}>{deskCopy[lang].unread}</button>}
-                </div>}
+                {!focused && readStatus}
                 {live && (
                   <small className="byline">
                     {originalUrl ? (
@@ -1986,8 +2390,9 @@ function App({ access }: { access: Access }) {
                     ) : lead?.outlet} ·{" "}
                     {lead?.lang.toUpperCase()}{" "}
                     {lead?.primary && " · " + t("institution")}
-                    {singleReport ? <> · <Signal story={story} lang={lang}/></>
-                      : originCount(story) === 1 ? " · " + t("oneOrigin") : ""}
+                    {/* A lead-only signal can misdescribe a grouped event. Keep it in the source detail. */}
+                    {sourceCount === story.sources.length && (singleReport ? <> · <Signal story={story} lang={lang}/></>
+                      : originCount(story) === 1 ? " · " + t("oneOrigin") : "")}
                   </small>
                 )}
                 {live &&
@@ -2013,10 +2418,10 @@ function App({ access }: { access: Access }) {
                 )}
                 {focused && story.insight && !showBrief ? <div className="folio-info">
                   <Verification shield check={story.insight.check} events={visibleEvents}
-                    sources={(activeGroup?.members??[story]).flatMap(row=>row.sources)}
+                    sources={story.sources}
                     lang={lang} headline={story.insight.check.fact===story.title ? story.title : editionHeadline(story)}
                     scoped={!!story.insight.edition?.detail}/>
-                  <span>{ux("articles")} · {story.sources.filter(s=>!s.social&&!s.local_only&&!s.context_only).length}</span>
+                  <div className="folio-references" ref={setSourceHost}/>
                 </div> : (detail || showBrief) && <InsightLine events={visibleEvents} shownText={showBrief ? undefined : preview(summary || extract || "")} story={story} members={activeGroup?.members ?? previewMembers} lang={lang} profile={profile} detail/>}
                 {detail && !(profile.soften && activeGroup?.members.some(sensitive)) &&
                   <PreviousDevelopment story={story} group={activeGroup} events={visibleEvents} lang={lang} open={choose}/>}
@@ -2024,12 +2429,11 @@ function App({ access }: { access: Access }) {
                   <ReturnNews key={JSON.stringify([story.id,story.version,lang])} ask={edition.route&&!localOnly?{api,allowed,busy,run:action=>void run(action,{story}),token:needsToken?token:"",
                   onBudget:budget=>setEdition(old=>old&&{...old,budget})}:undefined} story={story} earlier={earlier} lang={lang} jump={jump}/>}
                 {!live && <Artwork id={story.id} />}
+                {focused && readingAction}
+                {focused && developmentGraph}
                 {focused && <TopicLinks edition={edition.editorial} story={story} events={visibleEvents} open={choose}
                   skip={frontPage ? followingStory?.id : undefined}/>}
                 {focused && frontPage && readingNavigation}
-                {focused && !story.claims.length && <button className="folio-deeper" aria-expanded={!shortStory}
-                  onClick={()=>setDeeper(shortStory ? story.id : "")}>{ux("deeper")} {shortStory?"＋":"−"}</button>}
-                <div hidden={!!shortStory} className="folio-secondary">
                 <div className="story-actions">
                 {!detail && live && <button className="open-story" onClick={() => choose(story.id)}>
                   {ux("openStory")} <ArrowRight size={18} aria-hidden="true"/>
@@ -2061,11 +2465,13 @@ function App({ access }: { access: Access }) {
                   <button className="story-more" aria-label={ux("storyTools")} title={ux("storyTools")}
                     aria-expanded={moreStory === story.id} aria-controls="story-tools"
                     onClick={() => setMoreStory(moreStory === story.id ? "" : story.id)}>
-                    <Ellipsis size={19}/>
+                    <Ellipsis size={19}/>{focused && ux("storyTools")}
                   </button>
                 </div>
                 </div>
                 <div id="story-tools" hidden={moreStory !== story.id}>
+                  {focused && readStatus}
+                  {focused && quietTools}
                   <button
                     onClick={async () => {
                       const url =
@@ -2126,7 +2532,7 @@ function App({ access }: { access: Access }) {
                       video={story.sources[0]?.format === "video"}
                     />
                   )}
-                  {(before || after) && (
+                  {!background && (before || after) && (
                     <div className="related-stories">
                       <b>{ux("related")}</b>
                       <div className="thread-links">
@@ -2158,296 +2564,11 @@ function App({ access }: { access: Access }) {
                     </div>
                   )}
                 </div>
-                {detail && !(profile.soften && activeGroup?.members.some(sensitive)) &&
-                  <div className="quiet-tools">
-                    {!readingFurther && <button onClick={()=>startQuiet({key:quietKey,plan:readingPlan([story],allGroups,profile,true)})}>
-                      <BookOpen size={18} aria-hidden="true"/>{ux("quiet")}
-                    </button>}
-                    <Questions key={story.id} {...questionProps} story={story}/>
-                  </div>}
-                {(detail || (live && previewGroup)) &&
-                  <EventGraph key={JSON.stringify([detail,story.id,profile.clearAt,profile.paused,profile.retention])}
-                    group={profile.soften && activeGroup?.members.some(sensitive) ? undefined : activeGroup}
-                    story={story} events={visibleEvents} lang={lang} open={choose}/>}
+                {!focused && quietTools}
+                {!focused && developmentGraph}
                 {!focused && detail && <TopicLinks edition={edition.editorial} story={story} events={visibleEvents} open={choose}/>}
                 {!focused && frontPage && readingNavigation}
-                <Discovery
-                  key={JSON.stringify([story.id, story.version, sessionKey])}
-                  api={api} lang={lang} t={t} token={needsToken ? token : ""}
-                  managed={live && edition.managed} available={!!edition.route} exhausted={live && !!budget && budget.spent>=budget.limit}
-                  allowed={allowed} busy={busy} run={(action, at) => void run(action, { story, at })}
-                  pending={!!running?.at && running.id === story.id}
-                  failure={failedAt && { at: failedAt, notice: failure }}
-                  onBudget={budget => setEdition(old => old && { ...old, budget })}
-                  fallback={live ? story.id : undefined} privateOnly={!!localOnly}
-                  primary={{ event: story, sources: refs, jump, conversations, drafts,
-                    restore:detail&&account&&!profile.paused&&profile.retention!==0?(unfinished(profile,story)??true):undefined,
-                    learnKey: profile.paused ? undefined : styleKey(account?.id),
-                    onClearAnswer: () => {
-                      if (anchor.startsWith("answer-ref-")) {
-                        setSelectedClaim(undefined);
-                        setAnchor("");
-                      }
-                    }
-                  }}
-                >
-                  {prior.has(story.id) && (
-                    <EvidenceChange
-                      story={story}
-                      old={prior.get(story.id)!}
-                      lang={lang}
-                    />
-                  )}
-                  <div className="tabs" onKeyDown={moveFocus} role="group" aria-label={t("readerView")}>
-                    {Object.entries(tabs).filter(([id]) =>
-                      (id !== "compare" || !singleReport) &&
-                      (id !== "history" || story.history_gap || thread.length > 1 || tab === "history")).map(([id, Icon]) => (
-                      <button
-                        key={id}
-                        aria-pressed={id === tab}
-                        aria-controls="story-panel"
-                        onClick={() => {
-                          if (id === tab) {
-                            if (singleReport && !citation) setTab("compare");
-                            return;
-                          }
-                          engage(story, 0.2);
-                          setTab(id as typeof tab);
-                          cite("");
-                        }}
-                      >
-                        <Icon size={17} />
-                        {t(id as typeof tab)}
-                        {id === "sources" && <b>{story.sources.length}</b>}
-                      </button>
-                    ))}
-                  </div>
-                  <div
-                    id="story-panel"
-                    hidden={singleReport && tab === "compare"}
-                    role="region"
-                    aria-labelledby="panel-title"
-                  >
-                    <h2 className="visually-hidden" id="panel-title">
-                      {t(tab)}
-                    </h2>
-                    {singleReport && tab === "sources" && <Signal story={story} lang={lang} detail/>}
-                    {tab === "compare" && !singleReport && (
-                      <>
-                        {live && <Signal story={story} lang={lang} detail/>}
-
-
-                        {live &&
-                          textSource &&
-                          story.sources[0].format === "video" && (
-                            <button
-                              className="prep"
-                              onClick={() => jump(textSource.id)}
-                            >
-                              {t("textFirst")} →
-                            </button>
-                          )}
-                        {story.claims.length > 0 && originCount(story) > 1 && (
-                          <EvidenceMap
-                            story={story}
-                            lang={lang}
-                            sources={refs}
-                            jump={jump}
-                          />
-                        )}
-                        <Headlines
-                          key={story.id}
-                          story={story}
-                          jump={jump}
-                          t={t}
-                        />
-                        <EvidenceLens
-                          key={"figures-" + story.id}
-                          story={story}
-                          lang={lang}
-                          jump={jump}
-                        />
-                      </>
-                    )}
-                    {tab === "compare" &&
-                      !localOnly && (!live || story.claims.length>0 || originCount({sources:modelSources(story)})>=2) &&
-                      (story.claims.length ? (
-                        <>
-                          <div className="meta">
-                            <span>{edition.route ?? t("trial")}</span>
-                            <span>
-                              {originCount(story) === 0
-                                ? t("institutionsOnly")
-                                : originCount(story) === 1
-                                  ? t("oneOrigin")
-                                  : originCount(story) + " " + t("origins")}{" "}
-                              <i />{" "}
-                              {[...new Set(story.sources.map((s) => s.lang))]
-                                .join(" · ")
-                                .toUpperCase()}
-                            </span>
-                          </div>
-                          {live && <small>{t("aiNote")}</small>}
-                          <Claims
-                            group="claim-ref"
-                            lang={lang}
-                            claims={story.claims}
-                            sources={refs}
-                            t={t}
-                            jump={jump}
-                          />
-                        </>
-                      ) : (
-                        <section>
-                          <p>
-                            {t(
-                              unsupported === JSON.stringify([story.id,story.version])
-                                ? "unsupported"
-                                : noAI
-                                  ? "noAi"
-                                  : live && !story.sources.some((s) => s.text)
-                                    ? "headlineOnly"
-                                    : "unavailable",
-                            )}
-                          </p>
-                          {!noAI && (
-                            <button
-                              className="primary"
-                              disabled={busy}
-                              onClick={() => generate(story)}
-                            >
-                              <Sparkles size={16} />
-                              {busy ? t("loading") : t("generate")}
-                            </button>
-                          )}
-                        </section>
-                      ))}
-
-                    {tab==="sources" && citation && lastReport.current?.story===story.id &&
-                      <button className="prep citation-return" onClick={()=>{
-                        const saved=lastReport.current;
-                        if(!saved)return;
-                        cite("");
-                        lastReport.current=undefined;
-                        requestAnimationFrame(()=>{
-                          if(pane.current)pane.current.scrollTop=saved.pane;
-                          window.scrollTo({top:saved.scroll,behavior:"instant"});
-                          (saved.target?.isConnected?saved.target:document.querySelector<HTMLElement>(".report-tools summary"))?.focus({preventScroll:true});
-                        });
-                      }}>← {({en:"Back to reports",it:"Torna alle fonti",fr:"Retour aux sources",es:"Volver a las fuentes",de:"Zurück zu den Quellen"})[lang]}</button>}
-                    {tab === "sources" && citation && anchor && (
-                      <button
-                        className="prep citation-return"
-                        onClick={() => returnToClaim(anchor)}
-                      >
-                        ← {t("returnClaim")}
-                      </button>
-                    )}
-                    {tab === "sources" && story.sources.some(s=>s.local_only) &&
-                      <small>{readerCopy(lang)("privatePapers")}</small>}
-                    {tab === "sources" && live && (
-                      <ReferenceDirectory story={story} lang={lang} />
-                    )}
-                    {tab === "sources" && (
-                      <ReportList key={story.id} used={story.claims.flatMap(c=>c.sources)} refs={refs} count={story.sources.length} citation={citation} lang={lang}>
-                        {(s, i) => (
-                          <Evidence
-                            key={s.id}
-                            s={s}
-                            lang={lang}
-                            index={i}
-                            compact={s.id !== citation && !s.social}
-                            active={s.id === citation}
-                            opened={opened.has(s.id)}
-                            selected={
-                              s.id === citation &&
-                              selectedClaim?.story === story &&
-                              selectedClaim.anchor === anchor
-                                ? selectedClaim.claim
-                                : undefined
-                            }
-                            cited={citedBy.get(s.id)}
-                            returnTo={returnToClaim}
-                            onVisit={() => original(story)}
-                          />
-                        )}
-                      </ReportList>
-                    )}
-                    {tab === "sources" && live && (
-                      <Newspapers
-                        key={story.id + lang + story.title}
-                        lang={lang}
-                        title={story.title}
-                      />
-                    )}
-                    {tab==="history"&&story.series_id&&<details>
-                      <summary>{{it:"Stessa serie statistica",es:"Misma serie estadística",fr:"Même série statistique",en:"Same statistical series",de:"Gleiche statistische Reihe"}[lang]}</summary>
-                      {events.filter(s=>s.id!==story.id&&s.series_id===story.series_id).sort((a,b)=>published(b)-published(a)).map(e=>
-                        <button className="event" key={e.id} onClick={()=>choose(e.id)}>{reportingDate(e, lang)} · {e.title}</button>)}
-                    </details>}
-                    {tab==="history" && (story.history_gap || thread.length<story.timeline.length+1) && <p role="status">{{
-                      en:"History is incomplete. Some linked reports are unavailable.",
-                      it:"Cronologia incompleta. Alcune notizie collegate non sono disponibili.",
-                      es:"Historial incompleto. Faltan algunas noticias vinculadas.",
-                      fr:"Historique incomplet. Certains articles liés sont indisponibles.",
-                      de:"Unvollständiger Verlauf. Einige verknüpfte Meldungen fehlen."
-                    }[lang]}</p>}
-                    {tab==="history" && !!story.more_history?.length &&
-                      <details><summary>{({en:"More related stories",it:"Altre notizie correlate",es:"Más noticias relacionadas",de:"Weitere Meldungen",fr:"Autres articles liés"})[lang]}</summary>
-                        {events.filter(e=>story.more_history?.includes(e.id)).map(e=>
-                          <button key={e.id} className="event" onClick={()=>choose(e.id)}>{e.title}</button>)}
-                      </details>}
-                    {tab === "history" &&
-                      (thread.length > 1 ? (
-                        <ol className="reader-list" role="list">
-                          {thread.map((e) => (
-                            <li key={e.id}>
-                              <button
-                                className="event"
-                                key={e.id}
-                                aria-current={
-                                  e.id === story.id ? "step" : undefined
-                                }
-                                disabled={e.id === story.id}
-                                onClick={() => choose(e.id)}
-                              >
-                                <time>
-                                  <b>
-                                    {t(
-                                      e.id === story.id
-                                        ? "here"
-                                        : e.date === story.date
-                                          ? "sameDay"
-                                          : e.date < story.date
-                                            ? "previousStory"
-                                            : "nextStory",
-                                    )}
-                                  </b>
-                                  {reportingDate(e, lang)}
-                                  {elapsedUpdates(story,e,lang) && <> · Δ {elapsedUpdates(story,e,lang)}</>}
-                                </time>
-                                <strong>
-                                  {linkLabel(story, e.id, lang) && (
-                                    <small>
-                                      {linkLabel(story, e.id, lang)} ·{" "}
-                                    </small>
-                                  )}
-                                  <span lang={live ? e.sources[0]?.lang : lang}>
-                                    {e.title}
-                                  </span>
-                                  {coveredBy(profile,story)===e.id&&<small>{{en:"Reading this update covered the earlier story",it:"Questa lettura copre la notizia precedente",es:"Esta lectura cubre la noticia anterior",fr:"Cette lecture couvre le sujet précédent",de:"Diese Meldung deckt den früheren Bericht ab"}[lang]}</small>}
-                                  <Evolution story={e} lang={lang} />
-                                </strong>
-                              </button>
-                            </li>
-                          ))}
-                        </ol>
-                      ) : (
-                        <section>{t("empty")}</section>
-                      ))}
-                  </div>
-                </Discovery>
-                </div>
+                {!focused && readingAction}
                 {!frontPage && readingNavigation}
               </article>
             )}

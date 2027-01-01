@@ -1,26 +1,101 @@
-import { developmentTime, type EditorialEdition, type Story } from "./data";
+import { calendarDay, developmentTime, type Article, type EditorialEdition, type TopicConnection, type Story } from "./data";
 
 const byKey = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
-export type MapSelection = { topic?: string; from?: string; day?: string; page?: number };
+export type MapSelection = { edge?: string; topic?: string; from?: string; day?: string; page?: number };
 export const editionTopic = "@edition";
 
 // The daily map is an index of the exact paths available from the reader.
 // Check both endpoints after filtering. Never infer an edge from a shared desk.
-export function editionPaths(stories: Story[], plan?: EditorialEdition) {
+type Pair = {a:Story;b:Story;key:string;topic:string;explanation?:string};
+type Trail = Pair & {continuation?:Pair};
+function editionTrails(stories: Story[], plan?: EditorialEdition): Trail[] {
   if (!plan) return [];
   const byId = new Map(stories.map(s => [s.id, s]));
   const leads = new Set(plan.items.map(i => i.lead));
-  const paths = plan.connections.filter(e => leads.has(e.from) && leads.has(e.to));
-  for (const {lead, related} of plan.items) {
-    if (related?.from === lead && !leads.has(related.to)) paths.push(related);
-  }
-  return paths.flatMap(({from,to,topic}) => {
+  const members = new Set(plan.items.flatMap(i=>i.members));
+  const seen = new Set<string>();
+  const outside = (id:string) => !leads.has(id) && !members.has(id);
+  const resolve = ({from,to,topic,explanation}: TopicConnection) => {
+    // Older cached editions only supplied a shared topic. Their reports
+    // remain readable, but the topic alone cannot explain a connection.
+    const reason=explanation?.trim();
+    if (!reason) return [];
     const a=byId.get(from), b=byId.get(to);
     if (!a || !b || a===b || !topic.trim() || a.timeline.includes(to) || b.timeline.includes(from)
       || (a.episode && a.episode.key===b.episode?.key)) return [];
-    return [{a,b,topic}];
-  });
+    if (plan.day && (a.date !== plan.day || b.date !== plan.day)) return [];
+    const key = JSON.stringify([[from,to].sort(),topic]);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{a,b,key,topic,explanation:reason}];
+  };
+  const paths: Trail[] = plan.connections.filter(e => leads.has(e.from) && leads.has(e.to)).flatMap(resolve);
+  for (const {lead, related, continuation} of plan.items) {
+    if (related?.from !== lead || !outside(related.to)) continue;
+    const [first] = resolve(related);
+    if (!first) continue;
+    // Only an explicit continuation can extend the line on screen.
+    const extra = continuation?.from === related.to && continuation.topic === related.topic &&
+      outside(continuation.to) ? resolve(continuation)[0] : undefined;
+    paths.push({...first,continuation:extra});
+  }
+  return paths;
+}
+
+// Readers link only to immediate neighbors. Never skip the middle event.
+export function editionPaths(stories: Story[], plan?: EditorialEdition): Pair[] {
+  return editionTrails(stories,plan).flatMap(path=>path.continuation ? [path,path.continuation] : [path]);
+}
+
+// Keep the first lead and both completion groups stable. Move only a matching
+// partner, and never turn a related report from outside the five into a lead.
+export type LeadPair = {first:Story;last:Story;topic:string;key:string;explanation?:string};
+export function pairLeads(rows: Story[], index: EditorialEdition, read: (s:Story)=>boolean) {
+  const paths = editionPaths(rows,index);
+  const rest = rows.slice(), ordered: Story[]=[];
+  const pairs = new Map<string,LeadPair>();
+  while (rest.length) {
+    const first = rest.shift()!;
+    ordered.push(first);
+    const i=rest.findIndex(s=>read(s)===read(first) && paths.some(p=>
+      p.a===first && p.b===s || p.b===first && p.a===s));
+    if(i<0) continue;
+    const [last]=rest.splice(i,1);
+    const edge=paths.find(p=>p.a===first && p.b===last || p.b===first && p.a===last)!;
+    const pair = {first,last,topic:edge.topic,key:edge.key,explanation:edge.explanation};
+    pairs.set(first.id,pair);
+    pairs.set(last.id,pair);
+    ordered.push(last);
+  }
+  return {ordered,pairs};
+}
+
+// Only compare original headlines inside a published group. A shared topic,
+// an episode or a translated summary is insufficient to identify two reports.
+function headlinePairs(order:Story[], visible:Map<string,Story>, plan?:EditorialEdition) {
+  const pairs = new Map<string,[Article,Article]>();
+  for (const story of order) {
+    const members = plan?.items.find(i=>i.lead===story.id)?.members ?? [];
+    const originals = [story.id,...members.filter(id=>id!==story.id)]
+      .flatMap(id=>visible.get(id)?.sources ?? [])
+      .filter(s=>!s.social && !s.local_only && !s.context_only && !s.retrospective && !s.update_only &&
+        !s.clipped_title && s.lang && s.outlet.trim() && s.title.trim() && s.url.trim());
+    const first = originals[0];
+    if (!first || !story.sources.includes(first)) continue;
+    const second = originals.find(s=>s.id!==first.id && s.lang===first.lang &&
+      s.outlet.trim().toLowerCase()!==first.outlet.trim().toLowerCase() &&
+      s.title.trim().toLowerCase()!==first.title.trim().toLowerCase());
+    if (second) pairs.set(story.id,[first,second]);
+  }
+  return pairs;
+}
+
+// Archive rows already follow developmentTime. Display the local day of
+// the same lead that supplies the adjacent time, including around midnight.
+export function archiveDay(story: Story) {
+  const time = developmentTime(story);
+  return Number.isFinite(time) ? calendarDay(time) : story.date;
 }
 
 // Each edge needs a single visible story carrying both labels. Grouping by
@@ -49,25 +124,35 @@ export function topicIndex(stories: Story[], requestedDay?: string, plan?: Edito
     linked.get(key)!.add(event);
   }
   const start = [...linked.keys()].sort((a,b)=>linked.get(b)!.size-linked.get(a)!.size || byKey(a,b))[0] ?? "";
-  const paths = new Map<string,Set<Story>>();
-  for (const {a,b,topic} of editionPaths(entries.map(e=>e.story),plan)) {
-    if (!paths.has(topic)) paths.set(topic,new Set());
-    paths.get(topic)!.add(a).add(b);
+  // Prefer continuing from the last story while preserving the original
+  // orientation of the explanation. A new component gets its own pair.
+  const remaining = editionTrails(entries.map(e=>e.story),plan);
+  const paths: typeof remaining = [];
+  while (remaining.length) {
+    const last = paths.at(-1);
+    const incident = (story:Story) => remaining.find(p=>p.a===story || p.b===story);
+    const next = last && (incident(last.b) ?? incident(last.a)) || remaining[0];
+    paths.push(next);
+    remaining.splice(remaining.indexOf(next),1);
   }
-  const positions = new Map(plan?.items.map(({lead}, i)=>[lead,i+1]));
-  return {entries, labels, options, start, days, day, paths, positions, editionDay:plan?.day};
+  // Use the published reading order, stable as the reader finishes stories.
+  const visible = new Map(entries.filter(({story})=>story.date===plan?.day).map(({story})=>[story.id,story]));
+  const leads = plan?.items.flatMap(({lead})=>visible.get(lead) ?? []) ?? [];
+  const order = plan ? pairLeads(leads,plan,()=>false).ordered : [];
+  const positions = new Map(order.map((story,i)=>[story.id,i+1]));
+  const comparisons = headlinePairs(paths.length ? [] : order,visible,plan);
+  return {entries, labels, options, start, days, day, paths, order, positions, comparisons, editionDay:plan?.day};
 }
 
 export function topicMap(index: ReturnType<typeof topicIndex>, selection: MapSelection) {
-  const {entries, labels} = index;
-  if (index.paths.size && (selection.topic == null || selection.topic === editionTopic)) {
-    const paths = [...index.paths];
-    const pages = Math.ceil(paths.length / 4);
-    const page = (selection.page ?? 0) % pages;
-    const nodes = paths.slice(page*4,page*4+4).map(([key,rows])=>({key,label:key,count:rows.size}));
-    const from = nodes.find(n=>n.key===selection.from)?.key ?? nodes[0].key;
-    const rows = [...index.paths.get(from)!];
-    return {topic:editionTopic, from, rows, total:rows.length, pages, page, nodes};
+  const {entries, labels, paths, order} = index;
+  if (order.length && (selection.topic == null || selection.topic === editionTopic)) {
+    const page = Math.max(0,paths.findIndex(path=>path.key===selection.edge ||
+      (path.continuation && path.continuation.key===selection.edge)));
+    const path = paths[page];
+    const rows = path ? [path.a,path.b] : order.filter(s=>index.comparisons.has(s.id));
+    if (path?.continuation) rows.push(path.continuation.b);
+    return {topic:editionTopic, from:"", rows, total:rows.length, pages:paths.length, page, nodes:[], path};
   }
   const topic = selection.topic === "" || labels.has(selection.topic ?? "") ? selection.topic! : index.start;
   const all = new Map<string,Story>();
@@ -92,5 +177,5 @@ export function topicMap(index: ReturnType<typeof topicIndex>, selection: MapSel
   const page = (selection.page ?? 0) % pages;
   const nodes = back.concat(others.slice(page * size, (page + 1) * size));
   const rows = [...(adjacent.get(from) ?? all).values()];
-  return {topic,from,rows,total:all.size,pages,page,nodes};
+  return {topic,from,rows,total:all.size,pages,page,nodes,path:undefined};
 }

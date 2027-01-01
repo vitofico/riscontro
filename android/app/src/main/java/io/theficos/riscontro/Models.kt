@@ -24,7 +24,7 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val byline: String = "", val social: Boolean = false, val local_only: Boolean = false,
     val lookup_terms: List<String> = emptyList(),
     val joint_agencies: List<String> = emptyList(), val update_only: Boolean = false, val retrospective: Boolean = false, val occurrence_date: String = "",
-    val context_only: Boolean = false
+    val context_only: Boolean = false, val clipped_title: Boolean = false
 ) {
     val credit get() = joint_agencies.joinToString(" · ").ifBlank { origin }
     val aiEligible get() = !local_only && !social && (title.isNotBlank() || text.isNotBlank())
@@ -123,8 +123,11 @@ internal val Story.editionHeadline get() = insight?.edition?.headline?.takeIf { 
 }
 @Serializable data class Selection(val outlets: List<String>, val muted: List<String>)
 @Serializable data class Usage(val cacheHits: Long)
-@Serializable data class EditorialItem(val lead: String, val members: List<String>, val related: EditorialConnection? = null)
-@Serializable data class EditorialConnection(val from: String, val to: String, val topic: String)
+@Serializable data class EditorialItem(
+    val lead: String, val members: List<String>, val related: EditorialConnection? = null,
+    val continuation: EditorialConnection? = null
+)
+@Serializable data class EditorialConnection(val from: String, val to: String, val topic: String, val explanation: String = "")
 @Serializable data class EditorialEdition(
     val day: String?, val items: List<EditorialItem>, val connections: List<EditorialConnection> = emptyList()
 )
@@ -330,7 +333,21 @@ internal fun Snapshot.withItalianCards(): Snapshot {
     }
     val leads = old.social.filter { it.lang == "it" }
     if (visible == old.events && leads == old.social) return this
-    val filtered = old.copy(events = visible, social = leads, editorial = null)
+    // Removing a mixed-language excerpt during restore must not discard the
+    // whole daily edition. Keep only links to cards still available offline.
+    val plan = old.editorial?.let { edition ->
+        val ids = visible.mapTo(mutableSetOf()) { it.id }
+        val items = edition.items.filter { it.lead in ids }.map { item ->
+            val related = item.related?.takeIf { it.from == item.lead && it.to in ids }
+            item.copy(members = item.members.filter { it in ids }, related = related,
+                continuation = item.continuation?.takeIf { it.from == related?.to && it.to in ids })
+        }
+        val retained = items.map { it.lead }.toSet()
+        edition.copy(items = items, connections = edition.connections.filter {
+            it.from in retained && it.to in retained
+        }).takeIf { items.isNotEmpty() }
+    }
+    val filtered = old.copy(events = visible, social = leads, editorial = plan)
     return copy(edition = filtered, archived = archivedFor(filtered, profile), editionTag = null, lastRefresh = 0)
 }
 

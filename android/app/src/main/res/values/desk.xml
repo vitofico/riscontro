@@ -12,6 +12,7 @@
     <string name="desk_gap_added">New reporting</string>
     <string name="desk_gap_scope">The score covers the exchange only.</string>
     <string name="desk_excerpt">Source excerpt</string>
+    <string name="desk_compare_title">Headline for comparison</string>
     <string name="desk_compare">Compare the wording</string>
     <string name="desk_top">Top stories</string>
     <string name="desk_latest">Latest developments</string>

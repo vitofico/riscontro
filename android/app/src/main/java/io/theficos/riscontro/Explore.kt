@@ -7,7 +7,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -64,20 +67,19 @@ private fun Branch(nodes: List<TopicNode>, map: TopicMap, lower: Boolean, choose
         for (node in nodes) {
             val linked = node.key == map.from
             val width = if (nodes.size == 1) Modifier.fillMaxWidth(.65f) else Modifier.weight(1f)
-            OutlinedButton({ choose(node.key) }, width.fillMaxHeight().heightIn(min = 52.dp)
-                .semantics { if (map.topic == EDITION_TOPIC) selected = linked },
+            OutlinedButton({ choose(node.key) }, width.fillMaxHeight().heightIn(min = 52.dp),
                 shape = MaterialTheme.shapes.large,
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = if (linked) colors.primaryContainer else colors.surface,
                     contentColor = if (linked) colors.onPrimaryContainer else colors.onSurface),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
-                if (linked && map.topic != EDITION_TOPIC) {
+                if (linked) {
                     val back = tr(R.string.topic_map_back)
                     Text("←", Modifier.clearAndSetSemantics { contentDescription = back })
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(node.label, Modifier.weight(1f, fill = false), textAlign = TextAlign.Center)
-                if (!linked && map.topic != EDITION_TOPIC) {
+                if (!linked) {
                     Spacer(Modifier.width(6.dp))
                     Surface(color = colors.primaryContainer, shape = MaterialTheme.shapes.extraLarge) {
                         Text(node.count.toString(), Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -96,27 +98,61 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
     val colors = MaterialTheme.colorScheme
     val all = tr(R.string.topic_map_all)
     val daily = map.topic == EDITION_TOPIC
-    val connections = EditionLabels(screen.snapshot.editionLanguage)("connections")
-    val name = if (daily) connections else index.labels[map.topic] ?: all
+    val labels = EditionLabels(screen.snapshot.editionLanguage)
+    val editionLabel = labels(if (index.connected) "connections" else "inEdition")
+    val name = if (daily) editionLabel else index.labels[map.topic] ?: all
     val watches = screen.snapshot.profile.watch
     val existing = watches.firstOrNull { words(it) == words(name) }
     val full = existing == null && watches.size >= 30
     val choose: (String) -> Unit = { key ->
-        if (daily) change(MapSelection(EDITION_TOPIC, key, index.day, map.page))
-        else change(MapSelection(key, if (key == map.from) "" else map.topic, index.day))
+        change(MapSelection(key, if (key == map.from) "" else map.topic, index.day))
     }
     val options = remember(index) {
         (if (index.hasEdition) listOf(EDITION_TOPIC, "") else listOf("")) + index.labels.keys.sortedBy { index.labels[it] }
     }
+    val picker: @Composable () -> Unit = {
+        TopicPicker(tr(R.string.refine_topic), map.topic, options,
+            { if (it == EDITION_TOPIC) editionLabel else index.labels[it] ?: all }, !daily) {
+            change(MapSelection(it, day = index.day))
+        }
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(tr(R.string.topic_map_title), Modifier.align(Alignment.CenterVertically).semantics { heading() },
+            if (daily && map.rows.isNotEmpty()) picker()
+            else Text(if (daily) labels("connections") else tr(R.string.topic_map_title), Modifier.align(Alignment.CenterVertically).semantics { heading() },
                 style = MaterialTheme.typography.headlineSmall)
-            if (index.days.size > 1) TopicPicker(tr(R.string.topic_map_dates),
-                if (daily) index.editionDay ?: index.day else index.day, listOf("") + index.days,
-                { if (it.isEmpty()) tr(R.string.topic_map_dates) else displayDay(it) }) {
-                change(if (daily) MapSelection("", day = it) else MapSelection(map.topic, map.from, day = it))
+        }
+        if (daily) {
+            if (map.rows.isEmpty()) index.editionDay?.let {
+                Text(displayDay(it), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
             }
+            if (map.path == null) {
+                if (map.rows.isNotEmpty()) Text(labels("compareHeadlines"),
+                    Modifier.padding(top = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                Text(labels("mapNone"), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant)
+                if (map.rows.isEmpty()) TextButton({ change(MapSelection("", day = index.day)) }) {
+                    Text(labels("browseTopics") + " →")
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(map.path.topic, Modifier.weight(1f).semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge, color = connectionColor())
+                    if (map.pages > 1) {
+                        IconButton({ change(index.pathSelection(map.page - 1)) },
+                            Modifier.semantics { contentDescription = labels("mapPrevious") }) {
+                            Text("←", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
+                        }
+                        Text("${map.page + 1} / ${map.pages}", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.labelLarge)
+                        IconButton({ change(index.pathSelection(map.page + 1)) },
+                            Modifier.semantics { contentDescription = labels("mapNext") }) {
+                            Text("→", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
+                        }
+                    }
+                }
+            }
+            return@Column
         }
         if (map.from.isEmpty()) Text(tr(when {
             map.topic.isEmpty() -> R.string.topic_map_start
@@ -127,15 +163,12 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
         Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceVariant) {
             Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Branch(map.nodes.take(2), map, false, choose)
-                TopicPicker(tr(R.string.refine_topic), map.topic, options,
-                    { if (it == EDITION_TOPIC) connections else index.labels[it] ?: all }, true) {
-                    change(MapSelection(it, day = index.day))
-                }
+                picker()
                 Branch(map.nodes.drop(2), map, true, choose)
             }
         }
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            if (!daily && map.topic.isNotEmpty() && validWatch(name)) TextButton({
+            if (map.topic.isNotEmpty() && validWatch(name)) TextButton({
                 reader.edit(Edit("watch", existing ?: name, existing == null))
             }, enabled = !screen.busy && !full) {
                 Text(tr(if (existing == null) R.string.topic_map_watch else R.string.topic_map_unwatch))
@@ -144,18 +177,21 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
                 change(MapSelection(map.topic, map.from, index.day, (map.page + 1) % map.pages))
             }) { Text(tr(R.string.topic_map_more) + " · ${map.page+1}/${map.pages} →") }
         }
-        if (!daily && map.topic.isNotEmpty() && (existing != null || full)) {
+        if (map.topic.isNotEmpty() && (existing != null || full)) {
             Text(if (full) tr(R.string.watch_full) else tr(R.string.topic_map_watching) + " · $existing",
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
         }
-        Column(Modifier.padding(top = 12.dp).semantics(mergeDescendants = true) {
-            heading()
-            liveRegion = LiveRegionMode.Polite
-        }) {
-            Text(tr(if (daily || map.from.isEmpty()) R.string.topic_map_stories else R.string.topic_map_both) + " · " + map.rows.size,
-                style = MaterialTheme.typography.labelMedium, color = colors.primary)
-            Text(if (daily) map.from else if (map.from.isEmpty()) name else index.labels.getValue(map.from) + " + " + name,
-                style = MaterialTheme.typography.titleLarge)
+        FlowRow(Modifier.fillMaxWidth().padding(top = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.semantics(mergeDescendants = true) {
+                heading()
+                liveRegion = LiveRegionMode.Polite
+            }) {
+                Text(tr(if (map.from.isEmpty()) R.string.topic_map_stories else R.string.topic_map_both) + " · " + map.rows.size,
+                    style = MaterialTheme.typography.labelMedium, color = colors.primary)
+                Text(if (map.from.isEmpty()) name else index.labels.getValue(map.from) + " + " + name,
+                    style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
+            }
         }
         if (map.from.isNotEmpty() && map.total > map.rows.size) TextButton({ change(MapSelection(map.topic, day = index.day)) }) {
             Text(tr(R.string.topic_map_show) + " · " + map.total)
@@ -164,14 +200,57 @@ internal fun Explore(index: TopicIndex, map: TopicMap, reader: Reader, screen: S
 }
 
 @Composable
-internal fun MapStory(story: Story, position: String? = null, open: () -> Unit) {
+internal fun MapDay(day: String) {
+    Surface(Modifier.fillMaxWidth(),color = MaterialTheme.colorScheme.surface) {
+        Text(displayDay(day), Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { heading() },
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+internal fun MapExplanation(path: EditionPath) {
+    if (path.explanation.isBlank()) return
+    val rail = connectionColor()
+    Text(path.explanation, Modifier.fillMaxWidth().drawBehind {
+        val x = 25.dp.toPx()
+        drawLine(rail, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+    }.padding(start = 46.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
+        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+internal fun MapCoverage(pair: Pair<Source, Source>, open: () -> Unit) {
     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            for (source in pair.toList()) Column {
+                Text(source.outlet, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                Text(source.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Text("→", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+internal fun MapStory(story: Story, position: String?, connected: Boolean, first: Boolean, last: Boolean, open: () -> Unit) {
+    val rail = connectionColor()
+    val paper = MaterialTheme.colorScheme.surface
+    if (!connected) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+    val link = if (!connected) Modifier else Modifier.drawBehind {
+        val x = 25.dp.toPx()
+        val y = 27.dp.toPx()
+        drawLine(rail, Offset(x, if (first) y else 0f), Offset(x, if (last) y else size.height), 2.dp.toPx())
+        drawCircle(paper, 5.dp.toPx(), Offset(x, y))
+        drawCircle(rail, 5.dp.toPx(), Offset(x, y), style = Stroke(2.5.dp.toPx()))
+    }.padding(start = 30.dp)
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).then(link).padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1f)) {
-            if (position == null) Text(listOfNotNull(story.sources.firstOrNull()?.outlet, displayDay(story.date)).joinToString(" · "),
+            if (position == null) Text(listOfNotNull(story.sources.firstOrNull()?.outlet, story.headlineTime(story.archiveDay())).joinToString(" · "),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-            else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.small) {
                     Text(position, Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                         color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)

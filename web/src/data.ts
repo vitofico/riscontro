@@ -119,10 +119,10 @@ export function editionHeadline(story:Story) {
   return story.insight?.edition?.headline || story.title;
 }
 export type SourceSettings = { outlets: string[]; muted: string[] };
-export type TopicConnection = {from:string; to:string; topic:string};
+export type TopicConnection = {from:string; to:string; topic:string; explanation?:string};
 export type EditorialEdition = {
   day: string | null;
-  items: {lead:string; members:string[]; related?:TopicConnection}[];
+  items: {lead:string; members:string[]; related?:TopicConnection; continuation?:TopicConnection}[];
   connections: TopicConnection[];
 };
 export type Edition = {
@@ -331,13 +331,13 @@ export function elapsedUpdates(a:Story,b:Story,lang:Language){
 /** The hour of a report published today. Otherwise the reporting date. */
 // A comparison needs the time of this headline's publisher. Another outlet
 // joining its group later must not change the chronology.
-export function headlineTime(story: Story, lang: Language) {
+export function headlineTime(story: Story, lang: Language, shownDay=story.date) {
   const lead = story.sources[0];
   if (!lead || lead.update_only || lead.retrospective || lead.date!==story.date) return "";
   const time = Date.parse(lead.published_at ?? "");
   if (!Number.isFinite(time)) return "";
   const stamp = new Date(time).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
-  return calendarDay(time)===story.date ? stamp : dateLabel(calendarDay(time),lang)+" · "+stamp;
+  return calendarDay(time)===shownDay ? stamp : dateLabel(calendarDay(time),lang)+" · "+stamp;
 }
 
 export function cardDate(story: Story, lang: Language, now = Date.now()) {

@@ -92,7 +92,6 @@ private const val FRONT_PAGE_SIZE = 5
 
 internal fun Edition.topicLinks(story: Story): List<Pair<String,Story>> {
     val plan = editorial ?: return emptyList()
-    if (plan.items.none { it.lead == story.id }) return emptyList()
     return editionPaths(events, plan).mapNotNull { (a,b,topic) ->
         val target = when (story.id) {
             a.id -> b
@@ -125,30 +124,17 @@ internal data class FrontPage(
             .sortedBy { remainingIds != null && it.id !in remainingIds }
     }
 
-    // Pair only visible leads in the same completion group. A related
-    // article outside Today can be opened from the story, never promoted.
-    private val links = editionPaths(selected, editorial)
-    private val partners = mutableMapOf<String, EditionPath>()
-    val visible = buildList<Story> {
-        val pending = selected.toMutableList()
-        while (pending.isNotEmpty()) {
-            val first = pending.removeAt(0)
-            add(first)
-            val index = pending.indexOfFirst { other ->
-                (remainingIds?.contains(first.id) == remainingIds?.contains(other.id)) &&
-                    links.any { (a,b,_) -> a == first && b == other || b == first && a == other }
-            }
-            if (index < 0) continue
-            val last = pending.removeAt(index)
-            val link = links.first { (a,b,_) -> a == first && b == last || b == first && a == last }
-            val pair = EditionPath(first,last,link.topic)
-            partners[first.id] = pair
-            partners[last.id] = pair
-            add(last)
-        }
-    }
+    private val paired = PairedLeads(selected, editorial, remainingIds)
+    val visible get() = paired.visible
+    fun partner(story: Story) = paired.partner(story)
 
-    fun partner(story: Story) = partners[story.id]
+    // An optional endpoint must still be visible after filtering and dismissal.
+    // It never becomes a slot in Today's reading order.
+    private val extras = if (editorial?.items?.any { it.related != null } == true) {
+        val leads = editorial.items.map { it.lead }.toSet()
+        editionPaths(stories, editorial).filter { it.b.id !in leads }.associateBy { it.a.id }
+    } else emptyMap()
+    fun related(story: Story) = extras[story.id]?.takeIf { partner(story) == null && story in visible }
 
     val finishedCount get() = if (remainingIds == null) 0 else visible.count { it.id !in remainingIds }
 
@@ -163,8 +149,13 @@ internal data class FrontPage(
 internal fun Snapshot.frontPage(base: List<Story>, filters: Refinements, dismissed: Set<String>,
     expanded: Boolean = false): FrontPage {
     val matches = refineEdition(base, profile, filters.copy(unread = false))
-    val coverage = coverageIndex(matches, profile)
-    val all = groupStories(matches, coverage, preferLatest = edition?.live == true) { unfinished(it) != null }.filterNot { it.revision in dismissed || coverage[it.episode?.key]?.members?.any { row -> row.revision in dismissed } == true }
+    val dailyView = edition?.live != false && !expanded && filters.count == 0
+    val plan = edition?.editorial?.takeIf { dailyView && it.items.isNotEmpty() }
+    val coverage = coverageIndex(matches, profile, plan?.day)
+    val leads = plan?.items?.map { it.lead }?.toSet().orEmpty()
+    val all = groupStories(matches, coverage, preferLatest = edition?.live == true, leads = leads) {
+        unfinished(it) != null
+    }.filterNot { it.revision in dismissed || coverage[it.episode?.key]?.members?.any { row -> row.revision in dismissed } == true }
     var recent: Story? = null
     var latest = Long.MIN_VALUE
     val remaining = all.filter { story ->
@@ -179,9 +170,9 @@ internal fun Snapshot.frontPage(base: List<Story>, filters: Refinements, dismiss
     val (ordered, featured) = if (filters.sort == EditionSort.DEFAULT && !profile.chronological)
         if (edition?.live == false) shown to minOf(3, shown.size)
         else todayRows(shown, coverage) else shown to 0
-    val limited = edition?.live != false && !expanded && filters.count == 0 && ordered.isNotEmpty()
+    val limited = dailyView && ordered.isNotEmpty()
     // Saved sort preferences belong to the full feed, including on an upgrade.
-    val daily = edition?.editorial?.takeIf { limited && it.items.isNotEmpty() }
+    val daily = plan?.takeIf { limited }
     return FrontPage(ordered, all.size, remaining.size, recent?.takeUnless { it.id == ordered.firstOrNull()?.id },
         coverage, featured, limited = limited, editorial = daily,
         remainingIds = if (daily == null || profile.paused) null else remaining.mapTo(hashSetOf()) { it.id })
@@ -225,7 +216,7 @@ internal fun FeedControls(page: FrontPage, filters: Refinements, open: Boolean, 
             for (unread in listOf(false, true)) {
                 val label = tr(when {
                     unread -> R.string.refine_unread
-                    page.visible.size < page.total -> R.string.edition
+                    page.limited && page.visible.size < page.total -> R.string.edition
                     else -> R.string.feed_all
                 })
                 val count = if (unread) page.unread else if (page.limited) page.visible.size else page.total

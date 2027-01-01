@@ -415,6 +415,24 @@ article .byline { margin-block:.3rem; }
 .reading-section > summary { color: var(--ink); font-size: 1.08rem; }
 .source-group > div { padding-block: .55rem; scroll-margin-block: 6rem; }
 .source-group > div:focus { outline: 2px solid var(--green); outline-offset: 3px; }
+body:has(.citation-sheet[open]) { overflow:hidden; }
+dialog.citation-sheet {
+  width:min(100%,36rem); max-width:100%; max-height:88dvh; padding:0;
+  margin:auto auto 0; border-radius:1.35rem 1.35rem 0 0;
+  overflow-wrap:anywhere; overscroll-behavior:contain;
+}
+.citation-sheet::backdrop { background:rgb(0 10 8 / .6); }
+.citation-sheet > div { padding:0 1.25rem calc(.5rem + env(safe-area-inset-bottom)); outline:none; }
+.citation-sheet .return-reading {
+  position:sticky; top:0; width:100%; min-height:3.3rem; padding:.75rem 0; text-align:start;
+  font:650 1rem/1.35 var(--body-face); color:var(--green); background:var(--paper);
+  border-bottom:1px solid var(--rule);
+}
+.citation-sheet .compact-report { padding-top:1rem; border:0; }
+.citation-sheet .compact-report strong { font:600 1.18rem/1.25 var(--serif); }
+.citation-sheet .compact-report .outbound { display:flex; align-items:center; min-height:44px; }
+.citation-sheet .cited-passage blockquote { margin:.4rem 0 0; padding:0; border:0; }
+@media(min-width:801px) { dialog.citation-sheet { margin:auto; border-radius:1.25rem; } }
 .cited-passage { margin: .7rem 0; padding-inline-start: 1rem; border-inline-start: 3px solid var(--green); }
 .cited-passage figcaption { font-size: .86rem; font-weight: 650; color: var(--green); }
 .cited-passage blockquote { margin: .35rem 0; line-height: 1.6; }

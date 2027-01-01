@@ -662,38 +662,90 @@ fn without_rss_title(s: &Source) -> &str {
     if title.len() < 10 {
         return &s.text;
     }
-    for (pos, _) in s.text.match_indices(title) {
-        let before = &s.text[..pos];
-        let after = s.text[pos + title.len()..].trim_start();
-        let prefix = [
-            "L'articolo",
-            "L’articolo",
-            "The post",
-            "El artículo",
-            "La entrada",
-            "L’article",
-            "L'article",
-            "Der Beitrag",
-        ];
-        if let Some(start) = prefix
-            .iter()
-            .find_map(|tag| before.trim_end().strip_suffix(tag))
-        {
-            let suffix = [
-                "proviene da",
-                "appeared first",
-                "was first published",
-                "se publicó",
-                "apareció",
-                "est apparu",
-                "erschien",
-            ];
-            if suffix.iter().any(|tag| after.starts_with(tag)) || after.ends_with('…') {
-                return start.trim_end();
+    let prefixes = [
+        "L'articolo",
+        "L’articolo",
+        "The post",
+        "El artículo",
+        "La entrada",
+        "L’article",
+        "L'article",
+        "Der Beitrag",
+    ];
+    let suffixes = [
+        "proviene da",
+        "appeared first",
+        "was first published",
+        "se publicó",
+        "apareció",
+        "est apparu",
+        "erschien",
+    ];
+    for tag in prefixes {
+        let Some((before, tail)) = s.text.rsplit_once(tag) else {
+            continue;
+        };
+        if before.ends_with(char::is_alphanumeric) || !tail.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let tail = tail.trim_start();
+        if let Some(after) = tail.strip_prefix(title) {
+            let after = after.trim_start();
+            if suffixes.iter().any(|tag| after.starts_with(tag)) || after.ends_with('…') {
+                return before.trim_end();
             }
+        }
+        // The feed may stop at a sentence boundary inside a repeated
+        // headline. Only strip a substantial verbatim fragment at the end.
+        let fragment = tail.trim_end().trim_end_matches('…');
+        if tail.trim_end().ends_with(['.', '?', '!', '…'])
+            && fragment.split_whitespace().count() >= 4
+            && title.strip_prefix(fragment).is_some_and(|rest| {
+                rest.starts_with(char::is_whitespace) || (tail.ends_with('…') && !rest.is_empty())
+            })
+        {
+            return before.trim_end();
         }
     }
     &s.text
+}
+
+// Ongoing stories can share a backdrop across different developments.
+// Use overlapping headline details for comparisons, never for scoring.
+fn comparison_terms(title: &str) -> BTreeSet<String> {
+    let mut terms = crate::live::headline_terms(title);
+    terms.retain(|w| {
+        !matches!(w.as_str(), "negation" | "question" | "updates" | "live")
+            && !w.chars().all(char::is_numeric)
+    });
+    for noun in ["closure", "closures"] {
+        if terms.remove(noun) {
+            terms.insert("closes".into());
+        }
+    }
+    terms
+}
+
+fn comparable(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
+    let shared = a.intersection(b).count();
+    let shorter = a.len().min(b.len());
+    // Two terms can identify a short report only with an explicit action.
+    if shared == 2 && shorter <= 4 && a.len().max(b.len()) <= 5 {
+        return a.intersection(b).any(|w| {
+            matches!(
+                w.as_str(),
+                "closes" | "opens" | "reopens" | "cancelled" | "approves" | "rejects" | "repeals"
+            )
+        });
+    }
+    // A long quote can dilute an otherwise strong match. Count the details
+    // in the shorter headline, but don't let a pair of countries supply them.
+    let details = a
+        .intersection(b)
+        .filter(|w| crate::live::places::names(w).is_empty())
+        .count();
+    (shared >= 4 && shared * 3 >= shorter && details >= 3)
+        || (shared == 3 && 2 * shared >= shorter && details >= 2)
 }
 
 // Compare the wording of one other publisher in this event, never a different
@@ -725,6 +777,8 @@ fn comparison<'a>(
         checked_url(s).map(|u| psl::domain_str(host(&u)).unwrap_or(host(&u)).to_owned())
     };
     let lead_domain = domain(first)?;
+    let lead_terms = comparison_terms(&first.title);
+    let ongoing = event.episode.as_ref().is_some_and(|e| !e.same_report());
     sources
         .iter()
         .copied()
@@ -745,7 +799,24 @@ fn comparison<'a>(
                 && other != origin
                 && domain(s).is_some_and(|d| d != lead_domain)
         })
-        .min_by_key(|s| (!prefer(s), s.lang != lang, &s.id))
+        .filter_map(|s| {
+            let terms = comparison_terms(&s.title);
+            let close = comparable(&lead_terms, &terms);
+            // Ordinary direct reports can describe one event in different
+            // languages with few shared words. Keep that pairing unless an
+            // episode could have brought separate developments together.
+            if !close
+                && (lead_terms.is_disjoint(&terms)
+                    || ongoing
+                    || crate::episodes::episode_candidate(first)
+                    || crate::episodes::episode_candidate(s))
+            {
+                return None;
+            }
+            Some((!close, !prefer(s), s.lang != lang, &s.id, s))
+        })
+        .min_by_key(|&(weak, secondary, foreign, id, _)| (weak, secondary, foreign, id))
+        .map(|(_, _, _, _, s)| s)
 }
 
 // Point to the original public card text, never an inferred paraphrase.
@@ -1369,6 +1440,27 @@ mod tests {
     }
 
     #[test]
+    fn clipped_footer_must_match_the_original_headline() {
+        let mut s = report(
+            "feed",
+            "Un passaggio. L'articolo Il consiglio approva il piano.",
+        );
+        s.title = "Il consiglio approva il piano. Domani il voto finale".into();
+        assert_eq!(feed_prose(&s), "Un passaggio.");
+        s.text = "Un passaggio. L’articolo Il consiglio approva il…".into();
+        assert_eq!(feed_prose(&s), "Un passaggio.");
+        for text in [
+            "Un passaggio. L’articolo Il consiglio approva il bilancio.",
+            "Un passaggio. L’articolo Il consiglio…",
+            "Un passaggio. Il consiglio approva il piano.",
+            "Un passaggio. L’articolo Il consiglio approva il piano. Ma restano dubbi.",
+        ] {
+            s.text = text.into();
+            assert_eq!(feed_prose(&s), text);
+        }
+    }
+
+    #[test]
     fn a_repeated_rss_title_cannot_verify_itself() {
         let title = "Council approves restoration plan";
         for (prefix, suffix) in [
@@ -1479,6 +1571,85 @@ mod tests {
                 .comparison
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_shared_backdrop_is_not_a_headline_comparison() {
+        let mut a = report("first", "");
+        a.title = "Attacco di Trump a Cuba. Per la Cia i droni dell'Avana non potevano raggiungere gli Stati Uniti".into();
+        let mut b = report(
+            "other",
+            "Trump and Cuba feature in a historical comparison.",
+        );
+        b.title = "Ideas: Trump’s Attack on Cuba Proves That He’s No Jack Kennedy".into();
+        b.lang = "de".into();
+        for (lead, other) in [(&a, &b), (&b, &a)] {
+            let event = Event {
+                title: lead.title.clone(),
+                sources: vec![lead.clone(), other.clone()],
+                ..Default::default()
+            };
+            let check = headline_check(&event, &[lead, other], &lead.lang);
+            assert!(check.comparison.is_empty());
+            assert_eq!(check.status, "unknown");
+            assert_eq!(check.level, None);
+            assert!(check.proofs.is_empty());
+        }
+    }
+
+    #[test]
+    fn direct_multilingual_reports_can_share_few_words() {
+        let mut a = report("first", "");
+        a.lang = "fr".into();
+        a.title = "Avalanche dans les Alpes : au moins 28 personnes sont mortes".into();
+        let mut b = report("other", "");
+        b.lang = "en".into();
+        b.title = "Avalanche in the Alps kills at least 28 people".into();
+        let mut event = Event {
+            title: a.title.clone(),
+            sources: vec![a.clone(), b.clone()],
+            ..Default::default()
+        };
+        let check = headline_check(&event, &[&a, &b], &a.lang);
+        assert_eq!(check.comparison, b.id);
+        assert_eq!(check.level, None);
+        assert!(check.proofs.is_empty());
+        event.episode = Some(crate::episodes::Episode {
+            key: "storm".into(),
+            step: "coverage".into(),
+            rank: 0,
+        });
+        assert!(
+            headline_check(&event, &[&a, &b], &a.lang)
+                .comparison
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_relevant_headline_survives_an_unrelated_preferred_excerpt() {
+        let mut a = report("first", "");
+        a.title = "France and Spain hold military talks on a new joint treaty".into();
+        let mut b = report(
+            "other",
+            "France and Spain were both mentioned in the speech.",
+        );
+        b.title =
+            "Military talks between Spain and France overshadowed by election protests".into();
+        let mut c = report("third", "");
+        c.title = "France and Spain begin talks on joint military treaty".into();
+        let event = Event {
+            title: a.title.clone(),
+            sources: vec![a.clone(), b.clone(), c.clone()],
+            ..Default::default()
+        };
+        let rows = [&a, &b, &c];
+        let found = comparison(&event, &rows, "it", |s| s.id == b.id).unwrap();
+        assert_eq!(found.id, c.id);
+        let check = headline_check(&event, &rows, "it");
+        assert_eq!(check.comparison, c.id);
+        assert!(check.proofs.is_empty());
+        assert_eq!(check.level, None);
     }
 
     #[test]

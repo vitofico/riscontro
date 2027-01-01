@@ -35,6 +35,25 @@ internal fun graphNodes(story: Story, events: List<Story>): List<EventNode> {
     }.sortedWith(compareBy<EventNode> { it.time }.thenBy { it.lead.id })
 }
 
+// Only a published background link can replace a two-story timeline.
+// Missing steps, episodes and disputed reporting keep the full comparison.
+internal fun Story.singleBackground(visible: List<Story>): Story? {
+    if (episode != null || history_gap) return null
+    val target = timeline.singleOrNull() ?: return null
+    if (links.none { it.id == target && it.kind == "background" }) return null
+    val prior = visible.firstOrNull { it.id == target } ?: return null
+    val source = prior.sources.firstOrNull() ?: return null
+    if (prior.episode != null || prior.id == id || source.social || source.local_only ||
+        source.context_only || source.clipped_title || source.outlet.isBlank() ||
+        prior.title.isBlank() || prior.title.trim() == title.trim() ||
+        sources.any { it.id == source.id || it.url.isNotBlank() && it.url == source.url }) return null
+    if (listOf(this, prior).any { row ->
+        row.insight?.check?.status in listOf("correction", "conflict") ||
+            row.claims.any { it.kind == "correction" || it.kind == "disputed" }
+    }) return null
+    return prior
+}
+
 // Keep only the immediate predecessor, using the first publication of each
 // retained step. Ambiguous chronology and disputed reports need the full graph.
 internal fun Coverage.previousDevelopment(current: Story): Story? {
@@ -67,9 +86,26 @@ private val EventNode.precise: Boolean get() = runCatching {
 }.getOrNull() == time
 
 @Composable
-internal fun EventGraph(story: Story, events: List<Story>, language: String, updates: List<Story>, open: (String) -> Unit) {
+internal fun EventGraph(story: Story, events: List<Story>, language: String, updates: List<Story>, open: (String) -> Unit,
+    stepsOnly: Boolean = false) {
+    val background = remember(story, events, stepsOnly) {
+        if (stepsOnly) story.singleBackground(events) else null
+    }
+    if (background != null) {
+        val source = background.sources.first()
+        TextButton({ open(background.id) }, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small,
+            contentPadding = PaddingValues(vertical = 8.dp)) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(tr(R.string.background_story) + " · " + background.reportDate() + " · " + source.outlet,
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(passage(background.title, background.readingLanguage(language, true)),
+                    style = MaterialTheme.typography.titleMedium)
+            }
+        }
+        return
+    }
     val nodes = remember(story, events) { graphNodes(story, events) }
-    if (nodes.none { it.chains.isNotEmpty() }) return
+    if (nodes.none { it.chains.isNotEmpty() } || stepsOnly && nodes.size < 2) return
     val labels = EditionLabels(language)
     val locale = LocalReaderResources.current.configuration.locales[0]
     val newest = nodes.last().takeIf { nodes.size > 1 && it.time > nodes[nodes.lastIndex-1].time }
@@ -82,7 +118,9 @@ internal fun EventGraph(story: Story, events: List<Story>, language: String, upd
                 if (nodes.size > 1) labels("developments") + " " + nodes.size else null,
                 labels("episodeReports") + " " + nodes.sumOf { node -> node.chains.sumOf { it.size } }
             ).joinToString(" · ")
-            Text(tr(R.string.desk_graph) + " · " + count, Modifier.weight(1f, fill = false))
+            val heading = if (stepsOnly) labels("developments") + " · " + nodes.size
+                else tr(R.string.desk_graph) + " · " + count
+            Text(heading, Modifier.weight(1f, fill = false))
             DisclosureMark(expanded)
         }
         if (!expanded) return@Column

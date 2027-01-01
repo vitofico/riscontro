@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -186,8 +187,29 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
     }
     val earlier = if (lookup || answers != null) null else remember(group, story) { group?.previousDevelopment(story) }
     val shortReading = answers == null && !lookup
-    val focused = daily && shortReading && !archived
-    var extraTools by rememberSaveable(story.id) { mutableStateOf(false) }
+    val focused = daily && !archived
+    // A public search is a detour within the event. Keep its edition
+    // navigation and return to the original before leaving the reader.
+    androidx.activity.compose.BackHandler(focused && lookup && !covered && !screen.busy) {
+        research.requested = false
+    }
+    val sourcesInHeader = focused && story.insight != null && answers == null
+    // Keep distinct background and archive links. Avoid listing the same
+    // clickable development in the event timeline and again below it.
+    val timeline = remember(focused, story, related, edition.events) {
+        if (!focused || related.isEmpty()) related else {
+            val steps = graphNodes(story, edition.events)
+            if (steps.size < 2 || steps.none { it.chains.isNotEmpty() }) related
+            else related.filterNot { link -> steps.any { it.lead.id == link.id } }
+        }
+    }
+    val eventReports = remember(edition, story, daily) {
+        if (daily) edition.eventReports(story) else emptyList()
+    }
+    val otherReports = remember(eventReports, sources) {
+        val known = sources.map { it.id }.toSet()
+        eventReports.filterNot { it.id in known }
+    }
     val labels = EditionLabels(snapshot.editionLanguage)
     val titleOnly = earlier == null && answers == null && (previous == null || previous.version == story.readingVersion) &&
         story.titleOnlyPreview && story.insight?.brief == null
@@ -229,6 +251,26 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             }
             if (watchMatch != null) Text(tr(R.string.matches_watch, watchMatch), style = MaterialTheme.typography.labelLarge)
             if (hasPrivate) Text(tr(R.string.personal_headlines), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    val storyActions: @Composable () -> Unit = {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (!archived) {
+                if (quiet != null) TextButton({
+                    quiet(quietPlan(listOf(story), coverageIndex(edition.events, profile), profile, single = true))
+                }) { Text(EditionLabels(snapshot.editionLanguage)("quiet")) }
+                Questions(reader, snapshot, story)
+            }
+            if (!profile.paused && story.lastCursor(profile)?.version == story.readingVersion) {
+                TextButton({
+                    undone = true
+                    val ids = story.eventSnapshot(edition).flatMap { it.aliases + it.id }.distinct()
+                    val edits = ids.mapNotNull { id ->
+                        profile.read[id]?.let { Edit("unread", id, cursor = it) }
+                    }
+                    if (edits.isNotEmpty()) reader.edit(*edits.toTypedArray())
+                }) { Text(tr(R.string.desk_unread)) }
+            }
         }
     }
     val measure = if (LocalAppearance.current.narrow) 510.dp else 710.dp
@@ -280,54 +322,17 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
             if (!lookup) {
                 if (focused && story.insight != null) {
                     HorizontalDivider()
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween) {
-                        FolioProof(story,group?.members ?: listOf(story),edition,labels)
-                        Text(labels("reports") + " · " + reports.size,style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        FolioProof(story,edition,labels)
+                        if (sourcesInHeader) ReadingSources(sources + otherReports, actions, extras, inline = true)
                     }
                     HorizontalDivider()
                 } else InsightLine(story, profile, edition.events, true,
                     shownText = if (showExtract) story.visibleSummary(display) else null)
-                if (focused) {
-                    for ((topic,target) in edition.topicLinks(story)) {
-                        if (next?.id == target.id) {
-                            Text(topic, Modifier.padding(top=10.dp), style=MaterialTheme.typography.labelLarge,
-                                color=MaterialTheme.colorScheme.primary)
-                        } else TextButton({ open(target.id) },Modifier.fillMaxWidth()) {
-                            Column(Modifier.fillMaxWidth()) {
-                                Text("$topic →",style=MaterialTheme.typography.labelLarge)
-                                Text(target.editionHeadline,style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                    }
-                }
-                if (shortReading) ReadingStep(next, advance, finish, focused)
-                if (focused) TextButton({ extraTools = !extraTools },Modifier.expandedState(extraTools)) {
-                    Text(labels("deeper"))
-                    DisclosureMark(extraTools)
-                }
-                if (!focused || extraTools) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (!archived) {
-                        if (quiet != null) TextButton({
-                            quiet(quietPlan(listOf(story), coverageIndex(edition.events, profile), profile, single = true))
-                        }) { Text(EditionLabels(snapshot.editionLanguage)("quiet")) }
-                        Questions(reader, snapshot, story)
-                    }
-                    if (!profile.paused && story.lastCursor(profile)?.version == story.readingVersion) {
-                        TextButton({
-                            undone = true
-                            val ids = story.eventSnapshot(edition).flatMap { it.aliases + it.id }.distinct()
-                            val edits = ids.mapNotNull { id ->
-                                profile.read[id]?.let { Edit("unread", id, cursor = it) }
-                            }
-                            if (edits.isNotEmpty()) reader.edit(*edits.toTypedArray())
-                        }) { Text(tr(R.string.desk_unread)) }
-                    }
-                }
+                if (shortReading && !focused) ReadingStep(next, advance, finish)
+                if (!focused) storyActions()
             }
         }
-        if (focused && !extraTools) return@LazyColumn
         item(key = "reading:" + story.id) {
             if (!lookup && edition.route != null && (available || answers != null)) {
                 if (available && needsToken && answers?.insufficient != true) {
@@ -343,6 +348,8 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     managed = edition.live && edition.managed, preview = answers != null && answers === screen.preview,
                     openUpdate = if (screen.preview != null && screen.previewId == null) reader::openUpdate else null,
                     suggestion = suggested, consumed = { suggested = null }, canAsk = available, extras = extras, readingArea = area,
+                    originals = if (focused) otherReports else emptyList(),
+                    sourcesInHeader = sourcesInHeader,
                     drafts = reader.drafts) { text, article, web ->
                     reader.ask(story, text, token, article, web)
                     token = ""
@@ -354,33 +361,45 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                 Discovery(reader, screen, story = story, state = research, secondary = available, scope = scope,
                     extras = extras)
             }
-            if (!lookup && (edition.route == null || !available && answers == null)) ReadingSources(sources, actions, extras)
+            if (!lookup && !sourcesInHeader && (edition.route == null || !available && answers == null)) ReadingSources(if (focused) sources + otherReports else sources, actions, extras)
         }
-        if (!archived && !lookup) item(key = "connections:" + story.id) {
+        if (focused) item(key = "advance:" + story.id) {
+            Column(Modifier.fillMaxWidth()) {
+                for ((topic,target) in edition.topicLinks(story)) {
+                    if (next?.id != target.id) {
+                        TopicLink(topic, target.editionHeadline, focused = true) { open(target.id) }
+                    }
+                }
+                EventGraph(story, edition.events, snapshot.editionLanguage, group?.updates.orEmpty(), open, stepsOnly = true)
+                if (group != null) EventCoverage(story, group, snapshot.editionLanguage, open)
+                ReadingStep(next, advance, finish, true)
+                var tools by rememberSaveable(story.id) { mutableStateOf(false) }
+                TextButton({ tools = !tools }, Modifier.expandedState(tools)) {
+                    Text(tr(R.string.studio_tools))
+                    DisclosureMark(tools)
+                }
+                if (tools) storyActions()
+            }
+        }
+        if (!focused && !archived && !lookup) item(key = "connections:" + story.id) {
             Column {
                 EventGraph(story, edition.events, snapshot.editionLanguage, group?.updates.orEmpty(), open)
                 if (group != null) EventCoverage(story,group,snapshot.editionLanguage,open)
-                if (!focused) for ((topic,target) in remember(edition,story) { edition.topicLinks(story) }) {
-                    TextButton({ open(target.id) }, Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Text("$topic →", style = MaterialTheme.typography.labelLarge)
-                            Text(target.title, style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface)
-                        }
-                    }
+                for ((topic,target) in remember(edition,story) { edition.topicLinks(story) }) {
+                    TopicLink(topic, target.title, focused = false) { open(target.id) }
                 }
             }
         }
         if (story.history_gap || related.size < story.timeline.size) item(key="gap:"+story.id) {
             Text(tr(R.string.history_gap), style=MaterialTheme.typography.bodyMedium)
         }
-        if (related.isNotEmpty()) item(key = "timeline:" + story.id) {
+        if (timeline.isNotEmpty()) item(key = "timeline:" + story.id) {
             TextButton({ showTimeline = !showTimeline }, Modifier.expandedState(showTimeline)) {
-                Text(tr(R.string.timeline) + " · " + related.size)
+                Text(tr(R.string.timeline) + " · " + timeline.size)
                 DisclosureMark(showTimeline)
             }
         }
-        if (showTimeline) items(related, key = { "related:${it.id}" }, contentType = { "related" }) { other ->
+        if (showTimeline) items(timeline, key = { "related:${it.id}" }, contentType = { "related" }) { other ->
             val relation = when (story.links.find { it.id == other.id }?.kind) {
                 "background" -> R.string.background_story
                 "follow-up" -> R.string.follow_story
@@ -396,10 +415,28 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
         }
         item(key = "reading-end") {
             HorizontalDivider()
-            if (!shortReading) ReadingStep(next, advance, finish)
+            if (!shortReading && !focused) ReadingStep(next, advance, finish)
             if (list.canScrollBackward) TextButton({ scope.launch { list.scrollToItem(0); navigation(true) } }, Modifier.fillMaxWidth()) {
                 Text(tr(R.string.story_top))
             }
+        }
+    }
+}
+
+// Long headlines need a rectangular target so the first line stays
+// clear of the button corners. Use the same accent as the map.
+@Composable
+private fun TopicLink(topic: String, title: String, focused: Boolean, open: () -> Unit) {
+    val accent = connectionColor()
+    TextButton(open, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small,
+        contentPadding = PaddingValues(vertical = 8.dp)) {
+        Column(Modifier.fillMaxWidth().drawBehind {
+            val width = 3.dp.toPx()
+            drawLine(accent, Offset(width / 2, 0f), Offset(width / 2, size.height), width)
+        }.padding(start = 12.dp)) {
+            Text("$topic →", style = MaterialTheme.typography.labelLarge, color = accent)
+            Text(title, style = if (focused) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
@@ -409,11 +446,15 @@ private fun ReadingStep(next: Story?, advance: (String) -> Unit, finish: (() -> 
     if (next == null && finish == null) return
     if (focused) {
         val copy = EditionLabels(LocalReaderResources.current.configuration.locales[0].language)
-        Button({ if (next != null) advance(next.id) else finish?.invoke() },
-            Modifier.fillMaxWidth().padding(vertical = 12.dp).heightIn(min = 48.dp)) {
+        HorizontalDivider(Modifier.padding(top = 12.dp))
+        TextButton({ if (next != null) advance(next.id) else finish?.invoke() },
+            Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = MaterialTheme.shapes.small,
+            contentPadding = PaddingValues(vertical = 12.dp)) {
             Text(if (next == null) copy("finishEdition") + " ✓" else
-                tr(R.string.next_story) + " · " + (next.insight?.edition?.section?.takeIf { it.isNotBlank() } ?: next.topic) + " →")
+                tr(R.string.next_story) + " · " + (next.insight?.edition?.section?.takeIf { it.isNotBlank() } ?: next.topic) + " →",
+                style = MaterialTheme.typography.titleMedium)
         }
+        HorizontalDivider()
         return
     }
     Surface(onClick = { if (next != null) advance(next.id) else finish?.invoke() }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -527,18 +568,29 @@ internal fun OriginalLink(source: Source, compact: Boolean = false, report: Bool
 
 @Composable
 internal fun Report(source: Source, compact: Boolean = false, number: Int? = null, actions: PassageActions? = null,
-    quotedHeadline: Boolean = false) {
+    excerpts: List<EvidencePassage> = emptyList()) {
     Column {
         if (number != null) ReportCredit(source, number)
         else if (!compact) SourceLabel(source)
         if (source.lookup_terms.isNotEmpty()) Text("⌕ " + source.lookup_terms.joinToString(" · "), style=MaterialTheme.typography.labelSmall)
         val quotation = actions?.takeIf { source.aiEligible }
-        val title = if (quotedHeadline) "«" + source.title + "»" else source.title
+        if (excerpts.isNotEmpty()) {
+            val translated = excerpts.any { !it.translation_withheld && !it.translation.isNullOrBlank() }
+            var original by remember(source, excerpts) { mutableStateOf(false) }
+            CitedPassages(source, excerpts, quotation, translated, original) { original = !original }
+            if (translated && !original) {
+                OriginalLink(source, compact = true)
+                return@Column
+            }
+        }
+        val title = if (excerpts.any { it.text == source.title }) "«" + source.title + "»" else source.title
         ReadingText(passage(title, source.lang), quotation, Modifier.semantics { heading() },
             if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, original = true)
         if ((!compact || number != null) && source.byline.isNotBlank()) Text(source.byline, style = MaterialTheme.typography.bodySmall)
         if (!compact && source.text.isNotBlank()) ReadingText(passage(source.text, source.lang), quotation, original = true)
         OriginalLink(source, compact, report = true)
+        // An exact full passage already provides selectable original wording.
+        if (excerpts.any { it.text == source.text }) return@Column
         if (number != null && !source.social && source.text.isNotBlank()) {
             var expanded by rememberSaveable(source.id) { mutableStateOf(false) }
             val name = tr(R.string.reports_excerpt) + " · " + source.title
@@ -686,7 +738,7 @@ internal class ReadingExposure {
 }
 
 internal fun Story.visibleSummary(language: String): String? =
-    insight?.edition?.detail?.takeIf { it.isNotBlank() } ?: if (summary_kind == "related") null else summary.takeIf { it.isNotBlank() }
+    insight?.edition?.detail?.takeIf { it.isNotBlank() } ?: if (summary_kind == "related" || summary_kind == "metadata") null else summary.takeIf { it.isNotBlank() }
         ?: originalExcerpt()?.takeIf { language != "it" || it.lang == language }?.text
 
 @Composable
@@ -705,6 +757,10 @@ internal fun StoryExtract(story: Story, language: String, lines: Int, actions: P
         return
     }
     if (story.summary_kind == "related") return
+    if (story.summary_kind == "metadata") {
+        if (lines == Int.MAX_VALUE) Text(tr(R.string.headline_only), style = MaterialTheme.typography.labelMedium)
+        return
+    }
     if (story.summary.isNotBlank()) {
         if (lines == Int.MAX_VALUE) ReadingText(passage(story.summary, language), actions, Modifier.padding(top = 6.dp))
         else Text(passage(story.summary, language), maxLines = lines,

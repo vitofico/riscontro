@@ -82,26 +82,38 @@ export async function checkExplore(browser, home) {
     await page.locator(".reading-bar .back").click();
     await page.locator(".map-story:focus").waitFor();
     assert.match(await page.locator("#map-results-title").innerText(), /Economy \+ Energy/);
-    await page.locator(".map-header select").selectOption(today);
+    assert.equal(await page.locator(".map-header select").count(),0);
     assert.equal(await stories.count(), 1);
     await page.getByRole("button", { name: "Back to Economy" }).click();
-    assert.equal(await stories.count(), 4);
+    assert.equal(await stories.count(), 5);
     await nodes.filter({ hasText: "Energy" }).click();
     await page.locator(".map-caption button").click();
     assert.equal(await stories.count(), 2);
-    await page.locator(".map-header select").selectOption(prior);
-    assert.equal(await stories.count(), 1);
-    assert.match(await stories.innerText(), /Water/);
+    await page.locator("#map-topic").selectOption("");
+    const days=page.locator(".map-day");
+    assert.deepEqual(await days.evaluateAll(rows=>rows.map(r=>r.dateTime)),[today,prior]);
+    assert.match(await page.locator(".map-group").last().innerText(),/Water/);
+    // Let the picker finish restoring keyboard focus before simulating a scroll.
+    await page.locator("#map-topic:focus").waitFor();
+    await page.setViewportSize({width:360,height:320});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await stories.nth(2).evaluate(row=>row.scrollIntoView({block:"start",behavior:"instant"}));
+    assert.ok(Math.abs((await days.first().boundingBox()).y)<1);
+    await page.setViewportSize({width:360,height:800});
     // The automatic edition opens its own visible connections. A detour
-    // through related reading must preserve the branch and keyboard focus.
+    // through related reading must preserve the pair and keyboard focus.
     edition.editorial = {
       day: today,
       items: events.slice(0, 3).map(({ id }, i) => ({
         lead: id, members: [id],
-        ...(i === 2 ? { related: { from: id, to: events[3].id, topic: "School transport" } } : {}),
+        ...(i === 2 ? { related: { from: id, to: events[3].id, topic: "School transport", explanation: "Schools share <bus> routes." } } : {}),
       })),
-      connections: [{ from: events[0].id, to: events[1].id, topic: "City budget" }],
+      connections: [{ from: events[0].id, to: events[1].id, topic: "City budget", explanation: "Two proposals for city spending." }],
     };
+    // A second report belongs inside its event. Inspecting it must not
+    // start a reading session or expand the separate topic connection.
+    events[0].sources.push({...events[0].sources[0], id:"other-report", outlet:"Town Post",
+      title:"A second account", url:"https://example.org/other"});
     // Both preferences predate the short edition and can persist on upgrades.
     // Today must still match Explore without deleting either preference.
     for (const chronological of [true, false]) {
@@ -114,17 +126,48 @@ export async function checkExplore(browser, home) {
       const ids = () => cards.evaluateAll(rows => rows.map(row => row.dataset.story));
       const leads = edition.editorial.items.map(item => item.lead);
       assert.deepEqual(await ids(), leads);
+      const reports = page.locator(".folio-reports");
+      const progress = await page.locator(".edition-progress").first().innerText();
+      await reports.locator("summary").focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await reports.locator("a:visible").count(),2);
+      assert.equal(await reports.getByText("A second account").isVisible(),true);
+      assert.equal(await page.locator(".folio-bridge, #story-title:visible").count(),0);
+      assert.equal(await page.locator(".edition-progress").first().innerText(),progress);
+      await page.keyboard.press("Space");
+      assert.equal(await reports.locator("a:visible").count(),0);
+      const menuTrigger = page.locator(".folio-nav button[aria-haspopup=dialog]");
+      const scroll = await page.evaluate(()=>window.scrollY);
+      await menuTrigger.click();
+      const menu = page.getByRole("dialog",{name:"More"});
+      await menu.getByRole("button",{name:"Settings"}).waitFor();
+      assert.equal(await menu.locator(".destinations,.scope-picker,.folio-nav").count(),0);
+      await page.keyboard.press("Escape");
+      await page.locator(".folio-nav button[aria-haspopup=dialog]:focus").waitFor();
+      assert.equal(await page.evaluate(()=>window.scrollY),scroll);
+      await menuTrigger.click();
+      await menu.getByRole("button",{name:"Close",exact:true}).click();
+      assert.ok(await menuTrigger.evaluate(b=>document.activeElement===b));
+      assert.equal(await page.evaluate(()=>window.scrollY),scroll);
       assert.equal(await page.locator(".folio-shield").count(), 3);
       await page.locator(".folio-shield").first().click();
       const sheet=page.getByRole("dialog",{name:/Reliability · Unrated/});
       await sheet.getByText(/Source reports/).waitFor();
       await page.keyboard.press("Escape");
       await page.locator(".folio-shield:focus").waitFor();
+      const shield=page.locator(".folio-shield").first();
+      await shield.click();
+      const atStory=await page.evaluate(()=>window.scrollY);
+      await sheet.getByRole("button",{name:"Close",exact:true}).click();
+      assert.ok(await shield.evaluate(b=>document.activeElement===b));
+      assert.equal(await page.evaluate(()=>window.scrollY),atStory);
       const joint=page.getByRole("button",{name:/What connects these stories · City budget/});
-      await joint.click();
-      await page.locator(".folio-bridge").waitFor();
-      assert.equal(await page.locator(".folio-bridge p").count(), 2);
-      await joint.click();
+      await joint.press("Enter");
+      await page.locator("#collection-title:focus").waitFor();
+      assert.deepEqual(await stories.evaluateAll(items=>items.map(s=>s.dataset.story)),leads.slice(0,2));
+      await page.goBack();
+      await page.locator(".folio-joint:focus").waitFor();
+      assert.equal(await page.locator(".edition-progress").first().innerText(),progress);
       assert.deepEqual(await ids(), leads);
       await page.getByRole("button", {name: /All stories/}).click();
       await page.locator("#card-0:focus").waitFor();
@@ -136,21 +179,137 @@ export async function checkExplore(browser, home) {
       assert.deepEqual(await ids(), leads);
       assert.equal(await page.evaluate(() => localStorage.getItem("riscontro.multiple.first")), chronological ? "off" : "on");
     }
+    await cards.first().click();
+    await page.locator("#story-title:focus").waitFor();
+    const sources = page.locator(".folio-info .sources-drawer > summary");
+    assert.equal(await page.locator(".sources-drawer").count(), 1);
+    assert.equal(await sources.innerText(), "Sources · 2");
+    await sources.press("Enter");
+    await page.locator("#story-panel").getByText("A second account", {exact:true}).first().waitFor();
+    assert.equal(await page.locator("#story-panel .compact-report").count(), 2);
+    await sources.press("Space");
+    assert.equal(await page.locator(".sources-drawer[open]").count(), 0);
+    assert.equal(await page.locator(".one-fallback > summary:visible").count(), 1);
+    assert.equal(await page.locator(".quiet-tools:visible").count(), 0);
+    await page.locator(".story-more").press("Enter");
+    await page.locator("#story-tools .quiet-tools").waitFor();
+    // An empty search must not expand the originals above its own result.
+    await page.route("**/api/v1/research", route => route.fulfill({ json: null }));
+    await page.locator(".one-fallback > summary").press("Enter");
+    await page.locator(".one-fallback [role=status]").filter({hasText:"No matching public coverage"}).waitFor();
+    assert.equal(await page.locator(".sources-drawer[open]").count(), 0);
+    await page.route("**/api/v1/research", route => route.fulfill({ json: {
+      ...events[1],id:"research-public",insufficient:true,
+    } }));
+    await page.locator(".one-fallback > button.prep").press("Enter");
+    await page.locator(".back-research:focus").waitFor();
+    await page.keyboard.press("Enter");
+    await page.locator("#story-title:focus").waitFor();
+    await page.locator(".folio-references .sources-drawer").waitFor();
+    assert.equal(await page.locator(".coverage-preview").count(),0);
     await page.goto(home);
     await page.locator("[data-section=explore]").click();
-    await nodes.filter({ hasText: "City budget" }).waitFor();
+    await page.locator(".map-pager").waitFor();
+    assert.equal(await nodes.count(),0);
+    assert.match(await page.locator("#map-results-title").innerText(),/City budget/);
+    assert.equal(await page.locator(".map-explanation").textContent(),"Two proposals for city spending.");
+    assert.equal(await page.locator(".map-pager span").textContent(),"1 / 2");
     assert.deepEqual(await stories.evaluateAll(items => items.map(s => s.dataset.story)), ["report-0", "report-1"]);
-    assert.equal(await page.locator(".map-header select").inputValue(), today);
-    await nodes.filter({ hasText: "School transport" }).click();
+    assert.equal(await page.locator(".map-day").getAttribute("datetime"), today);
+    const next=page.getByRole("button",{name:"Next connection"});
+    await next.press("Enter");
+    await page.locator(".map-pager button:focus").waitFor();
+    assert.equal(await page.locator(".map-pager span").textContent(),"2 / 2");
+    assert.equal(await page.locator(".map-explanation").textContent(),"Schools share <bus> routes.");
+    assert.equal(await page.locator(".map-explanation *").count(),0);
     assert.deepEqual(await stories.locator("small b").allTextContents(), ["Story 3", "Related"]);
     await stories.last().click();
     await page.locator("#story-title:focus").waitFor();
     assert.equal(await page.locator("#story-title").textContent(), events[3].title);
+    assert.equal(await page.locator(".story-footer .next-story").count(),0);
+    assert.match(await page.locator(".topic-links").innerText(),/Local news on Schools/);
     await page.locator(".reading-bar .back").click();
     await page.locator(".map-story:focus").waitFor();
-    assert.equal(await page.locator(".map-node[aria-pressed=true]").innerText(), "School transport");
+    assert.match(await page.locator("#map-results-title").innerText(), /School transport/);
+    assert.equal(await page.locator(".map-story:focus").getAttribute("data-story"),"report-3");
+    await page.getByRole("button",{name:"Previous connection"}).press("Space");
+    assert.equal(await page.locator(".map-pager span").textContent(),"1 / 2");
     await page.locator("#map-topic").selectOption("");
     assert.equal(await stories.count(), events.length);
+    // A linked item outside the edition has the same one-step entry.
+    await page.locator("[data-section=all]").click();
+    const extra = page.getByRole("button",{name:"Related · School transport"});
+    await extra.press("Enter");
+    await page.locator("#collection-title:focus").waitFor();
+    assert.deepEqual(await stories.evaluateAll(items=>items.map(s=>s.dataset.story)),["report-2","report-3"]);
+    await page.goBack();
+    await page.locator(".folio-joint:focus").waitFor();
+    assert.ok(await extra.evaluate(button=>document.activeElement===button));
+    // A single topic leads directly to its stories with no inert node.
+    delete edition.editorial.items[2].related;
+    await page.goto(home);
+    await page.locator("[data-section=explore]").click();
+    await page.locator(".map-caption #map-topic").waitFor();
+    assert.equal(await nodes.count(),0);
+    assert.equal(await stories.count(),2);
+    assert.match(await page.locator("#map-results-title").innerText(),/City budget/);
+    await page.locator("#map-topic").selectOption("");
+    assert.equal(await stories.count(),events.length);
+    // A cached connection without evidence must not displace the
+    // comparison of original headlines or add an orange link.
+    delete edition.editorial.connections[0].explanation;
+    await page.goto(home);
+    await page.locator(".folio-headline").first().waitFor();
+    assert.equal(await page.locator(".folio-joint").count(),0);
+    await page.locator("[data-section=explore]").click();
+    await page.locator(".map-unlinked").waitFor();
+    assert.deepEqual(await stories.evaluateAll(items=>items.map(s=>s.dataset.story)),["report-0"]);
+    edition.editorial.connections=[];
+    await page.goto(home);
+    await page.locator("[data-section=explore]").click();
+    await page.locator(".map-unlinked").waitFor();
+    assert.equal(await page.locator(".map-node,.map-pager,.map-explanation").count(),0);
+    assert.deepEqual(await stories.evaluateAll(items=>items.map(s=>s.dataset.story)),["report-0"]);
+    assert.deepEqual(await stories.locator(".map-coverage small").allTextContents(),["City Times","Town Post"]);
+    const second = events[0].sources.pop();
+    await page.goto(home);
+    await page.locator("[data-section=explore]").click();
+    await page.locator(".map-unlinked").waitFor();
+    assert.equal(await stories.count(),0);
+    await page.getByRole("button",{name:"Browse by topic"}).press("Enter");
+    await page.locator("#map-topic").selectOption("@edition");
+    await page.locator("#collection-title:focus").waitFor();
+    await page.getByRole("button",{name:"Browse by topic"}).press("Enter");
+    await page.locator("#map-topic:focus").waitFor();
+    events[0].sources.push(second);
+    await page.locator("#map-topic:focus").waitFor();
+    assert.equal(await stories.count(),events.length);
+    // The second bridge shares a label with the first. Its endpoints,
+    // explanation and return focus must survive the round trip.
+    edition.editorial.items.push({lead:"report-3",members:["report-3"]});
+    edition.editorial.items[2].members.push("report-5");
+    Object.assign(events[5].sources[0], {origin:"Another desk",outlet:"Town Post"});
+    edition.editorial.connections=[
+      {from:"report-0",to:"report-1",topic:"City budget",explanation:"Two proposals for city spending."},
+      {from:"report-2",to:"report-3",topic:"City budget",explanation:"Bus funding for schools."},
+    ];
+    await page.evaluate(()=>localStorage.setItem("riscontro.profile.1",JSON.stringify({paused:true,initialized:true})));
+    await page.goto(home);
+    await page.locator(".folio-entry").filter({has:page.locator('[data-story="report-2"]')})
+      .locator(".folio-joint").press("Enter");
+    assert.equal(await page.locator(".folio-bridge button").count(),0);
+    await page.locator("#collection-title:focus").waitFor();
+    assert.equal(await page.locator(".map-pager span").textContent(),"2 / 2");
+    assert.equal(await page.locator(".map-explanation").textContent(),"Bus funding for schools.");
+    assert.deepEqual(await stories.evaluateAll(items=>items.map(s=>s.dataset.story)),["report-2","report-3"]);
+    await stories.first().press("Enter");
+    await page.locator("#story-title:focus").waitFor();
+    // A one-source lead is not a one-source event. Keep its claim evidence separate.
+    assert.equal(await page.locator(".byline .signal").count(),0);
+    assert.equal(await page.locator(".folio-info .sources-drawer > summary").innerText(),"Sources · 2");
+    await page.goBack();
+    await page.locator('.map-story[data-story="report-2"]:focus').waitFor();
+    assert.equal(await page.locator(".map-pager span").textContent(),"2 / 2");
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

@@ -1,5 +1,6 @@
-import { pairLeads } from "./Folio";
-import { graphNodes } from "./EventGraph";
+import { eventReports, FolioStory, reportSections } from "./Folio";
+import { pairLeads } from "./topicMap";
+import { graphNodes, singleBackground } from "./EventGraph";
 import { sectionLabel } from "./evidence";
 import { Verification } from "./Verification";
 import { catchUp, editorialStories, todayRows, TopicLinks } from "./Today";
@@ -17,10 +18,60 @@ function report(id:string,step:string,hour:string,rank=1):Story {
       text:"",origin:id,outlet:id,published_at:date+"T"+hour+":00:00Z"}]};
 }
 const first=report("a","strike","09",2), repeat=report("b","strike","11",2);
+test("only explicit visible background can replace a two-story timeline",()=>{
+  const prior={...first,episode:undefined};
+  const link={id:"a",kind:"background",reason:"coverage"};
+  const news={...repeat,episode:undefined,timeline:["a"],links:[link]};
+  expect(singleBackground(news,[prior])).toBe(prior);
+  expect(singleBackground(news,[])).toBeUndefined();
+  expect(singleBackground(news,[first])).toBeUndefined();
+  expect(singleBackground({...news,links:[{...link,kind:"related"}]},[prior])).toBeUndefined();
+  expect(singleBackground({...news,timeline:["a","c"]},[prior])).toBeUndefined();
+  expect(singleBackground({...news,history_gap:true},[prior])).toBeUndefined();
+  expect(singleBackground(news,[{...prior,sources:[{...prior.sources[0],local_only:true}]}])).toBeUndefined();
+});
+test("a long lead leaves a long publisher excerpt in the reader and keeps updates",()=>{
+  const summary="The change will affect households across the region. ".repeat(4).trim();
+  const title="Regional transport ".repeat(6).trim();
+  const show=(headline:string,text:string,change?:string)=>renderToStaticMarkup(createElement(FolioStory,{
+    story:{...first,title:headline,summary:text},events:[first],lang:"en",index:0,hidden:false,read:false,
+    change,open:()=>{},map:()=>{}
+  }));
+  expect(show(title,summary)).not.toContain(summary);
+  expect(show(title,summary,"Service resumed")).toContain("Service resumed");
+  expect(show(title,"Monday only.")).toContain("Monday only.");
+  expect(show("Transport changes",summary)).toContain(summary);
+});
+test("the cover keeps the credited summary next to one direct link and hides it on sensitive rows",()=>{
+  const summary="Another source · b — The line reopens on Friday.";
+  const show=(hidden:boolean)=>renderToStaticMarkup(createElement(FolioStory,{
+    story:{...first,summary},events:[first],lang:"en",index:0,hidden,read:false,
+    related:{key:"edge",topic:"Transport"},open:()=>{},map:()=>{}
+  }));
+  expect(show(false)).toContain(summary);
+  expect(show(false)).toContain("Related · Transport");
+  expect(show(false)).not.toContain("folio-bridge");
+  expect(show(true)).not.toContain("Transport");
+  expect(show(true)).not.toContain(summary);
+});
+test("event reports include visible edition members, never topic peers or private evidence",()=>{
+  const extra={...repeat,episode:undefined};
+  const topic=report("c","vote","12");
+  topic.episode=undefined;
+  const index={day:date,items:[{lead:"a",members:["a","b","absent"]},{lead:"c",members:["c"]}],
+    connections:[{from:"a",to:"c",topic:"Trade"}]};
+  extra.sources=[...extra.sources,first.sources[0],{...first.sources[0],id:"internal",local_only:true},
+    {...first.sources[0],id:"external",context_only:true},{...first.sources[0],id:"post",social:true}];
+  expect(eventReports(first,[first,extra,topic],index).map(r=>r.id)).toEqual(["a","b"]);
+  expect(eventReports(first,[first,topic],index).map(r=>r.id)).toEqual(["a"]);
+  expect(first.sources).toHaveLength(1);
+});
+
 test("inline connections pair visible peers without promoting extras or moving completed rows up",()=>{
   const rows=["a","b","c","d","e"].map(id=>({...first,episode:undefined,id}));
   const index={day:date,items:rows.map(s=>({lead:s.id,members:[s.id]})),
-    connections:[{from:"a",to:"d",topic:"Trade"},{from:"d",to:"e",topic:"Policy"}]};
+    connections:[{from:"a",to:"d",topic:"Trade",explanation:"Duties on two products"},
+      {from:"d",to:"e",topic:"Policy",explanation:"Changes to import rules"}]};
   const paired=pairLeads(rows,index,()=>false);
   expect(paired.ordered.map(s=>s.id)).toEqual(["a","d","b","c","e"]);
   expect(paired.pairs.get("a")?.last.id).toBe("d");
@@ -65,8 +116,21 @@ test("a cross-report rating requires the same visible proof, including after a c
     expect(render(hidden)).not.toContain(source.text);
   }
 });
+test("the shield links to the claim originals while the event keeps its other reports",()=>{
+  const story:Story={...first,sources:[{...first.sources[0],url:"https://example.test/one"}],
+    insight:{impact:"other",check:{fact:first.title,status:"unknown",revision:2,proofs:[],checked_at:date}}};
+  const sibling={...repeat,sources:[{...repeat.sources[0],url:"https://example.test/two"}]};
+  const html=renderToStaticMarkup(createElement(FolioStory,{
+    story,events:[story,sibling],lang:"en",index:0,hidden:false,read:false,open:()=>{},map:()=>{}
+  }));
+  const proof=html.split("</dialog>")[0];
+  expect(proof).toContain("https://example.test/one");
+  expect(proof).not.toContain("https://example.test/two");
+  expect(html.split("</dialog>")[1]).toContain("https://example.test/two");
+});
 test("the section label shows a repeated country and topic once",()=>{
   expect(sectionLabel(first,"en")).toBe("World");
+  expect(sectionLabel({...first,confidence:"low",topic:"Meteo"},"it")).toBe("Meteo");
   expect(sectionLabel({...first,topic:" world "},"en")).toBe("World");
   expect(sectionLabel({...first,topic:"Trade"},"en")).toBe("World · Trade");
 });
@@ -74,9 +138,17 @@ test("an alternative headline is visible for comparison only while the report is
   const sources=[{...first.sources[0],url:"https://example.test/one",title:"A second headline"}];
   const check={revision:2,status:"unknown",fact:"A different title",proofs:[],comparison:sources[0].id,checked_at:date};
   const show=(rows:Story["sources"])=>renderToStaticMarkup(createElement(Verification,{check,sources:rows,lang:"en"}));
-  expect(show(sources)).toContain("Compare the wording");
+  expect(show(sources)).toContain("Headline for comparison");
+  const passage="The second outlet gives a different account.";
+  const compare=(text:string)=>renderToStaticMarkup(createElement(Verification,{
+    check:{...check,comparison_passage:passage},sources:[{...sources[0],text}],lang:"en"
+  }));
+  expect(compare(passage)).toContain("Compare the wording");
+  expect(compare(passage)).not.toContain("Headline for comparison");
+  expect(compare("Revised")).toContain("Headline for comparison");
+  expect(compare("Revised")).not.toContain(passage);
   expect(show(sources)).toContain("Unrated");
-  expect(show([])).not.toContain("Compare the wording");
+  expect(show([])).not.toContain("Headline for comparison");
   expect(show([{...sources[0],local_only:true}])).not.toContain("A second headline");
 });
 test("the excerpt and its explanation depend on the same visible public report",()=>{
@@ -103,13 +175,47 @@ test("the excerpt and its explanation depend on the same visible public report",
 });
 test("topic paths never show hidden sources or fill an extra slot",()=>{
   const other={...report("other","update","12"),episode:undefined};
-  const edition={day:date,items:[{lead:"a",members:["a"],related:{from:"a",to:"other",topic:"Housing"}}],connections:[]};
+  const edition={day:date,items:[{lead:"a",members:["a"],related:{from:"a",to:"other",topic:"Housing",explanation:"Two rent limits"}}],connections:[]};
   const render=(events:Story[],story=first)=>renderToStaticMarkup(
     createElement(TopicLinks,{edition,events,story,open:()=>{}}));
   expect(render([first,other])).toContain("Housing");
+  expect(render([first,other],other)).toContain("Housing");
+  expect(render([other],other)).toBe("");
   expect(render([first])).toBe("");
   expect(render([first,other],{...first,timeline:["other"]})).toBe("");
   expect(editorialStories([other,first],new Map(),edition)).toEqual([first]);
+});
+test("another outlet covering the same step cannot displace the edition's language",()=>{
+  const local={...first,sources:[{...first.sources[0],lang:"es"}]};
+  const wire={...repeat,sources:[{...repeat.sources[0],lang:"de"}]};
+  const rows=[wire,local], groups=coverageIndex(rows,empty);
+  expect(groupStories(rows,groups,empty,false,true)).toEqual([wire]);
+  expect(groupStories(rows,groups,empty,false,true,new Set([local.id]))).toEqual([local]);
+  expect(groups.get("incident")?.articles).toBe(2);
+});
+test("the archive's latest stage cannot displace a newer edition lead with yesterday's response",()=>{
+  const response=report("response","response","15");
+  const lead={...repeat,date:"2026-03-02"};
+  const rows=[response,first,lead];
+  const groups=coverageIndex(rows,empty);
+  expect(groupStories(rows,groups,empty,false,true)).toEqual([response]);
+  expect(groupStories(rows,groups,empty,false,true,new Set([lead.id]))).toEqual([lead]);
+  expect(groupStories(rows,groups,empty,false,true,new Set([first.id]))).toEqual([response]);
+});
+test("a large group previews one public report per other development without losing coverage",()=>{
+  const newer=report("new","response","13");
+  const foreign=report("foreign","response","14");
+  foreign.sources[0].lang="fr";
+  const privateReport=report("hidden","evacuation","16");
+  privateReport.sources[0].local_only=true;
+  const rows=[first,repeat,report("old","response","12"),newer,foreign,privateReport,
+    report("analysis","coverage","15",0),report("reopen","reopened","11")];
+  const all=eventReports(first,rows);
+  const parts=reportSections(first,rows,all,"en");
+  expect(parts.lead.map(r=>r.id)).toEqual(["a"]);
+  expect(parts.changes.map(r=>r.id)).toEqual(["new","reopen"]);
+  expect(parts.rest.map(r=>r.id)).toEqual(["b","old","foreign","analysis"]);
+  expect(all.map(r=>r.id)).toEqual(["a","b","old","new","foreign","analysis","reopen"]);
 });
 test("the finite edition uses server order with local episode representatives and no filler",()=>{
   const single={...report("c","update","12"),episode:undefined};
@@ -119,6 +225,15 @@ test("the finite edition uses server order with local episode representatives an
   expect(editorialStories([single],new Map(),selection)).toEqual([single]);
   expect(editorialStories([repeat,single],groups,{...selection,items:selection.items.slice(0,1)})).toEqual([single]);
   expect(editorialStories([repeat,single],groups)).toEqual([repeat,single]);
+});
+test("overnight updates stay in the archive and do not reopen a dated edition",()=>{
+  const next={...report("next","response","15"),date:"2026-03-02"};
+  const rows=[next,first];
+  const index=coverageIndex(rows,empty,date);
+  expect(groupStories(rows,index,empty,false,true)).toEqual([first]);
+  expect(index.get("incident")?.members).toContain(next);
+  expect(coverageIndex(rows,profile,date).get("incident")?.caughtUp).toBe(true);
+  expect(groupStories(rows,coverageIndex(rows,profile),profile,false,true)).toEqual([next]);
 });
 const profile={...empty,read:{a:{at:Date.parse(date+"T10:00:00Z"),date,version:1,ids:["a"]}}};
 test("a repeat never marks its source read and stays out of Unread",()=>{

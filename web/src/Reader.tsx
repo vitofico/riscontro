@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { editionCopy } from "./editionCopy";
 import { useEffect } from "react";
 import { quoteContext } from "./quoteContext";
@@ -29,7 +30,6 @@ import {
 import { SourceLink } from "./SourceLink";
 import {
   date,
-  dateLabel,
   leadSource,
   sensitive,
   originLink,
@@ -65,7 +65,9 @@ export function Evidence({
   s,
   lang,
   index,
+  numbered = true,
   compact,
+  quoted,
   active,
   onVisit,
   opened,
@@ -76,7 +78,9 @@ export function Evidence({
   s: Article;
   lang: Language;
   index: number;
+  numbered?: boolean;
   compact?: boolean;
+  quoted?: {passages: React.ReactNode; includesText: boolean};
   active?: boolean;
   onVisit?: () => void;
   opened?: boolean;
@@ -106,7 +110,8 @@ export function Evidence({
     ].filter(Boolean).join(" · ");
     return (
       <div className="compact-report">
-        <small className="report-credit"><b className="report-number">{index + 1}</b> {credit}</small>
+        <small className="report-credit">{numbered && <b className="report-number">{index + 1}</b>} {credit}</small>
+        {quoted?.passages}
         <strong data-passage={passage} lang={s.lang}>{s.title}</strong>
         {lookup}
       {s.byline && <small>{s.byline}</small>}
@@ -115,14 +120,14 @@ export function Evidence({
             {new URL(url).hostname} ↗<span className="visually-hidden"> {s.title} · {t("newWindow")}</span>
           </a>
         ) : <small>{r(s.url ? "unsafe" : "noLink")}</small>}
-        {blocks.length ? (
+        {!quoted?.includesText && (blocks.length ? (
           <details>
             <summary>{r("excerpt")}<span className="visually-hidden"> · {s.title}</span></summary>
             <blockquote lang={s.lang}>
               {blocks.map((text, i) => <p key={i} data-passage={passage}>{text}</p>)}
             </blockquote>
           </details>
-        ) : <small>{t("titleOnly")}</small>}
+        ) : <small>{t("titleOnly")}</small>)}
       </div>
     );
   }
@@ -151,7 +156,7 @@ export function Evidence({
       )}
       <h2 className="source-heading" id={titleId}>
         <span>
-          <b className="report-number">{index + 1}</b> {s.outlet}{" "}
+          {numbered && <b className="report-number">{index + 1}</b>} {s.outlet}{" "}
           <b>{s.lang.toUpperCase()}</b> {opened && <b>{r("opened")}</b>}
         </span>
         <span data-passage={passage} lang={s.lang}>{s.title}</span>
@@ -468,14 +473,72 @@ export function SourceReading({items, sources, lang}: {
   </div>;
 }
 
-function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children, included, tools}: {
+type Citation = {id:string;anchor:string;claim:Claim};
+
+// Let a mounted reader handle a same-article history step before the
+// application restores the article and scrolls to its heading.
+const citationStep = "riscontro-citation-step";
+export function restoreCitation() {
+  return !window.dispatchEvent(new Event(citationStep, {cancelable:true}));
+}
+
+// History stores only a view marker. Keep the report and its passage in
+// memory with this answer, never in the URL or browser history.
+function useCitation() {
+  const marker = useId();
+  const [last, remember] = useState<Citation>();
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (!last) return;
+    const url = location.href;
+    function navigate(event: Event) {
+      if (location.href !== url) return;
+      const visible = history.state?.readingCitation === marker;
+      if (open === visible) return;
+      event.preventDefault();
+      setOpen(visible);
+    }
+    window.addEventListener(citationStep, navigate);
+    return () => window.removeEventListener(citationStep, navigate);
+  }, [marker, last, open]);
+  function show(citation?: Citation) {
+    if (citation) history.pushState({...history.state, readingCitation: marker}, "");
+    remember(citation);
+    setOpen(!!citation);
+  }
+  return [open ? last : undefined, show] as const;
+}
+
+function CitationSheet({title, anchor, children}: {title:string;anchor:string;children:React.ReactNode}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const node = ref.current!;
+    const trigger = document.getElementById(anchor);
+    node.showModal();
+    node.querySelector<HTMLElement>("[tabindex='-1']")?.focus({preventScroll:true});
+    return () => {
+      node.close();
+      trigger?.focus({preventScroll:true});
+    };
+  }, [anchor]);
+  return <dialog className="citation-sheet context-links" ref={ref} aria-label={title}
+    onCancel={e=>{ e.preventDefault(); history.back(); }}
+    onClick={e=>{ if(e.target===e.currentTarget) history.back(); }}>
+    {children}
+  </dialog>;
+}
+
+type SourceSlot = { host: HTMLDivElement; label: string };
+
+function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children, included, tools, slot}: {
+  slot?: SourceSlot;
   lang: Language;
   sources: Article[];
   claims: Claim[];
   prefix: string;
   included?: Set<string>;
   tools?: React.Ref<HTMLDivElement>;
-  focus?: { id: string; anchor: string; claim: Claim };
+  focus?: Citation;
   fallback?: boolean;
   children?: React.ReactNode;
 }) {
@@ -492,45 +555,46 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
     const relevant = current ? [focus.claim] : claims;
     const withheld=translationWarning[lang];
     const excerpts = new Map(relevant.filter(c => c.sources.includes(source.id)).flatMap(c => c.passages ?? [])
-      .filter(p => p.source === source.id && p.text.trim())
+      // A stale or misattributed passage must never be shown as a quote.
+      .filter(p => p.source === source.id && p.text.trim() &&
+        (source.title.includes(p.text) || source.text.includes(p.text)))
       .map(p => [p.text, {translated:p.translation_withheld ? undefined : p.translation?.trim(),rejected:p.translation_withheld,parts:quoteContext(source.text,p.text)}]));
-    return <div key={source.id} tabIndex={-1} id={prefix+"context-"+source.id}>
-      {current && <button className="prep return-reading" onClick={()=>{
-        const anchor = document.getElementById(focus.anchor) ?? document.getElementById(prefix+"story-answer");
-        const section = anchor?.closest("details");
-        if (section) section.open = true;
-        anchor?.focus({preventScroll:true});
-        anchor?.scrollIntoView({block:"center",behavior:"instant"});
-      }}>← {translate(lang)("returnClaim")}</button>}
-      {[...excerpts].map(([text, {translated,rejected,parts}]) => <figure key={text} className="cited-passage">
-        <figcaption>{labels.quote} · {source.outlet}{source.date && " · " + dateLabel(source.date, lang)}
+    const passages = [...excerpts].map(([text, {translated,rejected,parts}]) => {
+      if (text === source.title && !translated && !rejected) return null;
+      return <figure key={text} className="cited-passage">
+        <figcaption>{labels.quote}
           {rejected && <strong> · {withheld}</strong>}
           {translated && " · " + readingCopy[lang].translatedItem}
           {translated && source.lang!=="en" && lang!=="en" && " · "+source.lang.toUpperCase()+" → EN → "+lang.toUpperCase()}
         </figcaption>
-        {translated ? <>
-          <blockquote lang={lang} data-passage="cited">{translated}</blockquote>
-          <details>
-            <summary>{translate(lang)("original")} · {source.lang.toUpperCase()}</summary>
-            <Alignment from={source.lang} to={lang} text={text} translated={translated}/>
-          </details>
-        </> : <blockquote lang={source.lang} data-passage="original">{text}</blockquote>}
-        {parts &&
-          <details><summary>{translate(lang)("original")}</summary><blockquote lang={source.lang}>
+        {translated ? <blockquote lang={lang} data-passage="cited">{translated}</blockquote>
+          : <blockquote lang={source.lang} data-passage="original">{text}</blockquote>}
+        {(translated || parts) && <details>
+          <summary>{translate(lang)("original")} · {source.lang.toUpperCase()}</summary>
+          {translated && <Alignment from={source.lang} to={lang} text={text} translated={translated}/>}
+          {parts && <blockquote lang={source.lang} data-passage="original">
             {parts[0]}<mark>{parts[1]}</mark>{parts[2]}
-          </blockquote></details>}
-      </figure>)}
-      <Evidence compact s={source} lang={lang} index={index} />
+          </blockquote>}
+        </details>}
+      </figure>;
+    });
+    const includesText = excerpts.has(source.text) || [...excerpts.values()].some(p => p.parts);
+    return <div key={source.id} tabIndex={-1} id={prefix+"context-"+source.id}>
+      {current && <button type="button" className="return-reading" onClick={()=>history.back()}>
+        ← {translate(lang)("returnClaim")}
+      </button>}
+      <Evidence compact s={source} lang={lang} index={index} quoted={{passages, includesText}} />
     </div>;
   };
-  return <details className="sources-drawer" open={fallback || undefined} onToggle={e=>{
+  const selected = rows.find(i => sources[i].id === focus?.id);
+  const panel = <details className="sources-drawer" open={fallback || undefined} onToggle={e=>{
     if (!e.currentTarget.open) e.currentTarget.querySelector(".studio-tools")?.removeAttribute("open");
   }}>
-    <summary>{labels.sources}</summary>
+    <summary>{slot?.label ?? labels.sources}</summary>
     {tools && <div ref={tools}/>}
     {!!rows.length && <div className="context-links">
       {[true,false].map(used => {
-        const group = rows.filter(index => cited.has(sources[index].id) === used);
+        const group = rows.filter(index => index !== selected && cited.has(sources[index].id) === used);
         return group.length ? <div key={String(used)} className="source-group">
           <h3>{used ? labels.cited : labels.other} · {group.length}</h3>
           {group.map(report)}
@@ -539,6 +603,14 @@ function SourcesDrawer({lang, sources, claims, prefix, focus, fallback, children
     </div>}
     {children}
   </details>;
+  // One disclosure and one set of report IDs. For the short edition the
+  // trigger sits next to the grade. Generated answers keep citations nearby.
+  return <>
+    {slot ? createPortal(panel, slot.host) : panel}
+    {focus && selected !== undefined && <CitationSheet title={labels.cited} anchor={focus.anchor}>
+      {report(selected)}
+    </CitationSheet>}
+  </>;
 }
 
 type AskProps = References & {
@@ -547,6 +619,8 @@ type AskProps = References & {
   children?: React.ReactNode;
   preview?: React.ReactNode;
   openSources?: boolean;
+  eventSourcesListed?: boolean;
+  sourceSlot?: SourceSlot;
   prefix?: string;
   api: Requester;
   event: Story;
@@ -568,7 +642,7 @@ type AskProps = References & {
   learnKey?: string;
 };
 export function Ask({
-  exhausted, managed, children, preview, openSources, api,
+  exhausted, managed, children, preview, openSources, eventSourcesListed, sourceSlot, api,
   event,
   lang,
   token,
@@ -662,7 +736,7 @@ export function Ask({
   const [skipped,skip]=useState<string[]>([]);
   const options=event.sources.filter(s=>!s.social&&!s.local_only&&(s.title||s.text));
   const eligible=options.filter(s=>!skipped.includes(s.id));
-  const [citation, showCitation] = useState<{id:string;anchor:string;claim:Claim}>();
+  const [citation, showCitation] = useCitation();
   const drawer = useRef<HTMLDivElement>(null);
   const [toolSlot, setToolSlot] = useState<HTMLDivElement | null>(null);
   const [turn, select] = useState<number>();
@@ -706,17 +780,14 @@ export function Ask({
       refs.jump(id, anchor, claim);
       return;
     }
+    const source = allSources.find(s=>s.id===id);
+    if (!source || source.social || source.local_only) return;
     showCitation({id, anchor, claim});
-    requestAnimationFrame(() => {
-      const row = document.getElementById(prefix+"context-"+id);
-      const disclosure = row?.closest("details");
-      if (disclosure) disclosure.open = true;
-      row?.focus();
-    });
   }
+  const slot = answer ? undefined : sourceSlot;
   function closeSources() {
     showCitation(undefined);
-    const disclosure = drawer.current?.querySelector("details");
+    const disclosure = (slot?.host ?? drawer.current)?.querySelector<HTMLDetailsElement>("details.sources-drawer");
     if (disclosure) disclosure.open = false;
   }
   const passage = answer?.claims.at(-1)?.text;
@@ -808,7 +879,10 @@ export function Ask({
   // Preserve citation numbers from the whole thread without presenting
   // unrelated timeline items as reporting for this article.
   const includeReports = generated || found || answer?.background?.length || allClaims.some(c => c.passages?.length);
-  const included = new Set([...event.sources, ...(answer?.background ?? [])].map(s => s.id));
+  // The edition already lists every original below the cited passages.
+  // Search results still need their own list, even when opened from an event.
+  const originals = eventSourcesListed ? [] : event.sources;
+  const included = new Set([...originals, ...(answer?.background ?? [])].map(s => s.id));
   return (
     <div className={answer ? "ask" : "ask start-reading"}>
       {!early && conversations && canAsk && !busy &&
@@ -826,16 +900,16 @@ export function Ask({
           <BookOpen size={19}/>{waiting ? l.loading : event.id.startsWith("research-") ? ui.details : copy.explore}
         </button>
         {besideArticle && failure.notice}
-        {web && !found && !skipped.length && <small>{{
-          en:"Managed web search has 45 seconds across providers. Verification may take longer.",
-          it:"La ricerca web gestita ha 45 secondi totali per tutti i fornitori. La verifica può richiedere più tempo.",
-          es:"La búsqueda web gestionada tiene 45 segundos entre proveedores. La verificación puede tardar más.",
-          fr:"La recherche web gérée dispose de 45 secondes au total. La vérification peut durer plus longtemps.",
-          de:"Die verwaltete Websuche hat insgesamt 45 Sekunden. Die Prüfung kann länger dauern."
-        }[lang]}</small>}
         <details className="explore">
           <summary>{ui.options}</summary>
           <small>{ui.why}</small>
+          {web && !found && !skipped.length && <small>{{
+            en:"Managed web search has 45 seconds across providers. Verification may take longer.",
+            it:"La ricerca web gestita ha 45 secondi totali per tutti i fornitori. La verifica può richiedere più tempo.",
+            es:"La búsqueda web gestionada tiene 45 segundos entre proveedores. La verificación puede tardar más.",
+            fr:"La recherche web gérée dispose de 45 secondes au total. La vérification peut durer plus longtemps.",
+            de:"Die verwaltete Websuche hat insgesamt 45 Sekunden. Die Prüfung kann länger dauern."
+          }[lang]}</small>}
           {web && managed && !found && !skipped.length && depth==="flash" && <label>
             <input type="checkbox" checked={quick} disabled={busy} onChange={e=>setQuick(e.target.checked)}/>
             {speedCopy[lang].quick}
@@ -871,7 +945,7 @@ export function Ask({
         {answer && !insufficient && !answer.reading_fallback && (answer.claims.length ? t("answer") : t("unsupported"))}
       </div>
       {insufficient && <p className="notice" role="status">{labels.insufficient}</p>}
-      {(!answer || insufficient) && eligible.length>0 && eligible.every(s=>!s.text.trim() || s.text.trim()===s.title.trim()) && <small>{{
+      {(!answer || insufficient) && !(found && insufficient && digest) && eligible.length>0 && eligible.every(s=>!s.text.trim() || s.text.trim()===s.title.trim()) && <small>{{
         en:"Only headlines are available. A supported article needs a quotable passage.",
         it:"Sono disponibili solo i titoli. Serve un passaggio citabile per documentare l’articolo.",
         es:"Solo hay titulares. Para documentar el artículo hace falta un pasaje citable.",
@@ -1017,7 +1091,7 @@ export function Ask({
       </details>}
       {!besideArticle && failure?.notice}
       <div ref={drawer} className="reader-sources">
-        <SourcesDrawer lang={lang} sources={includeReports ? allSources : []} claims={allClaims} prefix={prefix}
+        <SourcesDrawer slot={slot} lang={lang} sources={includeReports ? allSources : []} claims={allClaims} prefix={prefix}
           included={included} tools={setToolSlot}
           fallback={openSources || (answer?.reading_fallback && !digest)} focus={citation}>
           {answer?.background?.length === 0 && !found && <small>{copy.noWeb}</small>}
@@ -1030,7 +1104,7 @@ export function Ask({
 
 import { discovery } from "./discovery";
 
-type PrimaryStory = Pick<AskProps, "event" | "sources" | "jump" | "restore" | "learnKey" | "conversations" | "drafts" | "onClearAnswer">;
+type PrimaryStory = Pick<AskProps, "event" | "sourceSlot" | "eventSourcesListed" | "sources" | "jump" | "restore" | "learnKey" | "conversations" | "drafts" | "onClearAnswer">;
 
 export function Discovery({post, available, fallback, privateOnly, primary, children, ...props}: Omit<AskProps, keyof PrimaryStory> & {
   post?: Article;
@@ -1053,7 +1127,21 @@ export function Discovery({post, available, fallback, privateOnly, primary, chil
   function change(value:string, language=locale){
     edit(value);choose(language);show("");
   }
+  const returnButton = useRef<HTMLButtonElement>(null);
+  const searchTrigger = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const trigger=searchTrigger.current;
+    if (!result || !trigger) return;
+    searchTrigger.current=null;
+    // The response replaces the disclosure. Keep the keyboard in this
+    // story unless the reader has already moved on to another control.
+    if (document.activeElement===document.body || document.activeElement===trigger) {
+      returnButton.current?.focus({preventScroll:true});
+      returnButton.current?.scrollIntoView({block:"start"});
+    }
+  },[result]);
   async function search(event?:string) {
+    searchTrigger.current = document.activeElement?.closest(".story-lookup") ? document.activeElement : null;
     pending(true);
     setManual(!event);
     show("");
@@ -1094,7 +1182,13 @@ export function Discovery({post, available, fallback, privateOnly, primary, chil
     {post?.keywords && terms!==post.keywords && <button className="prep" disabled={loading||busy} onClick={()=>change(post.keywords!,initial)}>{l.resetterms}</button>}
     </details>
   );
-  const status = <div role="status">{loading ? props.t("loading") : message}</div>;
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!fallback || !message || manual || !primary?.sourceSlot) return;
+    const details = notice.current?.closest("details");
+    if (details?.contains(document.activeElement)) notice.current?.scrollIntoView({block:"nearest"});
+  }, [message, manual, fallback, primary?.sourceSlot?.host]);
+  const status = <div ref={notice} role="status">{loading ? props.t("loading") : message}</div>;
   const sourceTools = <>{children}{manualSearch}</>;
   const cached = primary?.conversations?.has(JSON.stringify([primary.event.id, primary.event.version]));
   const direct = primary && available && !privateOnly && (!props.exhausted || cached);
@@ -1121,7 +1215,7 @@ export function Discovery({post, available, fallback, privateOnly, primary, chil
       <button className="prep" disabled={busy} onClick={()=>void search(fallback)}>{props.t("retry")}</button>
     </>}
     {result ? <>
-      {direct && <button className="prep back-research" onClick={()=>{
+      {primary && <button ref={returnButton} className="prep back-research" disabled={busy} onClick={()=>{
         setResult(undefined);
         requestAnimationFrame(()=>document.getElementById("story-title")?.focus());
       }}>← {labels.back}</button>}
@@ -1145,7 +1239,7 @@ export function Discovery({post, available, fallback, privateOnly, primary, chil
       <summary>{fallback ? readingCopy[lang].explore + " · " + ui.online : copy.open}</summary>
       {content}
     </details>
-    {fallback && <SourcesDrawer lang={lang} sources={[]} claims={[]} prefix={prefix} fallback={!!message || manual}>
+    {fallback && <SourcesDrawer slot={primary?.sourceSlot} lang={lang} sources={[]} claims={[]} prefix={prefix} fallback={manual || (!!message && !primary?.sourceSlot)}>
       {sourceTools}
     </SourcesDrawer>}
   </div>;

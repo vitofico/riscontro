@@ -178,34 +178,134 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun dailyReaderKeepsTheOriginalsTogetherAndQuestionsOptional() {
+        val lead = park.copy(episode = Episode("park", "open", 2), insight = Insight("policy", FactCheck("unknown", park.title, revision = 2)))
+        val extra = source.copy(id = "other", outlet = "Town Post", title = "The park opens its gates")
+        val second = park.copy(id = "second", title = extra.title, sources = listOf(extra),
+            episode = Episode("park", "plan", 1))
+        val plan = EditorialEdition(park.date, listOf(EditorialItem(lead.id, listOf(lead.id, second.id))))
+        val sample = sample(lead, second)
+        val screen = sample.copy(snapshot = sample.snapshot.copy(edition = sample.snapshot.edition!!.copy(editorial = plan)))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) { Newspaper(app.reader, screen, 0) {} }
+            tap(lead.title)
+            awaitText("Explore further")
+            awaitText("Length and sources")
+            awaitText("Search the web")
+            fun searchSwitch() = generateSequence(find("Search the web")) { it.parent }.firstOrNull { it.isCheckable }
+            await("visible web search choice") { searchSwitch()?.isChecked == true }
+            tap("Search the web")
+            await("web search disabled") { searchSwitch()?.isChecked == false }
+            tap("Unrated")
+            awaitText("Source reports · 1")
+            assertNull(find("Source reports · 2"))
+            automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            awaitGone("Source reports · 1")
+            assertNull(find("Quiet reading"))
+            tap("Sources · 2")
+            awaitText(extra.title)
+            awaitText("Close")
+            automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            awaitGone("Close")
+            awaitText("Explore further")
+            tap("Ask a question")
+            awaitText("Search the web")
+            assertEquals(1, nodes().count { it.text?.toString() == "Search the web" })
+            assertEquals(false, searchSwitch()?.isChecked)
+        }
+    }
+
+    @Test fun dailySearchBackRestoresTheEventBeforeLeavingTheReader() {
+        val lookup = StoryResearch()
+        val found = park.copy(id = "research-extra", title = "Repairs in the park", insufficient = true)
+        runBlocking { lookup.load(true) { found } }
+        val screen = sample(park)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) {
+                Detail(app.reader, screen, park, false, null, {}, {}, lookup, {}, daily = true, finish = {})
+            }
+            awaitText(found.title)
+            awaitText("Finish edition")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitGone(found.title)
+            awaitText(park.summary)
+            assertFalse(lookup.requested)
+        }
+    }
+
+    @Test fun singleTopicConnectsStoriesWithoutARepeatedTopicButton() {
+        val bridge = park.copy(id = "bridge", title = "River bridge reopens")
+        val plan = EditorialEdition(park.date, listOf(
+            EditorialItem(park.id, listOf(park.id)), EditorialItem(bridge.id, listOf(bridge.id))
+        ), listOf(EditorialConnection(park.id, bridge.id, "Flooding", "The river closed both the bridge and the park.")))
+        val sample = sample(park, bridge)
+        val screen = sample.copy(snapshot = sample.snapshot.copy(edition = sample.snapshot.edition!!.copy(editorial = plan)))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) { Newspaper(app.reader, screen, 0) {} }
+            tap("What connects these stories")
+            awaitText("Story 2")
+            awaitText("Flooding")
+            awaitText("The river closed both the bridge and the park.")
+            assertEquals(1, nodes().count { it.text?.contains("Flooding") == true })
+            tap("Connections")
+            tap("All topics")
+            awaitText("Choose a topic")
+            awaitGone("Story 2")
+        }
+    }
+
     @Test fun dailyMapKeepsTheSelectedTopicOnReturnFromRelatedReading() {
         val bridge = park.copy(id = "bridge", title = "River bridge reopens")
         val tram = park.copy(id = "tram", title = "Tram service resumes")
         val ferry = park.copy(id = "ferry", title = "New ferry route opens")
         val plan = EditorialEdition(park.date, listOf(
             EditorialItem(park.id, listOf(park.id)), EditorialItem(bridge.id, listOf(bridge.id)),
-            EditorialItem(tram.id, listOf(tram.id), EditorialConnection(tram.id, ferry.id, "Transport"))
-        ), listOf(EditorialConnection(park.id, bridge.id, "Flooding")))
+            EditorialItem(tram.id, listOf(tram.id), EditorialConnection(tram.id, ferry.id, "Flooding", "The flood changed both routes."))
+        ), listOf(EditorialConnection(park.id, bridge.id, "Flooding", "The river closed both the bridge and the park.")))
         val sample = sample(park, bridge, tram, ferry)
         val screen = sample.copy(snapshot = sample.snapshot.copy(edition = sample.snapshot.edition!!.copy(editorial = plan)))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             show(scenario) { Newspaper(app.reader, screen, 0) {} }
+            tap("More")
             awaitText("Read the edition")
+            automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            awaitGone("Read the edition")
+            tap("Related · Flooding")
+            awaitText("The flood changed both routes.")
+            assertNull(find(bridge.title))
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitText("What connects these stories")
             tap("Explore")
             awaitText(bridge.title)
             awaitText("Story 2")
             assertNull(find(ferry.title))
-            tap("Transport")
+            awaitText("1 / 2")
+            await("next published connection") {
+                generateSequence(nodes().firstOrNull { it.contentDescription?.toString() == "Next connection" }) { it.parent }
+                    .firstOrNull { it.isClickable }
+                    ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            }
+            awaitText("2 / 2")
+            awaitText("The flood changed both routes.")
             awaitText(tram.title)
             awaitText("Related")
             tap(ferry.title)
-            awaitGone("Explore topics")
+            awaitGone("The flood changed both routes.")
             awaitText(ferry.title)
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            awaitText("Explore topics")
+            awaitText("The flood changed both routes.")
+            awaitText("2 / 2")
             awaitText(tram.title)
             awaitText(ferry.title)
             assertNull(find(bridge.title))
+            await("previous published connection") {
+                generateSequence(nodes().firstOrNull { it.contentDescription?.toString() == "Previous connection" }) { it.parent }
+                    .firstOrNull { it.isClickable }
+                    ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            }
+            awaitText("1 / 2")
+            awaitText(bridge.title)
+            awaitGone("The flood changed both routes.")
         }
     }
 
@@ -250,6 +350,8 @@ class ComparisonReaderTest {
             awaitText("End of today’s selection")
             assertNull(find("Next story"))
             tap("End of today’s selection")
+            awaitText("5 events")
+            if (find("Show all stories") == null) swipe(true)
             awaitText("Show all stories · 6")
             tap("Show all stories")
             awaitGone("Show all stories")
@@ -582,12 +684,19 @@ class ComparisonReaderTest {
             tap(park.title)
             awaitText("← Today")
             capture("dark")
+            val header = bounds("← Today")
+            automation.waitForIdle(400, 5000)
             swipe(true)
-            awaitGone("← Today")
             awaitGone("More ⋯")
+            // The completion card has its own “← Today” link below the story.
+            await("the header leaving the viewport") {
+                find("← Today") == null || !android.graphics.Rect.intersects(header, bounds("← Today"))
+            }
             swipe(false)
-            awaitText("← Today")
             awaitText("More ⋯")
+            await("the back button returning to the header") {
+                find("← Today") != null && android.graphics.Rect.intersects(header, bounds("← Today"))
+            }
         }
     }
 
@@ -780,6 +889,12 @@ class ComparisonReaderTest {
         }
     }
 
+    // Compact rows show a check beside the headline. Its spoken label
+    // stays localized even though the row no longer repeats it visually.
+    private fun readBadge() = nodes().firstOrNull {
+        it.text?.toString() == "✓" && it.contentDescription?.toString() == "Letta"
+    }
+
     @Test fun syncedParagraphAndCompletionMark() {
         val today = java.time.LocalDate.now().toString()
         val story = park.copy(date = today, title = "Riapre il parco lungo il fiume")
@@ -811,16 +926,16 @@ class ComparisonReaderTest {
             }
             awaitText("Tappa 10.")
             awaitGone("Tappa 1.")
-            awaitGone("✓ Letta")
+            assertNull(readBadge())
             capture("resume")
             scenario.onActivity { done.value = true }
-            val badge = awaitText("✓ Letta")
-            val title = awaitText(story.title)
-            val bounds = android.graphics.Rect()
-            badge.getBoundsInScreen(bounds)
-            val bottom = bounds.bottom
-            title.getBoundsInScreen(bounds)
-            assertTrue("Read badge precedes the headline", bottom <= bounds.top)
+            await("the spoken read label and check") { readBadge() != null }
+            val badge = android.graphics.Rect()
+            val title = android.graphics.Rect()
+            requireNotNull(readBadge()).getBoundsInScreen(badge)
+            awaitText(story.title).getBoundsInScreen(title)
+            assertTrue("Read badge precedes the headline", badge.right <= title.left &&
+                badge.centerY() in title.top..title.bottom)
             capture("completed")
         }
     }
@@ -863,11 +978,14 @@ class ComparisonReaderTest {
             awaitText("Accedi con password")
             scenario.onActivity { welcome.value = false }
             awaitText("Da leggere  3")
-            awaitText("✓ Letta")
+            await("completed story") { readBadge() != null }
             capture("today")
             tap("Da leggere  3")
-            awaitGone("✓ Letta")
+            awaitGone(news[1].title)
+            assertNull(readBadge())
             tap("Tutte  4")
+            awaitText(news[1].title)
+            // The expanded feed spells out the read label beside the date.
             awaitText("✓ Letta")
             tap("Riprendi la lettura")
             awaitText("← Oggi")
@@ -1217,6 +1335,30 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun fullCitationShowsTheOriginalOnceAndOnlyPartialQuotesNeedAnExcerpt() {
+        val report = Source("r", "RaiNews", "it", "Il nuovo parco", "2026-12-24",
+            url="https://example.org/report", text="Il parco apre sabato.")
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun show(quote: String) = scenario.onActivity { activity ->
+                activity.setContent {
+                    ReaderLanguage("it") {
+                        Column(Modifier.safeDrawingPadding()) {
+                            Report(report, compact=true, number=1, excerpts=listOf(EvidencePassage(report.id, quote)))
+                        }
+                    }
+                }
+            }
+            show(report.text)
+            awaitText("«Il parco apre sabato.»")
+            awaitText("example.org")
+            assertNull(find("Estratto dal feed"))
+            show("apre sabato")
+            awaitText("«apre sabato»")
+            tap("Estratto dal feed")
+            awaitText("Il parco apre sabato.")
+        }
+    }
+
     @Test fun compactOriginalKeepsExcerptClosedUntilRequested() {
         val report = Source("r", "RaiNews", "it", "Il nuovo parco", "2026-12-24",
             url="https://example.org/report", text="Anteprima riservata", local_only=true)
@@ -1491,9 +1633,9 @@ class ComparisonReaderTest {
                 }
             }
             awaitGone("Cerca sul web")
-            tap("Opzioni di lettura")
+            tap("Formato e fonti")
             awaitText("Cerca sul web")
-            tap("Opzioni di lettura")
+            tap("Formato e fonti")
             awaitText("1 richiesta IA")
             awaitGone("Leggi con IA")
             awaitGone("Tecnico")
@@ -1525,7 +1667,7 @@ class ComparisonReaderTest {
             tap("Nuova conversazione")
             awaitText("Cancellare la conversazione")
             tap("Nuova conversazione")
-            tap("Opzioni di lettura")
+            tap("Formato e fonti")
             awaitText("Cerca sul web")
             awaitText("Cosa è successo, perché conta")
             awaitGone("Articolo news short")
@@ -1651,6 +1793,17 @@ class ComparisonReaderTest {
             assertEquals(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE, awaitText("Your reading is ready").liveRegion)
             awaitText("Two paths are open.")
             assertNull(find("Preparing your reading"))
+
+            scenario.onActivity { answer.value = null }
+            tap("Explore further")
+            awaitText("Preparing your reading")
+            scenario.onActivity {
+                answer.value = Answer(park.id, 1, "en", "Report", emptyList(), article = true, insufficient = true)
+                busy.value = false
+            }
+            assertEquals(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE,
+                awaitText("Too little material for an AI article").liveRegion)
+            assertNull(find("Your reading is ready"))
         }
     }
 
@@ -2362,9 +2515,16 @@ class ComparisonReaderTest {
                     val state by reader.state.collectAsState()
                     if (state.ready) Newspaper(reader, state, 0) {}
                 }
+                // On a tall phone all five headlines can stay in view. Use
+                // the full feed so the first event can genuinely scroll away.
+                awaitText("Harbour talks")
+                if (find("Show all stories") == null) swipe(true)
+                tap("Show all stories")
+                awaitGone("Show all stories")
+                swipe(false)
                 awaitText("Harbour talks")
                 Thread.sleep(3500)
-                swipe(true)
+                repeat(3) { if (find("Harbour talks") != null) swipe(true) }
                 awaitGone("Harbour talks")
                 Thread.sleep(500)
                 tap("Report number")

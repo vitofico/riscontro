@@ -26,14 +26,22 @@ def metrics(data):
         if item["lead"] not in group or members & group or not group <= events.keys():
             raise ValueError("Missing or overlapping coverage")
         members.update(group)
-    paths = set()
+    targets = set()
     for item in items:
-        if edge := item.get("related"):
+        edge = item.get("related")
+        if edge:
             target = edge["to"]
             if (edge["from"] != item["lead"] or item["lead"] in linked
-                    or target in members or target in paths or target not in events):
+                    or target in members or target in targets or target not in events):
                 raise ValueError("Invalid optional path")
-            paths.add(target)
+            targets.add(target)
+        if extra := item.get("continuation"):
+            target = extra["to"]
+            if (not edge or extra["from"] != edge["to"] or extra["topic"] != edge["topic"]
+                    or not extra.get("explanation", "").strip()
+                    or target in members or target in targets or target not in events):
+                raise ValueError("Invalid continuation")
+            targets.add(target)
     leads = [events[item["lead"]] for item in items]
     def has_comparison(event):
         check = event.get("check", {})
@@ -51,7 +59,7 @@ def metrics(data):
         "Excerpts": sum(e.get("check", {}).get("excerpt", {}).get("source") in data.get("previews", {}) for e in leads),
         "Second passages": sum(has_comparison(e) for e in leads),
         "Links": len(plan["connections"]),
-        "Paths": len(paths),
+        "Paths": sum(bool(item.get("related")) for item in items),
     }
 
 
@@ -90,7 +98,11 @@ def compare(runs):
             yield f'<li>{escape(reading.get("headline") or lead["title"])}'
             if reading.get("detail"):
                 yield f'<small>{escape(reading["detail"])}</small>'
-            if edge := item.get("related"):
+            for edge in (item.get("related"), item.get("continuation")):
+                if not edge:
+                    continue
+                if edge.get("explanation"):
+                    yield f'<small>{escape(edge["explanation"])}</small>'
                 target = events[edge["to"]]
                 yield f'<small>{escape(edge["topic"])} → {escape(target["title"])}</small>'
             yield "</li>"

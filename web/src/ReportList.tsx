@@ -16,9 +16,13 @@ export function reportTime(source: Article) {
 }
 
 // Keep original indexes even for timeline citations and sorted reports.
-export function reportRows(refs: Article[], count: number, citation: string, filter: typeof initialReports, used:string[] = []) {
-  const index = indexReports(refs);
-  const reports = refs.slice(0, count).filter((s, i) => index.get(s.id) === i);
+export function reportRows(refs: Article[], count: number, citation: string, filter: typeof initialReports, used:string[] = [], reporting:Article[] = []) {
+  // Timeline citations retain their original indexes, including when a
+  // cited report is also available through this event's coverage.
+  const all = [...refs, ...reporting];
+  const index = indexReports(all);
+  const ids = new Set([...refs.slice(0,count), ...reporting].map(s=>s.id));
+  const reports = Array.from(ids, id => all[index.get(id)!]);
   const originals = reports.filter(s => !s.social);
   const terms = normalize(filter.query).split(" ");
   const matches = originals.filter(s =>
@@ -36,7 +40,8 @@ export function reportRows(refs: Article[], count: number, citation: string, fil
   return { index, originals, matches, rows, pinned };
 }
 
-export function ReportList({ refs, count, citation, lang, children,used=[] }: {
+export function ReportList({ refs, count, citation, lang, children,used=[], reporting=[] }: {
+  reporting?:Article[];
   used?:string[];
   refs: Article[];
   count: number;
@@ -47,7 +52,7 @@ export function ReportList({ refs, count, citation, lang, children,used=[] }: {
   const [filter, set] = useState(initialReports);
   const [pair,pick]=useState(["",""]);
   const compare={en:"Compare originals",es:"Comparar originales",it:"Confronta originali",fr:"Comparer les originaux",de:"Originale vergleichen"}[lang];
-  const { index, originals, matches, rows, pinned } = reportRows(refs, count, citation, filter,used);
+  const { index, originals, matches, rows, pinned } = reportRows(refs, count, citation, filter,used,reporting);
   const languages = [...new Set(originals.map(s => s.lang).filter(Boolean))].sort();
   if (filter.language && !languages.includes(filter.language)) languages.push(filter.language);
   const active = Object.values(filter).some(Boolean);

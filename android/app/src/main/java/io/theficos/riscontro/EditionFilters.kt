@@ -160,7 +160,7 @@ internal fun EditionFilters(base: List<Story>, page: FrontPage, filters: Refinem
 }
 
 @Composable
-internal fun Story.headlineTime(): String? {
+internal fun Story.headlineTime(shownDay: String = date): String? {
     val source = sources.firstOrNull()?.takeIf {
         !it.update_only && !it.retrospective && it.published_at.isNotBlank() && it.date == date
     } ?: return null
@@ -168,7 +168,7 @@ internal fun Story.headlineTime(): String? {
     val locale = LocalReaderResources.current.configuration.locales[0]
     val stamp = time.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale))
     val day = time.toLocalDate().toString()
-    return if (day == date) stamp else displayDay(day) + " · " + stamp
+    return if (day == shownDay) stamp else displayDay(day) + " · " + stamp
 }
 
 @Composable

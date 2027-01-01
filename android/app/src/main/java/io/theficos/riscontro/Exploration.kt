@@ -98,7 +98,7 @@ internal fun Exploration(
     learned: ArticleRequest? = null, forget: () -> Unit = {},
     suggestion: String? = null, consumed: () -> Unit = {}, canAsk: Boolean = true,
     extras: SourceExtras? = null, originals: List<Source> = emptyList(), readingArea: ReadingArea? = null,
-    managed: Boolean = false, preview: Boolean = false, openUpdate: (() -> Unit)? = null,
+    managed: Boolean = false, sourcesInHeader: Boolean = false, preview: Boolean = false, openUpdate: (() -> Unit)? = null,
     drafts: MutableMap<String, String> = remember { mutableStateMapOf() },
     send: (String, ArticleRequest?, Boolean) -> Unit
 ) {
@@ -148,7 +148,7 @@ internal fun Exploration(
     LaunchedEffect(answer) {
         if (waiting && answer != null) {
             waiting = false
-            ready = true
+            ready = !answer.insufficient && (answer.claims.isNotEmpty() || answer.reading.isNotEmpty())
             if (answer.question == draft.trim()) edit("")
             expanded = false
             composing = draft.isNotBlank() && answer.question != draft.trim()
@@ -166,13 +166,15 @@ internal fun Exploration(
         }
         val label = tr(if (story.id.startsWith("research-")) R.string.one_details else R.string.deep_explore)
         if (answer == null) {
-            OutlinedButton({
+            if (sourcesInHeader && !found && !composing) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
+            Button({
                 begin()
                 val choice = ArticleRequest(if (depth == "flash") "brief" else "news", depth,
                     sources = eligible.map { it.id }.takeIf { skipped.isNotEmpty() }, quick = quick && fastAvailable)
                 send(label + " · " + depths.getValue(depth), choice, web)
-            }, Modifier.fillMaxWidth().heightIn(min = 50.dp), enabled = enabled && eligible.isNotEmpty()) {
-                Text(label + " · " + tr(R.string.one_cost))
+            }, Modifier.fillMaxWidth().heightIn(min = 50.dp), enabled = enabled && eligible.isNotEmpty(),
+                shape = MaterialTheme.shapes.medium) {
+                Text(label + " · " + tr(R.string.one_cost), style = MaterialTheme.typography.titleMedium)
             }
         }
         val preparing = busy && waiting
@@ -189,11 +191,19 @@ internal fun Exploration(
                 }
                 val selection = if (canAsk && story.canQuote && !busy)
                     PassageActions(LocalReaderResources.current.configuration.locales[0].language, ::suggest) else null
-                ReadingSources(story.sources + originals, selection, extras)
+                if (!sourcesInHeader) ReadingSources(story.sources + originals, selection, extras)
+                else TextButton({
+                    composing = !composing
+                    focusDraft = composing
+                    if (!composing) focus.clearFocus()
+                }, Modifier.expandedState(composing), enabled = !busy && canAsk) {
+                    Text(tr(R.string.one_ask))
+                    DisclosureMark(composing)
+                }
             }
             if (eligible.isEmpty()) Text(tr(R.string.studio_one))
             if (expanded) {
-                if (!found) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
+                if (!found && !sourcesInHeader) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
                 if (fastAvailable) SettingSwitch(tr(R.string.quick_reading), quick, !busy) { quick = it }
                 Text(tr(R.string.one_why), style = MaterialTheme.typography.bodyMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -238,7 +248,8 @@ internal fun Exploration(
                     FilterChip(index == selected, { selected = index }, { Text(tr(R.string.answer) + " " + (index + 1)) })
                 }
             }
-            if (turn.insufficient) Text(tr(R.string.read_free), style = MaterialTheme.typography.bodyMedium)
+            if (turn.insufficient) Text(tr(R.string.read_free), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium)
             if (reading.isNotEmpty()) SourceReading(reading, references)
             if (!turn.insufficient && turn.fallback)
                 Text(tr(R.string.reading_unverified), style = MaterialTheme.typography.bodySmall)
@@ -276,6 +287,7 @@ internal fun Exploration(
             if (preview || turn.insufficient || !canAsk) return@Column
             if (composing && !turn.fallback) Text(tr(R.string.deep_memory), style = MaterialTheme.typography.bodySmall)
         }
+        if (sourcesInHeader && !composing) return@Column
         if (answer != null && !composing && draft.isBlank()) return@Column
         OutlinedTextField(draft, { edit(it) }, Modifier.fillMaxWidth()
             .onFocusChanged { if (it.isFocused) composing = true }
@@ -284,7 +296,7 @@ internal fun Exploration(
             supportingText = if (draft.isBlank()) null else ({ QuestionCounter(draft) }),
             label = { Text(tr(if (answer == null) R.string.one_ask else R.string.ask)) })
         if (composing) {
-            if (found || answer != null || !expanded) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
+            if (found || answer != null || sourcesInHeader || !expanded) SettingSwitch(tr(R.string.one_online), web, !busy) { web = it }
             val prompt = tr(if (answer == null) R.string.deep_impact else R.string.deep_gaps)
             if (draft.isBlank()) TextButton({ suggest(prompt) }, enabled = !busy) { Text(prompt) }
             if (parked.isNotBlank()) TextButton({

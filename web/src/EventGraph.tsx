@@ -45,6 +45,23 @@ export function graphNodes(story:Story,events:Story[]) {
   }).sort((a,b)=>a.at-b.at || a.lead.id.localeCompare(b.lead.id));
 }
 
+// One explicit background report needs only one link. Do not infer the
+// relationship from publication order or label a related event as a step.
+export function singleBackground(story: Story, visible: Story[]) {
+  if (story.episode || story.history_gap || story.timeline.length !== 1) return;
+  const id = story.timeline[0];
+  if (!story.links?.some(link => link.id === id && link.kind === "background")) return;
+  const prior = visible.find(item => item.id === id);
+  const source = prior?.sources[0];
+  if (!prior || prior.episode || prior.id === story.id || !source || source.social ||
+      source.local_only || source.context_only || source.clipped_title || !source.outlet.trim() ||
+      !prior.title.trim() || prior.title.trim() === story.title.trim() ||
+      story.sources.some(s=>s.id === source.id || (s.url && s.url === source.url))) return;
+  if ([story,prior].some(row=>["correction","conflict"].includes(row.insight?.check.status ?? "") ||
+      row.claims.some(c=>c.kind==="correction" || c.kind==="disputed"))) return;
+  return prior;
+}
+
 type EventProps = {
   story:Story;events:Story[];lang:Language;open:(id:string)=>void;group?:Coverage
 };
@@ -81,7 +98,7 @@ export function PreviousDevelopment({story,events,lang,open,group}:EventProps) {
   </div>;
 }
 
-export function EventGraph({story,events,lang,open,group}:EventProps){
+export function EventGraph({story,events,lang,open,group,stepsOnly}:EventProps & {stepsOnly?:boolean}){
   const nodes=useMemo(()=>graphNodes(story,events),[story,events]);
   // Preserve the opening recap across automatic completion. Only show reports
   // still in this edition, even if a source changes while reading.
@@ -92,12 +109,13 @@ export function EventGraph({story,events,lang,open,group}:EventProps){
   const updates = recap.filter(s => s.id !== story.id);
   const coverage = group && <EventCoverage group={group} lang={lang} current={story} open={open} updates={updates}/>;
   const t=deskCopy[lang], v=verificationCopy[lang], labels=editionCopy(lang);
-  if (!nodes.some(node=>node.reports)) return coverage ?? null;
+  if (!nodes.some(node=>node.reports) || (stepsOnly && nodes.length < 2)) return coverage ?? null;
   const last=nodes.at(-1)!;
   return <>
     {updates.length > 0 && coverage}
     <details className="event-graph">
-    <summary>{t.graph} · {nodes.length>1 ? labels("developments")+" "+nodes.length : labels("episodeReports")+" "+last.reports}</summary>
+    <summary>{stepsOnly ? labels("developments")+" · "+nodes.length :
+      t.graph+" · "+(nodes.length>1 ? labels("developments")+" "+nodes.length : labels("episodeReports")+" "+last.reports)}</summary>
     <ol>{nodes.map(({lead,chains,at,precise,reports})=>{
       const current=story.id===lead.id;
       const newest=nodes.length>1 && lead.id===last.lead.id && at>nodes[nodes.length-2].at;

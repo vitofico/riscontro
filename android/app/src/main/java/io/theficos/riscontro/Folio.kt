@@ -58,7 +58,7 @@ internal fun FolioHeading(page: FrontPage, language: String, paused: Boolean) {
                 }
             }
         }
-        Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)) + " · " + copy(edition),
+        Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)) + if (date == LocalDate.now()) " · " + copy(edition) else "",
             Modifier.padding(top = 5.dp, bottom = 12.dp), color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp)
         HorizontalDivider(thickness = 2.dp, color = colors.onSurface)
     }
@@ -81,7 +81,7 @@ private fun Shield(color: Color) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FolioProof(story: Story, members: List<Story>, issue: Edition, copy: EditionLabels) {
+internal fun FolioProof(story: Story, issue: Edition, copy: EditionLabels) {
     val check = story.insight?.check ?: return
     val colors = MaterialTheme.colorScheme
     var show by remember(story.id,check) { mutableStateOf(false) }
@@ -109,7 +109,9 @@ internal fun FolioProof(story: Story, members: List<Story>, issue: Edition, copy
         Text(grade, Modifier.padding(start = 4.dp), color = color, style = MaterialTheme.typography.labelMedium)
     }
     if (!show) return
-    val sources = members.flatMap { it.sources }.associateBy { it.id }
+    // Coverage can span multiple developments. Keep the claim's source
+    // list local, resolving explicit external evidence separately.
+    val sources = story.sources.associateBy { it.id }
     ModalBottomSheet(onDismissRequest = { show = false }, containerColor = colors.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
@@ -135,18 +137,128 @@ internal fun FolioProof(story: Story, members: List<Story>, issue: Edition, copy
     }
 }
 
+// Navigation may group reports across stories. Reliability still belongs to the lead.
+internal fun Edition.eventReports(story: Story): List<Source> {
+    val episode = story.episode?.key
+    val ids = editorial?.items?.firstOrNull { it.lead == story.id || story.id in it.members }?.members.orEmpty().toSet()
+    val members = events.filter { it.id in ids || episode != null && it.episode?.key == episode }
+    return (listOf(story) + members).flatMap { it.sources }
+        .filterNot { it.social || it.local_only || it.context_only }.distinctBy { it.id }
+}
+
+internal data class ReportSections(val lead: List<Source>, val changes: List<Source>, val rest: List<Source>)
+
+// Presentation only. Keep the original order in the reader and in citations.
+internal fun Edition.reportSections(story: Story, reports: List<Source>, language: String): ReportSections {
+    if (reports.size <= 4) return ReportSections(reports, emptyList(), emptyList())
+    val direct = story.sources.mapTo(hashSetOf()) { it.id }
+    val lead = reports.filter { it.id in direct }.take(3)
+    val used = lead.mapTo(hashSetOf()) { it.id }
+    val visible = reports.mapTo(hashSetOf()) { it.id }
+    val changes = mutableListOf<Source>()
+    val episode = story.episode
+    if (episode != null) {
+        val seen = hashSetOf(episode.step)
+        data class Candidate(val source: Source, val step: String, val time: Long)
+        val candidates = events.flatMap { row ->
+            val stage = row.episode
+            if (stage == null || stage.key != episode.key || stage.rank <= 0 || stage.step.isEmpty()) return@flatMap emptyList()
+            row.sources.filter {
+                it.id in visible && it.id !in direct && !it.retrospective && !it.update_only &&
+                    !it.social && !it.local_only && !it.context_only && it.lang == language &&
+                    it.title.isNotBlank() && '?' !in it.title && it.title.trim() != story.title.trim()
+            }.map { Candidate(it, stage.step, runCatching { java.time.Instant.parse(it.published_at).toEpochMilli() }.getOrDefault(0L)) }
+        }.sortedWith(compareByDescending<Candidate> { it.time }.thenBy { it.source.id })
+        for ((source, step) in candidates) {
+            if (step in seen || source.id in used) continue
+            seen.add(step)
+            used.add(source.id)
+            changes.add(source)
+            if (changes.size == 3) break
+        }
+    }
+    val rest = reports.filterNot { it.id in used }
+    val extra = if (changes.isEmpty()) 3 - lead.size else 0
+    return ReportSections(lead + rest.take(extra), changes, rest.drop(extra))
+}
+
+@Composable
+private fun ReportDisclosure(story: Story, issue: Edition, reports: List<Source>, language: String) {
+    val copy = EditionLabels(language)
+    val label = copy("episodeReports")
+    var limit by rememberSaveable(story.id) { mutableIntStateOf(0) }
+    var open by rememberSaveable(story.id) { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val outlets = reports.map { it.outlet }.filter(String::isNotBlank).distinct()
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open; limit = 0 }
+        .expandedState(open).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("$label · ${reports.size}", style = MaterialTheme.typography.labelLarge, color = colors.primary)
+        Text(outlets.take(2).joinToString(" · ") + if (outlets.size > 2) "\u00a0+" + (outlets.size - 2) else "",
+            Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+        CompositionLocalProvider(LocalContentColor provides colors.primary) { DisclosureMark(open) }
+    }
+    if (open) Column(Modifier.fillMaxWidth().padding(bottom = 14.dp).drawBehind {
+        drawLine(colors.outlineVariant, Offset.Zero, Offset(0f, size.height), 3.dp.toPx())
+    }.padding(start = 14.dp)) {
+        val parts = remember(story,issue,language) { issue.reportSections(story, reports, language) }
+        @Composable fun section(key: String) {
+            Text(copy(key).uppercase(), Modifier.padding(top = 14.dp).semantics { heading() },
+                style = MaterialTheme.typography.labelLarge, color = colors.primary)
+        }
+        val visible = parts.lead + parts.changes + parts.rest.take(limit)
+        for ((index, report) in visible.withIndex()) {
+            if (index > 0) HorizontalDivider(Modifier.padding(top = 12.dp))
+            if (index == parts.lead.size && parts.changes.isNotEmpty()) section("developments")
+            if (index == parts.lead.size + parts.changes.size) section("allCoverage")
+            val time = localTime(report.published_at, LocalReaderResources.current.configuration.locales[0],
+                java.time.ZoneId.systemDefault())
+            FlowRow(verticalArrangement = Arrangement.Center) {
+                OriginalLink(report, byline = true)
+                Text(listOfNotNull(report.lang.uppercase(), time).joinToString(" · "),
+                    Modifier.align(Alignment.CenterVertically).padding(start = 6.dp),
+                    style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }
+            if (report.title != story.editionHeadline) {
+                Text(report.title, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        if (limit < parts.rest.size) TextButton({ limit += 6 }) {
+            Text(copy("moreReports") + " · " + (parts.rest.size - limit))
+            DisclosureMark(false)
+        }
+    }
+}
+
+@Composable
+internal fun connectionColor(): Color =
+    if (MaterialTheme.colorScheme.surface.luminance() < .4f) Color(0xFFFF9869) else Color(0xFFA94019)
+
+// Match the cover on web. A long headline can stand alone, without
+// truncating a publisher excerpt or hiding a change in the reader.
+internal fun Story.coverSummary(language: String): String? {
+    val headline = editionHeadline
+    val text = visibleSummary(language)?.trim() ?: return null
+    if (text == title.trim() || text == headline) return null
+    if (insight?.edition?.detail.isNullOrBlank() && headline.length >= 100 &&
+        headline.length + text.length > 280) return null
+    return text
+}
+
 @Composable
 internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state: ReadingState,
-    first: Boolean, open: () -> Unit, explore: (String) -> Unit, tools: @Composable () -> Unit) {
+    first: Boolean, open: () -> Unit, explore: (EditionPath) -> Unit, tools: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val copy = EditionLabels(snapshot.editionLanguage)
     val issue = requireNotNull(snapshot.edition)
+    val reports = remember(issue, story) { issue.eventReports(story) }
     val pair = page?.partner(story)
     val start = pair?.a == story
-    var expanded by rememberSaveable(story.id,pair?.b?.id,pair?.topic) { mutableStateOf(false) }
-    val orange = if (colors.surface.luminance() < .4f) Color(0xFFFF9869) else Color(0xFFA94019)
+    val path = if (start) pair else page?.related(story)
+    val orange = connectionColor()
     val read = page != null && state == ReadingState.READ && !snapshot.profile.paused
     val label = story.insight?.edition?.section?.takeIf { it.isNotBlank() }
+        ?: story.topic.takeIf { it.isNotBlank() && story.country == "WORLD" && !story.knownWorld }
         ?: listOf(localCountry(story.country),story.topic).filter(String::isNotBlank).distinct().joinToString(" · ")
     val language = story.readingLanguage(snapshot.editionLanguage,true)
     val change = if (!read && state != ReadingState.IN_PROGRESS) story.catchUp(issue.events,snapshot.profile) else null
@@ -175,11 +287,11 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                     Modifier.weight(1f).padding(end = 4.dp, top = 5.dp, bottom = 5.dp),
                     fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = .65.sp, fontWeight = FontWeight.Bold,
                     color = if (pair == null) colors.primary else orange)
-                FolioProof(story,page?.coverage?.get(story.episode?.key)?.members ?: listOf(story),issue,copy)
+                FolioProof(story,issue,copy)
                 tools()
             }
             Column(Modifier.fillMaxWidth().clickable(role = Role.Button,onClick = open)
-                .padding(bottom = spacing)) {
+                .padding(bottom = if (reports.size > 1) 0.dp else spacing)) {
                 val large = first && !read
                 Text(passage(story.editionHeadline,language),Modifier.semantics { heading() },
                     fontFamily = FontFamily.Serif, fontWeight = if (large) FontWeight.Bold else FontWeight.Normal,
@@ -187,35 +299,22 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                     letterSpacing = if (large) (-.85).sp else (-.3).sp,
                     color = if (read) colors.onSurfaceVariant else colors.onSurface)
                 val deck = if (change != null) (change.first?.let { tr(it)+" · " } ?: "") + change.second
-                    else if (large) story.visibleSummary(language)?.takeUnless { it == story.title || it == story.editionHeadline } else null
+                    else if (large) story.coverSummary(language) else null
                 if (!deck.isNullOrBlank()) Text(passage(deck,language),Modifier.padding(top = 8.dp),
                     color = if (change == null) colors.onSurfaceVariant else colors.primary,
                     fontSize = (size - 2).sp, lineHeight = (size + 4).sp,
-                    maxLines = if (change == null) 4 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    maxLines = if (change == null && deck.length > 240) 4 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
-            if (start && expanded) {
-                Surface(color = colors.surfaceContainer,shape = RoundedCornerShape(12.dp),modifier = Modifier.padding(bottom=12.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {
-                        Text(pair.topic, color = orange, style = MaterialTheme.typography.titleSmall)
-                        for (row in listOf(pair.a,pair.b)) {
-                            val lang = row.readingLanguage(snapshot.editionLanguage,true)
-                            Text(row.sources.firstOrNull()?.outlet.orEmpty(),Modifier.padding(top = 8.dp),
-                                color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-                            Text(passage(row.visibleSummary(lang) ?: row.editionHeadline,lang),
-                                style = MaterialTheme.typography.bodyMedium)
-                        }
-                        TextButton({ explore(pair.topic) }) { Text(tr(R.string.topic_explore) + " →") }
-                    }
+            if (reports.size > 1) ReportDisclosure(story, issue, reports, snapshot.editionLanguage)
+            if (path != null) {
+                val text = if (start) copy("connection") else copy("mapExtra") + " · " + path.topic
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clickable(role = Role.Button) { explore(path) },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(text, Modifier.weight(1f, fill = false), color = orange,
+                        style = MaterialTheme.typography.labelLarge)
+                    Text(" →", Modifier.clearAndSetSemantics {}, color = orange, style = MaterialTheme.typography.titleMedium)
                 }
-            }
-        }
-        if (start) {
-            val description = copy("connection") + " · " + pair.topic
-            Box(Modifier.align(Alignment.BottomStart).offset(x = (-15).dp).size(width=46.dp,height=48.dp)
-                .clickable(role=Role.Button) { expanded = !expanded }.expandedState(expanded)
-                .semantics { contentDescription = description },contentAlignment = Alignment.Center) {
-                Text(if (expanded) "−" else "+",Modifier.background(colors.surface).padding(vertical=2.dp),
-                    fontSize=20.sp,fontWeight=FontWeight.Bold,color=orange)
             }
         }
         if (!start) HorizontalDivider(Modifier.align(Alignment.BottomCenter))
@@ -264,6 +363,102 @@ internal fun FolioNav(language: String, current: Section, navigate: (Section)->U
                     Text(label,Modifier.padding(top=3.dp),color=color,style=MaterialTheme.typography.labelMedium)
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun FolioMenu(dismiss: () -> Unit, navigate: (Section)->Unit, settings: ()->Unit,
+    refresh: ()->Unit, busy: Boolean, leads: (() -> Unit)?, tools: (() -> Unit)?, quiet: (() -> Unit)?, language: String) {
+    ModalBottomSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(tr(R.string.more_sections), Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.headlineMedium)
+                IconButton(dismiss) {
+                    val close = tr(R.string.close)
+                    Text("×", Modifier.clearAndSetSemantics { contentDescription = close }, fontSize = 26.sp)
+                }
+            }
+            HorizontalDivider()
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                val columns = if (maxWidth < 300.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f) 1 else 2
+                val shortcuts = listOf(Section.SEARCH, Section.SAVED, Section.UPDATES, Section.RECENT)
+                Column {
+                    for (line in shortcuts.chunked(columns)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            for (section in line) {
+                                Row(Modifier.weight(1f).clickable(role = Role.Button) { navigate(section) }
+                                    .heightIn(min = 48.dp).padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    MenuIcon(section)
+                                    Text(tr(section.label), Modifier.padding(start = 9.dp),
+                                        style = MaterialTheme.typography.titleMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider()
+            if (quiet != null) MenuRow(EditionLabels(language)("readEdition"), action = quiet)
+            for (section in listOf(Section.BRIEFING, Section.WEEK, Section.ASK)) {
+                MenuRow(tr(section.label)) { navigate(section) }
+            }
+            if (leads != null) MenuRow(tr(R.string.signal_leads), action = leads)
+            HorizontalDivider()
+            if (tools != null) MenuRow(tr(R.string.studio_tools), action = tools)
+            MenuRow(tr(R.string.settings), action = settings)
+            MenuRow(tr(R.string.refresh), !busy, refresh)
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(label: String, enabled: Boolean = true, action: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = action)
+        .heightIn(min = 48.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Text("›", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.primary, fontSize = 22.sp)
+    }
+}
+
+@Composable
+private fun MenuIcon(section: Section) {
+    val ink = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.size(20.dp)) {
+        val unit = size.width / 24
+        val stroke = Stroke(width = 1.9f * unit, cap = StrokeCap.Round)
+        fun point(x: Int, y: Int) = Offset(x * unit, y * unit)
+        fun line(x: Int, y: Int, u: Int, v: Int) =
+            drawLine(ink, point(x,y), point(u,v), stroke.width, StrokeCap.Round)
+        when (section) {
+            Section.SEARCH -> {
+                drawCircle(ink, 7.5f * unit, point(10,10), style = stroke)
+                line(16,16,22,22)
+            }
+            Section.SAVED -> {
+                line(5,3,19,3); line(5,3,5,21); line(19,3,19,21)
+                line(5,21,12,16); line(12,16,19,21)
+            }
+            Section.UPDATES -> {
+                drawPath(Path().apply {
+                    moveTo(3*unit,17*unit)
+                    quadraticTo(6*unit,14*unit,6*unit,9*unit)
+                    cubicTo(6*unit,unit,18*unit,unit,18*unit,9*unit)
+                    quadraticTo(18*unit,14*unit,21*unit,17*unit)
+                    close()
+                }, ink, style = stroke)
+                line(10,21,14,21)
+            }
+            Section.RECENT -> {
+                drawCircle(ink, 9.5f * unit, center, style = stroke)
+                line(12,6,12,12); line(12,12,16,14)
+            }
+            else -> Unit
         }
     }
 }

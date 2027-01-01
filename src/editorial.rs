@@ -4,11 +4,14 @@ use crate::{
     editor, live,
     types::{Event, Reporting, Source},
 };
-use chrono::{DateTime, NaiveDate};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod connections;
 mod labels;
+mod rates;
+use rates::{PumpRise, RateChange, rate_change};
 mod writing;
 pub(crate) use writing::Reading;
 mod replay;
@@ -35,6 +38,12 @@ struct Item {
     topics: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     related: Option<Connection>,
+    // At most one more independently supported pair past the optional story.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    continuation: Option<Connection>,
+    // A competing count belongs to the claim, never to the event graph.
+    #[serde(skip)]
+    comparison: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -42,6 +51,7 @@ struct Connection {
     from: String,
     to: String,
     topic: String,
+    explanation: String,
 }
 
 fn usable(s: &Source) -> bool {
@@ -108,7 +118,22 @@ fn concepts(e: &Event) -> Terms {
         .iter()
         .find(|s| usable(s))
         .map_or(&e.title, |s| &s.title);
-    live::headline_terms(title)
+    let mut terms = live::headline_terms(title);
+    // Keep multi-word customs duties distinct from rights, customs
+    // offices and units of length. Use only the original source headline.
+    let folded = live::normalized_title(title);
+    if folded
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .windows(3)
+        .any(|w| matches!(w, ["droits" | "droit", "de", "douane"]))
+        || folded
+            .split_whitespace()
+            .any(|w| w.ends_with("-prozent-zoll"))
+    {
+        terms.insert("tariffs".into());
+    }
+    terms
         .into_iter()
         .filter_map(|t| {
             let word = match t.as_str() {
@@ -190,10 +215,14 @@ fn topics(e: &Event, words: &Terms) -> Terms {
     if both("vehicle bus motorway highway", "crash collision crashes") {
         keys.insert("Road safety".into());
     }
-    if both(
-        "prohibition restrictions",
-        "sale sales import imports export exports",
-    ) {
+    // A sales prohibition alone can be a domestic age limit. Use the same
+    // concrete goods as the map before assigning a trade label to a sale.
+    let restricted_sale = both("prohibition restrictions", "sale sales")
+        && e.sources
+            .iter()
+            .find(|s| usable(s))
+            .is_some_and(connections::names_goods);
+    if restricted_sale || both("prohibition restrictions", "import imports export exports") {
         keys.insert("Trade".into());
     }
     // Both the measure and its economic object must be in the headline.
@@ -203,7 +232,7 @@ fn topics(e: &Event, words: &Terms) -> Terms {
             words,
             "imports import exports export trade remittances gelduberweisungen",
         ) || both("transfers", "bank cash money")
-            || both("sales sale", "bill law order decree government parliament"))
+            || (restricted_sale && has(words, "bill law order decree government parliament")))
     {
         keys.insert("Economic restrictions".into());
     }
@@ -233,6 +262,128 @@ fn readable(e: &Event, lang: &str) -> bool {
         || (e.display_lang.is_empty() && e.sources.first().is_some_and(|s| s.lang == lang))
 }
 
+fn excerpt(s: &Source) -> bool {
+    let prose = crate::verification::feed_prose(s).trim();
+    usable(s) && !s.local_only() && !prose.is_empty() && prose != s.title.trim()
+}
+
+fn has_excerpt(e: &Event) -> bool {
+    e.sources.iter().any(excerpt)
+}
+
+// Prefer a concrete change over a newer feature or another publisher.
+// These pairs only affect placement. They cannot establish a claim, turn
+// a past incident into an active warning, or join two reports.
+fn has_consequence(lead: &Headline) -> bool {
+    let words = &lead.words;
+    let both = |subject, action| has(words, subject) && has(words, action);
+    // A concrete household cost change needs both a utility and a
+    // direction. A guide to comparing prices alone is not a development.
+    let utility = has(
+        words,
+        "electricity gas petrol fuel strom luz electricidad electricite carburant energie bolletta energia",
+    ) && has(
+        words,
+        "prices price rates costs bills prezzo costo precio factura tarif tarifs prix",
+    ) || has(words, "spritpreise strompreise gaspreise");
+    let changed = has(
+        words,
+        "fell rises rise rose drops drop increase increases steigen sinken hausse baisse rincaro aumento sube baja",
+    );
+    (utility && changed)
+        || both(
+            "court judge giudice cassazione supremo juge bundesgerichtshof",
+            "blocks overturns acquits convicts upholds sentences repeals assolve condanna rejects absuelve condena confirms acquitte condamne verurteilt stoppt bestatigt blockiert kippt",
+        )
+        || both(
+            "reform",
+            "pensions retirement pensione jubilacion retraite rente",
+        )
+        || both(
+            "blast explosion attack airstrike missile crash shooting esplosione esplode explodes explota explose explodiert sparatoria tiroteo fusillade anschlag angriff angriffen luftangriff",
+            "injured dead victims",
+        )
+        || both(
+            "cyberattack cyberattacks ciberataque ciberataques cyberattaque cyberattaques cyberangriff cyberangriffe ransomware",
+            "government services disruption shuts outage hospital traffic transport servizi ospedale traffico servicios trafico hospitales publics trafic hopital krankenhaus verkehr behorden",
+        )
+}
+
+// These are placement signals only. A measure taking effect matters even
+// when the headline quotes someone or the report has no preview.
+fn takes_effect(title: &str, words: &Terms) -> bool {
+    let measure = has(
+        words,
+        "law reform regulation rules decree decreto deal agreement freihandelsabkommen abkommen prohibition tariffs sanctions truce ceasefire",
+    ) || title
+        .split(|c: char| !c.is_alphabetic())
+        .any(|w| w == "ban");
+    measure
+        && title
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| !c.is_alphabetic()))
+            .collect::<Vec<_>>()
+            .windows(2)
+            .any(|pair| {
+                matches!(
+                    pair,
+                    ["takes" | "into", "effect"]
+                        | ["enters" | "into", "force"]
+                        | ["in", "vigore" | "kraft"]
+                        | ["en", "vigor" | "vigueur"]
+                )
+            })
+}
+
+// Several outlets can cover a family bereavement. That is different
+// from reporting an ongoing threat or casualties in a public incident.
+fn family_notice(lead: &Headline) -> bool {
+    let words = &lead.words;
+    // Use the original language here. Matching folds Italian papà (dad)
+    // into papa (pope) and treats "killed" and "died" as equivalent.
+    let Some(source) = lead.event.sources.iter().find(|s| usable(s)) else {
+        return false;
+    };
+    let title = source.title.to_lowercase();
+    let mut tokens = title.split(|c: char| !c.is_alphabetic());
+    tokens.clone().any(|w| {
+        matches!(
+            w,
+            "father"
+                | "mother"
+                | "padre"
+                | "madre"
+                | "papà"
+                | "maman"
+                | "père"
+                | "mère"
+                | "mutter"
+                | "vater"
+        )
+    }) && tokens.any(|w| {
+        matches!(
+            w,
+            "dies"
+                | "died"
+                | "morto"
+                | "morta"
+                | "muere"
+                | "fallece"
+                | "falleció"
+                | "décédé"
+                | "décédée"
+                | "gestorben"
+                | "stirbt"
+        )
+    }) && (has(words, "aged lutto mourning deuil trauer")
+        || (has(words, "years anni anos ans jahren")
+            && words.iter().any(|w| w.parse::<u8>().is_ok())))
+        && !has(
+            words,
+            "attack shooting strike bombing crash explosion injured victims war murder",
+        )
+}
+
 // Keep explainers and political reactions available for context, but give
 // precedence to actual changes. Do not rank by the headline's reliability.
 fn relevance(lead: &Headline) -> (&'static str, i32) {
@@ -242,6 +393,8 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
     let recap = title.contains('?')
         || [
             "year in review",
+            "most-read",
+            "most read stories",
             "in pictures",
             "in photos",
             "what to know",
@@ -257,10 +410,14 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
         ]
         .iter()
         .any(|s| title.contains(s));
-    let event = has(
-        words,
-        "signed signs firmato signe unterzeichnet approves adopts rejects closes opens reopens approved resigns denies bans prohibition tariffs sanctioned freed exchange released killed dead earthquake floods evacuation evacuated",
-    );
+    // Give implementation the same weight as other concrete outcomes.
+    // Counting it again as a policy would crowd out other developments.
+    let consequence = has_consequence(lead) || takes_effect(&title, words);
+    let event = consequence
+        || has(
+            words,
+            "signed signs firmato signe unterzeichnet approves adopts rejects closes opens reopens ouvre apre abre eroffnet approved resigns denies bans prohibition tariffs sanctioned freed exchange released killed dead earthquake floods evacuation evacuated",
+        );
     let reaction = !event
         && (e.title.contains(['“', '«', '„', '"'])
             || has(
@@ -286,17 +443,66 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
     );
     let humanitarian = lead.topics.contains("Prisoner exchanges")
         && has(words, "freed releases exchange released");
+    // A routine payment timetable can mention pensions without announcing
+    // a change in policy. Keep actual reforms, decisions and alerts urgent.
+    let schedule = !event
+        && !has(
+            words,
+            "reform law decree budget delays postponed suspended cancelled",
+        )
+        && has(
+            words,
+            "payment payments pagamenti pagos versements zahlungen",
+        )
+        && has(
+            words,
+            "dates date schedule calendar calendario fechas calendrier termine",
+        );
     let impact = if urgent {
         "safety"
     } else if decision || humanitarian {
         "policy"
     } else {
-        editor::impact(e)
+        match editor::impact(e) {
+            "policy" if schedule => "other",
+            other => other,
+        }
     };
-    let excerpt = e.sources.iter().any(|s| {
-        usable(s) && !s.local_only() && !s.text.trim().is_empty() && s.text.trim() != s.title.trim()
-    });
-    let adjustment = if recap {
+    let copy = e.sources.iter().find(|s| excerpt(s));
+    // A question opening the blurb often introduces a recommendation
+    // or guide. Prefer reporting when neither an action nor an independent
+    // account is available, without demoting decisions or safety alerts.
+    let guide = [
+        "right time to ",
+        "best time to ",
+        "right year to ",
+        "momento giusto per ",
+        "anno giusto per ",
+        "mejor momento para ",
+        "meilleur moment pour ",
+        "beste zeit fur ",
+        "what changes on ",
+        "what changes from ",
+        "cosa cambia dal",
+        "que cambia a partir de ",
+        "ce qui change au ",
+        "ce qui change le ",
+    ]
+    .iter()
+    .any(|phrase| title.contains(phrase))
+        || (title.contains("was sich ab ") && title.contains("andert"));
+    let teaser = !event
+        && impact == "other"
+        && e.reporting_origins() < 2
+        && (guide
+            || copy.is_some_and(|s| {
+                s.text.chars().find(|c| matches!(c, '.' | '!' | '?')) == Some('?')
+            }));
+    let opinion = matches!(
+        e.genre.as_str(),
+        "Opinione" | "Opinión" | "Opinion" | "Meinung"
+    );
+    let adjustment = if recap || teaser || (impact == "other" && (schedule || opinion)) {
         -18
     } else if reaction {
         -9
@@ -305,8 +511,21 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
     } else {
         0
     };
-    // A report of an individual death is not necessarily a continuing threat.
-    // Preserve a smaller boost for transport incidents with casualties.
+    // Give a reported consequence of an existing hazard modest priority
+    // over a newer scene from the same news cycle. The size of a toll
+    // never increases its weight. Active warnings get a larger boost.
+    let reported_harm = urgent
+        && !recap
+        && !has(
+            words,
+            "negation deny denies correction forecast could would might anniversary",
+        )
+        && !title.contains("one year since")
+        && words.iter().any(|term| {
+            term.strip_prefix("dead:")
+                .or_else(|| term.strip_prefix("injured:"))
+                .is_some_and(|count| count.parse::<u32>().is_ok_and(|n| n > 0))
+        });
     let reach = if urgent
         && has(
             words,
@@ -315,14 +534,19 @@ fn relevance(lead: &Headline) -> (&'static str, i32) {
         3
     } else if humanitarian {
         4
-    } else if decision {
+    } else if decision || consequence {
         2
     } else if lead.topics.contains("Road safety") && has(words, "dead injured") {
         4
+    } else if reported_harm {
+        2
     } else {
         0
     };
-    (impact, adjustment + reach + if excerpt { 2 } else { -2 })
+    (
+        impact,
+        adjustment + reach + if copy.is_some() { 2 } else { -2 },
+    )
 }
 
 struct Headline<'a> {
@@ -331,6 +555,8 @@ struct Headline<'a> {
     time: i64,
     topics: Terms,
     storm: Option<String>,
+    rate: Option<RateChange>,
+    pump_rise: Option<PumpRise>,
 }
 
 // Named weather systems can have different consequences and numbers in
@@ -396,6 +622,8 @@ impl<'a> Headline<'a> {
         let words = concepts(event);
         Self {
             storm: named_storm(event),
+            rate: rate_change(event),
+            pump_rise: PumpRise::reported(event),
             topics: topics(event, &words),
             words,
             time: published(event),
@@ -412,6 +640,22 @@ fn duplicate(a: &Headline, b: &Headline, rare: &Terms) -> bool {
     }
     let (x, y) = (&a.words, &b.words);
     let common = x.intersection(y).count();
+    if x.contains("walkout") && y.contains("walkout") && connections::same_walkout(a.event, b.event)
+    {
+        return true;
+    }
+    match (&a.rate, &b.rate) {
+        (Some(left), Some(right)) => return left.matches(right),
+        (Some(_), None) | (None, Some(_)) => return false,
+        (None, None) => {}
+    }
+    match (&a.pump_rise, &b.pump_rise) {
+        (Some(left), Some(right)) => {
+            return nearby_reports(a.event, b.event) && left.compatible(right);
+        }
+        (Some(_), None) | (None, Some(_)) => return false,
+        (None, None) => {}
+    }
     if common < 3 || common * 3 < 2 * x.len().max(y.len()) {
         return false;
     }
@@ -510,11 +754,16 @@ fn candidate<'a>(rows: &[&'a Headline<'a>], lang: &str, day: NaiveDate) -> Candi
     // The reliability index is claim-specific and never used as a popularity weight.
     let hour =
         (time - day.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp()).clamp(0, 86399) / 3600;
+    let coverage = if impact == "other" && family_notice(lead) {
+        origins.min(1)
+    } else {
+        origins.min(4)
+    };
     let score = match impact {
         "safety" => 12,
         "policy" => 7,
         _ => 0,
-    } + [0, 3, 10, 13, 14][origins.min(4)]
+    } + [0, 3, 10, 13, 14][coverage]
         + adjustment
         + i32::from(languages.len() > 1 && origins > 1) * 2
         + i32::from(readable(e, lang)) * 4
@@ -546,6 +795,8 @@ fn groups<'a>(rows: &'a [Headline<'a>]) -> Vec<Vec<&'a Headline<'a>>> {
     let mut grouped: Vec<Vec<&Headline>> = vec![];
     let mut episodes = BTreeMap::new();
     let mut storms = BTreeMap::new();
+    let mut rates = BTreeMap::new();
+    let mut pump_rises = BTreeSet::new();
     let mut index: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
     for row in rows {
         let id = if let Some(p) = &row.event.episode {
@@ -553,17 +804,30 @@ fn groups<'a>(rows: &'a [Headline<'a>]) -> Vec<Vec<&'a Headline<'a>>> {
         } else if let Some(name) = &row.storm {
             *storms.entry(name).or_insert(grouped.len())
         } else {
-            let possible: BTreeSet<_> = row
+            let mut possible: BTreeSet<_> = row
                 .words
                 .intersection(&rare)
                 .filter_map(|w| index.get(w.as_str()))
                 .flatten()
                 .copied()
                 .collect();
+            // A product may be common or named only in the opening.
+            // Index its change separately and still check every member.
+            let matches = row
+                .rate
+                .as_ref()
+                .map(|rate| rates.entry(rate.key()).or_insert_with(BTreeSet::new))
+                .or_else(|| row.pump_rise.as_ref().map(|_| &mut pump_rises));
+            if let Some(ids) = &matches {
+                possible.extend(ids.iter().copied());
+            }
             let id = possible
                 .into_iter()
                 .find(|&i| grouped[i].iter().all(|other| duplicate(row, other, &rare)))
                 .unwrap_or(grouped.len());
+            if let Some(ids) = matches {
+                ids.insert(id);
+            }
             for w in row.words.intersection(&rare) {
                 index.entry(w).or_default().insert(id);
             }
@@ -574,13 +838,53 @@ fn groups<'a>(rows: &'a [Headline<'a>]) -> Vec<Vec<&'a Headline<'a>>> {
         }
         grouped[id].push(row);
     }
+    // A feed episode can cover some publishers before the others join it.
+    // Attach outside coverage only when both sides report an overlapping
+    // price change. Keep the episode's lead, stages and claim checks intact.
+    if pump_rises.len() == 1 {
+        let outside = *pump_rises.first().unwrap();
+        let coverage = &grouped[outside];
+        let mut matches = episodes.values().copied().filter(|&id| {
+            let episode = &grouped[id];
+            if !episode.iter().all(|row| {
+                row.event
+                    .episode
+                    .as_ref()
+                    .is_some_and(|p| p.step == "report" && p.rank > 0)
+            }) {
+                return false;
+            }
+            let mut overlap = false;
+            for row in episode {
+                let Some(rise) = &row.pump_rise else { continue };
+                for external in coverage {
+                    let Some(other) = &external.pump_rise else {
+                        return false;
+                    };
+                    if !nearby_reports(row.event, external.event) || !rise.compatible(other) {
+                        return false;
+                    }
+                    overlap |= rise.overlaps(other);
+                }
+            }
+            overlap
+        });
+        if let Some(id) = matches.next()
+            && matches.next().is_none()
+        {
+            let extra = std::mem::take(&mut grouped[outside]);
+            grouped[id].extend(extra);
+            grouped[id].sort_by_key(|row| &row.event.id);
+            grouped.remove(outside);
+        }
+    }
     grouped
 }
 
 // Add reading aids only after ranking. The publisher's title, reading
 // identity, membership, source counts and topic links stay intact.
-pub(crate) fn prepare(events: &mut [Event], lang: &str, as_of: NaiveDate) -> Edition {
-    let edition = select(events, lang, as_of);
+pub(crate) fn prepare(events: &mut [Event], lang: &str, now: DateTime<Utc>) -> Edition {
+    let edition = select(events, lang, now);
     for item in &edition.items {
         let Some(i) = events.iter().position(|e| e.id == item.lead) else {
             continue;
@@ -592,9 +896,8 @@ pub(crate) fn prepare(events: &mut [Event], lang: &str, as_of: NaiveDate) -> Edi
         // timestamp may be reporting a lower count.
         if check.status == "unknown"
             && check.gap == "partial"
-            && let Some(path) = &item.related
-            && path.topic == labels::localized("Reported death tolls", lang)
-            && let Some(other) = events.iter().find(|e| e.id == path.to)
+            && let Some(id) = &item.comparison
+            && let Some(other) = events.iter().find(|e| &e.id == id)
             && let Some(s) = other.sources.iter().find(|s| {
                 s.title == other.title
                     && s.lang == lang
@@ -628,18 +931,103 @@ pub(crate) fn prepare(events: &mut [Event], lang: &str, as_of: NaiveDate) -> Edi
     edition
 }
 
-pub(super) fn select(events: &[Event], lang: &str, as_of: NaiveDate) -> Edition {
+fn select(events: &[Event], lang: &str, now: DateTime<Utc>) -> Edition {
+    let as_of = now.date_naive();
     let eligible = events
         .iter()
         .filter(|e| !e.title.trim().is_empty() && e.sources.iter().any(usable))
         .filter_map(|e| Some((e, e.date.parse::<NaiveDate>().ok()?)))
         .filter(|(_, d)| *d <= as_of && (as_of - *d).num_days() <= 1)
         .collect::<Vec<_>>();
-    let Some(day) = eligible.iter().map(|(_, d)| *d).max() else {
+    // Midnight can bring a handful of untranslated wires before any local
+    // reporting. Keep a single dated edition rather than mixing two days.
+    let Some(day) = eligible
+        .iter()
+        .filter(|(event, _)| readable(event, lang))
+        .map(|(_, date)| *date)
+        .max()
+        .or_else(|| eligible.iter().map(|(_, date)| *date).max())
+    else {
         return Edition::default();
     };
+    let current = select_day(&eligible, lang, day);
+    if day != as_of {
+        return current;
+    }
+    // Judge what readers would actually see, after grouping, rather than
+    // counting incoming wires. A decision, alert or corroborated report
+    // can start even a one-story edition immediately.
+    let lead = |item: &Item| {
+        eligible
+            .iter()
+            .find(|(e, _)| e.id == item.lead)
+            .map(|(e, _)| *e)
+    };
+    let complete = |issue: &Edition, qualifies: &dyn Fn(&Event) -> bool| {
+        issue.items.len() == LIMIT
+            && issue
+                .items
+                .iter()
+                .filter_map(lead)
+                .filter(|e| qualifies(e))
+                .count()
+                > LIMIT / 2
+    };
+    // A burst of columns from one publisher is not enough on its own
+    // to start a new day. Keep the existing expiry for the earlier issue.
+    let varied = || {
+        current
+            .items
+            .iter()
+            .filter_map(lead)
+            .flat_map(|e| &e.sources)
+            .filter(|s| excerpt(s) && !s.outlet.trim().is_empty())
+            .map(|s| s.outlet.trim())
+            .collect::<BTreeSet<_>>()
+            .len()
+            >= 2
+    };
+    if current.items.iter().any(|item| {
+        item.impact != "other"
+            || lead(item).is_some_and(|e| has_excerpt(e) && e.reporting_origins() >= 2)
+    }) || (complete(&current, &has_excerpt) && varied())
+    {
+        return current;
+    }
+
+    // Keep the previous dated issue only while a majority of its five
+    // leads still have readable reporting published in the last 24 hours.
+    // A thin wire service cannot hold yesterday's edition indefinitely.
+    let Some(previous) = day.pred_opt() else {
+        return current;
+    };
+    // A title-only dispatch can predate the first readable report.
+    // Check the age of the excerpt itself without changing event ranking.
+    let window = now.timestamp() - 86_400..=now.timestamp();
+    let recent = |e: &Event| {
+        e.sources.iter().any(|s| {
+            excerpt(s)
+                && DateTime::parse_from_rfc3339(&s.published_at)
+                    .is_ok_and(|at| window.contains(&at.timestamp()))
+        })
+    };
+    if !eligible
+        .iter()
+        .any(|(e, d)| *d == previous && readable(e, lang) && recent(e))
+    {
+        return current;
+    }
+    let prior = select_day(&eligible, lang, previous);
+    if complete(&prior, &recent) {
+        prior
+    } else {
+        current
+    }
+}
+
+fn select_day(eligible: &[(&Event, NaiveDate)], lang: &str, day: NaiveDate) -> Edition {
     let mut rows: Vec<_> = eligible
-        .into_iter()
+        .iter()
         .filter(|(_, d)| *d == day)
         .map(|(e, _)| Headline::new(e))
         .collect();
@@ -656,9 +1044,9 @@ pub(super) fn select(events: &[Event], lang: &str, as_of: NaiveDate) -> Edition 
     let mut desks = BTreeMap::new();
     let mut publishers = BTreeSet::new();
     let mut selected: Vec<(&Event, &Terms)> = vec![];
-    // Keep originals available in the full feed. Avoid switching languages
-    // mid-edition when a full page is readable in the requested language.
-    if pool.iter().filter(|c| readable(c.lead, lang)).count() >= LIMIT {
+    // A short edition in the chosen language is preferable to padding it
+    // with untranslated articles. The full feed retains every original.
+    if pool.iter().any(|c| readable(c.lead, lang)) {
         pool.retain(|c| readable(c.lead, lang));
     }
     while result.items.len() < LIMIT {
@@ -679,7 +1067,10 @@ pub(super) fn select(events: &[Event], lang: &str, as_of: NaiveDate) -> Edition 
                 .sources
                 .first()
                 .is_some_and(|s| publishers.contains(&s.outlet));
-            let overlap = selected.iter().any(|(_, prev)| too_similar(prev, c.words));
+            let overlap = selected.iter().any(|(_, prev)| {
+                too_similar(prev, c.words)
+                    || (c.impact == "other" && c.origins <= 1 && same_occasion(prev, c.words))
+            });
             let crowded =
                 if (c.impact == "safety" || c.topics.contains("Road safety")) && alerts >= 2 {
                     10
@@ -701,17 +1092,17 @@ pub(super) fn select(events: &[Event], lang: &str, as_of: NaiveDate) -> Edition 
         if let Some(s) = c.lead.sources.first() {
             publishers.insert(s.outlet.clone());
         }
-        for prior in &result.items {
-            if let Some(topic) = shared_topic(&prior.topics, &c.topics) {
-                result.connections.push(Connection {
-                    from: prior.lead.clone(),
-                    to: c.lead.id.clone(),
-                    topic: topic.clone(),
-                });
+        for (prior, &(other, words)) in result.items.iter().zip(&selected) {
+            if let Some(topic) = shared_topic(&prior.topics, &c.topics)
+                && let Some(edge) = connections::between(other, words, c.lead, c.words, topic, lang)
+            {
+                result.connections.push(edge);
             }
         }
         result.items.push(Item {
             related: None,
+            continuation: None,
+            comparison: None,
             lead: c.lead.id.clone(),
             members: c.members,
             origins: c.origins,
@@ -731,43 +1122,81 @@ pub(super) fn select(events: &[Event], lang: &str, as_of: NaiveDate) -> Edition 
             continue;
         }
         let toll = toll_report(lead, words);
+        let eligible =
+            |c: &&Candidate| readable(c.lead, lang) && c.score >= 8 && !used.contains(&c.lead.id);
+        let rank = |c: &&Candidate| (c.score, c.time, std::cmp::Reverse(c.lead.id.clone()));
+        if let Some((count, names)) = toll {
+            item.comparison = pool
+                .iter()
+                .filter(eligible)
+                .filter(|c| {
+                    HAZARDS
+                        .iter()
+                        .any(|h| words.contains(*h) && c.words.contains(*h))
+                        && nearby_reports(lead, c.lead)
+                        && toll_report(c.lead, c.words)
+                            .is_some_and(|(other, places)| count != other && names == places)
+                })
+                .max_by_key(rank)
+                .map(|c| c.lead.id.clone());
+        }
+        let next = pool
+            .iter()
+            .filter(eligible)
+            .filter_map(|c| {
+                let topic = shared_topic(&item.topics, &c.topics)?;
+                let link = connections::between(lead, words, c.lead, c.words, topic, lang)?;
+                Some((c, link))
+            })
+            .max_by_key(|(c, _)| rank(c));
+        if let Some((c, link)) = next {
+            used.insert(c.lead.id.clone());
+            item.related = Some(link);
+        }
+    }
+    // Give each lead its first choice before extending any path. A second
+    // pair needs its own evidence. Never link back to a reprint of the lead.
+    for item in &mut result.items {
+        let Some(first) = &item.related else { continue };
+        let Some(middle) = pool.iter().find(|c| c.lead.id == first.to) else {
+            continue;
+        };
+        let topics: Vec<_> = middle.topics.iter().cloned().collect();
         let next = pool
             .iter()
             .filter(|c| readable(c.lead, lang) && c.score >= 8 && !used.contains(&c.lead.id))
             .filter_map(|c| {
-                if let Some((count, names)) = &toll
-                    && HAZARDS
-                        .iter()
-                        .any(|h| words.contains(*h) && c.words.contains(*h))
-                    && nearby_reports(lead, c.lead)
-                    && let Some((other, places)) = toll_report(c.lead, c.words)
-                    && count != &other
-                    && names == &places
-                {
-                    return Some((c, "Reported death tolls", true));
-                }
-                if too_similar(words, c.words) {
+                let topic = shared_topic(&topics, &c.topics)?;
+                if topic != &first.topic {
                     return None;
                 }
-                Some((c, shared_topic(&item.topics, &c.topics)?.as_str(), false))
+                let edge =
+                    connections::between(middle.lead, middle.words, c.lead, c.words, topic, lang)?;
+                let original = rows.iter().find(|row| row.event.id == item.lead)?;
+                let repeats_tariff = topic == "Trade"
+                    && original.words.contains("tariffs")
+                    && middle.words.contains("tariffs")
+                    && c.words.contains("tariffs")
+                    && connections::same_goods(original.event, c.lead);
+                (edge.explanation != first.explanation
+                    && !repeats_tariff
+                    && !too_similar(&original.words, c.words)
+                    && !original.event.timeline.contains(&c.lead.id)
+                    && !c.lead.timeline.contains(&item.lead))
+                .then_some((c, edge))
             })
-            .max_by_key(|(c, _, compare)| {
-                (*compare, c.score, c.time, std::cmp::Reverse(&c.lead.id))
-            });
-        if let Some((c, topic, _)) = next {
+            .max_by_key(|(c, _)| (c.score, c.time, std::cmp::Reverse(&c.lead.id)));
+        if let Some((c, edge)) = next {
             used.insert(c.lead.id.clone());
-            item.related = Some(Connection {
-                from: item.lead.clone(),
-                to: c.lead.id.clone(),
-                topic: topic.to_owned(),
-            });
+            item.continuation = Some(edge);
         }
     }
-    for link in result
-        .connections
-        .iter_mut()
-        .chain(result.items.iter_mut().filter_map(|i| i.related.as_mut()))
-    {
+    for link in result.connections.iter_mut().chain(
+        result
+            .items
+            .iter_mut()
+            .flat_map(|i| i.related.iter_mut().chain(&mut i.continuation)),
+    ) {
         link.topic = labels::localized(&link.topic, lang).to_owned();
     }
     result
@@ -780,6 +1209,30 @@ const HAZARDS: &[&str] = &[
     "tsunami",
     "eruption",
 ];
+
+// Two local roundups of the same holiday need not tell the same story.
+// Prefer a different subject on the cover, without merging their reports.
+fn same_occasion(a: &Terms, b: &Terms) -> bool {
+    a.intersection(b).any(|w| {
+        matches!(
+            w.as_str(),
+            "silvester"
+                | "capodanno"
+                | "nochevieja"
+                | "reveillon"
+                | "christmas"
+                | "weihnachten"
+                | "natale"
+                | "navidad"
+                | "noel"
+                | "easter"
+                | "pasqua"
+                | "pascua"
+                | "ostern"
+                | "paques"
+        )
+    }) && a.intersection(b).any(|w| live::places::word(w).is_some())
+}
 
 fn too_similar(a: &Terms, b: &Terms) -> bool {
     let shared = a.intersection(b).count();

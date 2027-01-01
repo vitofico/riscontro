@@ -59,6 +59,25 @@ class RecoveryTest {
         assertEquals(2, data.copy(editionLanguage = "es").withItalianCards().edition!!.events.size)
     }
 
+    @Test fun sanitizingOneExcerptPreservesTheOfflineEditionAndOnlyVisibleLinks() {
+        val source = Source("r", "Daily", "en", "Original", "2026-12-25", text = "Original excerpt")
+        val story = Story("a", 1, "Titolo", source.date, "Esteri", "WORLD", listOf(source),
+            display_lang = "it", summary = source.text)
+        val keep = EditorialConnection("a", "b", "Commercio")
+        val remove = EditorialConnection("b", "c", "Scuola")
+        val plan = EditorialEdition(source.date, listOf(
+            EditorialItem("a", listOf("a", "c")), EditorialItem("b", listOf("b"), remove),
+            EditorialItem("c", listOf("c"))), listOf(keep, remove))
+        val issue = Edition(listOf(story, story.copy(id = "b"), story.copy(id = "c", display_lang = "en")),
+            Budget(0, 0, 0), live = true, editorial = plan)
+        val restored = Snapshot(editionLanguage = "it", edition = issue).withItalianCards()
+        val visible = requireNotNull(restored.edition)
+        assertTrue(visible.events.all { it.summary.isEmpty() })
+        assertEquals(plan.copy(items = listOf(EditorialItem("a",listOf("a")), EditorialItem("b",listOf("b"))),
+            connections = listOf(keep)), visible.editorial)
+        assertEquals(restored, restored.withItalianCards())
+    }
+
     @Test fun onlyCredentialsSuggestAnAccountProblem() {
         for ((failure, expected) in listOf(
             Failure(400, "unsupported_response") to R.string.reading_unverified,
