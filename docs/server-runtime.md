@@ -9,6 +9,9 @@ Always take a verified backup before an upgrade. See [recovery](operations.md#up
 Run `riscontro migrate-check` to check the selected schema without changing it.
 An empty or older installation returns a nonzero exit status and an upgrade
 instruction. Run `riscontro migrate` with the schema owner to apply the upgrade.
+Revision 3 removes the stored history of replaced headlines, which nothing read.
+To return to a version that expects revision 2, stop the server and run
+`scripts/restore-headline-history.sql` in the selected schema first.
 Revision 2 adds the shared event summary cache and daily reservations.
 Revision 1 records the scheduler, ledger and publication changes in
 `schema_migrations`. Migrations run in a transaction with an eight-second

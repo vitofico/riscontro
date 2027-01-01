@@ -103,7 +103,7 @@ The live edition returns `usage.feeds` scoped to enabled outlets. A snapshot tim
 
 The operator can inspect `feed_status` in the live schema. Each row identifies an endpoint by a digest. The row contains poll time, previous successful poll time, current source IDs, per-poll counters and overlap with the preceding usable response. HTTP 304 revalidations count only the retained representation. A capped feed with low overlap deserves a frequency review. The public response omits internal identifiers for individual articles and excludes volatile diagnostic counters so repeated unchanged polls preserve the edition ETag.
 
-Raw publication and edit instants are normalized to UTC. The article table separately tracks first observation after upgrade, last sighting and substantive headline or excerpt changes. Previous headlines expire after seven days or when their article is removed. Only approved excerpt feeds retain a supplied author name, excluding email-like strings. Public social cards are deduplicated against this poll's news by direct publisher link without following redirects.
+Raw publication and edit instants are normalized to UTC. The article table separately tracks first observation after upgrade, last sighting and substantive headline or excerpt changes. Only approved excerpt feeds retain a supplied author name, excluding email-like strings. Public social cards are deduplicated against this poll's news by direct publisher link without following redirects.
 
 ## Evaluate changes offline
 
