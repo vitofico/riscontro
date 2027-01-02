@@ -1,14 +1,14 @@
 import { strict as assert } from "node:assert";
 
 // Replay an evolving publication without a provider, site account or system clock wait.
-export async function checkQuietReader(browser, home) {
+export async function checkQuestions(browser, home) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: "en", hasTouch: true });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.setDefaultTimeout(7500);
   const date = new Date().toISOString().slice(0,10);
   const shot = async name => {
-    if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+"/quiet-"+name+".png"});
+    if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+"/questions-"+name+".png"});
   };
   function stage(id,step,hour,title,text,kind) {
     return {
@@ -48,53 +48,13 @@ export async function checkQuietReader(browser, home) {
     events.unshift(stage("sale","sale","10","Stations announce the sale date","Sales start at ticket offices on 4 January."));
     events.unshift(stage("price","price","12","Italy sets the price of the rail pass","The monthly pass costs €29.","price"));
     await page.reload();
-    const entry=page.locator(".quiet-entry");
-    await entry.waitFor();
-    assert.match(await entry.innerText(),/Since you last read/);
-    assert.match(await entry.innerText(),/1 event · 1 min/);
     await mine.locator("summary").click();
+    assert.equal(await page.getByRole("button",{name:/Since you last read|Quiet reading/}).count(),0);
     assert.match(await mine.innerText(),/Answered/);
     assert.equal(await mine.locator("blockquote").innerText(),events[0].summary);
     assert.equal(await mine.locator("a").getAttribute("href"),"https://example.org/price");
     assert.deepEqual(await read(),["pass"]);
     await shot("answered");
-    await entry.click();
-    const room=page.locator("dialog.quiet-reader");
-    const next=room.locator(".quiet-nav button").last();
-    await room.waitFor();
-    assert.match(await room.innerText(),/Development 1\/2/);
-    assert.equal(await room.locator("h2").innerText(),events[1].title);
-    assert.deepEqual(await read(),["pass"]);
-    await page.keyboard.press("Escape");
-    await page.locator(".quiet-entry:focus").waitFor();
-    assert.deepEqual(await read(),["pass"]);
-    // The last step has to reach its end. Previous steps alone cannot complete it.
-    await page.addStyleTag({content:".quiet-text { min-height:130vh }"});
-    await entry.click();
-    assert.ok(await next.isDisabled());
-    assert.match(await next.innerText(),/Scroll down/);
-    await room.locator("hr").evaluate(el=>el.scrollIntoView());
-    // Wait for the scroll handler to unlock forward navigation before swiping.
-    await room.getByRole("button",{name:"Next", disabled:false}).waitFor();
-    await room.locator(".quiet-scroll").evaluate(el=>{
-      for (const [type,x] of [["touchstart",280],["touchend",60]]) {
-        const point=new Touch({identifier:1,target:el,clientX:x,clientY:180});
-        el.dispatchEvent(new TouchEvent(type,{bubbles:true,touches:type==="touchstart"?[point]:[],changedTouches:[point]}));
-      }
-    });
-    await room.getByRole("heading",{name:events[0].title}).waitFor();
-    assert.ok(await next.isDisabled());
-    assert.match(await next.innerText(),/Scroll down/);
-    assert.deepEqual(await read(),["pass"]);
-    await room.locator("hr").evaluate(el=>el.scrollIntoView());
-    await page.waitForFunction(()=>JSON.parse(localStorage.getItem("riscontro.profile.1")).read?.price);
-    assert.deepEqual(await read(),["pass","price","sale","wire"]);
-    await next.click();
-    await room.getByText("You’re caught up").waitFor();
-    await shot("caught");
-    await room.getByRole("button",{name:"Back to reading"}).click();
-    assert.equal(await entry.count(),0);
-    await page.locator("#collection-picker:focus").waitFor();
     // Read the cited development, then return to the exact question, not another card.
     const storyLink = mine.getByRole("button",{name:events[0].title,exact:true});
     await storyLink.click();
@@ -113,6 +73,6 @@ export async function checkQuietReader(browser, home) {
     await page.locator(".card").waitFor();
     assert.equal(await mine.count(),0);
     assert.deepEqual(errors,[]);
-    console.log("passed question follow, sourced answer, withdrawal and finite catch-up");
+    console.log("passed question follow, sourced answer and withdrawal");
   } finally {await page.close();}
 }

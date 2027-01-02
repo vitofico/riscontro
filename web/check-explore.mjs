@@ -38,21 +38,15 @@ export async function checkExplore(browser, home) {
     assert.equal(await cards.count(), 5);
     assert.equal(await page.locator("article").count(), 0);
     const selection = await cards.evaluateAll(rows => rows.map(row => row.dataset.story));
-    await page.getByRole("button", { name: /Read the edition/ }).click();
-    const room = page.locator(".quiet-reader[open]");
-    await room.locator(".quiet-nav button").last().click();
-    const headline = await room.locator("#quiet-title").innerText();
-    await room.getByRole("button", { name: "Open story" }).click();
-    await page.locator("#story-title:focus").waitFor();
-    assert.equal(await page.locator("#story-title").innerText(), headline);
-    await page.getByRole("button", { name: "Back to reading" }).click();
-    await room.locator(".quiet-scroll:focus").waitFor();
-    assert.equal(await room.locator("#quiet-title").innerText(), headline);
-    for (let n = 2; n <= 5; n++) {
-      assert.match(await room.locator(".quiet-count").innerText(), new RegExp(n + "/5"));
-      await room.locator(".quiet-nav button").last().click();
+    assert.equal(await page.getByRole("button",{name:/Read the edition|Quiet reading/}).count(),0);
+    // Finish the five stories with the ordinary reader.
+    await cards.first().click();
+    for (const [i,id] of selection.entries()) {
+      await page.locator("#story-title:focus").waitFor();
+      await page.waitForFunction(id=>JSON.parse(localStorage.getItem("riscontro.profile.1")??"{}").read?.[id], id);
+      if (i < selection.length-1) await page.locator(".story-footer .next-story").click();
     }
-    await room.locator(".quiet-finish button").click();
+    await page.locator(".reading-bar .back").click();
     await page.getByText("You’re caught up", {exact:true}).waitFor();
     assert.deepEqual(await cards.evaluateAll(rows => rows.map(row => row.dataset.story)), selection);
     assert.equal(await page.locator(".card[data-finished=true]").count(), 5);
@@ -156,6 +150,7 @@ export async function checkExplore(browser, home) {
       await menuTrigger.click();
       const menu = page.getByRole("dialog",{name:"More"});
       await menu.getByRole("button",{name:"Settings"}).waitFor();
+      assert.equal(await menu.getByRole("button",{name:/Read the edition|Quiet reading/}).count(),0);
       assert.equal(await menu.locator(".destinations,.scope-picker,.folio-nav").count(),0);
       await page.keyboard.press("Escape");
       await page.locator(".folio-nav button[aria-haspopup=dialog]:focus").waitFor();
@@ -215,9 +210,10 @@ export async function checkExplore(browser, home) {
     await sources.press("Space");
     assert.equal(await page.locator(".sources-drawer[open]").count(), 0);
     assert.equal(await page.locator(".one-fallback > summary:visible").count(), 1);
-    assert.equal(await page.locator(".quiet-tools:visible").count(), 0);
+    assert.equal(await page.locator(".question-list:visible").count(), 0);
     await page.locator(".story-more").press("Enter");
-    await page.locator("#story-tools .quiet-tools").waitFor();
+    await page.locator("#story-tools .question-list").waitFor();
+    assert.equal(await page.getByRole("button",{name:"Quiet reading"}).count(),0);
     // An empty search must not expand the originals above its own result.
     await page.route("**/api/v1/research", route => route.fulfill({ json: null }));
     await page.locator(".one-fallback > summary").press("Enter");

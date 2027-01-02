@@ -259,7 +259,8 @@ class ComparisonReaderTest {
             tap("Show all stories")
             awaitText("New wind turbines")
             tap("Today")
-            awaitText("Quiet reading")
+            awaitText("Solar power cuts bills")
+            assertNull(find("Quiet reading"))
         }
     }
 
@@ -354,9 +355,10 @@ class ComparisonReaderTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             show(scenario) { Newspaper(app.reader, screen, 0) {} }
             tap("More")
-            awaitText("Read the edition")
+            awaitText("Settings")
+            assertNull(find("Read the edition"))
             automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
-            awaitGone("Read the edition")
+            awaitGone("Settings")
             tap("Related · Flooding")
             awaitText("The flood changed both routes.")
             tap("Close")
@@ -522,7 +524,7 @@ class ComparisonReaderTest {
             tap("Next story")
             awaitText(rest.first().summary)
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            awaitText("5 events")
+            awaitText(lead.title)
             if (find("Show all stories") == null) swipe(true)
             awaitText("Show all stories · 6")
             assertNull(find(rest.last().title))
@@ -531,7 +533,7 @@ class ComparisonReaderTest {
             awaitText("End of today’s selection")
             assertNull(find("Next story"))
             tap("End of today’s selection")
-            awaitText("5 events")
+            awaitText(lead.title)
             if (find("Show all stories") == null) swipe(true)
             awaitText("Show all stories · 6")
             tap("Show all stories")
@@ -542,52 +544,9 @@ class ComparisonReaderTest {
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             awaitText(rest.last().title)
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            awaitText("5 events")
+            awaitText(lead.title)
             if (find("Show all stories") == null) swipe(true)
             awaitText("Show all stories · 6")
-        }
-    }
-
-    @Test fun quietSelectionStopsAtFiveAndOpenStoryReturnsToTheSameStep() {
-        val stories = (1..6).map { i ->
-            park.copy(id = "story$i", title = "Story $i", summary = "Report $i")
-        }
-        val screen = sample(*stories.toTypedArray())
-        val initial = screen.snapshot.copy(profile = screen.snapshot.profile.copy(paused = false))
-        withReader("quiet-five", initial) { reader, _ ->
-            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                show(scenario) {
-                    val state by reader.state.collectAsState()
-                    if (state.ready) Newspaper(reader, state, 0) {}
-                }
-                tap("5 events")
-                for (i in 1..5) {
-                    awaitText("Event $i/5")
-                    awaitText("Story $i")
-                    if (i == 2) {
-                        capture("quiet-step")
-                        tap("Open story")
-                        awaitText("Back to reading")
-                        awaitText("Report 2")
-                        assertNull(find("Next story"))
-                        capture("quiet-detail")
-                        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                        awaitText("Event 2/5")
-                        awaitText("Open story")
-                    }
-                    val label = if (i == 5) "Finish" else "Next"
-                    await(label) { find(label)?.isEnabled == true }
-                    tap(label)
-                }
-                awaitText("End of your selection")
-                await("five completed events") { reader.state.value.snapshot.profile.read.size == 5 }
-                tap("Back to reading")
-                awaitText("Story 1")
-                assertNull(find("Quiet reading"))
-                assertNull(find("Story 6"))
-                assertFalse("No automatic research", reader.state.value.snapshot.edition!!.budget.spent > 0)
-                assertFalse(reader.state.value.snapshot.profile.read.containsKey("story6"))
-            }
         }
     }
 
@@ -655,7 +614,7 @@ class ComparisonReaderTest {
         }
     }
 
-    @Test fun questionOpensItsStoryAndQuietReadingSurvivesRecreation() {
+    @Test fun questionOpensItsStoryAndSurvivesRecreation() {
         val other = park.copy(id = "walk", title = "A new footpath", summary = "A short walk")
         val data = sample(park, other)
         val inbox = mutableIntStateOf(0)
@@ -677,19 +636,17 @@ class ComparisonReaderTest {
             tap(park.title)
             awaitText("Follow a question")
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            // The outgoing article also has a Quiet reading button for that event alone.
-            tap("2 events")
-            awaitText("Event 1/2")
-            await("next event") { find("Next")?.isEnabled == true }
-            tap("Next")
-            awaitText("Event 2/2")
+            awaitText("My questions")
             scenario.recreate()
             attach()
-            awaitText("Event 2/2")
+            tap("My questions")
+            awaitText("How much will it cost?")
+            tap(park.title)
+            awaitText("Follow a question")
             scenario.onActivity { inbox.intValue++ }
             awaitText("Updates")
-            awaitGone("Event 2/2")
-            scenario.onActivity { assertNull((it.application as Riscontro).reader.quietSession.value) }
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitText("Follow a question")
         }
     }
 

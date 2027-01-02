@@ -310,7 +310,7 @@ class EventCoverageTest {
         }
     }
 
-    @Test fun todayLimitsGroupedEventsAndPreservesAllMatchesAndCatchUp() {
+    @Test fun todayLimitsGroupedEventsAndKeepsUpdatesInAllStories() {
         val more = (1..5).map { first.copy(id = "story$it", episode = null) }
         val rows = more + listOf(first, copy, updated)
         val snapshot = Snapshot(profile = read.copy(chronological = true))
@@ -318,13 +318,13 @@ class EventCoverageTest {
         assertEquals(more, page.visible)
         assertTrue(page.limited)
         assertEquals(more + updated, page.stories)
-        assertFalse(quietPlan(page.visible, page.coverage, snapshot.profile).changes)
+        assertTrue(page.visible.none { it.id == updated.id })
         val finished = snapshot.copy(profile = snapshot.profile.copy(read = read.read + more.associate { it.id to it.cursor() }))
         val complete = finished.frontPage(rows, Refinements(), emptySet())
         assertEquals(more, complete.visible)
-        assertTrue(quietPlan(complete.visible, complete.coverage, finished.profile).parts.isEmpty())
+        assertTrue(complete.visible.all { finished.readingState(it) == ReadingState.READ })
         val expanded = finished.frontPage(rows, Refinements(), emptySet(), expanded = true)
-        assertEquals(listOf(updated), quietPlan(expanded.visible, expanded.coverage, finished.profile).parts.single().steps)
+        assertEquals(listOf(updated), expanded.visible.filter { finished.readingState(it) != ReadingState.READ })
         assertEquals(page.stories, snapshot.frontPage(rows, Refinements(), emptySet(), expanded = true).visible)
         assertEquals(page.stories, snapshot.frontPage(rows, Refinements(language = "en"), emptySet()).visible)
         assertFalse(snapshot.frontPage(rows, Refinements(unread = true), emptySet()).limited)

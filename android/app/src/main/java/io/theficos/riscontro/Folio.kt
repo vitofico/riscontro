@@ -374,7 +374,7 @@ internal fun FolioNav(language: String, current: Section, navigate: (Section)->U
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FolioMenu(dismiss: () -> Unit, navigate: (Section)->Unit, settings: ()->Unit,
-    refresh: ()->Unit, busy: Boolean, leads: (() -> Unit)?, tools: (() -> Unit)?, quiet: (() -> Unit)?, language: String) {
+    refresh: ()->Unit, busy: Boolean, leads: (() -> Unit)?, tools: (() -> Unit)?) {
     ModalBottomSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp)) {
@@ -407,7 +407,6 @@ internal fun FolioMenu(dismiss: () -> Unit, navigate: (Section)->Unit, settings:
                 }
             }
             HorizontalDivider()
-            if (quiet != null) MenuRow(EditionLabels(language)("readEdition"), action = quiet)
             for (section in listOf(Section.BRIEFING, Section.WEEK, Section.ASK)) {
                 MenuRow(tr(section.label)) { navigate(section) }
             }
