@@ -4,7 +4,7 @@ use super::*;
 
 // Do not match deaths to injuries, a total to a per-side figure, or
 // a calendar year to a count. Only bind a role next to the number.
-fn count_role(text: &str, number: &str) -> Option<&'static str> {
+pub(super) fn count_role(text: &str, number: &str) -> Option<&'static str> {
     let lower = text.to_lowercase();
     let words: Vec<_> = lower
         .split(|c: char| !c.is_alphanumeric())
@@ -33,6 +33,11 @@ fn count_role(text: &str, number: &str) -> Option<&'static str> {
                 },
             )
         }
+        [
+            "injured" | "wounded" | "feriti" | "ferite" | "blessés" | "heridos" | "verletzte",
+            ..,
+        ]
+        | ["people", "injured" | "wounded", ..] => Some("injured"),
         [
             "dead" | "killed" | "bodies" | "morti" | "morts" | "muertos" | "tote",
             ..,
@@ -266,6 +271,239 @@ pub(super) fn related(
         passage: feed_prose(source).into(),
         reason: reason.into(),
     })
+}
+
+// A short literal overlap can explain a partial match. Never splice fragments
+// or use text that the longer server-side original alone contains.
+fn phrases<'a>(title: &str, text: &'a str) -> Vec<&'a str> {
+    let mut found = Vec::new();
+    for sentence in sentences(text) {
+        if negative(sentence)
+            || tentative(sentence)
+            || sentence.ends_with('?')
+            || sentence.contains(['«', '»', '“', '”', '"'])
+        {
+            continue;
+        }
+        let words: Vec<_> = sentence.split_whitespace().collect();
+        for size in 2..=5 {
+            for slice in words.windows(size) {
+                let joined = slice.join(" ");
+                let phrase = joined.trim_matches(['.', ',', ':', ';', '!', '(', ')', '…']);
+                if phrase.len() > 64 || !phrase.chars().all(|c| c.is_alphabetic() || c == ' ') {
+                    continue;
+                }
+                let lower = phrase.to_lowercase();
+                let mut parts = lower.split_whitespace();
+                let Some((first, last)) = parts.next().zip(parts.next_back()) else {
+                    continue;
+                };
+                if !significant(first) || !significant(last) {
+                    continue;
+                }
+                if title.match_indices(&lower).any(|(i, _)| {
+                    !title[..i].ends_with(char::is_alphanumeric)
+                        && !title[i + lower.len()..].starts_with(char::is_alphanumeric)
+                }) && let Some(i) = sentence.find(phrase)
+                {
+                    found.push(&sentence[i..i + phrase.len()]);
+                }
+            }
+        }
+    }
+    found
+}
+
+fn significant(word: &str) -> bool {
+    word.chars().count() >= 4
+        && !matches!(
+            word,
+            "dell"
+                | "delle"
+                | "della"
+                | "degli"
+                | "dello"
+                | "dalla"
+                | "dalle"
+                | "nella"
+                | "nelle"
+                | "sulla"
+                | "sulle"
+                | "sono"
+                | "alla"
+                | "hanno"
+                | "dopo"
+                | "come"
+                | "with"
+                | "from"
+                | "that"
+                | "this"
+                | "have"
+                | "been"
+                | "para"
+                | "pour"
+                | "dans"
+                | "eine"
+                | "einer"
+        )
+}
+
+// Multiple language editions and wire copies also occur in headline-only feeds.
+fn one_origin(event: &Event, index: usize) -> Option<String> {
+    let first = event.sources.first()?;
+    if event.sources.len() < 2
+        || first.origin.trim().eq_ignore_ascii_case("unknown")
+        || first.origin.trim().is_empty()
+        || !event.sources.iter().all(|s| {
+            s.date == event.date
+                && !s.retrospective
+                && !s.update_only
+                && !s.id.is_empty()
+                && crate::research::searchable(s)
+                && checked_url(s).is_some()
+                && s.joint_agencies.is_empty()
+                && s.origin.trim().eq_ignore_ascii_case(first.origin.trim())
+        })
+    {
+        return None;
+    }
+    let languages = event.sources.iter().any(|s| s.lang != first.lang);
+    let label = if languages {
+        [
+            "The articles are in different languages but share one reporting origin.",
+            "Gli articoli sono in lingue diverse ma hanno una sola origine.",
+            "Los artículos están en distintos idiomas pero tienen un único origen.",
+            "Les articles sont en plusieurs langues mais ont une seule origine.",
+            "Die Artikel haben trotz verschiedener Sprachen dieselbe Quelle.",
+        ]
+    } else {
+        [
+            "These articles share one reporting origin.",
+            "Questi articoli hanno una sola origine.",
+            "Estos artículos tienen un único origen.",
+            "Ces articles ont une seule origine.",
+            "Diese Artikel haben dieselbe Quelle.",
+        ]
+    };
+    Some(label[index].into())
+}
+
+pub(super) fn overlap(
+    event: &Event,
+    eligible: &[&Source],
+    comparison: &str,
+    index: usize,
+) -> Option<String> {
+    let title = event.title.to_lowercase();
+    let mut matches = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for s in &event.sources {
+        if s.id.is_empty()
+            || s.outlet.trim().is_empty()
+            || s.retrospective
+            || s.update_only
+            || !readable(s)
+            || s.date != event.date
+            || !eligible.iter().any(|e| e.id == s.id && e.url == s.url)
+        {
+            continue;
+        }
+        let text = feed_prose(s);
+        if text
+            .trim_end_matches('.')
+            .eq_ignore_ascii_case(s.title.trim_end_matches('.'))
+        {
+            continue;
+        }
+        for phrase in phrases(&title, text) {
+            matches
+                .entry(phrase.to_lowercase())
+                .or_default()
+                .push((s, phrase));
+        }
+    }
+    // Prefer a phrase visible at two outlets. This describes wording only.
+    // Reprints do not imply two independent sources of evidence.
+    if matches.is_empty() && !comparison.is_empty() {
+        let other = event.sources.iter().find(|s| {
+            s.id == comparison
+                && s.date == event.date
+                && !s.update_only
+                && !s.clipped_title
+                && crate::research::searchable(s)
+        })?;
+        let phrase = phrases(&title, &other.title)
+            .into_iter()
+            .max_by_key(|p| p.len())?;
+        return Some([
+            "The headline from {outlet} also includes “{phrase}”. Headlines alone cannot establish the claim.",
+            "Anche il titolo di {outlet} contiene «{phrase}». I titoli da soli non confermano la notizia.",
+            "El titular de {outlet} también incluye «{phrase}». Los titulares por sí solos no confirman la noticia.",
+            "Le titre de {outlet} contient aussi « {phrase} ». Les titres seuls ne confirment pas cette information.",
+            "Die Überschrift von {outlet} enthält ebenfalls „{phrase}“. Überschriften allein belegen die Aussage nicht.",
+        ][index].replace("{phrase}",phrase).replace("{outlet}",&other.outlet));
+    }
+    if matches.is_empty() {
+        return one_origin(event, index);
+    }
+    let (a, phrase, b) = matches
+        .into_values()
+        .map(|mut hits| {
+            hits.sort_by_key(|(s, _)| &s.id);
+            let (a, phrase) = hits[0];
+            let b = hits
+                .iter()
+                .map(|(s, _)| *s)
+                .find(|b| b.url != a.url && !a.outlet.trim().eq_ignore_ascii_case(b.outlet.trim()));
+            (a, phrase, b)
+        })
+        .max_by_key(|(_, phrase, b)| {
+            (b.is_some(), phrase.split_whitespace().count(), phrase.len())
+        })?;
+    let Some(b) = b else {
+        if let Some(detail) = one_origin(event, index) {
+            return Some(detail);
+        }
+        return Some(
+            [
+                "The excerpt from {outlet} also includes “{phrase}”.",
+                "Anche l’estratto di {outlet} contiene «{phrase}».",
+                "El extracto de {outlet} también incluye «{phrase}».",
+                "L’extrait de {outlet} contient aussi « {phrase} ».",
+                "Im Auszug von {outlet} steht ebenfalls „{phrase}“.",
+            ][index]
+                .replace("{phrase}", phrase)
+                .replace("{outlet}", &a.outlet),
+        );
+    };
+    let chain = |s: &Source| {
+        crate::live::agency(&s.title, &s.text)
+            .unwrap_or(&s.origin)
+            .trim()
+            .to_lowercase()
+    };
+    let same = chain(a) == chain(b);
+    let mut line = [
+        "The excerpts from {a} and {b} both mention “{phrase}”.",
+        "Gli estratti di {a} e {b} citano entrambi «{phrase}».",
+        "Los extractos de {a} y {b} mencionan «{phrase}».",
+        "Les extraits de {a} et {b} mentionnent « {phrase} ».",
+        "Die Auszüge von {a} und {b} enthalten beide „{phrase}“.",
+    ][index]
+        .replace("{phrase}", phrase)
+        .replace("{a}", &a.outlet)
+        .replace("{b}", &b.outlet);
+    if same {
+        line.push_str(
+            [
+                " Both count as one reporting origin.",
+                " Le due testate contano come una sola origine.",
+                " Ambas cuentan como un solo origen.",
+                " Les deux articles comptent pour une seule origine.",
+                " Beide zählen als eine Berichtsquelle.",
+            ][index],
+        );
+    }
+    Some(line)
 }
 
 #[cfg(test)]

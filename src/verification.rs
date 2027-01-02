@@ -3,6 +3,7 @@
 mod acts;
 mod completion;
 mod context;
+mod roles;
 pub(crate) use context::enrich;
 pub(crate) mod questions;
 use crate::types::{Claim, Event, Source};
@@ -392,14 +393,14 @@ fn copied(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
     !a.is_empty() && !b.is_empty() && a.intersection(b).count() * 5 >= 4 * a.len().min(b.len())
 }
 fn classify(fact: &str, rows: &[(&Source, &str)], detail: String) -> Check {
-    classify_with(fact, rows, detail, |_| false)
+    classify_with(fact, rows, detail, |_| None)
 }
 
 fn classify_with(
     fact: &str,
     rows: &[(&Source, &str)],
     detail: String,
-    equivalent: impl Fn(&str) -> bool,
+    relation: impl Fn(&str) -> Option<roles::Relation>,
 ) -> Check {
     let mut result = Check {
         reason: String::new(),
@@ -460,8 +461,12 @@ fn classify_with(
             {
                 continue;
             }
-            let agrees = aligned(&keys, passage) || equivalent(passage);
-            let contradicts = opposite(&keys, passage);
+            let (agrees, contradicts) = match relation(passage) {
+                Some(roles::Relation::Support) => (true, opposite(&keys, passage)),
+                Some(roles::Relation::Oppose) => (false, true),
+                Some(roles::Relation::Mismatch) => continue,
+                None => (aligned(&keys, passage), opposite(&keys, passage)),
+            };
             if agrees && contradicts {
                 continue;
             }
@@ -649,10 +654,19 @@ fn first_claim(title: &str) -> Option<&str> {
 // Keep the publisher's original text intact but never treat its footer as prose.
 pub(crate) fn feed_prose(s: &Source) -> &str {
     let prose = without_rss_title(s);
-    if let Some(end) = s.editorial_end
-        && end < prose.len()
+    let prose = match s.editorial_end {
+        Some(end) if end < prose.len() => prose.get(..end).unwrap_or_default().trim_end(),
+        _ => prose,
+    };
+    // Syndication feeds can repeat the title with only spacing, case or
+    // punctuation changed, including just before a removed footer.
+    let words = |t: &str| t.trim_end_matches(['.', '!', '?', '…']).to_lowercase();
+    if !s.title.is_empty()
+        && words(prose.trim())
+            .split_whitespace()
+            .eq(words(s.title.trim()).split_whitespace())
     {
-        return prose.get(..end).unwrap_or_default().trim_end();
+        return "";
     }
     prose
 }
@@ -1022,6 +1036,7 @@ pub(crate) fn headline_check(event: &Event, sources: &[&Source], lang: &str) -> 
     }
     let eligible: Vec<_> = sources
         .iter()
+        .copied()
         .filter(|s| {
             readable(s)
                 && !feed_prose(s).is_empty()
@@ -1066,6 +1081,7 @@ pub(crate) fn headline_check(event: &Event, sources: &[&Source], lang: &str) -> 
         found
     };
     check.gap = "partial".into();
+    let mut missing = None;
     let reason = if corrected || check.proofs.iter().any(|p| p.basis == "opposed") {
         check.gap = "review".into();
         [
@@ -1128,6 +1144,23 @@ pub(crate) fn headline_check(event: &Event, sources: &[&Source], lang: &str) -> 
             "Les extraits nuancent le chiffre {n} différemment du titre. La quantité ou la durée peut varier.",
             "Die Auszüge schränken die Zahl {n} anders ein als die Überschrift. Menge oder Dauer können abweichen.",
         ]
+    } else if figures.len() == 1
+        && eligible
+            .iter()
+            .any(|s| sentences(feed_prose(s)).any(|p| roles::changed_count(&event.title, p)))
+        && !eligible.iter().any(|s| {
+            sentences(feed_prose(s))
+                .any(|p| numbers(p) == figures && !roles::changed_count(&event.title, p))
+        })
+    {
+        check.gap = "qualification".into();
+        [
+            "The figure {n} refers to a different count in the available text.",
+            "La cifra {n} si riferisce a un conteggio diverso negli estratti disponibili.",
+            "La cifra {n} se refiere a otro recuento en los extractos disponibles.",
+            "Le chiffre {n} correspond à un autre décompte dans les extraits disponibles.",
+            "Die Zahl {n} bezieht sich in den Auszügen auf eine andere Zählung.",
+        ]
     } else if eligible
         .iter()
         .all(|s| feed_prose(s).trim_end().ends_with('…'))
@@ -1153,14 +1186,14 @@ pub(crate) fn headline_check(event: &Event, sources: &[&Source], lang: &str) -> 
             "Keine Passage enthält die Zahlen der Überschrift in derselben Reihenfolge.",
         ]
     } else if let Some(term) = missing_term(event, sources, lang) {
-        check.reason = [
+        missing = Some(term);
+        [
             "The excerpts do not establish the full claim. “{term}” does not appear verbatim. Other wording or languages may be used.",
             "Gli estratti non confermano l’intero titolo. Manca il termine «{term}», che le fonti potrebbero esprimere con altre parole o in un’altra lingua.",
             "Los extractos no confirman todo el titular. No aparece «{term}». Las fuentes pueden usar otras palabras o idiomas.",
             "Les extraits ne confirment pas tout le titre. Le terme « {term} » est absent. Les sources peuvent employer d’autres mots ou langues.",
             "Die Auszüge belegen nicht die gesamte Überschrift. „{term}“ fehlt im Wortlaut. Andere Formulierungen oder Sprachen sind möglich.",
-        ][index].replace("{term}", term);
-        return check;
+        ]
     } else {
         [
             "No eligible passage matched the full claim. Other coverage may describe only part of it.",
@@ -1170,7 +1203,18 @@ pub(crate) fn headline_check(event: &Event, sources: &[&Source], lang: &str) -> 
             "Keine geeignete Passage deckt die ganze Aussage ab. Andere Berichte können nur einen Teil behandeln.",
         ]
     };
-    check.reason = reason[index].replace("{n}", figures.first().copied().unwrap_or_default());
+    check.reason = reason[index]
+        .replace("{n}", figures.first().copied().unwrap_or_default())
+        .replace("{term}", missing.unwrap_or_default());
+    if check.gap != "review"
+        && !tentative(&event.title)
+        && !negative(&event.title)
+        && !event.title.ends_with('?')
+        && !is_act(&event.title)
+        && let Some(detail) = context::overlap(event, &eligible, &check.comparison, index)
+    {
+        check.reason = format!("{detail} {}", check.reason);
+    }
     check
 }
 
@@ -1380,12 +1424,20 @@ fn feed_check_with(fact: &str, sources: &[&Source], equivalent: impl Fn(&str) ->
         .iter()
         .filter(|s| {
             !s.origin.trim().is_empty()
-                && !s.origin.eq_ignore_ascii_case("unknown")
+                && !s.origin.trim().eq_ignore_ascii_case("unknown")
                 && s.joint_agencies.is_empty()
         })
         .map(|&s| (s, feed_prose(s)))
         .collect();
-    let mut check = classify_with(fact, &rows, String::new(), equivalent);
+    let mut check = classify_with(fact, &rows, String::new(), |passage| {
+        if roles::changed_count(fact, passage) {
+            Some(roles::Relation::Mismatch)
+        } else if equivalent(passage) {
+            Some(roles::Relation::Support)
+        } else {
+            roles::relation(fact, passage)
+        }
+    });
     check.revision = 2;
     // The evidence date stays stable across requests for an unchanged edition.
     check.checked_at = sources
@@ -1472,6 +1524,249 @@ mod tests {
             String::new(),
         )
     }
+    #[test]
+    fn named_agents_support_the_same_decision_in_either_voice() {
+        for (fact, text) in [
+            (
+                "Council approves the river restoration plan",
+                "The river restoration plan was approved by the council.",
+            ),
+            (
+                "Il Comune approva il piano dei trasporti",
+                "Il piano dei trasporti è stato approvato dal Comune.",
+            ),
+            (
+                "La reforma fiscal fue rechazada por el Congreso",
+                "El Congreso rechazó la reforma fiscal.",
+            ),
+            (
+                "Le Parlement approuve la réforme fiscale",
+                "La réforme fiscale a été approuvée par le Parlement.",
+            ),
+            (
+                "Der Stadtrat genehmigt den Haushalt der Stadt",
+                "Der Haushalt der Stadt wurde vom Stadtrat genehmigt.",
+            ),
+            (
+                "The mayor signs the river agreement",
+                "The river agreement has been signed by the mayor.",
+            ),
+        ] {
+            let source = report("test", text);
+            let check = feed_check(fact, &[&source]);
+            assert_eq!(check.level, Some(1), "{fact} {text}");
+            assert_eq!(check.proofs[0].passage, text);
+            assert_eq!(check.proofs[0].source, source.id);
+        }
+    }
+
+    #[test]
+    fn passive_prose_preserves_roles_and_does_not_count_syndication_twice() {
+        let fact = "The council approved the rail project";
+        let a = report(
+            "city",
+            "The rail project was approved by the council. A station opens in March.",
+        );
+        let mut b = report(
+            "regional",
+            "The council approved the rail project yesterday after months of local debate.",
+        );
+        b.title = "Regional routes change".into();
+        assert_eq!(feed_check(fact, &[&a, &b]).level, Some(2));
+        b.origin.clone_from(&a.origin);
+        assert_eq!(feed_check(fact, &[&a, &b]).level, Some(1));
+        let c = report("town", "The rail project was rejected by the council.");
+        assert_eq!(feed_check(fact, &[&a, &c]).status, "conflict");
+        for text in [
+            "The council was approved by the rail project.",
+            "The rail project was approved by the county council.",
+            "The rail project was approved by the council if the budget passes.",
+            "The rail project was approved by the council?",
+            "The rail project was not approved by the council.",
+            "The rail project may be approved by the council.",
+            "The rail project was approved.",
+            "The rail project was approved by the council…",
+        ] {
+            assert_eq!(
+                feed_check(fact, &[&report("other", text)]).level,
+                None,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_matching_number_in_another_category_is_not_confirmation() {
+        let fact = "Factory fire leaves 12 dead and several injured";
+        let s = report(
+            "desk",
+            "Factory fire leaves 12 injured and one dead and several others injured.",
+        );
+        let e = Event {
+            title: fact.into(),
+            ..Default::default()
+        };
+        let result = headline_check(&e, &[&s], "en");
+        assert_eq!(result.gap, "qualification");
+        assert!(result.reason.contains("different count"));
+        assert!(result.proofs.is_empty());
+        assert_eq!(
+            feed_check(
+                fact,
+                &[&report(
+                    "desk",
+                    "Factory fire leaves 12 dead and several injured today."
+                )]
+            )
+            .level,
+            Some(1)
+        );
+        let p = "Authorities release 50 prisoners per side";
+        let q = report(
+            "court",
+            "Authorities release 50 prisoners in total after talks over the number per side.",
+        );
+        assert!(feed_check(p, &[&q]).proofs.is_empty());
+    }
+
+    #[test]
+    fn details_use_visible_original_words_and_keep_the_missing_term() {
+        let title = "Riapre la stazione centrale di Valleverde";
+        let first = Source {
+            title: title.into(),
+            ..report("City", "I treni ripartono.")
+        };
+        let second = report(
+            "Daily",
+            "I binari della Stazione Centrale sono ancora chiusi.",
+        );
+        let inspect = |s: &Source| {
+            let e = Event {
+                date: first.date.clone(),
+                title: title.into(),
+                sources: vec![first.clone(), s.clone()],
+                ..Default::default()
+            };
+            headline_check(&e, &[&first, s], "it")
+        };
+        let check = inspect(&second);
+        assert_eq!(check.gap, "partial");
+        assert!(
+            check.reason.contains("Daily")
+                && check.reason.contains("«Stazione Centrale»")
+                && check.reason.contains("«Valleverde»"),
+            "{}",
+            check.reason
+        );
+        assert_eq!(check.level, None);
+        assert!(check.proofs.is_empty());
+        for hidden in [
+            Source {
+                social: true,
+                ..second.clone()
+            },
+            Source {
+                retrospective: true,
+                ..second.clone()
+            },
+            Source {
+                origin: "unknown".into(),
+                ..second.clone()
+            },
+            Source {
+                editorial_end: Some(8),
+                ..second.clone()
+            },
+            Source {
+                text: "Non riapre la stazione centrale.".into(),
+                ..second.clone()
+            },
+            Source {
+                text: "La stazione centraleggia in quel quartiere.".into(),
+                ..second.clone()
+            },
+            Source {
+                text: "La stazione chiude. Centrale il progetto sui treni.".into(),
+                ..second.clone()
+            },
+        ] {
+            assert!(!inspect(&hidden).reason.contains("Daily"), "{hidden:?}");
+        }
+    }
+
+    #[test]
+    fn five_reports_can_share_details_and_still_lack_a_key_name() {
+        let title = "Raid contro obiettivi militari a Valleverde";
+        let mut sources = vec![
+            Source {
+                title: title.into(),
+                ..report("Daily", "Il comunicato cita obiettivi militari.")
+            },
+            Source {
+                origin: "Daily".into(),
+                ..report("Post", "Gli obiettivi militari sono nel nord.")
+            },
+            report("Metro", "Le autorità valutano i danni."),
+            report("Times", ""),
+            report("Gazette", ""),
+        ];
+        let inspect = |sources: &[Source]| {
+            let event = Event {
+                title: title.into(),
+                date: sources[0].date.clone(),
+                sources: sources.to_vec(),
+                ..Default::default()
+            };
+            headline_check(&event, &sources.iter().collect::<Vec<_>>(), "it")
+        };
+        let check = inspect(&sources);
+        assert!(
+            check.reason.contains("Daily e Post")
+                && check.reason.contains("una sola origine")
+                && check.reason.contains("«Valleverde»"),
+            "{}",
+            check.reason
+        );
+        assert!(check.level.is_none() && check.proofs.is_empty());
+        sources[1].origin = "Post".into();
+        assert!(!inspect(&sources).reason.contains("una sola origine"));
+        sources[0].text.clear();
+        sources[1].text.clear();
+        sources[1].title = "Valleverde, raid contro obiettivi militari".into();
+        let check = inspect(&sources[..2]);
+        assert_eq!(check.gap, "missing");
+        assert!(check.reason.contains("titolo di Post"), "{}", check.reason);
+        assert!(check.level.is_none() && check.proofs.is_empty());
+    }
+
+    #[test]
+    fn translations_of_one_report_do_not_supply_a_second_origin() {
+        let first = Source {
+            title: "Controlli alla frontiera".into(),
+            ..report("Daily", "")
+        };
+        let second = Source {
+            title: "Border checks".into(),
+            lang: "en".into(),
+            origin: "Daily".into(),
+            ..report("Post", "")
+        };
+        let e = Event {
+            title: first.title.clone(),
+            date: first.date.clone(),
+            sources: vec![first, second],
+            ..Default::default()
+        };
+        let check = headline_check(&e, &e.sources.iter().collect::<Vec<_>>(), "it");
+        assert_eq!(check.gap, "missing");
+        assert!(
+            check
+                .reason
+                .contains("lingue diverse ma hanno una sola origine")
+        );
+        assert!(check.level.is_none() && check.proofs.is_empty());
+    }
+
     #[test]
     fn describe_a_literal_gap_without_scoring_headlines_or_hidden_text() {
         let title = "Il ponte riapre per la festa di Valleverde";
@@ -1588,6 +1883,20 @@ mod tests {
             s.text = text.into();
             assert_eq!(feed_prose(&s), text);
         }
+    }
+
+    #[test]
+    fn repunctuating_a_second_publishers_headline_does_not_make_it_prose() {
+        let title = "The rail project was approved by the council";
+        let fact = "The council approves the rail project";
+        let mut source = Source {
+            title: title.into(),
+            ..report("journal", "THE RAIL  PROJECT WAS APPROVED BY THE COUNCIL.")
+        };
+        assert!(feed_prose(&source).is_empty());
+        assert_eq!(feed_check(fact, &[&source]).level, None);
+        source.text = format!("{title}. The post {title} appeared first on Journal.");
+        assert_eq!(feed_check(fact, &[&source]).level, None);
     }
 
     #[test]
