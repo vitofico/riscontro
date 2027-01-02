@@ -593,9 +593,10 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     // On a phone an open article covers the list. Its place changes every few
     // seconds, so build the list only when it is on screen.
     var mapSelection by rememberSaveable(stateSaver = MapSelection.saver) { mutableStateOf(MapSelection(EVENT_TOPIC)) }
-    val graphIndex = remember(tab, snapshot.edition) {
-        if (tab == Section.EXPLORE) TopicIndex(snapshot.edition.events, "", snapshot.edition.editorial) else null
-    }
+    val editionIndex = remember(snapshot.edition) { lazy {
+        TopicIndex(snapshot.edition.events, "", snapshot.edition.editorial)
+    } }
+    val graphIndex = if (tab == Section.EXPLORE) editionIndex.value else null
     val graph = remember(graphIndex, mapSelection) { graphIndex?.select(mapSelection) }
     val listed = remember(snapshot.edition, snapshot.archived, tab, digestIds, today, found, todayOrder, graph,
         if (tab in Section.personal) Triple(snapshot.profile, snapshot.checkpoints, snapshot.interest) else null) { lazy {
@@ -927,6 +928,15 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 else -> ReadingState.NEW
                             }
                             if (folioNav) {
+                                val links = if (page == null || story.links.isEmpty()) emptyList() else
+                                    editionIndex.value.byStory[story.id].orEmpty().filter { edge ->
+                                        page.stories.any { it.id == edge.there.story.id }
+                                    }
+                                fun visitMap(selection: MapSelection) {
+                                    mapSelection = selection
+                                    navigate(Section.EXPLORE)
+                                    scope.launch { lists[Section.EXPLORE.ordinal].scrollToItem(0) }
+                                }
                                 FolioRow(story,page,snapshot,state,cover && index == 0,open = {
                                     val skipped = exposures.opened(story.id)
                                     if (skipped.isNotEmpty()) reader.skipped(snapshot.session?.id, skipped)
@@ -934,10 +944,9 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                     trail = emptyList()
                                     selected = story.id
                                 }, explore = { pair ->
-                                    val index = TopicIndex(snapshot.edition.events, "", snapshot.edition.editorial)
-                                    mapSelection = index.connection(pair, story.id) ?: pair.selection()
-                                    navigate(Section.EXPLORE)
-                                    scope.launch { lists[Section.EXPLORE.ordinal].scrollToItem(0) }
+                                    visitMap(editionIndex.value.connection(pair, story.id) ?: pair.selection())
+                                }, linkCount = links.size, openLinks = {
+                                    visitMap(editionIndex.value.timeline(story, links.first()))
                                 }) {
                                     if (editionTools || !cover && tab != Section.WATCH) {
                                         val hide = {

@@ -193,8 +193,8 @@ export function StoryList({cards,byDay,lang,folio,today,hidden,children}:{
   </div>);
 }
 
-export function FolioStory({edition,story,index,lang,events,read,hidden,change,open,link,related,map,status,secondary,match,showEvent}:{
-  secondary?:boolean;match?:ReactNode;showEvent?:()=>void;
+export function FolioStory({edition,story,index,lang,events,read,hidden,change,open,link,related,map,status,secondary,match,showEvent,timeline}:{
+  secondary?:boolean;match?:ReactNode;showEvent?:()=>void;timeline?:{count:number;open:()=>void};
   edition?:EditorialEdition; story:Story; index:number; lang:Language; events:Story[]; read:boolean; hidden:boolean;
   change?:string; open:()=>void; link?:LeadPair; related?:{key:string;topic:string};
   map?:(edge:string)=>void;status?:string
@@ -208,8 +208,9 @@ export function FolioStory({edition,story,index,lang,events,read,hidden,change,o
   const shared=link && section.toLowerCase()!==link.topic.toLowerCase() ? link.topic+" · " : "";
   const reports=hidden ? [] : eventReports(story,events,edition);
   const path = start ? link : related;
+  const branch = !hidden && !link && !path && timeline;
   const label = path && (start ? ux("connection") : ux("mapExtra")+" · "+path.topic);
-  return <li className="folio-entry" data-linked={link ? start?"start":"end":undefined} data-lead={!read && !secondary && !index}>
+  return <li className="folio-entry" data-linked={link ? start?"start":"end":branch || path ? "branch" : undefined} data-lead={!read && !secondary && !index}>
     <div className="folio-row">
       <button className="card folio-headline" id={"card-"+index} data-story={story.id} data-episode={story.episode?.key}
         data-finished={read} onClick={open}>
@@ -223,6 +224,9 @@ export function FolioStory({edition,story,index,lang,events,read,hidden,change,o
     </div>
     {match}
     {reports.length>1 && <ReportDisclosure story={story} events={events} reports={reports} lang={lang} headline={headline}/>}
+    {branch && <button className="folio-joint" onClick={branch.open}>
+      {ux("reason_coverage")} · {branch.count} <ArrowRight size={17} aria-hidden="true"/>
+    </button>}
     {showEvent && <button className="folio-joint" onClick={showEvent}><Network size={15}/>{ux("eventMap")}</button>}
     {!hidden && path && map && <button type="button" className="folio-joint"
       aria-label={start ? label+" · "+path.topic : label} onClick={()=>map(path.key)}>

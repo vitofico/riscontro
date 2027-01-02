@@ -264,6 +264,75 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun outsideSelectionHasALeftLinkWithBothCitations() {
+        val prior = park.copy(id = "prior", title = "River rises", summary = "Flood warning", timeline = listOf(park.id),
+            sources = listOf(source.copy(id = "river", title = "River rises", outlet = "Town Post", url = "https://example.org/river")),
+            links = listOf(StoryLink(park.id, "follow-up", "coverage", "river")))
+        val lead = park.copy(timeline = listOf(prior.id), links = listOf(StoryLink(prior.id, "background", "coverage", source.id)))
+        val plan = EditorialEdition(park.date, listOf(EditorialItem(lead.id, listOf(lead.id))))
+        val data = sample(lead,prior)
+        val screen = data.copy(snapshot = data.snapshot.copy(edition = data.snapshot.edition!!.copy(editorial = plan)))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) { Newspaper(app.reader, screen, 0) {} }
+            awaitText("Related coverage · 1")
+            assertNull(find(prior.title))
+            capture("left-link")
+            tap(lead.title)
+            awaitText("Explore further")
+            tap("Related coverage · 1")
+            awaitText("Background")
+            awaitText("Back to the story")
+            automation.waitForIdle(500,5000)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            tap("Background")
+            awaitText("Why these events connect")
+            awaitText("Town Post provides background for this story.")
+            awaitText("Chronicle")
+            automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            awaitGone("Why these events connect")
+            awaitText("Back to the story")
+            tap("Back to the story")
+            await("collapsed article graph") {
+                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                find("Background") == null && find("Related coverage · 1") != null
+            }
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitGone("Explore further")
+            tap("Related coverage · 1")
+            awaitText("Event map")
+            awaitText("Background")
+        }
+    }
+
+    @Test fun fivePapersCanHavePartialEvidenceAndASharedOrigin() {
+        val reports = (1..5).map { i ->
+            source.copy(id = "r$i", outlet = "Paper $i", title = "Park report $i",
+                text = if (i == 1) "" else "Details about path $i", url = "https://example.org/$i",
+                origin = if (i < 3) "Wire" else "Desk $i")
+        }
+        val check = FactCheck("unknown", park.title, revision = 2, gap = "partial",
+            checked_at = park.date, reason = "The reports do not establish the reopening date.")
+        val lead = park.copy(sources = reports, insight = Insight("policy", check))
+        val plan = EditorialEdition(park.date, listOf(EditorialItem(lead.id, listOf(lead.id))))
+        val data = sample(lead)
+        val screen = data.copy(snapshot = data.snapshot.copy(edition = data.snapshot.edition!!.copy(editorial = plan)))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) { Newspaper(app.reader, screen, 0) {} }
+            awaitText("Partial evidence")
+            tap(lead.title)
+            awaitText("Sources · 5")
+            assertNull(find("Unrated"))
+            tap("Partial evidence")
+            awaitText(check.reason)
+            awaitText("Source reports · 5")
+            awaitText("With excerpts · 4")
+            awaitText("Reporting origins · 4")
+            awaitText("Headline only")
+            assertNull(find("5/5"))
+            capture("evidence")
+        }
+    }
+
     @Test fun dailyReaderKeepsTheOriginalsTogetherAndQuestionsOptional() {
         val lead = park.copy(episode = Episode("park", "open", 2), insight = Insight("policy", FactCheck("unknown", park.title, revision = 2)))
         val extra = source.copy(id = "other", outlet = "Town Post", title = "The park opens its gates")

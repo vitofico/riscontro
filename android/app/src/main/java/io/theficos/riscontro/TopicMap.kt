@@ -187,6 +187,18 @@ internal class TopicIndex(stories: List<Story>, requestedDay: String, plan: Edit
     }
     val network = eventNetwork(grouped, paths)
     val roots = grouped.sortedByDescending { network.getValue(it.key).isNotEmpty() }
+    // Link a card only when the cited report belongs to this exact story.
+    val byStory by lazy {
+        buildMap<String, List<EventEdge>> {
+            for (links in network.values) putAll(links.filter { it.kind.isNotBlank() }.groupBy { it.here.story.id })
+        }
+    }
+
+    fun timeline(story: Story, link: EventEdge): MapSelection {
+        val root = roots.first { it.members.any { member -> member.id == story.id } }
+        return MapSelection(EVENT_TOPIC, edge = root.key, inspect = link.key)
+    }
+
     fun connection(pair: EditionPath, origin: String): MapSelection? {
         val root = roots.find { it.members.any { story -> story.id == origin } } ?: return null
         val edge = network.getValue(root.key).find {

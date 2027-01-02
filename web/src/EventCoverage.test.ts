@@ -129,6 +129,30 @@ test("the shield links to the claim originals while the event keeps its other re
   expect(proof).not.toContain("https://example.test/two");
   expect(html.split("</dialog>")[1]).toContain("https://example.test/two");
 });
+test("five outlets show partial evidence, available excerpts and shared origins, never a vote",()=>{
+  const sources=Array.from({length:5},(_,i)=>({...first.sources[0],id:String(i),outlet:"Paper "+i,
+    title:"Report "+i,text:i===0 ? "Report 0" : "Excerpt "+i,
+    url:"https://example.test/"+i,origin:i<2?"Wire":"Desk "+i}));
+  const check={revision:2,status:"unknown",fact:"Il ponte riapre lunedì",gap:"partial" as const,
+    reason:"Manca la data di riapertura.",proofs:[],checked_at:date};
+  const html=renderToStaticMarkup(createElement(Verification,{check,shield:true,lang:"it",
+    sources:[...sources,...["local_only","context_only","social"].map(flag=>({...sources[0],id:flag,[flag]:true}))]}));
+  for (const label of ["Riscontro parziale",check.reason,"Articoli originali · 5","Con estratto · 4",
+    "Origini dei resoconti · 4","Solo titolo"]) expect(html).toContain(label);
+  expect(html).not.toMatch(/Non valutata|[1-5]\/5/);
+});
+test("shields keep the specific evidence gap and give priority to scores and warnings",()=>{
+  const show=(extra:Partial<NonNullable<Story["insight"]>["check"]>)=>renderToStaticMarkup(createElement(Verification,{
+    shield:true,lang:"en",sources:first.sources,
+    check:{revision:2,status:"unknown",fact:first.title,proofs:[],checked_at:date,gap:"partial",...extra}
+  })).split("</button>")[0];
+  expect(show({gap:"missing"})).toContain("Headline only");
+  expect(show({gap:"figure"})).toContain("Figure missing");
+  expect(show({gap:undefined})).toContain("Unrated");
+  expect(show({status:"scored",level:2})).toContain("2/5");
+  expect(show({status:"conflict"})).toContain("Conflicting accounts");
+  expect(show({status:"scored",level:2,excerpt:{source:"gone",passage:"Withdrawn"}})).toContain("Unrated");
+});
 test("the section label shows a repeated country and topic once",()=>{
   expect(sectionLabel(first,"en")).toBe("World");
   expect(sectionLabel({...first,confidence:"low",topic:"Meteo"},"it")).toBe("Meteo");

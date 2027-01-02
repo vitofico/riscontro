@@ -29,6 +29,7 @@
     <string name="desk_matched">Avviso pertinente</string>
     <string name="desk_unread">Segna da leggere</string>
     <string name="desk_graph">Collegamenti dell’evento</string>
+    <string name="desk_with_excerpt">Con estratto</string>
     <string name="desk_origins">Origini dei resoconti</string>
     <string name="desk_reading">In lettura</string>
     <string name="desk_newest">Ultimo sviluppo</string>

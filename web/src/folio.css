@@ -69,6 +69,16 @@
 .folio-entry[data-linked]:after {box-sizing:border-box;top:16px;left:4px;width:12px;height:12px;
   border:3px solid var(--rail);background:var(--paper);border-radius:50%}
 .folio-entry[data-linked=end]:after {top:auto;bottom:16px}
+/* Stop a branch at its action. The next headline may be unrelated. */
+.folio-entry[data-linked=branch]:before {bottom:22px}
+.folio-entry[data-linked=branch] .folio-joint:before {
+  content:"";position:absolute;left:5px;bottom:18px;width:10px;height:10px;
+  background:var(--rail);border-radius:50%
+}
+.reader-links {scroll-margin-top:4.5rem;border-inline-start:2px solid var(--rail);padding-inline-start:1rem;margin:.75rem 0}
+.reader-links>button {position:relative;min-height:44px;color:var(--rail);gap:.45rem;font-weight:650}
+.reader-links>button:before {content:"";position:absolute;left:calc(-1rem - 7px);width:12px;height:12px;
+  border-radius:50%;background:var(--paper);border:3px solid var(--rail);box-sizing:border-box}
 .folio-entry .folio-joint {
   min-height:44px;max-width:100%;gap:.45rem;justify-content:flex-start;text-align:start;
   font:650 .95rem/1.35 var(--body-face);color:var(--rail);padding:.45rem 0
@@ -89,6 +99,10 @@
 .folio-proof .verification>summary {display:none}
 .folio-proof .verification {margin:.6rem 0;line-height:1.45}
 .folio-sources {margin-top:1rem}
+.folio-proof .folio-sources p {margin:0 0 .65rem;font-size:.95rem;line-height:1.4;overflow-wrap:anywhere}
+.folio-proof .folio-sources .folio-coverage {margin-top:.25rem;color:var(--fade);font-size:.875rem}
+.folio-proof .folio-sources p:has(+small) {margin-bottom:0}
+.folio-sources small {display:block;margin-bottom:.6rem;color:var(--fade)}
 .folio-sources a {border-top:1px solid var(--rule);color:var(--green);font-size:.92rem}
 body:has(.folio-proof[open]) {overflow:hidden}
 .folio-cover .folio-nav {

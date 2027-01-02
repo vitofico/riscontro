@@ -86,15 +86,16 @@ internal fun FolioProof(story: Story, issue: Edition, copy: EditionLabels) {
     val check = story.insight?.check ?: return
     val colors = MaterialTheme.colorScheme
     var show by remember(story.id,check) { mutableStateOf(false) }
-    val score = remember(check,issue) {
-        check.displayScore(check.revision == 2 && check.status == "scored" && check.excerpt != null &&
-            check.visibleExcerpt(issue.events.asSequence().flatMap { it.sources }) == null)
+    val excerpt = remember(check, issue) {
+        check.visibleExcerpt(issue.events.asSequence().flatMap { it.sources })
     }
+    val contrast = remember(check, issue) { check.visibleDifference(issue.events) }
+    val score = check.displayScore(check.revision == 2 && check.status == "scored" && check.excerpt != null && excerpt == null)
     val warning = check.status == "conflict" || check.status == "correction"
     val grade = when {
         warning -> tr(check.labelId())
         score != null -> "$score/" + if (check.revision == 2) "5" else "4"
-        else -> tr(R.string.desk_unrated)
+        else -> tr(check.gapId(contrast, excerpt))
     }
     val title = tr(R.string.desk_reliability) + " · " + grade
     val color = when {
@@ -127,12 +128,23 @@ internal fun FolioProof(story: Story, issue: Edition, copy: EditionLabels) {
             Text(if (check.fact == story.title) story.title else story.editionHeadline, style = MaterialTheme.typography.titleMedium)
             VerificationLine(check, sources, events = issue.events, headline = if (check.fact == story.title) story.title else story.editionHeadline,
                 scoped = !story.insight.edition?.detail.isNullOrBlank(), expandedOnly = true)
-            val reports = sources.values.filter { it.aiEligible && !it.context_only }
+            val reports = sources.values.filter { it.hasOriginalLink() }
+            val compare = check.revision == 2 && check.status == "unknown" && reports.size > 1
             if (reports.isNotEmpty()) Text(copy("articles") + " · " + reports.size,
                 style = MaterialTheme.typography.titleSmall, color = colors.primary)
+            if (compare) {
+                Text(tr(R.string.desk_with_excerpt) + " · " + reports.count { it.hasExcerpt() } +
+                    "\n" + tr(R.string.desk_origins) + " · " + countOrigins(reports),
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            }
             for (report in reports) {
                 HorizontalDivider()
                 OriginalLink(report,byline = true)
+                if (compare) {
+                    if (report.title.isNotBlank()) Text(report.title, style = MaterialTheme.typography.bodyMedium)
+                    if (!report.hasExcerpt()) Text(tr(R.string.desk_gap_missing),
+                        style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                }
             }
         }
     }
@@ -248,7 +260,8 @@ internal fun Story.coverSummary(language: String): String? {
 
 @Composable
 internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state: ReadingState,
-    first: Boolean, open: () -> Unit, explore: (EditionPath) -> Unit, tools: @Composable () -> Unit) {
+    first: Boolean, open: () -> Unit, explore: (EditionPath) -> Unit,
+    linkCount: Int = 0, openLinks: () -> Unit = {}, tools: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val copy = EditionLabels(snapshot.editionLanguage)
     val issue = requireNotNull(snapshot.edition)
@@ -259,6 +272,8 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
     val pair = page?.partner(story)
     val start = pair?.a == story
     val path = if (start) pair else page?.related(story)
+    val branch = pair == null && (path != null || linkCount > 0)
+    val rail = pair != null || branch
     val orange = connectionColor()
     val read = page != null && state == ReadingState.READ && !snapshot.profile.paused
     val label = story.insight?.edition?.section?.takeIf { it.isNotBlank() }
@@ -269,15 +284,21 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
     val spacing = if (LocalAppearance.current.compact) 8.dp else 13.dp
     val size = LocalAppearance.current.size
     Box(Modifier.fillMaxWidth().padding(horizontal = 19.dp).drawBehind {
-        if (pair != null) {
+        if (rail) {
             val x = 9.dp.toPx()
-            val y = if (start) 23.dp.toPx() else this.size.height - 23.dp.toPx()
-            drawLine(orange,Offset(x,y),Offset(x,if (start) this.size.height else 0f),2.dp.toPx())
+            val y = if (start || branch) 23.dp.toPx() else this.size.height - 23.dp.toPx()
+            val end = when {
+                branch -> this.size.height - 24.dp.toPx()
+                start -> this.size.height
+                else -> 0f
+            }
+            drawLine(orange,Offset(x,y),Offset(x,end),2.dp.toPx())
+            if (branch) drawCircle(orange,4.dp.toPx(),Offset(x,end))
             drawCircle(colors.surface,5.dp.toPx(),Offset(x,y))
             drawCircle(orange,5.dp.toPx(),Offset(x,y),style=Stroke(2.5.dp.toPx()))
         }
     }) {
-        Column(Modifier.fillMaxWidth().padding(start = if (pair == null) 0.dp else 30.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = if (rail) 30.dp else 0.dp)) {
             if (pair != null && !start) HorizontalDivider()
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val prefix = when (state) {
@@ -290,7 +311,7 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                 Text(prefix + section.uppercase(Locale.forLanguageTag(snapshot.editionLanguage)),
                     Modifier.weight(1f).padding(end = 4.dp, top = 5.dp, bottom = 5.dp),
                     fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = .65.sp, fontWeight = FontWeight.Bold,
-                    color = if (pair == null) colors.primary else orange)
+                    color = if (rail) orange else colors.primary)
                 FolioProof(story,issue,copy)
                 tools()
             }
@@ -310,10 +331,14 @@ internal fun FolioRow(story: Story, page: FrontPage?, snapshot: Snapshot, state:
                     maxLines = if (change == null && deck.length > 240) 4 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             if (reports.size > 1) ReportDisclosure(story, issue, reports, snapshot.editionLanguage)
-            if (path != null) {
-                val text = if (start) copy("connection") else copy("mapExtra") + " · " + path.topic
+            if (path != null || branch) {
+                val text = when {
+                    path == null -> copy("reason_coverage") + " · " + linkCount
+                    start -> copy("connection")
+                    else -> copy("mapExtra") + " · " + path.topic
+                }
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .clickable(role = Role.Button) { explore(path) },
+                    .clickable(role = Role.Button) { if (path != null) explore(path) else openLinks() },
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(text, Modifier.weight(1f, fill = false), color = orange,
                         style = MaterialTheme.typography.labelLarge)

@@ -121,6 +121,7 @@ export async function checkExplore(browser, home) {
     };
     // A second report belongs inside its event. Inspecting it must not
     // start a reading session or expand the separate topic connection.
+    events[0].insight.check.gap = "partial";
     events[0].sources.push({...events[0].sources[0], id:"other-report", outlet:"Town Post",
       title:"A second account", url:"https://example.org/other"});
     // Both preferences predate the short edition and can persist on upgrades.
@@ -161,8 +162,11 @@ export async function checkExplore(browser, home) {
       assert.equal(await page.evaluate(()=>window.scrollY),scroll);
       assert.equal(await page.locator(".folio-shield").count(), 3);
       await page.locator(".folio-shield").first().click();
-      const sheet=page.getByRole("dialog",{name:/Reliability · Unrated/});
+      const sheet=page.getByRole("dialog",{name:/Reliability · Partial evidence/});
       await sheet.getByText(/Source reports/).waitFor();
+      assert.match(await sheet.innerText(),/With excerpts · 1/);
+      assert.match(await sheet.innerText(),/Reporting origins · 1/);
+      assert.equal(await sheet.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
       await page.keyboard.press("Escape");
       await page.locator(".folio-shield:focus").waitFor();
       const shield=page.locator(".folio-shield").first();
@@ -430,6 +434,44 @@ export async function checkExplore(browser, home) {
     await page.locator("#card-0:focus").waitFor();
     assert.equal(await page.locator("#edition-complete").count(),0);
     assert.equal(await page.locator('.folio-headline[data-finished="true"]').count(),2);
+    // A cited background story outside the selection is still reachable.
+    const [lead,,earlier] = events;
+    lead.timeline=[earlier.id];
+    earlier.timeline=[lead.id];
+    lead.links=[{id:earlier.id,source:lead.sources[0].id,reason:"coverage",kind:"background"}];
+    earlier.links=[{id:lead.id,source:earlier.sources[0].id,reason:"coverage",kind:"follow-up"}];
+    await page.evaluate(()=>localStorage.setItem("riscontro.profile.1",JSON.stringify({initialized:true})));
+    await page.goto(home);
+    const branch=page.locator('.folio-entry[data-linked=branch] .folio-joint');
+    await branch.waitFor();
+    assert.equal(await branch.innerText(),"Related coverage · 1");
+    assert.equal(await page.locator(".folio-headline").count(),2);
+    await branch.click();
+    await page.locator("#network-proof:visible").waitFor();
+    assert.deepEqual(await page.locator("#network-proof a").evaluateAll(all=>all.map(a=>a.href)),
+      [lead.sources[0].url,earlier.sources[0].url]);
+    await page.goBack();
+    await page.locator(".folio-joint:focus").waitFor();
+    await page.locator("#card-0").click();
+    await page.locator(".reader-links > button").click();
+    assert.equal(await page.locator(".reader-links .network-citation").count(),2);
+    assert.match(await page.locator("#network-proof").innerText(),/City Times provides background for this story/);
+    await page.getByRole("button",{name:/Back to reading/}).click();
+    await page.locator(".reader-links > button:focus").waitFor();
+    assert.equal(await page.locator(".reader-links .network").count(),0);
+    await page.locator(".reader-links > button").click();
+    await page.locator(".reader-links .network-event").click();
+    assert.match(await page.locator("#network-proof").innerText(),/City Times reports a later development/);
+    assert.equal(await page.locator("#network-center").getAttribute("data-story"),earlier.id);
+    await page.locator("#network-center").click();
+    await page.locator("#story-title:focus").waitFor();
+    assert.equal(await page.locator("#story-title").textContent(),earlier.title);
+    await page.locator(".reading-bar .back").click();
+    await page.getByRole("heading",{name:lead.title,level:1}).waitFor();
+    earlier.links[0].source="withdrawn";
+    await page.goto(home);
+    await page.locator("#card-0").waitFor();
+    assert.equal(await branch.count(),0);
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

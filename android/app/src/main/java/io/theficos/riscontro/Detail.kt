@@ -324,6 +324,9 @@ internal fun Detail(reader: Reader, screen: Screen, story: Story, covered: Boole
                     HorizontalDivider()
                 } else InsightLine(story, profile, edition.events, true,
                     shownText = if (showExtract) story.visibleSummary(display) else null)
+                if (focused && !archived && story.links.isNotEmpty()) {
+                    ReaderNetwork(story, edition, snapshot.editionLanguage, open)
+                }
                 if (shortReading && !focused) ReadingStep(next, advance, finish)
                 if (!focused) storyActions()
             }

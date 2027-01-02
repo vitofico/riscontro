@@ -1,8 +1,9 @@
 import { Verification } from "./Verification";
 import { ContinueList, eventReports, FolioMenu, FolioDate, FolioNav, FolioStory, StoryList } from "./Folio";
 import { Questions } from "./Questions";
+import { ReaderNetwork } from "./NetworkView";
 import { Explore } from "./Explore";
-import { archiveDay, editionPaths, editionTopic, eventTopic, pairLeads, topicIndex, topicMap, type MapSelection } from "./topicMap";
+import { archiveDay, editionPaths, editionTopic, eventTopic, pairLeads, readerLinks, topicIndex, topicMap, type MapSelection } from "./topicMap";
 import { EventGraph, PreviousDevelopment, singleBackground } from "./EventGraph";
 import { editionHeadline } from "./data";
 import { catchUp, briefSource, editorialStories, InsightLine, todayRows, TopicLinks } from "./Today";
@@ -258,7 +259,7 @@ function App({ access }: { access: Access }) {
   const topics = useMemo(() => topicLabels(events), [events]);
   const [scope, setScope] = useState<Scope>("all");
   const [mapSelection, setMapSelection] = useState<MapSelection>({topic:eventTopic});
-  const coverLink = useRef<{id:string; edge:string; top:number; key:number} | undefined>(undefined);
+  const coverLink = useRef<{id:string; selection:MapSelection; top:number; key:number} | undefined>(undefined);
   const [query, setQuery] = useState("");
   const issues=diagnostics(query);
   const [relevance,setRelevance]=useState(false);
@@ -677,6 +678,20 @@ function App({ access }: { access: Access }) {
     }
     return {...paired,related};
   },[selectedRows,frontPage,dailyIndex,profile,grouped,filtered]);
+  const branches = useMemo(()=>!detail && grouping && dailyIndex
+    ? readerLinks(matchingReports.filter(s=>!profile.soften || !(sensitive(s) ||
+      s.episode && grouped.get(s.episode.key)?.members.some(sensitive))), dailyIndex)
+    : undefined,[detail,grouping,dailyIndex,matchingReports,profile.soften,grouped]);
+  function exploreFromCard(id:string, selection:MapSelection) {
+    const key = Date.now();
+    coverLink.current = {key,selection,id,top:window.scrollY};
+    history.replaceState({...history.state,editionOrigin:key},"");
+    history.pushState({editionPath:key},"");
+    setMapSelection(selection);
+    switchScope("explore");
+    focusRegion("collection-title");
+    window.scrollTo(0,0);
+  }
   const cards = linkedRows?.ordered ?? selectedRows;
   const finishedCount = frontPage ? cards.filter(item => cardState(item) === "read").length : 0;
   const visibleEvents = useMemo(()=> profile.soften ? events.filter(s=>!sensitive(s)) : events, [profile.soften,events]);
@@ -869,7 +884,7 @@ function App({ access }: { access: Access }) {
             origin.scrollIntoView({block:"center"});
         });
       } else if (coverLink.current && state?.editionPath===coverLink.current.key && scope!=="explore") {
-        setMapSelection({edge:coverLink.current.edge, origin:coverLink.current.id});
+        setMapSelection(coverLink.current.selection);
         switchScope("explore");
         focusRegion("collection-title");
       } else {
@@ -2226,6 +2241,7 @@ function App({ access }: { access: Access }) {
                   const compactRead = frontPage && !profile.paused && state==="read";
                   const update = frontPage && !hideHeadline && state!=="resume" && !compactRead
                     ? catchUp(headline,visibleEvents,profile,lang) : undefined;
+                  const branch = branches?.get(e.id);
                   if(folio) return <FolioStory edition={dailyIndex} key={e.id} story={e} index={index} lang={lang}
                     events={visibleEvents} hidden={!evidence}
                     open={()=>choose(e.id)} read={state==="read" && !profile.paused} change={update} secondary={!frontPage}
@@ -2233,16 +2249,9 @@ function App({ access }: { access: Access }) {
                       {scope==="updates" && <small>{t(development(profile,e).label)} {development(profile,e).count || ""}</small>}</>}
                     status={state==="updated"?ux("updated"):state==="resume"?ux("resume"):undefined}
                     link={linkedRows?.pairs.get(e.id)} related={linkedRows?.related.get(e.id)}
-                    map={edge=>{
-                      const key = Date.now();
-                      coverLink.current = {key,edge,id:e.id,top:window.scrollY};
-                      history.replaceState({...history.state,editionOrigin:key},"");
-                      history.pushState({editionPath:key},"");
-                      setMapSelection({edge, origin:e.id});
-                      switchScope("explore");
-                      focusRegion("collection-title");
-                      window.scrollTo(0,0);
-                    }}/>;
+                    timeline={branch && {count:branch.count, open:()=>exploreFromCard(e.id,
+                      {topic:eventTopic,edge:branch.root,inspect:branch.inspect})}}
+                    map={edge=>exploreFromCard(e.id,{edge, origin:e.id})}/>;
                   const showSummary = !update && (!live || !grouping || (index === 0 && state !== "read") || state === "updated");
                   const shownText = showSummary && headline.insight?.edition?.detail || (showSummary && live && !headline.insight?.brief && !showExtra && headline === e &&
                     e.summary_kind !== "related" && e.summary && e.summary.trim() !== e.title.trim() &&
@@ -2441,6 +2450,8 @@ function App({ access }: { access: Access }) {
                   <ReturnNews key={JSON.stringify([story.id,story.version,lang])} ask={edition.route&&!localOnly?{api,allowed,busy,run:action=>void run(action,{story}),token:needsToken?token:"",
                   onBudget:budget=>setEdition(old=>old&&{...old,budget})}:undefined} story={story} earlier={earlier} lang={lang} jump={jump}/>}
                 {!live && <Artwork id={story.id} />}
+                {focused && story.links?.length ? <ReaderNetwork key={"links-"+story.id} story={story} events={visibleEvents}
+                  plan={dailyIndex} lang={lang} open={id=>choose(id,undefined,true)}/> : null}
                 {focused && readingAction}
                 {focused && developmentGraph}
                 {focused && <TopicLinks edition={edition.editorial} story={story} events={visibleEvents} open={choose}

@@ -1,11 +1,11 @@
-import {useRef, useState, type ReactNode} from "react";
+import {useMemo, useRef, useState, type ReactNode} from "react";
 import {ArrowLeft, LocateFixed, Newspaper, X} from "lucide-react";
-import {dateLabel, dateTime, editionHeadline, originLink, type Language} from "./data";
+import {dateLabel, dateTime, editionHeadline, originLink, type Language, type Story, type EditorialEdition} from "./data";
 import {deskCopy} from "./deskCopy";
 import {editionCopy} from "./editionCopy";
 import {translate} from "./i18n";
 import {reportsFor, type Citation, type EventEdge, type EventRoot} from "./eventNetwork";
-import {eventTopic, type MapSelection} from "./topicMap";
+import {eventTopic, topicIndex, type MapSelection} from "./topicMap";
 import {focusRegion} from "./navigation";
 import {ReportTree} from "./ReportTree";
 import {SourceLink} from "./SourceLink";
@@ -15,6 +15,15 @@ function relation(link:EventEdge, lang:Language) {
   const t=translate(lang);
   return link.topic || t(link.kind==="background" ? "backstory" : link.kind==="follow-up" ? "laterLink" :
     link.kind==="reaction" ? "reactionLink" : "relatedLink");
+}
+
+function explanation(edge:EventEdge, lang:Language) {
+  if (edge.explanation) return edge.explanation;
+  const labels=editionCopy(lang);
+  const text=labels(edge.kind==="background" ? "mapBackground" : edge.kind==="follow-up" ? "mapFollowUp" :
+    edge.kind==="reaction" ? "mapReaction" : "mapRelatedReport").replace("{outlet}",()=>edge.there.source.outlet);
+  if (!edge.reason || edge.reason==="coverage") return text;
+  return labels(("reason_"+edge.reason) as Parameters<typeof labels>[0])+" · "+text;
 }
 
 function Evidence({citation,lang}:{citation:Citation;lang:Language}) {
@@ -81,10 +90,10 @@ function MapCanvas({children,lang}:{children:ReactNode;lang:Language}) {
 
 type Props = {
   root:EventRoot; roots:EventRoot[]; links:EventEdge[]; lang:Language; trail?:string[]; picked?:string;
-  change:(s:MapSelection)=>void; open:(id:string)=>void;
+  change:(s:MapSelection)=>void; open:(id:string)=>void; reading?:string;
 };
 
-export function EventNetwork({root,roots,links,lang,trail=[],picked,change,open}:Props) {
+export function EventNetwork({root,roots,links,lang,trail=[],picked,change,open,reading}:Props) {
   const labels=editionCopy(lang);
   const reports=reportsFor(root);
   const trigger=useRef<HTMLElement|null>(null);
@@ -133,7 +142,7 @@ export function EventNetwork({root,roots,links,lang,trail=[],picked,change,open}
       </> : <p className="network-empty">{labels("mapNoLinks")}</p>}
       <button id="network-center" data-story={root.lead.id} onClick={()=>open(root.lead.id)}>
         <strong lang={root.lead.display_lang}>{editionHeadline(root.lead)}</strong>
-        <span>{labels("openStory")} →</span>
+        <span>{root.lead.id===reading ? "↑ "+labels("backToStory") : labels("openStory")+" →"}</span>
       </button>
       <Branches pick={i=>pick("report:"+news[i].source.id)} count={news.length} selected={news.findIndex(r=>r===selected)} news/>
       <div className="network-news">
@@ -151,8 +160,7 @@ export function EventNetwork({root,roots,links,lang,trail=[],picked,change,open}
       <button className="network-close" aria-label={translate(lang)("close")} onClick={()=>pick()}><X size={18}/></button>
       {edge ? <>
         <h2>{labels("mapWhy")}</h2>
-        <p>{edge.explanation || [labels("mapContext"),relation(edge,lang),
-          labels(("reason_"+edge.reason) as Parameters<typeof labels>[0])].join(" · ")}</p>
+        <p>{explanation(edge,lang)}</p>
         <div className="network-pair">
           <Evidence citation={edge.here} lang={lang}/>
           <Evidence citation={edge.there} lang={lang}/>
@@ -169,4 +177,30 @@ export function EventNetwork({root,roots,links,lang,trail=[],picked,change,open}
       <ReportTree lead={root.lead} members={root.members} lang={lang} open={open}/>
     </details>
   </div>;
+}
+
+// Keep exploration in the article. Reading a node is a separate action.
+export function ReaderNetwork({story,events,plan,lang,open}:{
+  story:Story;events:Story[];plan?:EditorialEdition;lang:Language;open:(id:string)=>void
+}) {
+  const index=useMemo(()=>topicIndex(events,undefined,plan),[events,plan]);
+  const [selection,select]=useState<MapSelection>();
+  const trigger=useRef<HTMLButtonElement>(null);
+  const origin=index.roots.find(r=>r.members.some(s=>s.id===story.id));
+  const links=origin && index.network.get(origin.key)?.filter(e=>e.kind && e.here.story.id===story.id);
+  if (!origin || !links?.length) return null;
+  const root=index.roots.find(r=>r.key===selection?.edge) ?? origin;
+  return <section className="reader-links">
+    <button ref={trigger} aria-expanded={!!selection} onClick={()=>select(selection ? undefined :
+      {edge:origin.key,inspect:links[0].key})}>
+      {editionCopy(lang)("reason_coverage")} · {links.length} <span aria-hidden="true">{selection?"−":"+"}</span>
+    </button>
+    {selection && <EventNetwork key={root.key} root={root} roots={index.roots} links={index.network.get(root.key)!}
+      lang={lang} trail={selection.trail} picked={selection.inspect} change={select} reading={story.id}
+      open={id=>{
+        if (id!==story.id) return open(id);
+        select(undefined);
+        trigger.current?.focus();
+      }}/>}
+  </section>;
 }
