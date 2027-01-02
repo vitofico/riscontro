@@ -407,6 +407,33 @@ export async function checkExplore(browser, home) {
     assert.deepEqual(await pinnedDay(), [today]);
     await page.locator("[data-section=all]").click();
     await page.locator(".edition-end").waitFor();
+
+    // Finishing the short selection needs no extra tap and never marks the archive read.
+    edition.editorial = {day:today,items:events.slice(0,2).map(({id})=>({lead:id,members:[id]})),connections:[]};
+    await page.evaluate(()=>localStorage.setItem("riscontro.profile.1",JSON.stringify({initialized:true})));
+    await page.goto(home);
+    await page.locator("#card-0").click();
+    await page.locator(".folio-next").waitFor();
+    await page.locator('.edition-progress').first().waitFor({state:"hidden"});
+    await page.waitForFunction(()=>Object.keys(JSON.parse(localStorage.getItem("riscontro.profile.1")).read??{}).length===1);
+    await page.locator(".reading-bar .back").click();
+    await page.locator(".edition-progress").getByText("1 of 2 read").waitFor();
+    assert.equal(await page.locator("#edition-complete").count(),0);
+    await page.locator('.folio-headline[data-finished="false"]').click();
+    await page.locator(".folio-caught").waitFor();
+    await page.locator(".reading-bar .back").click();
+    const completion = page.locator("#edition-complete:focus");
+    await completion.waitFor();
+    assert.match(await completion.innerText(),/You’re caught up/);
+    await page.getByRole("button",{name:"Back to the edition"}).click();
+    await page.locator("#card-0:focus").waitFor();
+    await page.locator("#card-0").click();
+    await page.getByRole("button",{name:"Finish edition"}).click();
+    await completion.waitFor();
+    await page.getByRole("button",{name:/All stories/}).click();
+    await page.locator("#card-0:focus").waitFor();
+    assert.equal(await page.locator("#edition-complete").count(),0);
+    assert.equal(await page.locator('.folio-headline[data-finished="true"]').count(),2);
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

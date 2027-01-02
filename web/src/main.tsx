@@ -271,7 +271,7 @@ function App({ access }: { access: Access }) {
   const [refreshing, setRefreshing] = useState(false);
   const [limit, setLimit] = useState(40);
   const [coverTools, setCoverTools] = useState(false);
-  const [completed, setCompleted] = useState(false);
+  const [ending, setEnding] = useState<"auto" | "review" | "finish">("auto");
   const [allStories, showAllStories] = useState(false);
   const archivePosition = useRef<{limit:number;top:number;session:string} | null>(null);
   const [panel, setPanel] = useState<keyof typeof panels | null>(null);
@@ -451,7 +451,7 @@ function App({ access }: { access: Access }) {
   // The format of the edition determines navigation, independently of
   // whether the current view is the short selection, a filter or an archive.
   const folio = !!edition?.editorial;
-  const dailyIndex = edition?.editorial?.items.length ? edition.editorial : undefined;
+  const dailyIndex = edition?.editorial;
   const dailyView = !!edition?.live && grouping && !allStories && country === "all" &&
     !multiOnly && !refinementCount(refinements);
   const editionDay = dailyView ? dailyIndex?.day : undefined;
@@ -663,7 +663,7 @@ function App({ access }: { access: Access }) {
     if (!group || unfinished(profile,item)) return readingState(profile,item);
     return group.caughtUp ? "read" : group.updates.length ? "updated" : undefined;
   }
-  const cover = frontPage && dailyIndex && !detail;
+  const cover = frontPage && folio && !detail;
   const linkedRows = useMemo(()=>{
     if (!frontPage || !dailyIndex) return;
     const eligible = (s:Story) => !profile.soften || !(sensitive(s) ||
@@ -777,6 +777,7 @@ function App({ access }: { access: Access }) {
   }
   function focusCard() {
     requestAnimationFrame(() => {
+      if (document.getElementById("edition-complete")) return;
       const cards = new Map<string, HTMLElement>();
       for (const node of document.querySelectorAll<HTMLElement>("[data-story]"))
         if (!node.closest(".network-archive") || !cards.has(node.dataset.story!)) cards.set(node.dataset.story!, node);
@@ -1057,7 +1058,6 @@ function App({ access }: { access: Access }) {
     }
     setPanel(null);
     setCoverTools(false);
-    setCompleted(false);
     setMoreStory("");
     setPrevious(lastRead(profile, item));
     open(item);
@@ -1171,7 +1171,7 @@ function App({ access }: { access: Access }) {
   }
   function switchScope(next: Scope) {
     setCoverTools(false);
-    setCompleted(false);
+    setEnding("auto");
     clear();
     setPanel(null);
     if (scope==="all" && folio) {
@@ -1233,7 +1233,19 @@ function App({ access }: { access: Access }) {
         <button disabled={busy} onClick={load}>{t("refresh")}</button>}
     </div>
   );
-  const inEdition = !!(dailyIndex && frontPage);
+  const inEdition = folio && frontPage;
+  const done = inEdition && !profile.paused && cards.length > 0 && cards.length === finishedCount;
+  const showEnding = cover && !coverTools && (ending === "finish" || (done && ending === "auto"));
+  useEffect(() => { setEnding("auto"); }, [sessionKey, dailyIndex?.day]);
+  useEffect(() => {
+    if (!done) setEnding(value=>value==="review" ? "auto" : value);
+  }, [done]);
+  useLayoutEffect(() => {
+    if (showEnding && !quiet && !panel) {
+      window.scrollTo({top:0,behavior:"instant"});
+      document.getElementById("edition-complete")?.focus({preventScroll:true});
+    }
+  }, [showEnding, quiet, panel]);
   const readingNavigation = detail && !readingFurther && !graph?.path && <div className="story-footer">
     <button className="back-top" aria-label={ux("top")} title={ux("top")}
       onClick={() => focusRegion("story-title")}><ArrowUp size={18}/></button>
@@ -1252,18 +1264,18 @@ function App({ access }: { access: Access }) {
       {ux("quietNext")} · {profile.soften && sensitive(followingStory) ? t("clipWatch") :
         followingStory.insight?.edition?.section || followingStory.topic} <ArrowRight size={17}/>
     </button>}
+    {done && position >= 0 && !followingStory && <p className="folio-caught" role="status">✓ {ux("caught")}</p>}
     {inEdition && position >= 0 && !followingStory &&
       <button className="folio-next" onClick={()=>{
         clear();
-        setCompleted(!profile.paused);
+        setEnding(profile.paused ? "finish" : "auto");
         window.scrollTo(0,0);
-      }}>{profile.paused ? ux("backEdition") : ux("finishEdition")} ✓</button>}
+      }}>{ux("finishEdition")} →</button>}
     {!inEdition && frontPage && position >= 0 && position === order.length - 1 &&
       <button className="next-story" onClick={()=>{ clear(); focusCard(); }}>
         {ux("editionEnd")}<strong>← {t(homeLabel)}</strong>
       </button>}
   </div>;
-  const done = cover && !profile.paused && cards.length===finishedCount;
   const bookNav = folio && !detail;
   const showMenu = bookNav && panel === "more";
   function openPanel(value: keyof typeof panels) {
@@ -2174,7 +2186,7 @@ function App({ access }: { access: Access }) {
                   {listLabel}
                 </CollectionHeading>
               </div>
-              {cover && <div className="edition-date"><FolioDate lang={lang} day={dailyIndex.day || day}/></div>}
+              {cover && <div className="edition-date"><FolioDate lang={lang} day={dailyIndex?.day || day}/></div>}
               {frontPage && !cover && !detail && <div className="edition-date">
                 <time dateTime={day}>{new Date(day + "T12:00:00").toLocaleDateString(lang,
                   {weekday:"long",day:"numeric",month:"long"})}</time>
@@ -2225,10 +2237,11 @@ function App({ access }: { access: Access }) {
               )}
               {!detail && alert}
               {emptyResults}
-              {done && completed && <section className="folio-finished">
-                <h2>{ux("caught")}</h2><button onClick={()=>setCompleted(false)}>{ux("backEdition")}</button>
+              {showEnding && <section className="folio-finished">
+                <h2 id="edition-complete" tabIndex={-1}>{done && <span aria-hidden="true">✓ </span>}{ux(done ? "caught" : "editionEnd")}</h2>
+                <button onClick={()=>{setEnding("review");focusRegion("card-0");}}>{ux("backEdition")}</button>
               </section>}
-              <StoryList cards={cards} byDay={byDay} lang={lang} folio={folio} today={live && grouping} hidden={!!(done && completed)}>
+              <StoryList cards={cards} byDay={byDay} lang={lang} folio={folio} today={live && grouping} hidden={showEnding}>
                 {(e, index) => {
                   const group = e.episode && grouped.get(e.episode.key);
                   const headline = live || editionRows ? e : group?.lead ?? e;
@@ -2355,13 +2368,12 @@ function App({ access }: { access: Access }) {
                   </li>;
                 }}
               </StoryList>
-              {done && !completed && <button className="folio-finish" onClick={()=>{setCompleted(true);window.scrollTo(0,0);}}>
-                {ux("finishEdition")} <ArrowRight size={17}/></button>}
-              {frontPage && !(done && completed) && <div className="edition-end">
+              {frontPage && <div className="edition-end">
                 {updates > 0 ? <button onClick={()=>switchScope("updates")}>{t("updates")} · {updates} <ArrowRight size={16}/></button>
-                  : <span>{done ? ux("caught") : ux("editionEnd")}</span>}
+                  : !showEnding && <span>{done ? ux("caught") : ux("editionEnd")}</span>}
                 {feed.length > cards.length && <button onClick={()=>{
                   setCoverTools(false);
+                  setEnding("auto");
                   showAllStories(true);
                   focusRegion("card-" + (dailyIndex ? 0 : cards.length));
                 }}>{ux("allStories")} · {feed.length} <ArrowRight size={17} aria-hidden="true"/></button>}

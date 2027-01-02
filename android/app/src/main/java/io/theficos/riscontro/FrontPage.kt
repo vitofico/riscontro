@@ -136,6 +136,7 @@ internal data class FrontPage(
     } else emptyMap()
     fun related(story: Story) = extras[story.id]?.takeIf { partner(story) == null && story in visible }
 
+    val caughtUp get() = limited && visible.isNotEmpty() && finishedCount == visible.size
     val finishedCount get() = if (remainingIds == null) 0 else visible.count { it.id !in remainingIds }
 
     fun readingOrder(opened: String): List<String> {
@@ -178,7 +179,7 @@ internal fun Snapshot.frontPage(base: List<Story>, filters: Refinements, dismiss
         ordered.groupBy { it.archiveDay() }.toSortedMap(reverseOrder()).values.flatten() else ordered
     return FrontPage(rows, all.size, remaining.size, recent?.takeUnless { it.id == ordered.firstOrNull()?.id },
         coverage, featured, limited = limited, editorial = daily,
-        remainingIds = if (daily == null || profile.paused) null else remaining.mapTo(hashSetOf()) { it.id })
+        remainingIds = if (!limited || edition?.editorial == null || profile.paused) null else remaining.mapTo(hashSetOf()) { it.id })
 }
 
 @Composable

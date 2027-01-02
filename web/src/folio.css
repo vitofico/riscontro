@@ -100,8 +100,10 @@ body:has(.folio-proof[open]) {overflow:hidden}
 .folio-nav svg {width:3.8rem;height:1.9rem; padding:.3rem .6rem; border-radius:1rem}
 .folio-nav button:is([aria-current],[aria-expanded=true]) {color:var(--green)}
 .folio-nav button:is([aria-current],[aria-expanded=true]) svg {background:var(--mint)}
-.folio-finish,.folio-finished button {color:var(--paper);background:var(--green);padding:.85rem 1.2rem;border-radius:2rem;justify-content:center;gap:.6rem;width:100%;margin:1rem 0}
-.folio-finished {padding:3rem 0}
+.folio-finished button {color:var(--paper);background:var(--green);padding:.85rem 1.2rem;border-radius:2rem;justify-content:center;gap:.6rem;width:100%;margin:1rem 0}
+.folio-finished {padding:2rem 0 0}
+.folio-finished h2 span,.folio-detail .story-footer .folio-caught {color:var(--green)}
+.folio-detail .story-footer .folio-caught {font:650 1.15rem/1.35 var(--body-face);text-align:center;margin:1rem 0}
 .folio-finished h2 {font:650 2rem var(--serif)}
 .folio-detail .topic-links button {border-left:3px solid var(--rail);padding-left:.8rem}
 .folio-detail .topic-links small {color:var(--rail)}
