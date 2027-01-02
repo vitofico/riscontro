@@ -206,12 +206,17 @@ The feed checks the central claim against eligible passages after source selecti
 
 | Display | Support |
 | --- | --- |
-| Unrated | Inadequate attributable evidence, an unresolved correction or disagreement, or no comparable passage |
+| Partial evidence | The available passages do not establish the entire claim |
+| Headline only, short excerpt, wording differs or figure missing | A specific gap prevents a score |
+| Needs review, conflicting accounts or correction | A discrepancy requires attention |
+| Unrated | No more specific assessment is available, or supporting material is no longer visible |
 | 1/5 | One attributable report |
 | 2/5 | Separate reporting chains with different passages |
 | 3/5 | Direct evidence such as an inspected record or on-site report |
 | 4/5 | Different direct methods from distinct origins |
 | 5/5 | An on-site account and an independent check of relevant records |
+
+For a claim with several reports and no score, open the shield to compare headlines, see how many articles include an excerpt and check the number of known reporting origins. Several outlets can carry the same wire report. These counts describe the available material. They do not measure agreement. The event’s source list can also include reports about other developments.
 
 This is a conservative language-dependent heuristic. A translation can remain unrated when the original cannot be matched. The fictional edition uses its reviewed agreement claims. Earlier generated readings retain their own four-level checks. The model writing a brief cannot assign the score.
 

@@ -29,6 +29,7 @@
     <string name="desk_matched">Matched alert</string>
     <string name="desk_unread">Mark unread</string>
     <string name="desk_graph">Event connections</string>
+    <string name="desk_with_excerpt">With excerpts</string>
     <string name="desk_origins">Reporting origins</string>
     <string name="desk_reading">Reading now</string>
     <string name="desk_newest">Latest</string>

@@ -89,6 +89,10 @@
 .folio-proof .verification>summary {display:none}
 .folio-proof .verification {margin:.6rem 0;line-height:1.45}
 .folio-sources {margin-top:1rem}
+.folio-proof .folio-sources p {margin:0 0 .65rem;font-size:.95rem;line-height:1.4;overflow-wrap:anywhere}
+.folio-proof .folio-sources .folio-coverage {margin-top:.25rem;color:var(--fade);font-size:.875rem}
+.folio-proof .folio-sources p:has(+small) {margin-bottom:0}
+.folio-sources small {display:block;margin-bottom:.6rem;color:var(--fade)}
 .folio-sources a {border-top:1px solid var(--rule);color:var(--green);font-size:.92rem}
 body:has(.folio-proof[open]) {overflow:hidden}
 .folio-cover .folio-nav {

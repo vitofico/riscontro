@@ -1,5 +1,6 @@
 export const deskCopy = {
   "en": {
+    withExcerpt: "With excerpts",
     inReport: "New in this report",
     difference: "Tolls differ", differenceNote: "Outlets report different death tolls. Publication times alone cannot establish the latest count.",
     gap: {"partial": "Partial evidence", "missing": "Headline only", "clipped": "Short excerpt", "qualification": "Wording differs", "figure": "Figure missing", "review": "Needs review", "previous": "You read", "added": "New reporting", "scope": "The score covers the exchange only."},
@@ -28,6 +29,7 @@ export const deskCopy = {
     "origins": "Reporting origins"
   },
   "it": {
+    withExcerpt: "Con estratto",
     inReport: "Novità in questo articolo",
     difference: "Bilanci diversi", differenceNote: "Le fonti riportano numeri di vittime diversi. L’ora di pubblicazione non basta a stabilire il bilancio più recente.",
     gap: {"partial": "Riscontro parziale", "missing": "Solo titolo", "clipped": "Estratto breve", "qualification": "Formulazione diversa", "figure": "Cifra assente", "review": "Da verificare", "previous": "Hai letto", "added": "Nuove fonti", "scope": "Il punteggio riguarda solo lo scambio."},
@@ -56,6 +58,7 @@ export const deskCopy = {
     "origins": "Origini dei resoconti"
   },
   "es": {
+    withExcerpt: "Con extracto",
     inReport: "Novedad de este artículo",
     difference: "Cifras distintas", differenceNote: "Los medios indican distintas cifras de víctimas. La hora de publicación no basta para determinar el último balance.",
     gap: {"partial": "Evidencia parcial", "missing": "Solo titular", "clipped": "Extracto breve", "qualification": "Distinto matiz", "figure": "Falta la cifra", "review": "Por revisar", "previous": "Ya leíste", "added": "Nuevas fuentes", "scope": "La puntuación solo cubre el intercambio."},
@@ -84,6 +87,7 @@ export const deskCopy = {
     "origins": "Orígenes de los informes"
   },
   "fr": {
+    withExcerpt: "Avec extrait",
     inReport: "Nouveau dans cet article",
     difference: "Bilans différents", differenceNote: "Les bilans divergent. L’heure de publication ne suffit pas à identifier le dernier bilan.",
     gap: {"partial": "Éléments partiels", "missing": "Titre seul", "clipped": "Extrait court", "qualification": "Nuance différente", "figure": "Chiffre absent", "review": "À vérifier", "previous": "Déjà lu", "added": "Nouvelles sources", "scope": "La note concerne uniquement l’échange."},
@@ -112,6 +116,7 @@ export const deskCopy = {
     "origins": "Origines des récits"
   },
   "de": {
+    withExcerpt: "Mit Textauszug",
     inReport: "Neu in diesem Bericht",
     difference: "Zahlen weichen ab", differenceNote: "Die Berichte nennen unterschiedliche Opferzahlen. Die aktuelle Zahl lässt sich aus der Veröffentlichungszeit allein nicht ableiten.",
     gap: {"partial": "Teilweise belegt", "missing": "Nur Überschrift", "clipped": "Kurzer Auszug", "qualification": "Andere Wortwahl", "figure": "Zahl fehlt", "review": "Prüfung nötig", "previous": "Schon gelesen", "added": "Neue Berichte", "scope": "Die Bewertung betrifft nur den Austausch."},

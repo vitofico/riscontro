@@ -29,6 +29,7 @@
     <string name="desk_matched">Alerte associée</string>
     <string name="desk_unread">Marquer comme non lu</string>
     <string name="desk_graph">Liens de l’événement</string>
+    <string name="desk_with_excerpt">Avec extrait</string>
     <string name="desk_origins">Origines des récits</string>
     <string name="desk_reading">En lecture</string>
     <string name="desk_newest">Dernière évolution</string>

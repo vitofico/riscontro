@@ -29,6 +29,7 @@
     <string name="desk_matched">Passender Hinweis</string>
     <string name="desk_unread">Als ungelesen markieren</string>
     <string name="desk_graph">Ereignisverlauf</string>
+    <string name="desk_with_excerpt">Mit Textauszug</string>
     <string name="desk_origins">Berichtsquellen</string>
     <string name="desk_reading">Aktuelle Ansicht</string>
     <string name="desk_newest">Neuester Stand</string>

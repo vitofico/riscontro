@@ -86,15 +86,16 @@ internal fun FolioProof(story: Story, issue: Edition, copy: EditionLabels) {
     val check = story.insight?.check ?: return
     val colors = MaterialTheme.colorScheme
     var show by remember(story.id,check) { mutableStateOf(false) }
-    val score = remember(check,issue) {
-        check.displayScore(check.revision == 2 && check.status == "scored" && check.excerpt != null &&
-            check.visibleExcerpt(issue.events.asSequence().flatMap { it.sources }) == null)
+    val excerpt = remember(check, issue) {
+        check.visibleExcerpt(issue.events.asSequence().flatMap { it.sources })
     }
+    val contrast = remember(check, issue) { check.visibleDifference(issue.events) }
+    val score = check.displayScore(check.revision == 2 && check.status == "scored" && check.excerpt != null && excerpt == null)
     val warning = check.status == "conflict" || check.status == "correction"
     val grade = when {
         warning -> tr(check.labelId())
         score != null -> "$score/" + if (check.revision == 2) "5" else "4"
-        else -> tr(R.string.desk_unrated)
+        else -> tr(check.gapId(contrast, excerpt))
     }
     val title = tr(R.string.desk_reliability) + " · " + grade
     val color = when {
@@ -127,12 +128,23 @@ internal fun FolioProof(story: Story, issue: Edition, copy: EditionLabels) {
             Text(if (check.fact == story.title) story.title else story.editionHeadline, style = MaterialTheme.typography.titleMedium)
             VerificationLine(check, sources, events = issue.events, headline = if (check.fact == story.title) story.title else story.editionHeadline,
                 scoped = !story.insight.edition?.detail.isNullOrBlank(), expandedOnly = true)
-            val reports = sources.values.filter { it.aiEligible && !it.context_only }
+            val reports = sources.values.filter { it.hasOriginalLink() }
+            val compare = check.revision == 2 && check.status == "unknown" && reports.size > 1
             if (reports.isNotEmpty()) Text(copy("articles") + " · " + reports.size,
                 style = MaterialTheme.typography.titleSmall, color = colors.primary)
+            if (compare) {
+                Text(tr(R.string.desk_with_excerpt) + " · " + reports.count { it.hasExcerpt() } +
+                    "\n" + tr(R.string.desk_origins) + " · " + countOrigins(reports),
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            }
             for (report in reports) {
                 HorizontalDivider()
                 OriginalLink(report,byline = true)
+                if (compare) {
+                    if (report.title.isNotBlank()) Text(report.title, style = MaterialTheme.typography.bodyMedium)
+                    if (!report.hasExcerpt()) Text(tr(R.string.desk_gap_missing),
+                        style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                }
             }
         }
     }

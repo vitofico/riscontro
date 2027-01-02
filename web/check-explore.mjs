@@ -121,6 +121,7 @@ export async function checkExplore(browser, home) {
     };
     // A second report belongs inside its event. Inspecting it must not
     // start a reading session or expand the separate topic connection.
+    events[0].insight.check.gap = "partial";
     events[0].sources.push({...events[0].sources[0], id:"other-report", outlet:"Town Post",
       title:"A second account", url:"https://example.org/other"});
     // Both preferences predate the short edition and can persist on upgrades.
@@ -161,8 +162,11 @@ export async function checkExplore(browser, home) {
       assert.equal(await page.evaluate(()=>window.scrollY),scroll);
       assert.equal(await page.locator(".folio-shield").count(), 3);
       await page.locator(".folio-shield").first().click();
-      const sheet=page.getByRole("dialog",{name:/Reliability · Unrated/});
+      const sheet=page.getByRole("dialog",{name:/Reliability · Partial evidence/});
       await sheet.getByText(/Source reports/).waitFor();
+      assert.match(await sheet.innerText(),/With excerpts · 1/);
+      assert.match(await sheet.innerText(),/Reporting origins · 1/);
+      assert.equal(await sheet.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
       await page.keyboard.press("Escape");
       await page.locator(".folio-shield:focus").waitFor();
       const shield=page.locator(".folio-shield").first();

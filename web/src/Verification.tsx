@@ -2,7 +2,7 @@ import {useRef, type ReactNode} from "react";
 import {ShieldCheck, ShieldQuestion, ShieldAlert, X} from "lucide-react";
 import {editionCopy} from "./editionCopy";
 import {translate} from "./i18n";
-import {dateLabel,originLink,type FactCheck,type Language,type Article,type Story} from "./data";
+import {dateLabel,originCount,originLink,type FactCheck,type Language,type Article,type Story} from "./data";
 import { SourceLink } from "./SourceLink";
 import {deskCopy} from "./deskCopy";
 import {verificationCopy} from "./verificationCopy";
@@ -30,7 +30,9 @@ export function Verification({check,sources,events,lang,meta,headline,shownText,
     check={...check,status:"unknown",level:undefined,proofs:[],excerpt:undefined};
   }
   const contextual = link && ref?.reason && check.gap==="missing";
-  const gap = contrast ? copy.difference : contextual ? copy.gap.partial : check.gap && copy.gap[check.gap];
+  const gap = feed && check.status==="unknown" && !external
+    ? contrast ? copy.difference : contextual ? copy.gap.partial : check.gap && copy.gap[check.gap]
+    : undefined;
   const reason = contrast ? copy.differenceNote : (link && ref?.reason) || check.reason;
   const original = other && originLink(other.url);
   const comparisonText = other && original && (check.difference || check.comparison)===other.id &&
@@ -43,12 +45,13 @@ export function Verification({check,sources,events,lang,meta,headline,shownText,
   const warning = check.status === "conflict" || check.status === "correction" ? t[check.status] : null;
   const label=level ? levels[level]+" · "+level+"/4" :
     check.status==="documented" ? t.documented : warning ?? t.unknown;
+  const rating = warning ?? (n ? n+"/5" : feed ? gap || copy.unrated : label);
   const content = <>
     <details className="reading-section verification" open={shield || undefined}>
       <summary>{meta}{feed ? <span className="reliability-label">
         <span className={meta && !n ? "visually-hidden" : undefined}>{copy.reliability}</span>{" "}
-        <b data-rated={!!n} data-warning={!!warning}>{n ? n+"/5" : (meta && warning) || gap || copy.unrated}</b></span> : label}</summary>
-      {feed && !shield && !n && (meta || gap) && <small>{copy.reliability}{(warning || gap) && " · "+copy.unrated}</small>}
+        <b data-rated={!!n} data-warning={!!warning}>{rating}</b></span> : label}</summary>
+      {feed && !shield && !n && meta && <small>{copy.reliability}</small>}
       {scoped && n>0 && <strong>{copy.gap.scope}</strong>}
       {check.fact !== headline && <strong>{check.fact}</strong>}
       {feed && n>0 && <p>{[t.why1,copy.separate,t.why2,t.why3,t.why4][n-1]}</p>}
@@ -76,17 +79,27 @@ export function Verification({check,sources,events,lang,meta,headline,shownText,
     {check.detail && <p><small>{t.detail} · {check.detail}</small></p>}
   </>;
   if (!shield) return content;
-  const rating = warning ?? (n ? n+"/5" : feed ? copy.unrated : label);
   const title = copy.reliability + " · " + rating;
   const Mark = warning ? ShieldAlert : n ? ShieldCheck : ShieldQuestion;
-  const originals = sources.filter(source=>!source.local_only && !source.social && !source.context_only && originLink(source.url));
+  // Count visible material for this claim only. Other developments can
+  // appear in the event drawer and must not inflate the evidence here.
+  const originals = sources.filter(source=>!source.local_only && !source.social && !source.context_only &&
+    (source.title.trim() || source.text.trim()) && originLink(source.url));
+  const compare = feed && check.status==="unknown" && originals.length>1;
+  const hasText = (s:Article) => !!s.text.trim() && s.text.trim()!==s.title.trim();
   return <EvidenceSheet lang={lang} title={title} headline={headline}
     trigger={<><Mark size={16} aria-hidden="true"/>{rating}</>} state={warning?"warning":n?"rated":"unknown"}>
     {content}
     {originals.length>0 && <div className="folio-sources">
       <b>{editionCopy(lang)("articles")} · {originals.length}</b>
-      {originals.map(source=><SourceLink key={source.id} source={source} href={originLink(source.url)!}
-        label={[source.outlet,source.lang?.toUpperCase(),source.date].filter(Boolean).join(" · ")} lang={lang}/>)}
+      {compare && <p className="folio-coverage">{copy.withExcerpt} · {originals.filter(hasText).length}
+        <br/>{copy.origins} · {originCount({sources:originals})}</p>}
+      {originals.map(source=><div key={source.id}>
+        <SourceLink source={source} href={originLink(source.url)!}
+          label={[source.outlet,source.lang?.toUpperCase(),source.date].filter(Boolean).join(" · ")} lang={lang}/>
+        {compare && source.title && <p lang={source.lang}>{source.title}</p>}
+        {compare && !hasText(source) && <small>{copy.gap.missing}</small>}
+      </div>)}
     </div>}
   </EvidenceSheet>;
 }

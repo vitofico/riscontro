@@ -29,6 +29,23 @@ internal val languages = listOf("it", "es", "en", "fr", "de")
     val credit get() = joint_agencies.joinToString(" · ").ifBlank { origin }
     val aiEligible get() = !local_only && !social && (title.isNotBlank() || text.isNotBlank())
 }
+
+// Keep this conservative count aligned with web/src/data.ts. Multiple
+// outlets syndicating a wire report are still a single reporting origin.
+internal fun countOrigins(reports: List<Source>): Int {
+    val origins = mutableSetOf<String>()
+    val outlets = mutableSetOf<String>()
+    for (report in reports) {
+        if (report.primary || report.social) continue
+        val origin = report.origin.trim().lowercase()
+        val outlet = report.outlet.trim().lowercase()
+        if (origin.isBlank() || origin == "unknown" || outlet.isBlank() || outlet == "unknown") continue
+        origins.add(origin)
+        outlets.add(outlet)
+    }
+    return minOf(origins.size, outlets.size)
+}
+
 @Serializable data class ReadingItem(val id: String, val text: String, val headline: Boolean, val translated: Boolean, val translation_withheld: Boolean = false)
 @Serializable data class StoryLink(val id: String, val kind: String, val reason: String, val source: String = "")
 @Serializable data class EvidencePassage(val source: String, val text: String, val translation: String? = null, val translation_withheld: Boolean = false)
@@ -62,27 +79,12 @@ internal val Story.editionHeadline get() = insight?.edition?.headline?.takeIf { 
     val insight: Insight? = null,
     @kotlinx.serialization.Transient val researchChecked: Boolean = false
 ) {
-    // Keep this conservative count aligned with web/src/data.ts. Multiple
-    // outlets syndicating a wire report are still a single reporting origin.
     val readingVersion get() = read_version ?: version
     val revision get() = "$id:$readingVersion"
     val originCount: Int by lazy { countOrigins(sources) }
     val aiOriginCount: Int by lazy { countOrigins(sources.filter { it.aiEligible }) }
     val hasAiSource get() = sources.any { it.aiEligible }
 
-    private fun countOrigins(reports: List<Source>): Int {
-        val origins = mutableSetOf<String>()
-        val outlets = mutableSetOf<String>()
-        for (report in reports) {
-            if (report.primary || report.social) continue
-            val origin = report.origin.trim().lowercase()
-            val outlet = report.outlet.trim().lowercase()
-            if (origin.isBlank() || origin == "unknown" || outlet.isBlank() || outlet == "unknown") continue
-            origins.add(origin)
-            outlets.add(outlet)
-        }
-        return minOf(origins.size, outlets.size)
-    }
     fun saved(profile: Profile) = id in profile.saved || aliases.any { it in profile.saved }
     fun lastCursor(profile: Profile): Cursor? {
         var latest = profile.read[id]
