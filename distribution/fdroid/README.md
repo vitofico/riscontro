@@ -88,9 +88,11 @@ signer. The build command can return zero even after a failed build.
 
 Maintain the title, summary, full description and version-code changelog in
 all five locales. The English listing uses the existing 512 px mark from
-`web/public/riscontro-512.png`. The four screenshots show Today, Sources,
-Explore and Briefing in the native debug reader with fictional data. The
-fixture excludes system bars and never needs a real account.
+`web/public/riscontro-512.png`. The five screenshots show Today, the event map,
+a connection with its two reports, the multilingual source list and the
+evidence for the bridge closure. The native debug reader uses fictional
+stories and an example comparison. The fixture excludes system bars and
+needs no account, live server or model.
 
 To recapture them, use a disposable API 35 Pixel 6 emulator in English with
 default font and display settings. Set ANDROID_SERIAL to that emulator.
@@ -112,7 +114,7 @@ After the test reports success, extract the images and inspect each one
 before replacing the files under `en-US/images/phoneScreenshots/`.
 
 ```sh
-for i in 1 2 3 4; do
+for i in 1 2 3 4 5; do
   adb exec-out run-as io.theficos.riscontro cat "cache/$i.png" > "$work/$i.png"
 done
 ```

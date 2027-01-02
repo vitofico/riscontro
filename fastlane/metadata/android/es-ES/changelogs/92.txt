@@ -1,0 +1,1 @@
+Consulta qué artículos comparten fuente y qué partes de una afirmación están respaldadas por los textos. Toca una conexión en el mapa para comparar las noticias que la explican.

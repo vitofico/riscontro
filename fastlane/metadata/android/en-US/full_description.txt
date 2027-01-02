@@ -1,13 +1,12 @@
-How many newspapers reported the story independently? Riscontro groups coverage by event and counts shared wire reports once. Check what each outlet adds, open the original reports and follow corrections over time.
+Three newspapers report that a bridge has closed. Two carry the same dispatch. Riscontro groups the coverage by event and counts the shared report once. Open the event map to see how the closure affects bus routes, then tap the connection to read the reports behind it.
 
 You need an account on a Riscontro server you trust. You can host the open source server yourself. Enter its HTTPS address and sign in with a password or Authentik.
 
-• Choose publications independently of your reading language.
-• Find events with at least two reporting sources and explore related topics.
-• Follow a story or watch a phrase. Set quiet hours for alerts.
-• Search your downloaded edition offline or export saved stories with their sources as HTML.
-• Listen to a 5, 10 or 20 minute briefing with an installed offline voice.
+• Choose newspapers independently of your reading language. Compare original headlines and excerpts in the same edition.
+• Inspect the evidence for a claim. See which publications share a source and which supplied only a headline.
+• Follow an event, watch a phrase or track a question such as when a change takes effect.
+• Search the downloaded edition offline, export saved stories with their sources as HTML or listen with an installed offline voice.
 
-Reading, search and follows work without AI. Optional AI features can send reporting and questions to external providers through your server. Opening an original article takes you to the publisher.
+Reading, search and follows work without AI. Optional AI features can send reporting and your questions through the server to external providers. Opening an original article takes you to the publisher.
 
-The screenshots show fictional stories.
+The screenshots use fictional reports.

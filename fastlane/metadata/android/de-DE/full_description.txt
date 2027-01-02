@@ -1,12 +1,11 @@
-Wie viele Zeitungen haben unabhängig voneinander berichtet? Riscontro bündelt Artikel nach Ereignis und zählt übernommene Agenturmeldungen nur einmal. Finde heraus, was jede Quelle beiträgt, öffne die Originalberichte und verfolge spätere Korrekturen.
+Drei Zeitungen melden die Sperrung einer Brücke. Zwei übernehmen dieselbe Agenturmeldung. Riscontro bündelt die Artikel nach Ereignis und zählt die Meldung nur einmal. Öffne die Ereigniskarte, um zu sehen, welche Buslinien umgeleitet werden. Tippe auf die Verbindung, um die Berichte dazu zu lesen.
 
 Du brauchst ein Konto auf einem vertrauenswürdigen Riscontro-Server. Du kannst die freie Serversoftware selbst betreiben. Gib die HTTPS-Adresse ein und melde dich mit Passwort oder über Authentik an.
 
-• Wähle Zeitungen unabhängig von deiner Lesesprache.
-• Finde Ereignisse mit mindestens zwei Quellen und entdecke verwandte Themen.
-• Folge einer Geschichte oder einem Suchbegriff und lege Ruhezeiten für Benachrichtigungen fest.
-• Durchsuche die heruntergeladene Ausgabe offline oder exportiere gespeicherte Artikel mit ihren Quellen als HTML.
-• Lass dir mit einer installierten Offline-Stimme einen Überblick von 5, 10 oder 20 Minuten vorlesen.
+• Wähle Zeitungen unabhängig von deiner Lesesprache. Vergleiche Schlagzeilen und Auszüge im Original in derselben Ausgabe.
+• Prüfe, worauf eine Aussage beruht. Sieh nach, welche Zeitungen dieselbe Quelle nutzen und wo nur die Überschrift vorliegt.
+• Verfolge ein Ereignis, einen Suchbegriff oder eine Frage, etwa wann eine Maßnahme in Kraft tritt.
+• Durchsuche die heruntergeladene Ausgabe offline, exportiere gespeicherte Artikel samt Quellen als HTML oder lass dir mit einer installierten Offline-Stimme einen Überblick vorlesen.
 
 Lesen, Suchen und Folgen funktionieren ohne KI. Optionale KI-Funktionen können Berichte und Fragen über den Server an externe Anbieter übermitteln. Originalartikel öffnen sich auf der Website der jeweiligen Zeitung.
 

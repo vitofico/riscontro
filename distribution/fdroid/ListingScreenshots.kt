@@ -34,12 +34,16 @@ class ListingScreenshots {
         error("Cannot open $label")
     }
 
-    private fun capture(index: Int, label: String) {
+    private fun awaitLabel(label: String) {
         check((1..100).any {
             Thread.sleep(100)
             find(label) != null
         }) { "Missing $label" }
         ui.waitForIdle(500, 5000)
+    }
+
+    private fun capture(index: Int, label: String) {
+        awaitLabel(label)
         val context = instrumentation.targetContext
         check(ui.rootInActiveWindow?.packageName == context.packageName)
         val frame = ui.takeScreenshot()
@@ -54,32 +58,40 @@ class ListingScreenshots {
 
     @Test fun reader() {
         val date = LocalDate.now().toString()
-        fun story(id: String, topic: String, title: String, summary: String, tag: String): Story {
-            val report = Source(id, "The City Ledger", "en", title, date, "https://ledger.example/$id",
-                text = summary, origin = "City Ledger")
-            return Story(id, 1, title, date, topic, "ES", listOf(report), summary, tags = listOf(tag))
+        fun story(id: String, outlet: String, title: String, summary: String, topic: String): Story {
+            val report = Source(id, outlet, "en", title, date, "https://${outlet.lowercase().replace(" ", "")}.example/$id",
+                text = summary, origin = outlet)
+            return Story(id, 1, title, date, topic, "ES", listOf(report), summary, tags = listOf("River"))
         }
-        val rent = story("rent", "Housing", "Spanish lower house backs new cap on rent increases",
-            "The bill would limit rent increases to 3% on renewed leases. The Senate will debate it in February.", "Rent")
-        val second = Source("vote", "Diario Central", "es", "El Congreso aprueba un nuevo límite al alquiler",
-            date, "https://diario.example/vote", "La medida afecta a las renovaciones, pero no a los contratos nuevos.", "Diario Central")
-        val lead = rent.copy(sources = rent.sources + second, claims = listOf(
-            Claim("agreement", "Both reports say the cap applies to renewed leases.", listOf("rent", "vote")),
-            Claim("emphasis", "Diario Central notes that new leases are excluded.", listOf("vote"))))
+        val bridge = story("bridge", "City Ledger", "River floods close the old bridge",
+            "The crossing will stay closed until engineers inspect its foundations on Monday.", "Transport")
+        val second = Source("river", "Diario Central", "es", "El río obliga a cerrar el puente viejo",
+            date, "https://diario.example/river", "El puente sigue cerrado. Los peatones pueden usar la pasarela norte.", "Diario Central")
+        val reprint = bridge.sources.single().copy(id = "wire", outlet = "Town Post",
+            title = "Flood closes bridge to traffic", url = "https://post.example/bridge", text = "")
+        val evidence = FactCheck("unknown", bridge.title, revision = 2, gap = "partial", checked_at = date,
+            reason = "Two papers share one report. Neither source gives a reopening date.")
+        val lead = bridge.copy(sources = bridge.sources + second + reprint,
+            insight = Insight("policy", evidence), claims = listOf(
+            Claim("agreement", "Both accounts confirm the closure.", listOf("bridge", "river")),
+            Claim("emphasis", "Diario Central points pedestrians to the north footbridge.", listOf("river"))))
         val stories = listOf(lead,
-            story("rail", "Transport", "Night trains return to the coast",
-                "Three trains a week will link the capital to the coast from March.", "Rail"),
-            story("homes", "Housing", "Empty offices to become student flats",
-                "The first 80 homes are due to open in autumn.", "Rent"),
-            story("fare", "Transport", "One pass for buses and regional trains",
-                "The monthly ticket covers six regions.", "Rail"),
-            story("solar", "Energy", "Public libraries share rooftop solar power",
-                "Twelve branches will share the electricity they produce.", "Solar"))
+            story("bus", "Transit News", "Buses switch to the east bank",
+                "Three bus routes will use the east bank until the old bridge reopens.", "Transport"),
+            story("park", "River Gazette", "Riverside park closes after heavy rain",
+                "After a night of rain, the river flooded the lower paths in the park.", "Environment"),
+            story("rail", "Morning Post", "Night trains return to the coast",
+                "Three trains a week will link the capital to the coast from March.", "Rail"))
+        val plan = EditorialEdition(date, stories.map { EditorialItem(it.id, listOf(it.id)) }, listOf(
+            EditorialConnection("bridge", "bus", "Bus diversion",
+                "The bridge closure has sent three bus routes to the east bank.", "bridge", "bus"),
+            EditorialConnection("bridge", "park", "Flooding",
+                "The same rise in water levels closed the bridge and flooded the park.", "bridge", "park")))
         val screen = Screen(Snapshot(
             session = Session("https://news.example", "fixture", "reader", "Alex", Long.MAX_VALUE),
-            profile = Profile(language = "en", paused = true, saved = listOf("rent", "rail")),
+            profile = Profile(language = "en", paused = true, saved = listOf("rail")),
             editionLanguage = "en", lastRefresh = System.currentTimeMillis(),
-            edition = Edition(stories, Budget(0, 10, 0), route = "mock")
+            edition = Edition(stories, Budget(0, 10, 0), route = "mock", live = true, managed = true, editorial = plan)
         ), ready = true)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
@@ -100,16 +112,21 @@ class ListingScreenshots {
             }
             capture(1, lead.title)
             tap(lead.title)
-            tap("Sources")
-            capture(2, second.title)
+            awaitLabel("Sources · 3")
+            tap("Partial evidence")
+            capture(5, "Two papers share")
+            ui.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            Thread.sleep(700)
+            tap("Sources · 3")
+            capture(4, second.title)
             ui.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
             Thread.sleep(700)
             ui.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
             Thread.sleep(700)
             tap("Explore")
-            capture(3, "Explore topics")
-            tap("Briefing")
-            capture(4, "Listen to briefing")
+            capture(2, "Bus diversion")
+            tap("Bus diversion")
+            capture(3, "The bridge closure")
         }
     }
 }

@@ -1,12 +1,11 @@
-¿Cuántos medios cubrieron la noticia de forma independiente? Riscontro agrupa las noticias por acontecimiento y cuenta una sola vez los despachos de agencia que reproducen varios medios. Consulta qué aporta cada fuente, abre los originales y sigue las rectificaciones.
+Tres periódicos anuncian el cierre de un puente. Dos reproducen el mismo despacho de agencia. Riscontro agrupa las noticias por acontecimiento y cuenta el despacho una sola vez. Abre el mapa de acontecimientos para ver cómo cambia el recorrido de los autobuses y toca la conexión para leer las noticias que la explican.
 
 Necesitas una cuenta en un servidor de Riscontro de confianza. Puedes alojar el servidor de código abierto por tu cuenta. Introduce su dirección HTTPS e inicia sesión con contraseña o con Authentik.
 
-• Elige los medios independientemente del idioma de lectura.
-• Busca noticias con al menos dos fuentes y explora temas relacionados.
-• Sigue una historia o una frase y silencia los avisos durante las horas que elijas.
-• Busca sin conexión en la edición descargada o exporta las noticias guardadas con sus fuentes en HTML.
-• Escucha un resumen de 5, 10 o 20 minutos con una voz sin conexión instalada en el dispositivo.
+• Elige los medios independientemente del idioma de lectura. Compara los titulares y extractos originales en una misma edición.
+• Comprueba qué datos respaldan una afirmación. Descubre qué medios comparten fuente y de qué artículos solo se conoce el titular.
+• Sigue una noticia, busca novedades sobre una frase o sigue una pregunta, por ejemplo cuándo entrará en vigor una medida.
+• Busca sin conexión en la edición descargada, exporta a HTML las noticias guardadas con sus fuentes o escucha el resumen con una voz sin conexión instalada en el dispositivo.
 
 Puedes leer, buscar y seguir noticias sin IA. Las funciones opcionales de IA pueden enviar noticias y preguntas a proveedores externos a través del servidor. Al abrir un original, visitas la web del medio.
 

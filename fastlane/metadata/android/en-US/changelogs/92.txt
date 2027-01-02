@@ -1,0 +1,1 @@
+See which reports share a source and which parts of a claim the evidence supports. Open a connection on the event map to compare the reports behind it.

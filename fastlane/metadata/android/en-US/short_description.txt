@@ -1,1 +1,1 @@
-Compare news coverage across languages and follow stories as they change
+Trace a news story across languages and see which reports share a source

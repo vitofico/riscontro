@@ -1,13 +1,12 @@
-Quanti giornali hanno verificato la notizia in modo indipendente? Riscontro raggruppa gli articoli per evento e conta una sola volta i lanci di agenzia ripresi da più testate. Scopri cosa aggiunge ciascuna fonte, apri gli originali e segui le rettifiche nel tempo.
+Tre giornali annunciano la chiusura di un ponte. Due riprendono lo stesso lancio di agenzia. Riscontro raggruppa gli articoli per evento e conta il lancio una volta sola. Apri la mappa degli eventi per vedere come cambia il percorso degli autobus e tocca il collegamento per leggere le notizie che lo spiegano.
 
-Serve un account su un server Riscontro di fiducia. Puoi ospitare tu stesso il server open source. Inserisci il suo indirizzo HTTPS e accedi con la password o con Authentik.
+Serve un account su un server Riscontro di fiducia. Puoi ospitare il server open source anche in proprio. Inserisci il suo indirizzo HTTPS e accedi con la password o con Authentik.
 
-• Scegli le testate indipendentemente dalla lingua di lettura.
-• Trova gli eventi coperti da almeno due fonti e scopri gli argomenti collegati.
-• Segui una vicenda o una frase e imposta le ore di silenzio per le notifiche.
-• Cerca nell’edizione scaricata anche senza rete ed esporta le storie salvate con le fonti in HTML.
-• Ascolta una rassegna di 5, 10 o 20 minuti con una voce offline installata sul dispositivo.
+• Scegli le testate indipendentemente dalla lingua di lettura. Confronta titoli ed estratti originali nella stessa edizione.
+• Verifica su cosa si basa un’affermazione. Scopri quali giornali condividono la fonte e di quali articoli è disponibile solo il titolo.
+• Segui una vicenda, tieni d’occhio una frase o segui una domanda, per esempio quando entrerà in vigore una misura.
+• Cerca nell’edizione scaricata senza rete, esporta in HTML le storie salvate con le fonti o ascolta la rassegna con una voce offline installata sul dispositivo.
 
-Puoi leggere, cercare e seguire le storie senza IA. Le funzioni facoltative di IA possono inviare notizie e domande a fornitori esterni tramite il server. Aprendo un originale visiti il sito della testata.
+Lettura, ricerca e aggiornamenti sulle storie che segui funzionano senza IA. Le funzioni facoltative di IA possono inviare notizie e domande a fornitori esterni tramite il server. Aprendo un originale visiti il sito della testata.
 
 Le schermate mostrano notizie di fantasia.

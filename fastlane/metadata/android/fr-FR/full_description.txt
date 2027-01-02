@@ -1,12 +1,11 @@
-Combien de journaux ont couvert ce sujet de façon indépendante ? Riscontro regroupe les articles par événement et ne compte qu’une fois les dépêches reprises par plusieurs titres. Découvrez ce que chaque source apporte, consultez les originaux et suivez les rectifications.
+Trois journaux annoncent la fermeture d’un pont. Deux reprennent la même dépêche. Riscontro regroupe les articles par événement et ne compte la dépêche qu’une fois. Ouvrez la carte des événements pour voir les conséquences sur les lignes de bus, puis touchez le lien pour lire les articles qui l’expliquent.
 
 Il vous faut un compte sur un serveur Riscontro de confiance. Vous pouvez héberger vous-même le serveur libre. Saisissez son adresse HTTPS et connectez-vous avec un mot de passe ou via Authentik.
 
-• Choisissez vos journaux indépendamment de la langue de lecture.
-• Repérez les événements couverts par au moins deux sources et explorez les sujets associés.
-• Suivez une affaire ou une expression et définissez des plages sans notifications.
-• Faites des recherches hors ligne dans l’édition téléchargée ou exportez vos articles enregistrés et leurs sources au format HTML.
-• Écoutez une synthèse de 5, 10 ou 20 minutes avec une voix hors ligne installée sur votre appareil.
+• Choisissez vos journaux indépendamment de la langue de lecture. Comparez les titres et les extraits originaux dans la même édition.
+• Examinez les éléments qui étayent une affirmation. Repérez les sources communes et les articles dont seul le titre est disponible.
+• Suivez une affaire, surveillez une expression ou gardez un œil sur une question, comme la date d’entrée en vigueur d’une mesure.
+• Faites des recherches hors ligne dans l’édition téléchargée, exportez vos articles et leurs sources au format HTML ou écoutez une synthèse avec une voix hors ligne installée sur votre appareil.
 
 La lecture, la recherche et le suivi fonctionnent sans IA. Les options d’IA peuvent transmettre des informations et vos questions à des prestataires externes via le serveur. Les originaux s’ouvrent sur le site du journal.
 
