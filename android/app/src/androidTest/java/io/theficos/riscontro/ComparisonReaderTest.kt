@@ -264,6 +264,35 @@ class ComparisonReaderTest {
         }
     }
 
+    @Test fun outsideSelectionHasALeftLinkWithBothCitations() {
+        val prior = park.copy(id = "prior", title = "River rises", summary = "Flood warning", timeline = listOf(park.id),
+            sources = listOf(source.copy(id = "river", title = "River rises", outlet = "Town Post", url = "https://example.org/river")),
+            links = listOf(StoryLink(park.id, "follow-up", "coverage", "river")))
+        val lead = park.copy(timeline = listOf(prior.id), links = listOf(StoryLink(prior.id, "background", "coverage", source.id)))
+        val plan = EditorialEdition(park.date, listOf(EditorialItem(lead.id, listOf(lead.id))))
+        val data = sample(lead,prior)
+        val screen = data.copy(snapshot = data.snapshot.copy(edition = data.snapshot.edition!!.copy(editorial = plan)))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            show(scenario) { Newspaper(app.reader, screen, 0) {} }
+            awaitText("Related coverage · 1")
+            assertNull(find(prior.title))
+            capture("left-link")
+            tap(lead.title)
+            tap("Related coverage · 1")
+            awaitText("Background")
+            tap("Background")
+            awaitText("Why these events connect")
+            awaitText("Town Post")
+            awaitText("Chronicle")
+            automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            awaitGone("Why these events connect")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            tap("Related coverage · 1")
+            awaitText("Event map")
+            awaitText("Background")
+        }
+    }
+
     @Test fun fivePapersCanHavePartialEvidenceAndASharedOrigin() {
         val reports = (1..5).map { i ->
             source.copy(id = "r$i", outlet = "Paper $i", title = "Park report $i",

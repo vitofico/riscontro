@@ -15,6 +15,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -223,6 +224,36 @@ internal fun NetworkView(root: EventRoot, index: TopicIndex, state: MapSelection
         TextButton({ update(state.copy(edge = root.key, archive = !state.archive)) }, Modifier.expandedState(state.archive)) {
             Text(labels("allCoverage") + " · " + reports.size)
             DisclosureMark(state.archive)
+        }
+    }
+}
+
+@Composable
+internal fun ReaderNetwork(story: Story, edition: Edition, language: String, open: (String) -> Unit) {
+    val index = remember(edition) { TopicIndex(edition.events, "", edition.editorial) }
+    val links = index.byStory[story.id]?.takeIf { it.isNotEmpty() } ?: return
+    var expanded by rememberSaveable(story.id) { mutableStateOf(false) }
+    var state by rememberSaveable(story.id, stateSaver = MapSelection.saver) {
+        mutableStateOf(index.timeline(story, links.first()))
+    }
+    val color = connectionColor()
+    TextButton({ expanded = !expanded }, Modifier.expandedState(expanded).drawBehind {
+        val x = 1.dp.toPx()
+        drawLine(color, Offset(x,0f), Offset(x,size.height),2.dp.toPx())
+        drawCircle(color,4.dp.toPx(),Offset(x,center.y))
+    }, contentPadding = PaddingValues(horizontal = 16.dp)) {
+        Text(EditionLabels(language)("reason_coverage") + " · " + links.size, color = color)
+        DisclosureMark(expanded)
+    }
+    if (!expanded) return
+    val root = index.roots.find { it.key == state.edge } ?: return
+    val read: (String) -> Unit = { if (it == story.id) expanded = false else open(it) }
+    NetworkView(root, index, state, language, update = { state = it }, move = { state = it }, open = read)
+    if (state.archive) {
+        val nodes = remember(root) { reportBranches(root.lead, root.members) }
+        EventHeading(root, nodes, language)
+        nodes.forEachIndexed { i, node ->
+            ReportBranch(node, i == nodes.lastIndex, node.lead.title) { read(node.lead.id) }
         }
     }
 }

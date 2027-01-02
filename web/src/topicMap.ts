@@ -169,6 +169,27 @@ export function topicIndex(stories: Story[], requestedDay?: string, plan?: Edito
   return {entries, labels, options, start, days, day, paths, order, positions, comparisons, roots, network, editionDay:plan?.day};
 }
 
+// A marker on an individual story needs a citation on that very story.
+// Neither a sibling's link nor a shared topic is evidence for it.
+export function readerLinks(stories:Story[], plan?:EditorialEdition) {
+  const links=new Map<string,{root:string;inspect:string;count:number}>();
+  if (!plan) return links;
+  // A reciprocal edge always has two linked rows. Keep the published leads
+  // as well, so grouped stories resolve to the same event keys as Explore.
+  const leads=new Set(plan.items.map(item=>item.lead));
+  const rows=stories.filter(s=>s.links?.length || leads.has(s.id));
+  if (!rows.some(s=>s.links?.length)) return links;
+  const {roots,network}=topicIndex(rows,undefined,plan);
+  for (const root of roots) for (const edge of network.get(root.key) ?? []) {
+    if (!edge.kind) continue;
+    const id=edge.here.story.id;
+    const current=links.get(id);
+    if (current) current.count++;
+    else links.set(id,{root:root.key,inspect:edge.key,count:1});
+  }
+  return links;
+}
+
 // Opening a link from the cover and paging through Connections use the
 // very same cited edge. Cover items may be in reverse reading order.
 export function connectionFor(index:ReturnType<typeof topicIndex>, pair:Pair, origin=pair.a.id) {

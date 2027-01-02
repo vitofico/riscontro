@@ -1,11 +1,11 @@
-import {useRef, useState, type ReactNode} from "react";
+import {useMemo, useRef, useState, type ReactNode} from "react";
 import {ArrowLeft, LocateFixed, Newspaper, X} from "lucide-react";
-import {dateLabel, dateTime, editionHeadline, originLink, type Language} from "./data";
+import {dateLabel, dateTime, editionHeadline, originLink, type Language, type Story, type EditorialEdition} from "./data";
 import {deskCopy} from "./deskCopy";
 import {editionCopy} from "./editionCopy";
 import {translate} from "./i18n";
 import {reportsFor, type Citation, type EventEdge, type EventRoot} from "./eventNetwork";
-import {eventTopic, type MapSelection} from "./topicMap";
+import {eventTopic, topicIndex, type MapSelection} from "./topicMap";
 import {focusRegion} from "./navigation";
 import {ReportTree} from "./ReportTree";
 import {SourceLink} from "./SourceLink";
@@ -169,4 +169,24 @@ export function EventNetwork({root,roots,links,lang,trail=[],picked,change,open}
       <ReportTree lead={root.lead} members={root.members} lang={lang} open={open}/>
     </details>
   </div>;
+}
+
+// Keep exploration in the article. Reading a node is a separate action.
+export function ReaderNetwork({story,events,plan,lang,open}:{
+  story:Story;events:Story[];plan?:EditorialEdition;lang:Language;open:(id:string)=>void
+}) {
+  const index=useMemo(()=>topicIndex(events,undefined,plan),[events,plan]);
+  const [selection,select]=useState<MapSelection>();
+  const origin=index.roots.find(r=>r.members.some(s=>s.id===story.id));
+  const links=origin && index.network.get(origin.key)?.filter(e=>e.kind && e.here.story.id===story.id);
+  if (!origin || !links?.length) return null;
+  const root=index.roots.find(r=>r.key===selection?.edge) ?? origin;
+  return <section className="reader-links">
+    <button aria-expanded={!!selection} onClick={()=>select(selection ? undefined :
+      {edge:origin.key,inspect:links[0].key})}>
+      {editionCopy(lang)("reason_coverage")} · {links.length} <span aria-hidden="true">{selection?"−":"+"}</span>
+    </button>
+    {selection && <EventNetwork key={root.key} root={root} roots={index.roots} links={index.network.get(root.key)!}
+      lang={lang} trail={selection.trail} picked={selection.inspect} change={select} open={open}/>}
+  </section>;
 }

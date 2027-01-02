@@ -434,6 +434,38 @@ export async function checkExplore(browser, home) {
     await page.locator("#card-0:focus").waitFor();
     assert.equal(await page.locator("#edition-complete").count(),0);
     assert.equal(await page.locator('.folio-headline[data-finished="true"]').count(),2);
+    // A cited background story outside the selection is still reachable.
+    const [lead,,earlier] = events;
+    lead.timeline=[earlier.id];
+    earlier.timeline=[lead.id];
+    lead.links=[{id:earlier.id,source:lead.sources[0].id,reason:"coverage",kind:"background"}];
+    earlier.links=[{id:lead.id,source:earlier.sources[0].id,reason:"coverage",kind:"follow-up"}];
+    await page.evaluate(()=>localStorage.setItem("riscontro.profile.1",JSON.stringify({initialized:true})));
+    await page.goto(home);
+    const branch=page.locator('.folio-entry[data-linked=branch] .folio-joint');
+    await branch.waitFor();
+    assert.equal(await branch.innerText(),"Related coverage · 1");
+    assert.equal(await page.locator(".folio-headline").count(),2);
+    await branch.click();
+    await page.locator("#network-proof:visible").waitFor();
+    assert.deepEqual(await page.locator("#network-proof a").evaluateAll(all=>all.map(a=>a.href)),
+      [lead.sources[0].url,earlier.sources[0].url]);
+    await page.goBack();
+    await page.locator(".folio-joint:focus").waitFor();
+    await page.locator("#card-0").click();
+    await page.locator(".reader-links > button").click();
+    assert.equal(await page.locator(".reader-links .network-citation").count(),2);
+    await page.locator(".reader-links .network-event").click();
+    assert.equal(await page.locator("#network-center").getAttribute("data-story"),earlier.id);
+    await page.locator("#network-center").click();
+    await page.locator("#story-title:focus").waitFor();
+    assert.equal(await page.locator("#story-title").textContent(),earlier.title);
+    await page.locator(".reading-bar .back").click();
+    await page.getByRole("heading",{name:lead.title,level:1}).waitFor();
+    earlier.links[0].source="withdrawn";
+    await page.goto(home);
+    await page.locator("#card-0").waitFor();
+    assert.equal(await branch.count(),0);
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

@@ -34,6 +34,8 @@ flowchart TD
 
 ## How to read the graph
 
+On Today a line on the left can join two selected stories. A line ending at **Related coverage** opens a cited connection beyond that card, including events outside the selection. The number counts connections, independently of article counts and reading progress. Inside an article, expand **Related coverage** to follow the same links in place.
+
 Open **Explore** to see a neighbourhood of events. The map starts with connected events when available. The picker and arrows also reach events with no supported connections. Select a neighbouring headline to move there. The same link stays selected in the opposite direction. **Back to** retraces the path. Drag horizontally to pan, then use the recenter control to return. Close the evidence panel with its close button or press Escape on the web. **More connections** and **Show more reports** reveal additional neighbours and articles.
 
 Select a solid line’s label to inspect its evidence. Editorial comparisons carry the original explanation and the two source IDs used to produce it. Timeline comparisons require reciprocal links, a matching reason and compatible directions. Their labels describe context, chronology or a reaction. Each side cites the report attached to that endpoint when the link was made. Neither kind establishes causation. Following two links does not create a third link between their endpoints.
@@ -73,8 +75,8 @@ development steps. Newer steps take precedence over reprints. Ranking considers
 public impact, reporting origins, language availability and time of day,
 then discounts repeated desks and publishers. Each lead retains its own
 reliability check. Origins reported for a reading group do not establish
-corroboration of a specific claim. A connection requires a common specific
-topic on the selected leads. The connection list can be empty. A lead with
+corroboration of a specific claim. An editorial pair requires a common specific
+topic on the selected leads. Cited timeline links remain available separately. The connection list can be empty. A lead with
 no connection inside the five can offer one optional related story from
 the same day. These paths are picked after ranking and never take a slot.
 Both clients resolve each link against visible events when the story opens.
@@ -217,6 +219,8 @@ The feed checks the central claim against eligible passages after source selecti
 | 5/5 | An on-site account and an independent check of relevant records |
 
 For a claim with several reports and no score, open the shield to compare headlines, see how many articles include an excerpt and check the number of known reporting origins. Several outlets can carry the same wire report. These counts describe the available material. They do not measure agreement. The event’s source list can also include reports about other developments.
+
+For partial matches, the explanation can highlight a word from the original headline absent from the excerpts. Translations and paraphrases can omit a literal term. This diagnostic never changes the score. A separate same-day dispatch can support the entire claim with an attribution before or after it, subject to the same source, wording and uncertainty checks.
 
 This is a conservative language-dependent heuristic. A translation can remain unrated when the original cannot be matched. The fictional edition uses its reviewed agreement claims. Earlier generated readings retain their own four-level checks. The model writing a brief cannot assign the score.
 

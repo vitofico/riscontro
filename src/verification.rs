@@ -980,6 +980,31 @@ fn related_count(
     })
 }
 
+// A literal gap is useful for comparing coverage. Never infer a contradiction
+// from it: other languages and paraphrases can describe the same thing.
+fn missing_term<'a>(event: &'a Event, sources: &[&Source], lang: &str) -> Option<&'a str> {
+    if sources.len() < 2
+        || !sources
+            .iter()
+            .any(|s| s.lang == lang && s.title == event.title && readable(s))
+    {
+        return None;
+    }
+    event
+        .title
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .skip(1)
+        .filter(|w| w.starts_with(char::is_uppercase) && (5..=36).contains(&w.chars().count()))
+        .filter(|w| {
+            let term = w.to_lowercase();
+            !sources
+                .iter()
+                .any(|s| readable(s) && has(feed_prose(s), &term))
+        })
+        .last()
+}
+
 pub(crate) fn headline_check(event: &Event, sources: &[&Source], lang: &str) -> Check {
     let mut check = feed_check(&event.title, sources);
     if check.status != "unknown" {
@@ -1127,6 +1152,15 @@ pub(crate) fn headline_check(event: &Event, sources: &[&Source], lang: &str) -> 
             "Aucun passage ne reprend les chiffres du titre dans le même ordre.",
             "Keine Passage enthält die Zahlen der Überschrift in derselben Reihenfolge.",
         ]
+    } else if let Some(term) = missing_term(event, sources, lang) {
+        check.reason = [
+            "The excerpts do not establish the full claim. “{term}” does not appear verbatim. Other wording or languages may be used.",
+            "Gli estratti non confermano l’intero titolo. Manca il termine «{term}», che le fonti potrebbero esprimere con altre parole o in un’altra lingua.",
+            "Los extractos no confirman todo el titular. No aparece «{term}». Las fuentes pueden usar otras palabras o idiomas.",
+            "Les extraits ne confirment pas tout le titre. Le terme « {term} » est absent. Les sources peuvent employer d’autres mots ou langues.",
+            "Die Auszüge belegen nicht die gesamte Überschrift. „{term}“ fehlt im Wortlaut. Andere Formulierungen oder Sprachen sind möglich.",
+        ][index].replace("{term}", term);
+        return check;
     } else {
         [
             "No eligible passage matched the full claim. Other coverage may describe only part of it.",
@@ -1196,6 +1230,35 @@ fn exchange(fact: &str, passage: &str) -> bool {
         )
 }
 
+// A second dispatch may introduce its attribution before the claim. Match
+// the entire sentence, allowing only a short named attribution. Never turn
+// a conditional, an allegation or a quotation into a verified assertion.
+fn attributed_claim(fact: &str, passage: &str) -> bool {
+    let claim = fact.trim_end_matches('.');
+    let sentence = passage.trim_end_matches('.');
+    if claim.is_empty() || sentence.contains(['?', ';', '…', '“', '”', '«', '»', '"']) {
+        return false;
+    }
+    let lower = sentence.to_lowercase();
+    let expected = claim.to_lowercase();
+    ["according to ", "selon ", "secondo ", "según ", "laut "].iter().any(|prefix| {
+        let name = lower.strip_prefix(&expected)
+            .and_then(|tail| tail.strip_prefix(", "))
+            .and_then(|tail| tail.strip_prefix(prefix))
+            .or_else(|| lower.strip_prefix(prefix)?.strip_suffix(&expected)?.strip_suffix(", "));
+        name.is_some_and(|s| {
+            (1..=8).contains(&s.split_whitespace().count())
+                && s.chars().any(char::is_alphabetic)
+                && s.chars().all(|c| c.is_alphabetic() || matches!(c,' ' | '-' | '’' | '\''))
+                && !has(s, concat!(
+                    "if|unless|but|however|would|may|should|se|ma|però|ipotesi|si|pero|mais|wenn|aber|",
+                    "rumors|rumours|indiscrezioni|simulation|simulazione|simulación|scenario|scénario|",
+                    "szenario|escenario|forecast|previsioni|previsión|prévisions|prognose|prediction"
+                ))
+        })
+    })
+}
+
 // Search other visible dispatches only after the regular check abstains.
 // A headline match is a retrieval hint. Require an affirmative sentence
 // from a separate report, and run all normal attribution and scoring rules.
@@ -1234,6 +1297,7 @@ pub(crate) fn additional(
     if words.len() < 3 {
         return None;
     }
+    let expected = fact.trim_end_matches('.').to_lowercase();
     let mut candidates = events.iter()
         .filter(|e| e.id != event.id && e.date == event.date)
         .filter(|e| {
@@ -1249,7 +1313,7 @@ pub(crate) fn additional(
             } else if narrowed {
                 old.excerpt.as_ref().is_some_and(|x| x.source==s.id && !x.reason.is_empty())
             } else {
-                s.text.contains(fact) && words.intersection(&key(&s.title)).count()>=3
+                s.text.to_lowercase().contains(&expected) && words.intersection(&key(&s.title)).count()>=3
             }
         })
         .filter(|s| !s.retrospective && !s.update_only && !s.clipped_title && s.joint_agencies.is_empty())
@@ -1284,20 +1348,7 @@ pub(crate) fn additional(
             if narrowed || completed {
                 equivalent(p)
             } else if source.lang == lang {
-                // Only accept the complete assertion with a trailing attribution,
-                // never a mere prefix ("... if approved", "... in a simulation").
-                p.strip_prefix(fact).is_some_and(|tail| {
-                    [
-                        ", according to ",
-                        ", selon ",
-                        ", secondo ",
-                        ", según ",
-                        ", laut ",
-                    ]
-                    .iter()
-                    .any(|a| tail.starts_with(a))
-                        && !tail.contains(['?', ';'])
-                })
+                attributed_claim(fact, p)
             } else {
                 false
             }
@@ -1421,6 +1472,85 @@ mod tests {
             String::new(),
         )
     }
+    #[test]
+    fn describe_a_literal_gap_without_scoring_headlines_or_hidden_text() {
+        let title = "Il ponte riapre per la festa di Valleverde";
+        let a = Source {
+            title: title.into(),
+            ..report("first", "La festa ha inizio sabato.")
+        };
+        let b = report("second", "Il ponte resta chiuso.");
+        let event = Event {
+            title: title.into(),
+            ..Default::default()
+        };
+        let check = headline_check(&event, &[&a, &b], "it");
+        assert_eq!(check.gap, "partial");
+        assert!(check.reason.contains("«Valleverde»"));
+        assert!(check.level.is_none());
+        let mut c = report("third", "Domani si festeggia a VALLEVERDE.");
+        assert!(
+            !headline_check(&event, &[&a, &b, &c], "it")
+                .reason
+                .contains("«Valleverde»")
+        );
+        c.local_only = true;
+        assert!(
+            headline_check(&event, &[&a, &b, &c], "it")
+                .reason
+                .contains("«Valleverde»")
+        );
+    }
+
+    #[test]
+    fn separate_dispatch_checks_attribution_on_either_side_of_a_complete_claim() {
+        let fact = "La piena travolge il ponte ferroviario di Parma";
+        let lead = Source {
+            title: fact.into(),
+            ..report("first", "La circolazione resta sospesa.")
+        };
+        let event = Event {
+            id: "first".into(),
+            title: fact.into(),
+            date: lead.date.clone(),
+            sources: vec![lead.clone()],
+            ..Default::default()
+        };
+        let old = headline_check(&event, &[&lead], "it");
+        let inspect = |text: &str| {
+            let other = Source {
+                title: "Piena a Parma, interrotto il ponte ferroviario".into(),
+                ..report("other", text)
+            };
+            let row = Event {
+                id: "other".into(),
+                date: other.date.clone(),
+                sources: vec![other],
+                ..Default::default()
+            };
+            additional(&event, &[row], fact, "it", &old)
+        };
+        for text in [
+            "Secondo la Protezione civile, la piena travolge il ponte ferroviario di Parma.",
+            "La piena travolge il ponte ferroviario di Parma, secondo le autorità.",
+        ] {
+            let check = inspect(text).unwrap();
+            assert_eq!(check.level, Some(1));
+            assert_eq!(check.proofs[0].passage, text);
+            assert_eq!(check.excerpt.unwrap().source, "other");
+        }
+        for text in [
+            "Secondo la stampa, la piena travolge il ponte ferroviario di Parma se piove.",
+            "Secondo indiscrezioni, la piena travolge il ponte ferroviario di Parma.",
+            "Secondo una simulazione, la piena travolge il ponte ferroviario di Parma.",
+            "Secondo la stampa, la piena travolge il ponte di Parma.",
+            "Secondo la stampa, la piena travolge il ponte ferroviario di Parma?",
+            "La piena travolge il ponte ferroviario di Parma, secondo il bollettino, in una simulazione.",
+        ] {
+            assert!(inspect(text).is_none(), "{text}");
+        }
+    }
+
     #[test]
     fn news_alone_cannot_document_an_act() {
         let fact = "La BCE ha tagliato i tassi di interesse.";
