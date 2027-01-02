@@ -220,6 +220,10 @@ The feed checks the central claim against eligible passages after source selecti
 
 For a claim with several reports and no score, open the shield to compare headlines, see how many articles include an excerpt and check the number of known reporting origins. Several outlets can carry the same wire report. These counts describe the available material. They do not measure agreement. The event’s source list can also include reports about other developments.
 
+The feed can compare active and passive accounts of a signature, approval or rejection when both explicitly identify the actor and object. It checks the roles on either side of the verb. Reversing the parties cannot establish the same claim. A matching figure also needs to refer to the same category when both are identifiable. For example, 12 injuries cannot confirm 12 deaths.
+
+When evidence is incomplete, the explanation can name one or two outlets that use a short phrase from the headline in their visible excerpts. It identifies wording found only in another headline separately. Multiple versions of a dispatch can share one reporting origin even across languages. These details explain coverage and never contribute points.
+
 For partial matches, the explanation can highlight a word from the original headline absent from the excerpts. Translations and paraphrases can omit a literal term. This diagnostic never changes the score. A separate same-day dispatch can support the entire claim with an attribution before or after it, subject to the same source, wording and uncertainty checks.
 
 This is a conservative language-dependent heuristic. A translation can remain unrated when the original cannot be matched. The fictional edition uses its reviewed agreement claims. Earlier generated readings retain their own four-level checks. The model writing a brief cannot assign the score.
