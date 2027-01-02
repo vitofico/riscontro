@@ -455,7 +455,13 @@ export async function checkExplore(browser, home) {
     await page.locator("#card-0").click();
     await page.locator(".reader-links > button").click();
     assert.equal(await page.locator(".reader-links .network-citation").count(),2);
+    assert.match(await page.locator("#network-proof").innerText(),/City Times provides background for this story/);
+    await page.getByRole("button",{name:/Back to reading/}).click();
+    await page.locator(".reader-links > button:focus").waitFor();
+    assert.equal(await page.locator(".reader-links .network").count(),0);
+    await page.locator(".reader-links > button").click();
     await page.locator(".reader-links .network-event").click();
+    assert.match(await page.locator("#network-proof").innerText(),/City Times reports a later development/);
     assert.equal(await page.locator("#network-center").getAttribute("data-story"),earlier.id);
     await page.locator("#network-center").click();
     await page.locator("#story-title:focus").waitFor();

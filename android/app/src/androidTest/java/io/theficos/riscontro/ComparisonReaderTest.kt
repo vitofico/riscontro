@@ -278,15 +278,26 @@ class ComparisonReaderTest {
             assertNull(find(prior.title))
             capture("left-link")
             tap(lead.title)
+            awaitText("Explore further")
             tap("Related coverage · 1")
             awaitText("Background")
+            awaitText("Back to the story")
+            automation.waitForIdle(500,5000)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
             tap("Background")
             awaitText("Why these events connect")
-            awaitText("Town Post")
+            awaitText("Town Post provides background for this story.")
             awaitText("Chronicle")
             automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
             awaitGone("Why these events connect")
+            awaitText("Back to the story")
+            tap("Back to the story")
+            await("collapsed article graph") {
+                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                find("Background") == null && find("Related coverage · 1") != null
+            }
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitGone("Explore further")
             tap("Related coverage · 1")
             awaitText("Event map")
             awaitText("Background")
