@@ -117,7 +117,6 @@ class MainActivity : ComponentActivity() {
     }
     override fun onDestroy() {
         if (isFinishing && !isChangingConfigurations) {
-            reader.quietSession.value = null
             if (reader.state.value.foreground) reader.stopDownload()
         }
         super.onDestroy()
@@ -363,7 +362,6 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     var trail by rememberSaveable { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(inbox) {
         if (inbox > 0) {
-            reader.quietSession.value = null
             if (tab != Section.UPDATES || (selected != null && interruptedTab < 0)) {
                 interruptedTab = tabIndex
                 interruptedStory = selected
@@ -388,18 +386,9 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     val choices = remember(context) { context.getSharedPreferences("reading", Context.MODE_PRIVATE) }
     var minutes by rememberSaveable { mutableIntStateOf(choices.getInt("briefing", 5).takeIf { it in briefingLengths } ?: 5) }
     val snapshot = screen.snapshot
-    val activeQuiet = reader.quietSession.value
-    val quiet = activeQuiet?.takeIf { it.matches(snapshot) }
-    if (activeQuiet != null && quiet == null) SideEffect { reader.quietSession.value = null }
-    fun beginQuiet(plan: QuietPlan) {
-        reader.interacted()
-        reader.quietSession.value = QuietSession(plan, snapshot)
-    }
-    val detour = quiet?.returnTo
     fun closeDetail() {
-        selected = detour?.first
-        trail = detour?.second.orEmpty()
-        quiet?.returnTo = null
+        selected = null
+        trail = emptyList()
     }
     val today = LocalDate.now()
     val zone = ZoneId.systemDefault()
@@ -426,7 +415,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     val scope = rememberCoroutineScope()
     val awayFromTop by remember(list) { derivedStateOf { list.canScrollBackward || list.isScrollInProgress } }
     SideEffect {
-        reader.reading = selected != null || quiet != null
+        reader.reading = selected != null
         if (selected != null || account || leads || tab != Section.TODAY || awayFromTop || refinements.count > 0)
             reader.interacted()
     }
@@ -531,7 +520,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                         trail = trail.dropLast(1)
                     } else closeDetail()
                 }) {
-                    Text("← " + if (detour != null) EditionLabels(snapshot.editionLanguage)("quietBack") else if (trail.isNotEmpty()) tr(R.string.read_return) else tr(tab.label))
+                    Text("← " + if (trail.isNotEmpty()) tr(R.string.read_return) else tr(tab.label))
                 }
             }
             if (current == null) IconButton({ account = true }) {
@@ -645,15 +634,6 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     BackHandler(folioNav && !account && !leads && (editionTools || showEnding)) {
         if (editionTools) editionTools = false else ending = EditionEnding.REVIEW
     }
-    if (quiet != null && detour == null) {
-        QuietReader(quiet, latest.snapshot, reader, open = { id ->
-            if (id in byId) {
-                quiet.returnTo = selected to trail
-                trail = emptyList()
-                selected = id
-            }
-        }) { reader.quietSession.value = null }
-    }
     // Reading can remove a story from Unread or Updates. Keep the current
     // order while in the article, but skip items removed by a source change.
     var order by remember(tab, query, refinements, snapshot.multipleFirst, allStories) {
@@ -666,10 +646,10 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
     }
     // On a mapped path the reader follows named neighbors. A generic Next
     // would hide one of those links and bypass the reader's Back stack.
-    val next = if (current == null || graph?.path != null || trail.isNotEmpty() || detour != null) null else
+    val next = if (current == null || graph?.path != null || trail.isNotEmpty()) null else
         snapshot.nextStory(byId, order, current)
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 820.dp && detour == null && !folioReader
+        val wide = maxWidth >= 820.dp && !folioReader
         Row {
             if (wide || current == null) {
                 val base = listed.value
@@ -697,11 +677,7 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                             menuOpen = false
                             editionTools = true
                             scope.launch { list.scrollToItem(0) }
-                        }),
-                        quiet = if (page == null || stories.isEmpty()) null else ({
-                            menuOpen = false
-                            beginQuiet(quietPlan(stories, page.coverage, snapshot.profile))
-                        }), language = snapshot.editionLanguage)
+                        }))
                     val acrossSources = remember(screen.across) {
                         screen.across?.events.orEmpty().flatMap { it.sources }.distinctBy { it.id }.associateBy { it.id }
                     }
@@ -906,14 +882,8 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
                                 }
                             }
                         }
-                        if (tab == Section.TODAY && page != null && (!folioNav || editionTools)) item(key = "quiet-entry") {
+                        if (tab == Section.TODAY && snapshot.questions.isNotEmpty() && (!folioNav || editionTools)) item(key = "questions") {
                             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                                if (!folioNav) {
-                                    val plan = remember(stories, page.coverage, snapshot.profile) {
-                                        quietPlan(stories, page.coverage, snapshot.profile)
-                                    }
-                                    QuietEntry(plan, snapshot.editionLanguage, page.limited && page.editorial != null) { beginQuiet(plan) }
-                                }
                                 Questions(reader, snapshot) { id ->
                                     order = stories.map { it.id }
                                     trail = emptyList()
@@ -1072,10 +1042,10 @@ internal fun Newspaper(reader: Reader, latest: Screen, inbox: Int, delivered: ()
             }
             if (current != null) Box(Modifier.weight(if (wide) 1.35f else 1f), contentAlignment = Alignment.TopCenter) {
                 key(current.id, current.version) {
-                    Detail(reader, screen, current, account || leads || removing || (quiet != null && detour == null), next,
+                    Detail(reader, screen, current, account || leads || removing, next,
                         showNavigation = { navigation = wide || it },
-                        advance = { id -> selected = id }, daily = folioReader, caughtUp = caughtUp, quiet = if (detour == null) ::beginQuiet else null,
-                        finish = if (detour == null && dailySelection && trail.isEmpty() && order.lastOrNull() == current.id)
+                        advance = { id -> selected = id }, daily = folioReader, caughtUp = caughtUp,
+                        finish = if (dailySelection && trail.isEmpty() && order.lastOrNull() == current.id)
                             ({
                                 selected = null
                                 ending = if (snapshot.profile.paused) EditionEnding.FINISH else EditionEnding.AUTO

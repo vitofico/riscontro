@@ -1,7 +1,6 @@
 import { Verification } from "./Verification";
 import { ContinueList, eventReports, FolioMenu, FolioDate, FolioNav, FolioStory, StoryList } from "./Folio";
-import { QuietReader, QuietEntry, Questions } from "./QuietReader";
-import { readingPlan, finishPart, type ReadingPlan } from "./quiet";
+import { Questions } from "./Questions";
 import { Explore } from "./Explore";
 import { archiveDay, editionPaths, editionTopic, eventTopic, pairLeads, topicIndex, topicMap, type MapSelection } from "./topicMap";
 import { EventGraph, PreviousDevelopment, singleBackground } from "./EventGraph";
@@ -278,11 +277,6 @@ function App({ access }: { access: Access }) {
   const filtersButton = useRef<HTMLButtonElement>(null);
   const [resetCount, resetConversations] = useState(0);
   const sessionKey = JSON.stringify([account?.id, lang, profile.paused, profile.clearAt, profile.retention, edition?.sources?.muted, resetCount]);
-  const quietKey = sessionKey + String(!!profile.soften);
-  const [sessionPlan,startQuiet] = useState<{key:string; plan:ReadingPlan; cover?:boolean}>();
-  const session = sessionPlan?.key === quietKey ? sessionPlan : undefined;
-  const readingFurther = !!session?.cover && detail;
-  const quiet = readingFurther ? undefined : session?.plan;
   const conversations = useMemo(() => new Map<string, ReadingTurn[]>(), [sessionKey]);
   const drafts = useMemo(() => new Map<string, string>(), [sessionKey]);
   const [moreStory, setMoreStory] = useState("");
@@ -698,13 +692,6 @@ function App({ access }: { access: Access }) {
     citations.every(id => briefSource(previewSources ?? [], id))));
   const questionProps = {lang,events:visibleEvents,saved:profile.questions ?? [],
     update:(questions:NonNullable<typeof profile.questions>)=>patch({questions})};
-  const plan = useMemo(()=> {
-    if (!grouping || detail) return undefined;
-    const selection = frontPage ? cards : feed;
-    const rows = profile.soften ? selection.filter(s=>!sensitive(s) &&
-      !(s.episode && grouped.get(s.episode.key)?.members.some(sensitive))) : selection;
-    return readingPlan(rows,grouped,profile);
-  },[grouping,detail,feed,grouped,profile,frontPage,cards]);
   // Marking an item read can reorder Recent or remove it from Unread.
   // Keep the entry sequence until the reader returns to the live list.
   const [sequence, setSequence] = useState<string[]>([]);
@@ -717,7 +704,7 @@ function App({ access }: { access: Access }) {
   const followingStory = detail && position >= 0 && position + 1 < order.length
     ? events.find(item => item.id === order[position + 1]) : undefined;
   useImpressions(graph ? [] : daily ? feed : cards, pass, graph ? "map" : daily && !detail ? "front" : "list");
-  useReading(!quiet && detail && !missing && !profile.paused ? story : undefined, engage);
+  useReading(detail && !missing && !profile.paused ? story : undefined, engage);
   const remembered = useRef(new WeakMap<ReadingTurn,number>());
   // Freeze membership for the visit. A refresh during reading must not clear a later step.
   const readingSnapshot = useRef<{key:string, rows:Story[], undone?:boolean}>({key:"",rows:[]});
@@ -726,7 +713,7 @@ function App({ access }: { access: Access }) {
     readingSnapshot.current = {key:visit, rows:activeGroup?.members ??
       (!live && story ? events.filter(s=>story.timeline.includes(s.id)) : [])};
   useProgress(detail && !missing && !profile.paused ? story : undefined,
-    !!(quiet || readingSnapshot.current.undone || busy || panel || settings || manage || citation || (selectedTab && selectedTab!=="compare") || moreStory), (item,pos)=>{
+    !!(readingSnapshot.current.undone || busy || panel || settings || manage || citation || (selectedTab && selectedTab!=="compare") || moreStory), (item,pos)=>{
       const turns = conversations.get(JSON.stringify([item.id,item.version]));
       const turn = turns?.at(-1);
       if (pos?.article && turn) remembered.current.set(turn,pos.at);
@@ -744,7 +731,6 @@ function App({ access }: { access: Access }) {
     return true;
   }
   function clear() {
-    startQuiet(undefined);
     setSelectedClaim(undefined);
     if (linkId() || history.state?.tools) history.replaceState(null, "", "/");
     rerank();
@@ -843,7 +829,6 @@ function App({ access }: { access: Access }) {
   useEffect(() => {
     function back() {
       if (restoreCitation()) return;
-      startQuiet(current => current?.cover ? current : undefined);
       setSelectedClaim(undefined);
       setMoreStory("");
       select(linkId());
@@ -887,14 +872,14 @@ function App({ access }: { access: Access }) {
         setMapSelection({edge:coverLink.current.edge, origin:coverLink.current.id});
         switchScope("explore");
         focusRegion("collection-title");
-      } else if (!readingFurther) {
+      } else {
         rerank();
         focusCard();
       }
     }
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
-  }, [profile.read, events, readingFurther, scope]);
+  }, [profile.read, events, scope]);
   const loadSequence = useRef(0);
   // "current" turns false once a newer edition was asked for. A late result
   // belongs to the old one, which can be in another language.
@@ -1041,7 +1026,7 @@ function App({ access }: { access: Access }) {
   // The reader came back with something open. Refresh once that is closed.
   useEffect(() => {
     if (overdue.current) revisit.current();
-  }, [detail, coverTools, panel, settings, manage, busy, quiet]);
+  }, [detail, coverTools, panel, settings, manage, busy]);
   function choose(id: string, question?: string, fromBackground = false) {
     const item = events.find((e) => e.id === id);
     if (!item) return;
@@ -1241,12 +1226,12 @@ function App({ access }: { access: Access }) {
     if (!done) setEnding(value=>value==="review" ? "auto" : value);
   }, [done]);
   useLayoutEffect(() => {
-    if (showEnding && !quiet && !panel) {
+    if (showEnding && !panel) {
       window.scrollTo({top:0,behavior:"instant"});
       document.getElementById("edition-complete")?.focus({preventScroll:true});
     }
-  }, [showEnding, quiet, panel]);
-  const readingNavigation = detail && !readingFurther && !graph?.path && <div className="story-footer">
+  }, [showEnding, panel]);
+  const readingNavigation = detail && !graph?.path && <div className="story-footer">
     <button className="back-top" aria-label={ux("top")} title={ux("top")}
       onClick={() => focusRegion("story-title")}><ArrowUp size={18}/></button>
     {position >= 0 && order.length > 1 && !inEdition && <>
@@ -1261,7 +1246,7 @@ function App({ access }: { access: Access }) {
       </button>}
     </>}
     {inEdition && followingStory && <button className="folio-next" onClick={()=>choose(followingStory.id)}>
-      {ux("quietNext")} · {profile.soften && sensitive(followingStory) ? t("clipWatch") :
+      {ux("nextLead")} · {profile.soften && sensitive(followingStory) ? t("clipWatch") :
         followingStory.insight?.edition?.section || followingStory.topic} <ArrowRight size={17}/>
     </button>}
     {done && position >= 0 && !followingStory && <p className="folio-caught" role="status">✓ {ux("caught")}</p>}
@@ -1361,13 +1346,8 @@ function App({ access }: { access: Access }) {
         }}>{deskCopy[lang].unread}</button>}
     </div>
   );
-  const quietTools = story && detail && !(profile.soften && activeGroup?.members.some(sensitive)) && (
-    <div className="quiet-tools">
-      {!readingFurther && <button onClick={()=>startQuiet({key:quietKey,plan:readingPlan([story],allGroups,profile,true)})}>
-        <BookOpen size={18} aria-hidden="true"/>{ux("quiet")}
-      </button>}
-      <Questions key={story.id} {...questionProps} story={story}/>
-    </div>
+  const storyQuestions = story && detail && !(profile.soften && activeGroup?.members.some(sensitive)) && (
+    <Questions key={"questions-"+story.id} {...questionProps} story={story}/>
   );
   const developmentGraph = background ? (
     <div className="previous-development">
@@ -1668,14 +1648,6 @@ function App({ access }: { access: Access }) {
   ) : null;
   return (
     <>
-      {session && <QuietReader events={visibleEvents} plan={session.plan} lang={lang} suspended={readingFurther}
-        open={session.cover ? choose : undefined} close={() => {
-        startQuiet(undefined);
-        requestAnimationFrame(() => {
-          if (document.activeElement === document.body) focusRegion("collection-picker");
-        });
-      }}
-        complete={part=>setProfile(p=>finishPart(part,events,p))}/>}
       <a
         className="skip-reader"
         href="#reading"
@@ -1772,10 +1744,6 @@ function App({ access }: { access: Access }) {
             })}
           </div>
           <div className="menu-list">
-            {plan && <button onClick={()=>{
-              setCoverTools(false);
-              startQuiet({key:quietKey,plan,cover:!!cover});
-            }}><BookOpen/>{ux("readEdition")}</button>}
             {areas.filter(s=>s==="briefing" || s==="discover").map(s=>
               <button key={s} onClick={()=>{switchScope(s); window.scrollTo(0,0);}}>
                 {s==="briefing"?<Newspaper/>:<Sparkles/>}{t(s)}
@@ -1881,9 +1849,6 @@ function App({ access }: { access: Access }) {
               onClick={() => setPanel(panel === "more" ? null : "more")}>
               <Ellipsis size={21}/><span>{ux("tools")}</span>
             </button>
-            {plan && !daily && !frontPage && (
-              <QuietEntry plan={plan} lang={lang} start={() => startQuiet({key: quietKey, plan})} />
-            )}
             <div id="story-search" data-active={panel === "search" || !!query} className={"find" + (query ? " has-query" : "")} role="search" aria-label={t("search")}>
               <label>
                 <Search size={16} aria-hidden />
@@ -2198,7 +2163,7 @@ function App({ access }: { access: Access }) {
               {bookNav && !frontPage && !followingPage && <div className="folio-following-title">
                 {scope==="all" ? query.trim() ? t("search") : ux("allStories") : listLabel}
               </div>}
-              {plan && (!bookNav || showMenu) && <Questions {...questionProps} openStory={choose}/>}
+              {grouping && !detail && (!bookNav || showMenu) && <Questions {...questionProps} openStory={choose}/>}
               {scope === "updates" && feed.length > 0 && (
                 <div className="brief-note">
                   <small>
@@ -2363,8 +2328,6 @@ function App({ access }: { access: Access }) {
                     </button>
                     {!compactRead && evidence && <InsightLine events={visibleEvents} shownText={shownText} story={headline} members={group?.members} lang={lang}
                       profile={profile} meta={inlineEvidence ? meta : undefined}/>}
-                    {frontPage && !index && plan && <QuietEntry cover lang={lang} plan={plan}
-                      start={()=>startQuiet({key:quietKey,plan,cover:true})}/>}
                   </li>;
                 }}
               </StoryList>
@@ -2396,7 +2359,7 @@ function App({ access }: { access: Access }) {
             )}
             {story && !subduedPreview && (
               <article ref={pane} aria-labelledby="story-title">
-                {detail && <ReadingBar lang={lang} key={story.id} label={readingFurther || history.state?.returnToReading ? ux("quietBack") : focused && position>=0 ? t(scope==="all"?"today":scope) : t("back")} position={readingFurther ? -1 : position} total={order.length}
+                {detail && <ReadingBar lang={lang} key={"bar-"+story.id} label={history.state?.returnToReading ? ux("backToStory") : focused && position>=0 ? t(scope==="all"?"today":scope) : t("back")} position={position} total={order.length}
                   back={() => {
                     const depth = history.state?.listDepth;
                     if (history.state?.returnToReading || (focused && position<0 && depth>1)) history.back();
@@ -2520,7 +2483,7 @@ function App({ access }: { access: Access }) {
                 </div>
                 <div id="story-tools" hidden={moreStory !== story.id}>
                   {focused && readStatus}
-                  {focused && quietTools}
+                  {focused && storyQuestions}
                   <button
                     onClick={async () => {
                       const url =
@@ -2613,7 +2576,7 @@ function App({ access }: { access: Access }) {
                     </div>
                   )}
                 </div>
-                {!focused && quietTools}
+                {!focused && storyQuestions}
                 {!focused && developmentGraph}
                 {!focused && detail && <TopicLinks edition={edition.editorial} story={story} events={visibleEvents} open={choose}/>}
                 {!focused && frontPage && readingNavigation}

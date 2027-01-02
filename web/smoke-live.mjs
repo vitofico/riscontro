@@ -1,6 +1,6 @@
 import { chromium } from "playwright";
 import { checkExplore } from "./check-explore.mjs";
-import { checkQuietReader } from "./check-quiet-reader.mjs";
+import { checkQuestions } from "./check-questions.mjs";
 import { checkEventReader } from "./check-event-reader.mjs";
 import { preview } from "vite";
 import { readFile } from "node:fs/promises";
@@ -17,7 +17,7 @@ try {
   });
   await checkEventReader(browser, server.resolvedUrls.local[0]);
   await checkExplore(browser, server.resolvedUrls.local[0]);
-  await checkQuietReader(browser, server.resolvedUrls.local[0]);
+  await checkQuestions(browser, server.resolvedUrls.local[0]);
   for (const [width, lang] of [
     [1280, "it"],
     [390, "en"],

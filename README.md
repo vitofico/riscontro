@@ -32,8 +32,8 @@ Pin Italy and Spain, read in English and follow a housing bill from the first pr
 
 - **Build your edition.** Choose [publications](docs/sources.md) independently of your reading language. Add watch phrases in the languages your sources use.
 - **Compare reporting.** Use the two-source filter to find stories with at least two reporting origins. Several newspapers can carry the same wire report. It counts once. Institutional statements and Bluesky posts stay separate.
-- **Catch up.** Open **More** on Today and choose **Since you last read** for changed developments in events you’ve already read. With no changes, **Quiet reading** offers up to five unread events. Open it inside a sheet to revisit that event at your own pace.
-- **Follow a question.** Open **Read further** in a story and choose cost, start date, coverage or outcome inside a sheet. **My questions** on Today shows any matching source quote. Selections stay on this device. Both features work without AI.
+- **Catch up.** Open **Updates** from **More** to see new coverage of stories and phrases you follow.
+- **Follow a question.** In a story’s actions, choose **Follow a question** and select cost, start date, coverage or outcome. **My questions** on Today shows matching quotes from sources. Selections stay on this device.
 - **Listen.** Follow a thread for updates or listen to a 5, 10 or 20-minute briefing with an installed voice. Android can group notifications and respect quiet hours.
 - **Read offline.** Export saved stories and their evidence as a standalone HTML file on the web or Android. Anyone with the file can read it.
 

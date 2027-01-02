@@ -26,7 +26,7 @@ function Evidence({citation,lang}:{citation:Citation;lang:Language}) {
     <div>{url ? <SourceLink lang={lang} source={source} href={url}/> : <b>{source.outlet}</b>}
       <time>{Number.isFinite(at) ? dateTime(at,lang) : dateLabel(source.date,lang)}</time></div>
     <strong lang={source.lang}>{source.title}</strong>
-    {source.title!==story.title && <small>{editionCopy(lang)("quietStep")} · {story.title}</small>}
+    {source.title!==story.title && <small>{editionCopy(lang)("eventDevelopment")} · {story.title}</small>}
     <small>{!credit || credit.toLowerCase()==="unknown" ? deskCopy[lang].unknown :
       editionCopy(lang)("mapSource")+" · "+credit}</small>
   </div>;

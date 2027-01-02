@@ -70,7 +70,7 @@ private fun CitationView(citation: ReportCitation, labels: EditionLabels) {
             Text(date, Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelMedium)
         }
         Text(source.title, style = MaterialTheme.typography.titleMedium)
-        if (source.title != story.title) Text(labels("quietStep") + " · " + story.title, style = MaterialTheme.typography.bodySmall)
+        if (source.title != story.title) Text(labels("eventDevelopment") + " · " + story.title, style = MaterialTheme.typography.bodySmall)
         val credit = source.credit.trim()
         Text(if (credit.isBlank() || credit.equals("unknown",true)) tr(R.string.desk_unknown)
             else labels("mapSource") + " · " + credit, style = MaterialTheme.typography.bodySmall)

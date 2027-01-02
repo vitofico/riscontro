@@ -187,7 +187,6 @@
 .layout:not(.opened):has(.today-section) {margin-top:1.35rem}
 @media (max-width:800px) {
   .layout:not(.opened):has(.today-section) {margin-top:.65rem}
-  .filter:has(.quiet-entry) {border-block-end:0;padding-bottom:0}
   .story-actions .actions {gap:.25rem}
   .story-actions .actions button {font-size:.82rem}
 }

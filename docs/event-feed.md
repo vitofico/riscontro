@@ -29,10 +29,6 @@ flowchart TD
     I --> U[Extract candidate quotes from visible reports]
     U --> V[Match questions on this device]
     V --> W[My questions on Today]
-    I --> X[Quiet reading]
-    R --> Y[Only changed steps]
-    Y --> X
-    X --> R
     S[Private follows, pins and watch phrases] --> O
 ```
 
@@ -196,17 +192,9 @@ Replay both builds on that new snapshot and generate a separate comparison.
 Repeat the revised replay and check that its output is byte-identical.
 Use fictional fixtures for committed regression tests.
 
-## Quiet reading and catch-up
-
-Today uses the current filters. When an event you read has changed, **Since you last read** collects its changed steps in chronological order. A revision to a standalone story also counts. The launch button shows the number of events and estimated minutes. Estimates allow 180 words per minute plus a short pause between developments. With no updates, **Quiet reading** offers up to five unread events in feed order. With reading history paused it offers a selection without recording completion. Inside a sheet the same reader opens that event’s full visible sequence.
-
-Swipe left or right, use **Previous** and **Next**, or use the arrow keys on the web. The forward action becomes available when the current text has reached its end. Expand **Reliability** or **Sources** to check the reporting. The small country outlines locate Spain and Italy at national level. They do not indicate where an incident occurred.
-
-Finishing the last step completes the event even when you close the reader before the final screen. Earlier steps alone leave the event open. The session keeps its initial list. Completion skips removed and changed versions, respects paused history and preserves positions in unfinished long articles. The end screen refers to this selection.
-
 ## Follow a question
 
-In a sheet, expand **Follow a question**. Choose price, start date, coverage or outcome. A report that already contains a matching quotation appears immediately. Otherwise select **Follow**. The device keeps up to 40 question choices per reader, including answered ones. Each contains the question category, story identifier and available event key. No question text or answer is saved in the synchronized profile. **Remove** clears the choice.
+In a story’s actions, open **Follow a question**. Choose price, start date, coverage or outcome. A report that already contains a matching quotation appears immediately. Otherwise select **Follow**. The device keeps up to 40 question choices per reader, including answered ones. Each contains the question category, story identifier and available event key. No question text or answer is saved in the synchronized profile. **Remove** clears the choice.
 
 For each development the server looks for short, direct statements in visible reporting in the five supported languages. The rules exclude social, personal, retrospective and context-only material, skip uncertain wording and withhold conflicting amounts. The device checks the quotation against the current source text and lists it in **My questions** with the outlet, date and available link. A late reprint keeps the first appearance time of its step. An answer leaves the waiting list automatically. If the quotation disappears, the device reevaluates the question using the remaining evidence. A missing event can still be removed.
 
